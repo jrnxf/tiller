@@ -443,6 +443,8 @@ export const noteEventSchema = z.looseObject({
  */
 export const restartFailedEventSchema = z.looseObject({
   type: z.literal("restart.failed"),
+  /** The first line of the error of the check. Old entries have none. */
+  reason: z.string().optional(),
 })
 export type RestartFailedEvent = z.infer<typeof restartFailedEventSchema>
 
@@ -1069,6 +1071,38 @@ export const prMergeCancelledEventSchema = z.looseObject({
 })
 export type PrMergeCancelledEvent = z.infer<typeof prMergeCancelledEventSchema>
 
+/** What an entry keeps of the end of a task in the background. */
+const taskEndFacts = {
+  /** The command of a shell, when the log of the agent named it. */
+  command: z.string().nullable().optional(),
+  durationMs: z.number().nullable().optional(),
+  /** The end of the output, or the last words of an agent. */
+  output: z.string().nullable().optional(),
+  /** The start of the output is not in `output`. */
+  outputCut: z.boolean().optional(),
+}
+
+/**
+ * A task in the background ended by itself. The thread host writes it with
+ * no turn, before the turn that the agent starts for it, so the owner sees
+ * which task ended and how. A stop of the owner has its own `task.stopped`,
+ * and tasks that a new process ended have one `tasks.ended`.
+ */
+export const taskEndedEventSchema = z.looseObject({
+  type: z.literal("task.ended"),
+  /** The id of the task, from `tasks` of the summary. */
+  task: z.string(),
+  /** `shell` or `agent`. A reader shows another value as a task with no kind. */
+  kind: z.string(),
+  status: z.string().pipe(z.enum(["completed", "failed"]).catch("completed")),
+  /** The description of the task, as the list gave it. */
+  description: z.string(),
+  /** Null for an agent, and when the notice of the agent gave none. */
+  exitCode: z.number().nullable(),
+  ...taskEndFacts,
+})
+export type TaskEndedEvent = z.infer<typeof taskEndedEventSchema>
+
 /**
  * The owner stopped a task in the background with `task.stop` (runner spec
  * 5.13). The thread host writes it when the stop took effect, with no turn.
@@ -1081,6 +1115,7 @@ export const taskStoppedEventSchema = z.looseObject({
   task: z.string(),
   /** The description of the task, as the list gave it. */
   description: z.string(),
+  ...taskEndFacts,
 })
 export type TaskStoppedEvent = z.infer<typeof taskStoppedEventSchema>
 
@@ -1256,6 +1291,7 @@ export type ThreadEvent =
   | PrLinkEvent
   | PrMergeCancelledEvent
   | RestartFailedEvent
+  | TaskEndedEvent
   | TaskStoppedEvent
   | TasksEndedEvent
   | ReminderEvent
@@ -1292,6 +1328,7 @@ const knownEventSchemas = new Map<string, z.ZodType>([
   ["pr.link", prLinkEventSchema],
   ["pr.merge.cancelled", prMergeCancelledEventSchema],
   ["restart.failed", restartFailedEventSchema],
+  ["task.ended", taskEndedEventSchema],
   ["task.stopped", taskStoppedEventSchema],
   ["tasks.ended", tasksEndedEventSchema],
   ["reminder", reminderEventSchema],

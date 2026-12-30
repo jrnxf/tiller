@@ -16,6 +16,7 @@ import {
   threadStartOf,
   threadStatus,
   threadTitle,
+  answersRowAbove,
   threadTurns,
   type SavedLog,
   type SavedThreads,
@@ -40,7 +41,9 @@ import {
   WifiOffIcon,
 } from "lucide-react"
 import * as React from "react"
+import { createPortal } from "react-dom"
 
+import { ComposerDockContext, createComposerDock } from "./composer-dock"
 import { ThreadComposerSkeleton } from "./composer-frame"
 import { ThreadViewSwitch, type ThreadViewPick } from "./family-view"
 import { MessageRail, useSmoothJump } from "./message-rail"
@@ -1588,6 +1591,7 @@ function Turns({
                   turn={turn}
                   child={child}
                   last={index === items.length - 1}
+                  close={answersRowAbove(turn, items[index - 1]?.turn)}
                 />
               </ConversationItem>
             ))}
@@ -1814,6 +1818,7 @@ export function ThreadView({
   )
   const endScrollRef = React.useRef<(() => void) | null>(null)
   const dock = React.useRef<HTMLDivElement>(null)
+  const [composerDock] = React.useState(createComposerDock)
   // A hit before the first entry of the log is in a page that has not
   // loaded (thread protocol 5.14): the jump has no turn until it does.
   const first = log.entries[0]?.seq
@@ -1909,135 +1914,141 @@ export function ThreadView({
     <ViewContexts view={context} entries={log.entries} openPath={openPath}>
       <ThreadViewContext value={slotState}>
         <ThreadLogContext value={log}>
-          <div
-            data-slot="thread-view"
-            // The review covers the view. It keeps its size, so its scroll
-            // place, its terminal and its composer stay as they are.
-            inert={reviewing}
-            onFocus={(event) => {
-              lastFocusRef.current = event.target
-            }}
-            className={cn(
-              "flex h-full min-h-0 flex-col",
-              reviewing && "invisible",
-            )}
-          >
-            {phone ? (
-              <PhoneHeader
-                title={title}
-                line={
-                  <PlaceLine
-                    label={label}
-                    repository={threadPlace?.repository}
-                    rest={
-                      <>
-                        {/* A short place shows whole, as the name gives
+          <ComposerDockContext value={composerDock}>
+            <div
+              data-slot="thread-view"
+              // The review covers the view. It keeps its size, so its scroll
+              // place, its terminal and its composer stay as they are.
+              inert={reviewing}
+              // The composer in the dock of the review sends its focus here
+              // too, and the place to go back to stays.
+              onFocus={(event) => {
+                if (!reviewing) lastFocusRef.current = event.target
+              }}
+              className={cn(
+                "flex h-full min-h-0 flex-col",
+                reviewing && "invisible",
+              )}
+            >
+              {phone ? (
+                <PhoneHeader
+                  title={title}
+                  line={
+                    <PlaceLine
+                      label={label}
+                      repository={threadPlace?.repository}
+                      rest={
+                        <>
+                          {/* A short place shows whole, as the name gives
                             way first. A long place truncates. */}
-                        <span className="min-w-0 truncate">
-                          {place ?? "Mac"}
-                        </span>
-                        <PhoneState
-                          status={status}
-                          reconnecting={reconnecting}
-                        />
-                      </>
-                    }
-                  />
-                }
-                action={
-                  slots.panel !== undefined && (
-                    <MoreButton
-                      ref={moreButton}
-                      onClick={() => setMoreOpen(true)}
+                          <span className="min-w-0 truncate">
+                            {place ?? "Mac"}
+                          </span>
+                          <PhoneState
+                            status={status}
+                            reconnecting={reconnecting}
+                          />
+                        </>
+                      }
                     />
-                  )
-                }
-              />
-            ) : (
-              <TopBar
-                title={title}
-                repository={threadPlace?.repository}
-                label={label}
-                place={place}
-                setup={setupOf(summary?.worktree)}
-                status={status}
-                reconnecting={reconnecting}
-                panel={
-                  slots.panel === undefined
-                    ? null
-                    : { open: panelOpen, toggle: togglePanel }
-                }
-                openIn={openIn}
-                views={slots.views}
-              />
-            )}
-            {phone && <PhoneViewSwitch views={slots.views} />}
-            <div className="flex min-h-0 flex-1">
-              <div className="flex min-w-0 flex-1 flex-col">
-                {slots.family ?? (
-                  <>
-                    {draws ? (
-                      <Turns
-                        // A new hit of the log search opens the view again.
-                        key={
-                          openAt === undefined
-                            ? threadId
-                            : `${threadId ?? ""} ${openAt.key}`
-                        }
-                        turns={turns}
-                        threadId={threadId}
-                        earlier={earlier}
-                        endScrollRef={endScrollRef}
-                        sendScrollRef={sendScrollRef}
-                        jump={jump}
-                        dockRef={dock}
-                        runner={{ id: runner ?? null, name: place }}
-                        provider={provider}
+                  }
+                  action={
+                    slots.panel !== undefined && (
+                      <MoreButton
+                        ref={moreButton}
+                        onClick={() => setMoreOpen(true)}
                       />
-                    ) : (
-                      <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
-                        <ThreadTurnsSkeleton />
+                    )
+                  }
+                />
+              ) : (
+                <TopBar
+                  title={title}
+                  repository={threadPlace?.repository}
+                  label={label}
+                  place={place}
+                  setup={setupOf(summary?.worktree)}
+                  status={status}
+                  reconnecting={reconnecting}
+                  panel={
+                    slots.panel === undefined
+                      ? null
+                      : { open: panelOpen, toggle: togglePanel }
+                  }
+                  openIn={openIn}
+                  views={slots.views}
+                />
+              )}
+              {phone && <PhoneViewSwitch views={slots.views} />}
+              <div className="flex min-h-0 flex-1">
+                <div className="flex min-w-0 flex-1 flex-col">
+                  {slots.family ?? (
+                    <>
+                      {draws ? (
+                        <Turns
+                          // A new hit of the log search opens the view again.
+                          key={
+                            openAt === undefined
+                              ? threadId
+                              : `${threadId ?? ""} ${openAt.key}`
+                          }
+                          turns={turns}
+                          threadId={threadId}
+                          earlier={earlier}
+                          endScrollRef={endScrollRef}
+                          sendScrollRef={sendScrollRef}
+                          jump={jump}
+                          dockRef={dock}
+                          runner={{ id: runner ?? null, name: place }}
+                          provider={provider}
+                        />
+                      ) : (
+                        <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
+                          <ThreadTurnsSkeleton />
+                        </div>
+                      )}
+                      {/* It shrinks on a short screen, so the composer stays in view. */}
+                      <div ref={dock} className="flex min-h-0 flex-col">
+                        {slots.cards}
                       </div>
-                    )}
-                    {/* It shrinks on a short screen, so the composer stays in view. */}
-                    <div ref={dock} className="flex min-h-0 flex-col">
-                      {slots.cards}
-                    </div>
-                    {slots.planLine}
-                  </>
-                )}
-                {/* The composer stays under the family, out of sight: it holds
-                    the files of the draft and the messages on their way. */}
-                <div hidden={slots.family !== undefined} className="contents">
-                  {slots.composer}
+                      {slots.planLine}
+                    </>
+                  )}
+                  {/* The composer stays under the family, out of sight: it holds
+                    the files of the draft and the messages on their way. It
+                    draws into a box that the review can borrow. */}
+                  <div hidden={slots.family !== undefined} className="contents">
+                    <div ref={composerDock.home} className="contents" />
+                    {createPortal(slots.composer, composerDock.host)}
+                  </div>
+                  {draws && slots.family === undefined && (
+                    <AfterComposer scrollRef={endScrollRef} />
+                  )}
+                  {terminalOn && slots.terminal}
                 </div>
-                {draws && slots.family === undefined && (
-                  <AfterComposer scrollRef={endScrollRef} />
+                {!phone && panelOpen && slots.panel !== undefined && (
+                  <ThreadPanelSide onClose={togglePanel}>
+                    {slots.panel}
+                  </ThreadPanelSide>
                 )}
-                {terminalOn && slots.terminal}
               </div>
-              {!phone && panelOpen && slots.panel !== undefined && (
-                <ThreadPanelSide onClose={togglePanel}>
-                  {slots.panel}
-                </ThreadPanelSide>
+              {phone && slots.panel !== undefined && (
+                <PhoneSheet
+                  open={moreOpen}
+                  onOpenChange={setMoreOpen}
+                  title="Pull requests and details"
+                  hideTitle
+                  slot="phone-more-sheet"
+                  opener={moreButton}
+                >
+                  <PanelPlaceContext value="sheet">
+                    {slots.panel}
+                  </PanelPlaceContext>
+                </PhoneSheet>
               )}
             </div>
-            {phone && slots.panel !== undefined && (
-              <PhoneSheet
-                open={moreOpen}
-                onOpenChange={setMoreOpen}
-                title="Pull requests and details"
-                hideTitle
-                slot="phone-more-sheet"
-                opener={moreButton}
-              >
-                <PanelPlaceContext value="sheet">
-                  {slots.panel}
-                </PanelPlaceContext>
-              </PhoneSheet>
-            )}
-          </div>
-          {slots.review}
+            {slots.review}
+          </ComposerDockContext>
         </ThreadLogContext>
       </ThreadViewContext>
     </ViewContexts>

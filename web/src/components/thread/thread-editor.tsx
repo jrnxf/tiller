@@ -17,7 +17,12 @@ import { createPortal } from "react-dom"
 
 import { CommandRow, filterCommands, slashQuery } from "./command-menu"
 import { fieldHeight } from "./composer-frame"
-import { draftViewFile, type DraftFile, type DraftFiles } from "./draft-files"
+import {
+  draftViewFile,
+  stateOf,
+  type DraftFile,
+  type DraftFiles,
+} from "./draft-files"
 import { FileChip } from "./file-chip"
 import { FileRow, fileText, useFileMatches, type FileMatch } from "./file-menu"
 import { useFileViewer } from "./file-viewer"
@@ -433,7 +438,12 @@ export function ThreadEditor(props: Props) {
     named.current = namedIn(instance)
     editor.current = instance
     fieldRef.current = instance.view.dom as HTMLDivElement
-    if (autoFocus) instance.view.focus()
+    if (autoFocus) {
+      // A kept draft goes on where its words end.
+      const { state, view } = instance
+      view.dispatch(state.tr.setSelection(Selection.atEnd(state.doc)))
+      view.focus()
+    }
     return () => {
       fieldRef.current = null
       editor.current = null
@@ -541,15 +551,11 @@ export function ThreadEditor(props: Props) {
         return createPortal(
           <FileChip
             file={file}
-            state={
-              file.failed !== null
-                ? "failed"
-                : file.ref === null
-                  ? "uploading"
-                  : "in"
-            }
+            state={stateOf(file)}
+            {...(file.problem === null ? {} : { reason: file.problem.text })}
             onClick={() => {
-              if (file.failed !== null) draftFiles.retry(file.key)
+              if (file.problem?.gone === true) return
+              if (file.problem !== null) draftFiles.retry(file.key)
               else
                 view?.(
                   draftFiles.files.map(draftViewFile),

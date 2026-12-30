@@ -554,6 +554,10 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
           type: "task.stopped",
           task: task.id,
           description: task.description,
+          ...(task.kind === "shell"
+            ? { command: task.description, output: null }
+            : {}),
+          durationMs: Date.now() - task.startedAt,
         })
       }, TASK_STOP_MS)
       return accepted(command)

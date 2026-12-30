@@ -1,5 +1,6 @@
 // The name of a file inside a text: of the draft, and of a sent message.
 import {
+  CircleAlertIcon,
   FileArchiveIcon,
   FileCodeIcon,
   FileIcon,
@@ -63,24 +64,29 @@ export function FileTypeIcon({
 export function FileChip({
   file,
   state = "in",
+  reason,
   onClick,
 }: {
   file: Named & { bytes: number }
-  state?: "in" | "uploading" | "failed"
+  /** `gone`: this device lost the bytes, so a retry cannot help. */
+  state?: "in" | "uploading" | "failed" | "gone"
+  /** Why the file is not in. */
+  reason?: string
   onClick?: () => void
 }) {
   const failed = state === "failed"
-  const Icon = failed ? RotateCwIcon : PaperclipIcon
+  const gone = state === "gone"
+  const Icon = failed ? RotateCwIcon : gone ? CircleAlertIcon : PaperclipIcon
   const body = (
     <>
-      {isMedia(file) && !failed ? (
+      {isMedia(file) && !failed && !gone ? (
         <FileTypeIcon file={file} className="size-3.5" />
       ) : (
         <Icon
           aria-hidden
           className={cn(
             "size-3.5 shrink-0",
-            !failed && "text-muted-foreground",
+            !failed && !gone && "text-muted-foreground",
           )}
         />
       )}
@@ -90,11 +96,11 @@ export function FileChip({
   )
   const look = cn(
     "-mx-px inline-flex max-w-full items-center gap-1 rounded-sm px-0.75 align-bottom font-medium whitespace-nowrap transition-opacity",
-    failed && "text-destructive",
+    (failed || gone) && "text-destructive",
     // A short upload shows no change.
     state === "uploading" && "opacity-60 delay-300",
   )
-  const title = `${file.name} · ${fileLine(file)}`
+  const title = `${file.name} · ${reason ?? fileLine(file)}`
   if (onClick === undefined) {
     return (
       <span data-slot="file-chip" title={title} className={look}>
@@ -109,7 +115,11 @@ export function FileChip({
       data-state={state}
       title={title}
       aria-label={
-        failed ? `Retry the upload of ${file.name}` : `Open ${file.name}`
+        failed
+          ? `Retry the upload of ${file.name}`
+          : gone
+            ? title
+            : `Open ${file.name}`
       }
       // The field keeps the focus and its caret.
       onMouseDown={(event) => event.preventDefault()}

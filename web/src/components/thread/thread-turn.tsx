@@ -6,6 +6,7 @@
 // request. The view model (`threadTurns` of
 // `chat/client`) gives the data. This file only draws it.
 import {
+  descriptionOf,
   deviceOf,
   fromLine,
   formatDuration,
@@ -16,6 +17,7 @@ import {
   splitAnswer,
   type ChildChats,
   type ChildStep,
+  type LineDetail,
   type LiveRow,
   type ThreadEntry,
   type ThreadLine,
@@ -25,14 +27,8 @@ import {
 } from "@jrnxf/tiller/chat/client"
 import { cutsOf } from "@jrnxf/tiller/chat/protocol"
 import {
-  BanIcon,
   BrainIcon,
   CheckIcon,
-  ChevronRightIcon,
-  CircleSlashIcon,
-  CircleStopIcon,
-  CircleHelpIcon,
-  ClockIcon,
   FilePenIcon,
   FileTextIcon,
   FolderIcon,
@@ -41,13 +37,15 @@ import {
   HourglassIcon,
   ListChecksIcon,
   MessageSquareTextIcon,
+  MinusIcon,
   RefreshCwIcon,
   SearchIcon,
   SparklesIcon,
   TerminalIcon,
   Trash2Icon,
   WrenchIcon,
-  XCircleIcon,
+  XIcon,
+  createLucideIcon,
   type LucideIcon,
 } from "lucide-react"
 import * as React from "react"
@@ -62,9 +60,11 @@ import {
   sameWords,
   type LiveDraw,
 } from "./live-want"
+import { MessageFoot } from "./message-foot"
 import { NoticeRow, useSummaries } from "./notice-row"
 import { PullRequestRow } from "./pull-request-row"
 import { AnsweredQuestionCard } from "./question-card"
+import { QuietChevron, QuietRow, QuietTime, quietButton } from "./quiet-row"
 import { ReminderRow } from "./reminder-row"
 import { ChildCard } from "./thread-cards"
 import { ThreadFiles } from "./thread-files"
@@ -76,6 +76,7 @@ import { Shimmer } from "@/components/ai/shimmer"
 import { Receipts } from "@/components/automations/receipt-card"
 import { Leaf } from "@/components/brand"
 import { CodeSpans } from "@/components/chat/code-spans"
+import { TerminalBlock } from "@/components/chat/terminal-block"
 import { NoteTarget } from "@/components/notes/add-note-button"
 import { NoteList } from "@/components/notes/note-list"
 import { StepDiff } from "@/components/notes/step-diff"
@@ -94,8 +95,6 @@ import { reducedMotion } from "@/hooks/use-media-query"
 import { useClockValue } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
-import type { StepToggle } from "@/components/notes/step-diff"
-
 const verbIcons: Record<string, LucideIcon> = {
   Thought: BrainIcon,
   Said: MessageSquareTextIcon,
@@ -111,147 +110,95 @@ const verbIcons: Record<string, LucideIcon> = {
   Wait: HourglassIcon,
 }
 
-/** The steps whose argument is prose, not a path or a command. */
-const prose = new Set(["Thought", "Said", "Working", "Thinking", "Writing"])
+/** A small open square: something was stopped. */
+const StopIcon = createLucideIcon("stop", [
+  ["rect", { x: "6", y: "6", width: "12", height: "12", rx: "1.5", key: "s" }],
+])
 
 const lineIcons: Record<ThreadLine["kind"], LucideIcon> = {
-  stopped: CircleStopIcon,
+  stopped: StopIcon,
   limit: GaugeIcon,
-  refusal: BanIcon,
+  refusal: XIcon,
   approved: CheckIcon,
-  denied: XCircleIcon,
-  unanswered: CircleSlashIcon,
-  skipped: CircleHelpIcon,
-  taskStop: CircleStopIcon,
+  denied: XIcon,
+  unanswered: MinusIcon,
+  skipped: MinusIcon,
+  taskDone: TerminalIcon,
+  taskFailed: XIcon,
+  taskStop: StopIcon,
   taskEnd: RefreshCwIcon,
+  mergeCancelled: StopIcon,
+  restartFailed: XIcon,
 }
 
+/** The lines that name a task in the background. */
+const taskLines = new Set<ThreadLine["kind"]>([
+  "taskDone",
+  "taskFailed",
+  "taskStop",
+  "taskEnd",
+])
+
+/** The lines of a failure: their icon is red. */
+const failedLines = new Set<ThreadLine["kind"]>(["taskFailed", "restartFailed"])
+
 /**
- * A row of a step: its icon, the verb, the argument and the time. The live
- * row has no icon: its verb shimmers, as the Thinking label of the run page.
- * It has the height of a line of text, so the first line of a reply takes
- * its place and nothing under it moves.
+ * The row of the step that runs now: the verb shimmers, as the Thinking
+ * label of the run page. It has the height of a line of text, so the first
+ * line of a reply takes its place and nothing under it moves.
  */
-function StepRow({
+function LiveStepRow({
   verb,
   argument,
   ms,
-  live = false,
-  quiet = false,
-  source,
-  toggle,
+  quiet,
 }: {
   verb: string
   argument: string
   ms: number
-  live?: boolean
-  /** A live row whose step ended: no shimmer and no clock. */
-  quiet?: boolean
-  /**
-   * The parts of the argument with their places in the stored text of its
-   * step, for a text note on a thought. Unset when they have no place.
-   */
-  source?: ShownPiece[]
-  /** A step that wrote a file: the row opens its diff (notes issue 05). */
-  toggle?: StepToggle
+  /** The step ended: no shimmer and no clock. */
+  quiet: boolean
 }) {
-  const Icon = verbIcons[verb] ?? WrenchIcon
-  const Row = toggle === undefined ? "div" : "button"
   return (
-    <Row
+    <div
       data-slot="thread-step"
-      data-live={live || undefined}
-      {...(toggle !== undefined && {
-        type: "button",
-        "aria-expanded": toggle.open,
-        // The region of the diff exists only while it is open.
-        "aria-controls": toggle.open ? toggle.controls : undefined,
-        onClick: toggle.onToggle,
-      })}
-      className={cn(
-        "grid items-center gap-2 rounded-lg px-2 text-ui",
-        live
-          ? // The line height of the reply, so the row and its first line swap in place.
-            "h-[22px] grid-cols-[minmax(0,1fr)_auto]"
-          : "h-[30px] grid-cols-[20px_minmax(0,1fr)_auto]",
-        toggle !== undefined &&
-          "group/step w-full cursor-pointer outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-expanded:bg-muted",
-      )}
+      data-live
+      className="grid h-[22px] grid-cols-[minmax(0,1fr)_auto] items-center gap-2 text-ui text-muted-foreground"
     >
-      {!live &&
-        (toggle === undefined ? (
-          <Icon
-            aria-hidden
-            className="size-3.5 justify-self-center text-muted-foreground"
-          />
+      <span className="min-w-0 truncate text-left">
+        {quiet ? (
+          verb
         ) : (
-          // The icon gives way to a chevron on hover and while the diff is open.
-          <span className="relative flex size-3.5 justify-self-center">
-            <Icon
-              aria-hidden
-              className="size-3.5 text-muted-foreground transition-opacity group-hover/step:opacity-0 group-aria-expanded/step:opacity-0"
-            />
-            <ChevronRightIcon
-              aria-hidden
-              className="absolute inset-0 size-3.5 text-muted-foreground opacity-0 transition group-hover/step:opacity-100 group-aria-expanded/step:rotate-90 group-aria-expanded/step:opacity-100 motion-reduce:transition-none"
-            />
-          </span>
-        ))}
-      <span className="min-w-0 truncate text-left text-muted-foreground">
-        {live && quiet ? (
-          <b className="mr-1 font-medium text-muted-foreground">{verb}</b>
-        ) : live ? (
-          <Shimmer
-            as="b"
-            duration={1.5}
-            strong
-            className="mr-1 font-medium text-muted-foreground"
-          >
+          <Shimmer duration={1.5} strong className="text-muted-foreground">
             {verb}
           </Shimmer>
-        ) : (
-          <b className="mr-1 font-medium text-foreground">{verb}</b>
         )}
         {/* A space, so the name of the row reads "Edit sort.ts". */}
-        {argument !== "" && " "}
-        {argument !== "" && (
-          <span
-            className={cn(
-              quiet ? "text-muted-foreground" : "text-foreground/80",
-              prose.has(verb) ? "text-ui" : "font-mono meta-size",
-            )}
-          >
-            {source === undefined
-              ? argument
-              : source.map((piece, index) =>
-                  piece.start === null ? (
-                    <React.Fragment key={index}>{piece.text}</React.Fragment>
-                  ) : (
-                    <span
-                      key={index}
-                      data-src-start={piece.start}
-                      data-src-end={piece.start + piece.text.length}
-                    >
-                      {piece.text}
-                    </span>
-                  ),
-                )}
-          </span>
-        )}
+        {argument !== "" && ` ${argument}`}
       </span>
-      <span className="flex items-center gap-2.5 meta-size whitespace-nowrap text-muted-foreground num">
-        {toggle?.counts}
-        {live && quiet
-          ? null
-          : live
-            ? formatLiveDuration(ms)
-            : // Tenths under 1s, as round 12 ("0.1s"). Whole seconds from 1s.
-              ms < 950
-              ? formatStepDuration(ms)
-              : formatDuration(ms / 1000)}
+      <span className="meta-size whitespace-nowrap num">
+        {quiet ? null : formatLiveDuration(ms)}
       </span>
-    </Row>
+    </div>
   )
+}
+
+/**
+ * What the row of a step says: "Read sort.ts". A command with words of the
+ * agent shows them alone, and the command shows in the open row.
+ */
+function stepWords({ verb, argument, step }: ThreadStep): string {
+  const words = step.toolName === "Bash" ? descriptionOf(step.input) : null
+  return words ?? (argument === "" ? verb : `${verb} ${argument}`)
+}
+
+/** What the row of a step in the fold shows, before what it opens. */
+function stepRow(step: ThreadStep) {
+  return {
+    slot: "thread-step",
+    icon: verbIcons[step.verb] ?? WrenchIcon,
+    at: step.step.openedAt ?? step.step.startedAt,
+  }
 }
 
 /**
@@ -288,57 +235,20 @@ function Fold({
   if (waiting && !waited) setWaited(true)
   const said = waiting ? "Waiting for you" : waited && live ? "Working" : ""
   return (
-    <Collapsible className="flex flex-col" disabled={empty}>
+    <Collapsible className="-my-0.5 flex flex-col" disabled={empty}>
       <CollapsibleTrigger
         data-slot="thread-fold"
         render={
           // oxlint-disable-next-line jsx-a11y/control-has-associated-label -- the trigger passes its text to the button
           <button
             type="button"
-            // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
-            className="group/fold -mx-2.5 flex h-[30px] items-center gap-2 rounded-lg px-2.5 text-left text-[12.5px] text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-disabled:hover:bg-transparent data-disabled:hover:text-muted-foreground"
+            className={cn(
+              quietButton,
+              "data-disabled:cursor-default data-disabled:hover:text-muted-foreground",
+            )}
           />
         }
       >
-        {live ? (
-          // While the turn runs, the tiller leaf takes the place of the
-          // chevron: it pulses while the agent works and holds still while
-          // the turn waits for the owner. The chevron comes back on hover,
-          // on focus and while the steps are open, as a step row swaps its
-          // icon for a chevron, unless nothing opens. Under reduced motion
-          // the leaf holds still.
-          <span className="relative flex size-3.5">
-            {/* The pulse sets the opacity of the leaf, so the hover fade sits on its own box. */}
-            <span
-              className={cn(
-                "flex size-3.5",
-                !empty &&
-                  "transition-opacity duration-120 group-hover/fold:opacity-0 group-focus-visible/fold:opacity-0 group-data-[panel-open]/fold:opacity-0 motion-reduce:transition-none",
-              )}
-            >
-              <Leaf
-                className={cn(
-                  "size-3.5",
-                  !waiting && "animate-leaf-pulse motion-reduce:animate-none",
-                )}
-              />
-            </span>
-            {!empty && (
-              <ChevronRightIcon
-                aria-hidden
-                className="absolute inset-0 size-3.5 opacity-0 transition duration-120 ease-out group-hover/fold:opacity-100 group-focus-visible/fold:opacity-100 group-data-[panel-open]/fold:rotate-90 group-data-[panel-open]/fold:opacity-100 motion-reduce:transition-none"
-              />
-            )}
-          </span>
-        ) : empty ? (
-          // A receipt took the place of the only step, so nothing opens.
-          <ClockIcon aria-hidden className="size-3.5" />
-        ) : (
-          <ChevronRightIcon
-            aria-hidden
-            className="size-3.5 transition-transform duration-120 ease-out group-data-[panel-open]/fold:rotate-90 motion-reduce:transition-none"
-          />
-        )}
         {fold === null ? null : waiting ? (
           // A card waits for the owner: the turn is stopped, so the line is
           // still, and its time holds (the model leaves the wait out of
@@ -389,8 +299,42 @@ function Fold({
             <span>{before}</span>
           </>
         )}
+        {live ? (
+          // While the turn runs, the tiller leaf takes the place of the
+          // chevron: it pulses while the agent works and holds still while
+          // the turn waits for the owner. The chevron comes back on hover,
+          // on focus and while the steps are open, unless nothing opens.
+          // The words do not move at the end of the turn. Under reduced
+          // motion the leaf holds still.
+          <span className="relative flex size-3.5 items-center justify-center">
+            {/* The pulse sets the opacity of the leaf, so the hover fade sits on its own box. */}
+            <span
+              className={cn(
+                "flex size-3.5",
+                !empty &&
+                  "transition-opacity duration-120 group-hover/quiet:opacity-0 group-focus-visible/quiet:opacity-0 group-aria-expanded/quiet:opacity-0 motion-reduce:transition-none",
+              )}
+            >
+              <Leaf
+                className={cn(
+                  "size-3.5",
+                  !waiting && "animate-leaf-pulse motion-reduce:animate-none",
+                )}
+              />
+            </span>
+            {!empty && (
+              <span className="absolute inset-0 flex items-center opacity-0 transition-opacity duration-120 group-hover/quiet:opacity-100 group-focus-visible/quiet:opacity-100 group-aria-expanded/quiet:opacity-100 motion-reduce:transition-none">
+                <QuietChevron />
+              </span>
+            )}
+          </span>
+        ) : (
+          // A receipt can take the place of the only step: nothing opens then.
+          !empty && <QuietChevron />
+        )}
+        <QuietTime at={live ? null : turn.endedAt} className="ml-auto" />
       </CollapsibleTrigger>
-      <CollapsibleContent className="-mx-2">
+      <CollapsibleContent>
         {earlier.map((each) => (
           <EarlierTurn key={each.id} turn={each} />
         ))}
@@ -440,7 +384,7 @@ function EarlierTurn({ turn }: { turn: ThreadTurn }) {
     <>
       {turn.steps.length > 0 && <FoldSteps turn={turn} steps={turn.steps} />}
       {textsOf(turn).map(({ step, text, answer }) => (
-        <div key={step} className="flex gap-3 pt-0.75 pr-2 pb-1.25 pl-7.5">
+        <div key={step} className="flex gap-3 pt-0.75 pb-1.25 pl-5.5">
           <div className="min-w-0 flex-1">
             <ReplyText
               entry={turn.stepEnds.get(step)}
@@ -477,11 +421,10 @@ function FoldSteps({
   steps: readonly ThreadStep[]
 }) {
   return (
-    <div className="flex flex-col gap-px pt-1.5">
+    <div className="flex flex-col pt-1">
       {steps.map((step) => {
-        const row = (
-          <StepRow verb={step.verb} argument={step.argument} ms={step.ms} />
-        )
+        const row = stepRow(step)
+        const words = stepWords(step)
         // The diff first, since the call detail also matches an Edit or a Write.
         const diff = stepDiff(step.step)
         if (diff !== null) {
@@ -490,31 +433,67 @@ function FoldSteps({
               key={step.step.step}
               step={step.step}
               diff={diff}
-              row={(toggle) => React.cloneElement(row, { toggle })}
+              row={row}
+              words={words}
             />
           )
         }
         if (opensDetail(step)) {
-          return <CallStep key={step.step.step} step={step} row={row} />
+          return (
+            <QuietRow
+              key={step.step.step}
+              {...row}
+              // What the call sent and got, as Codex and Claude Code open a
+              // tool call: the whole output of a cut shows there (protocol
+              // issue 15).
+              detail={<ThreadCallDetail step={step.step} foot={ranFor(step)} />}
+            >
+              {words}
+            </QuietRow>
+          )
         }
         const thought =
           step.step.kind === "thinking"
             ? thoughtSource(turn.stepEnds.get(step.step.step), step.argument)
             : null
         return thought === null ? (
-          <React.Fragment key={step.step.step}>{row}</React.Fragment>
+          <QuietRow key={step.step.step} {...row} oneLine>
+            {words}
+          </QuietRow>
         ) : (
           <NoteTarget
             key={step.step.step}
             seq={thought.seq}
             source={thought.text}
           >
-            {React.cloneElement(row, { source: thought.pieces })}
+            <QuietRow {...row} oneLine>
+              {step.verb}{" "}
+              {thought.pieces.map((piece, index) =>
+                piece.start === null ? (
+                  <React.Fragment key={index}>{piece.text}</React.Fragment>
+                ) : (
+                  <span
+                    key={index}
+                    data-src-start={piece.start}
+                    data-src-end={piece.start + piece.text.length}
+                  >
+                    {piece.text}
+                  </span>
+                ),
+              )}
+            </QuietRow>
           </NoteTarget>
         )
       })}
     </div>
   )
+}
+
+/** "Ran for 2s", under what a call of the fold got. */
+function ranFor({ step, ms }: ThreadStep): string {
+  if (step.status === "running" || ms < 50) return ""
+  // Tenths under 1s. Whole seconds from 1s.
+  return `Ran for ${ms < 950 ? formatStepDuration(ms) : formatDuration(ms / 1000)}`
 }
 
 /** Whether a step of the fold opens what its call sent and got. */
@@ -527,70 +506,106 @@ function opensDetail(step: ThreadStep): boolean {
   )
 }
 
-/**
- * A call in the fold. A click opens what it sent and got under its row, as
- * Codex and Claude Code open a tool call: the whole output of a cut shows
- * there (protocol issue 15).
- */
-function CallStep({
-  step,
-  row,
-}: {
-  step: ThreadStep
-  row: React.ReactElement
-}) {
+/** A line of the conversation that is not a message. */
+function SystemLine({ line }: { line: ThreadLine }) {
   return (
-    <Collapsible>
-      <CollapsibleTrigger
-        data-slot="thread-call"
-        nativeButton={false}
-        render={
-          <div className="rounded-lg outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 data-[panel-open]:bg-muted" />
-        }
-      >
-        {row}
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <div className="pt-1 pr-2 pb-2 pl-9">
-          <ThreadCallDetail step={step.step} />
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
+    <QuietRow
+      slot="thread-line"
+      kind={line.kind}
+      icon={lineIcons[line.kind]}
+      iconClass={failedLines.has(line.kind) ? "text-destructive" : undefined}
+      at={line.at ?? null}
+      detail={
+        line.detail === undefined ? undefined : (
+          <LineDetailBlock detail={line.detail} />
+        )
+      }
+      // The box is the 22px of a line of text.
+      className="-my-0.5"
+    >
+      <LineText line={line} />
+    </QuietRow>
   )
 }
 
-/** A line of the conversation that is not a message. */
-function SystemLine({ line }: { line: ThreadLine }) {
-  const Icon = lineIcons[line.kind]
+/** The text of a line, with its link: "Cancelled merge when green for #421". */
+function LineText({ line: { kind, text, link } }: { line: ThreadLine }) {
+  const start = link === undefined ? -1 : text.indexOf(link.text)
+  if (link === undefined || start === -1) {
+    // The name of a task can be a command, whose backticks are its own.
+    return taskLines.has(kind) ? text : <CodeSpans text={text} />
+  }
   return (
-    <p
-      data-slot="thread-line"
-      data-kind={line.kind}
-      className="flex items-start gap-1.5 text-xs text-muted-foreground"
-    >
-      {/* At the top, so a line that wraps keeps its icon on the first line. */}
-      <Icon aria-hidden className="mt-px size-3.5 shrink-0" />
-      <span className="min-w-0 wrap-break-word">
-        <CodeSpans text={line.text} />
-      </span>
-    </p>
+    <>
+      {text.slice(0, start)}
+      <a
+        href={link.url}
+        target="_blank"
+        rel="noreferrer"
+        className="rounded-xs underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        {link.text}
+      </a>
+      {text.slice(start + link.text.length)}
+    </>
   )
+}
+
+/** What a line opens under itself. */
+function LineDetailBlock({ detail }: { detail: LineDetail }) {
+  switch (detail.kind) {
+    case "terminal":
+      return (
+        <TerminalBlock
+          view={detail.view}
+          startedAt={null}
+          limitSec={null}
+          foot={detail.foot}
+        />
+      )
+    case "call":
+      return <ThreadCallDetail step={detail.step} foot={detail.foot} />
+    case "list":
+      return (
+        // The names line up with the text of the row.
+        <ul className="flex flex-col gap-1 pl-5.5 text-xs text-muted-foreground">
+          {detail.items.map((item, index) => (
+            // Two tasks can have one name, and the list never reorders.
+            <li key={index} className="wrap-anywhere">
+              {item}
+            </li>
+          ))}
+        </ul>
+      )
+    case "text":
+      return (
+        <div className="flex flex-col gap-1 pl-5.5 text-xs text-muted-foreground">
+          {detail.text !== "" && (
+            <p className="wrap-anywhere whitespace-pre-wrap text-soft-foreground">
+              {detail.text}
+            </p>
+          )}
+          {detail.foot !== "" && <p>{detail.foot}</p>}
+        </div>
+      )
+  }
 }
 
 /**
  * The marker of a turn that the agent started at the end of a task in the
- * background (thread screens issue 13): one quiet line in place of the
- * bubble, as the turn has no message of the owner.
+ * background (thread screens issue 13), in a log from before `task.ended`:
+ * nothing names the task there.
  */
 function TaskTurnMarker() {
   return (
-    <p
-      data-slot="thread-task-marker"
-      className="flex items-start gap-1.5 text-xs text-muted-foreground"
+    <QuietRow
+      slot="thread-task-marker"
+      icon={TerminalIcon}
+      at={null}
+      className="-my-0.5"
     >
-      <TerminalIcon aria-hidden className="mt-px size-3.5 shrink-0" />
-      <span className="min-w-0">A background task ended.</span>
-    </p>
+      A background task ended.
+    </QuietRow>
   )
 }
 
@@ -703,7 +718,7 @@ function LiveStep({ draw, close }: { draw: LiveDraw; close: boolean }) {
         }
       }}
       className={cn(
-        "-mx-2 grid duration-220 ease-out-strong motion-reduce:transition-none",
+        "grid duration-220 ease-out-strong motion-reduce:transition-none",
         // oxlint-disable-next-line shadcn/no-arbitrary-values -- only the height, the gap and the fade of the row move; transition-all also moved its colors on a theme switch
         "transition-[grid-template-rows,margin-top,opacity]",
         !still && "starting:-mt-2 starting:grid-rows-[0fr] starting:opacity-0",
@@ -711,11 +726,10 @@ function LiveStep({ draw, close }: { draw: LiveDraw; close: boolean }) {
       )}
     >
       <div className="min-h-0 overflow-hidden">
-        <StepRow
+        <LiveStepRow
           verb={shown.verb}
           argument={shown.argument}
           ms={shown.ms}
-          live
           // In a gap the call that ended stays in its slot, still and with
           // no clock, as Codex keeps a call that ran. The "Working" line
           // above it keeps the shimmer and the clock of the turn.
@@ -762,16 +776,11 @@ function WaitLine({
     <div
       data-slot="thread-wait"
       data-live={live || undefined}
-      className="-mx-2 grid h-[30px] grid-cols-[20px_minmax(0,1fr)] items-center gap-2 rounded-lg px-2 text-ui"
+      className="flex items-center gap-2 text-xs/[22px] text-muted-foreground"
     >
-      <HourglassIcon
-        aria-hidden
-        className="size-3.5 justify-self-center text-muted-foreground"
-      />
-      <span className="flex min-w-0 items-center gap-2.5 text-muted-foreground">
-        <b className="shrink-0 font-medium text-foreground">
-          {live ? "Waits for" : "Waited for"}
-        </b>
+      <HourglassIcon aria-hidden className="size-3.5 shrink-0" />
+      <span className="flex min-w-0 items-center gap-2.5">
+        <span className="shrink-0">{live ? "Waits for" : "Waited for"}</span>
         {wait.threads.map((id) => {
           const child = summaries.get(id) ?? null
           return (
@@ -781,7 +790,7 @@ function WaitLine({
               className="inline-flex min-w-0 items-center gap-1.5"
             >
               <ChildMark state={child?.state ?? null} />
-              <span className="truncate text-foreground/80">
+              <span className="truncate">
                 {child?.title ?? "A child thread"}
               </span>
             </span>
@@ -1058,12 +1067,15 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
   turn,
   child = null,
   last = false,
+  close = false,
 }: {
   turn: ThreadTurn
   /** The child chat that the turn ends, or null for any other turn. */
   child?: ChildChats | null
   /** The turn is the last of the thread. */
   last?: boolean
+  /** The turn answers the task whose row ends the turn before. */
+  close?: boolean
 }) {
   const summaries = useSummaries()
   const earlier = child?.earlier ?? NONE
@@ -1075,13 +1087,31 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
   // row in one frame. Else the row closes. A system line that showed while
   // the turn ran (a cancelled merge) is no end line: with it, the row left
   // in one frame and the turn moved 30px.
-  const ended = turn.cut !== null || turn.failed !== null || turn.lineEnds
+  const ended =
+    turn.cut !== null ||
+    turn.failed !== null ||
+    turn.lineEnds ||
+    // The line under the answer takes the place of the row then too.
+    turn.answer !== null
+  // The live row and the line under the answer have one place, 30px high,
+  // so nothing moves when one takes the place of the other.
+  const rowUp = live.mode === "live" || live.mode === "slot"
+  const answerEntry =
+    turn.answerStep === null ? undefined : turn.stepEnds.get(turn.answerStep)
+  const source =
+    turn.answer === null
+      ? null
+      : answerSource(answerEntry, answerText(turn.answer))
+  const reply = source === null ? null : { seq: source.seq, text: source.text }
   return (
-    // 8px between the blocks of the agent, as T3 Code spaces its rows.
-    <div data-slot="thread-turn" className="flex flex-col gap-2">
-      {turn.origin === "task" && turn.messages.length === 0 && (
-        <TaskTurnMarker />
-      )}
+    // 8px between the blocks of the agent, as T3 Code spaces its rows. The
+    // answer of a task stands 8px under the row of the task too: 28px
+    // between two turns less 20px.
+    <div
+      data-slot="thread-turn"
+      className={cn("flex flex-col gap-2", close && "-mt-5")}
+    >
+      {turn.marker && <TaskTurnMarker />}
       {child === null
         ? turn.notices.map((notice, index) => (
             <NoticeRow
@@ -1099,9 +1129,10 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
             />
           ))}
       {turn.messages.map((message, index) => (
-        <React.Fragment
+        <div
           // A message has no id of its own, and the messages never reorder.
           key={index}
+          className="group/message flex flex-col gap-2"
         >
           <DeviceLine message={message} />
           {message.attachments !== undefined &&
@@ -1115,7 +1146,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
             <div
               data-slot="thread-message"
               // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
-              className="mb-1 max-w-[84%] self-end rounded-xl bg-muted px-3 py-2 text-[13.5px]/[21px] wrap-break-word whitespace-pre-wrap"
+              className="max-w-[84%] self-end rounded-xl bg-muted px-3 py-2 text-[13.5px]/[21px] wrap-break-word whitespace-pre-wrap"
             >
               <ThreadMessage
                 text={message.text}
@@ -1131,7 +1162,14 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
               )}
             </div>
           )}
-        </React.Fragment>
+          <div className="-mt-2 flex flex-col">
+            <MessageFoot
+              own
+              text={message.text}
+              at={turn.sentAt[index] ?? null}
+            />
+          </div>
+        </div>
       ))}
       {turn.startLines.map((line, index) => (
         <SystemLine key={index} line={line} />
@@ -1173,19 +1211,27 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
         />
       ))}
       {turn.answer !== null && (
-        // The answer has no style of its own, as in the products of the
-        // streaming survey (0 of 10 set it apart).
-        <ReplyText
-          slot="thread-answer"
-          entry={
-            turn.answerStep === null
-              ? undefined
-              : turn.stepEnds.get(turn.answerStep)
-          }
-          answer
-          text={answerText(turn.answer)}
-          streaming={turn.answer.streaming}
-        />
+        <div className="group/message flex flex-col">
+          {/* The answer has no style of its own, as in the products of the
+              streaming survey (0 of 10 set it apart). */}
+          <ReplyText
+            slot="thread-answer"
+            entry={answerEntry}
+            answer
+            text={answerText(turn.answer)}
+            streaming={turn.answer.streaming}
+          />
+          {!rowUp && (
+            <div className="pb-1">
+              <MessageFoot
+                text={answerText(turn.answer)}
+                at={answerEntry?.at ?? null}
+                reply={reply}
+                hidden={turn.running}
+              />
+            </div>
+          )}
+        </div>
       )}
       <Receipts receipts={turn.receipts} />
       {/* Under the text, where new text comes, as Codex and Claude Code place their live line. */}

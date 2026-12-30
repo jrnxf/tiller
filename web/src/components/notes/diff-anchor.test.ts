@@ -1,7 +1,7 @@
 import { parseHunks } from "@jrnxf/tiller/chat/client"
 import { describe, expect, test } from "bun:test"
 
-import { diffAnchorOf } from "./diff-anchor"
+import { diffAnchorOf, movedRows, noteMarks } from "./diff-anchor"
 
 import type { DiffAnchor } from "@jrnxf/tiller/chat/protocol"
 
@@ -37,5 +37,78 @@ describe("diffAnchorOf", () => {
     expect(diffAnchorOf(lines, 1, 2, place)).toEqual(anchor)
     // A shift click upward gives the same range.
     expect(diffAnchorOf(lines, 2, 1, place)).toEqual(anchor)
+  })
+})
+
+describe("noteMarks", () => {
+  const place = {
+    file: "src/b.ts",
+    oldFile: "src/b.ts",
+    source: { commit: "c0ffee" },
+  }
+  const rows = (added: string) =>
+    parseHunks(["@@ -1,2 +1,2 @@", " const a = 1", "-const b = 2", added])
+      ?.lines ?? []
+
+  // Bug: the agent changes the file, the line numbers stay, and the mark of my
+  // note shows on code that the note is not about.
+  test("a note marks its line on its side, and no line after the text changed", () => {
+    const lines = rows("+const b = 3")
+    const on = diffAnchorOf(lines, 2, 2, place)
+    const notes = [{ id: "n1", text: "Why 3?", on: on ?? { kind: "none" } }]
+    expect([...noteMarks(lines, notes, place)]).toEqual([
+      [2, { left: false, right: true, startsLeft: 0, startsRight: 1 }],
+    ])
+    expect(noteMarks(rows("+const c = 9"), notes, place).size).toBe(0)
+  })
+})
+
+describe("movedRows", () => {
+  const rows = (...part: string[]) => parseHunks(part)?.lines ?? []
+  const before = rows(
+    "@@ -1,5 +1,5 @@",
+    " if (a) {",
+    "-  one()",
+    "+  two()",
+    " }",
+    " if (b) {",
+    " }",
+  )
+
+  // Bug: my note is open on a line, the agent adds lines above it, and the
+  // note saves with the code that stands at the old place.
+  test("the picked lines are found again after the agent adds lines above", () => {
+    const after = rows(
+      "@@ -1,5 +1,7 @@",
+      "+// new",
+      "+}",
+      " if (a) {",
+      "-  one()",
+      "+  two()",
+      " }",
+      " if (b) {",
+      " }",
+    )
+    expect(movedRows(before, [2, 2], after)).toEqual([4, 4])
+    // Each "}" is the one after the same line, not the nearest one.
+    expect(movedRows(before, [3, 3], after)).toEqual([5, 5])
+    expect(movedRows(before, [5, 5], after)).toEqual([7, 7])
+    // From the removed line to the added line.
+    expect(movedRows(before, [1, 2], after)).toEqual([3, 4])
+  })
+
+  test("a range with a line that is gone is gone", () => {
+    const after = rows(
+      "@@ -1,5 +1,5 @@",
+      " if (a) {",
+      "-  one()",
+      "+  three()",
+      " }",
+      " if (b) {",
+      " }",
+    )
+    expect(movedRows(before, [2, 2], after)).toBeNull()
+    expect(movedRows(before, [0, 3], after)).toBeNull()
+    expect(movedRows(before, [3, 5], after)).toEqual([3, 5])
   })
 })
