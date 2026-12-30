@@ -16,6 +16,7 @@ One pass over the whole review, with the `emil-design-eng` skill, by a worker th
 6. Light and dark, reduced motion, the keyboard only, and the desktop shell (`bun run test:desktop`).
 
 7. Contrast of the diff colours in the light theme, for the whole app: measured in the mocks, the green counts have 4.19 to 4.37, the "new" mark 3.6 to 3.77 and the "deleted" mark 4.24 to 4.45. The target is 4.5 for text.
+8. The note sheet on a phone slides about 230px with reduced motion on. The cause is the shared drawer, so check each drawer of the app after the fix.
 
 Each fix that is not part of the review screen goes in a commit of its own.
 
