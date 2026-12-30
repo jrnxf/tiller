@@ -564,8 +564,19 @@ export function ReviewScreen({
   React.useLayoutEffect(() => {
     if (note === null) return
     const path = at(note.on.file)
-    if (path !== note.file) held.move(path)
-  }, [note, at, held])
+    if (path === note.file) return
+    held.move(path)
+    // A phone shows one file, so the screen goes back with the open field.
+    if (
+      note.parked ||
+      page !== note.file ||
+      alone.length > 0 ||
+      !all.some((one) => one.path === path)
+    )
+      return
+    coming.current = path
+    onMove({ changes: view, file: path })
+  }, [note, at, held, page, alone, all, view, onMove])
   // The list that the field was placed in: a new one, or the review that
   // opens again, brings it back, unless the owner asked for another file.
   const placedIn = React.useRef<string | null>(null)
@@ -576,17 +587,22 @@ export function ReviewScreen({
     if (note === null) return
     // "Continue" opened the file on a phone, and its rows are here now.
     if (coming.current !== null && page === at(coming.current)) {
-      if (bringBack()) coming.current = null
+      // oxlint-disable-next-line react/set-state-in-effect -- the lines go to the file box once for each new list or screen, after the boxes stand
+      if (note.parked ? bringBack() : notedRows) {
+        coming.current = null
+        if (!note.parked) setTarget(note.on)
+      } else if (!noted || notedRead !== undefined) held.park()
       return
     }
     if (isNew) {
       const other = file !== undefined && at(file) !== at(note.file)
       if (held.words().trim() === "") held.set(null)
-      // oxlint-disable-next-line react/set-state-in-effect -- the lines go to the file box once for each new list, after the boxes stand
       else if (other || !bringBack()) held.park()
       return
     }
     if (note.parked) return
+    // The screen goes to its file now, or an effect of this draw moved it.
+    if (page !== null && coming.current === at(note.on.file)) return
     if (!notedRows || !notedShows || (noted && !isOpen(noted))) held.park()
   })
 

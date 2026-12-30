@@ -323,10 +323,15 @@ export function useReviewScroll({
       const own = spotIn(path, line)
       const start = box.getBoundingClientRect().top
       // The lines of the open note go to the renamed file, or back to the old
-      // one, and the view goes with them.
+      // one, and the view goes with them. A phone shows that file alone, so the
+      // view follows it with no note too.
       const note = noted()
       const goes =
-        note?.file === path ? (moved.get(note.on.file) ?? note.on.file) : path
+        note?.file === path
+          ? (moved.get(note.on.file) ?? note.on.file)
+          : sticks
+            ? path
+            : (moved.get(path) ?? path)
       const follows =
         goes !== path && after.order.some((one) => one.path === goes)
       const noteSpot = follows ? spotIn(goes, noteRow() ?? line) : null
