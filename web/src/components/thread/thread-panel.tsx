@@ -2070,7 +2070,7 @@ export function ThreadPanelSide({
         side="right"
         width={width}
         min={PANEL.min}
-        max={PANEL.max}
+        maxAt={() => PANEL.max}
         measure={() => box.current?.offsetWidth ?? width}
         onDrag={(next) => {
           const row = box.current?.parentElement?.clientWidth ?? 0

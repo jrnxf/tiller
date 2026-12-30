@@ -8,13 +8,18 @@ import { cn } from "@/lib/utils"
 /** The step of an arrow key. */
 const STEP = 16
 
+function subscribeResize(listener: () => void): () => void {
+  window.addEventListener("resize", listener)
+  return () => window.removeEventListener("resize", listener)
+}
+
 export function WidthEdge({
   slot,
   label,
   side,
   width,
   min,
-  max = window.innerWidth,
+  maxAt = (room) => room,
   measure,
   onDrag,
   onDone,
@@ -29,8 +34,11 @@ export function WidthEdge({
   /** The width of the side, or 0 while it is closed. */
   width: number
   min: number
-  /** The largest width that the side can take now. Left out, the window. */
-  max?: number
+  /**
+   * The largest width that the side can take in a window of this width. Left
+   * out, the window. The edge asks again when the window changes its width.
+   */
+  maxAt?: (windowWidth: number) => number
   /** The width that shows now: a small window can show less than `width`. */
   measure: () => number
   /** Each move of a drag, with the width that the pointer asks for. */
@@ -42,6 +50,9 @@ export function WidthEdge({
 }) {
   const start = React.useRef<{ x: number; width: number } | null>(null)
   const [dragging, setDragging] = React.useState(false)
+  const max = React.useSyncExternalStore(subscribeResize, () =>
+    maxAt(window.innerWidth),
+  )
   const outward = side === "left" ? 1 : -1
   const end = () => {
     if (start.current === null) return
@@ -59,8 +70,9 @@ export function WidthEdge({
       aria-orientation="vertical"
       aria-label={label}
       aria-valuemin={Math.min(min, width)}
-      aria-valuemax={Math.max(max, width)}
-      aria-valuenow={width}
+      aria-valuemax={max}
+      // A width that was set in a larger window shows only up to the room.
+      aria-valuenow={Math.min(width, max)}
       // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a focusable separator with a value is the ARIA window splitter, and the arrow keys move it
       tabIndex={0}
       data-dragging={dragging ? "" : undefined}
