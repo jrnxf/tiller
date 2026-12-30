@@ -5,10 +5,18 @@
 // chunk far from the view first holds its lines as plain text, and the
 // browser skips its layout (`content-visibility: auto`). A chunk draws its
 // full rows when it comes near the view, and the rest draw one chunk at a
-// time while the page is idle. A chunk never goes back to plain text, so in
-// the end the rows are the same as in a block drawn whole. A short diff
-// draws each row, as before.
+// time while the page is idle, so in the end the rows are the same as in a
+// block drawn whole. A short diff draws each row, as before.
+//
+// When the diff changes, a chunk with the same lines keeps its rows. Of the
+// others, only those near the view draw at once. The rest go back to plain
+// text and draw again when they come near or the page is idle. An edit of a
+// diff of 10,000 lines drew each row again in one step before.
 import * as React from "react"
+
+import { nearestRow } from "./diff-move"
+
+import type { DiffLine } from "@jrnxf/tiller/chat/client"
 
 /**
  * From this many rows, a capped block draws its rows in chunks. At 4x CPU
@@ -26,6 +34,64 @@ export const BREAK_HEIGHT = 41.5
 
 /** A chunk starts to draw when it comes this near the view. */
 const NEAR = "600px 0px"
+
+/** A chunk of rows: its height before it draws, and its range of lines. */
+export type ChunkShape = {
+  height: number
+  lo: number
+  hi: number
+  /** The lines of each row, by index. */
+  rows: readonly (readonly number[])[]
+}
+
+/** The text and the numbers of a line. */
+const partsOf = (line: DiffLine) => ({
+  text: "text" in line ? line.text : "",
+  line: "line" in line ? line.line : null,
+  oldLine: "oldLine" in line ? line.oldLine : null,
+})
+
+function sameLine(one: DiffLine | undefined, two: DiffLine | undefined) {
+  if (one === undefined || two === undefined) return one === two
+  const [a, b] = [partsOf(one), partsOf(two)]
+  return (
+    one.kind === two.kind &&
+    a.line === b.line &&
+    a.oldLine === b.oldLine &&
+    a.text === b.text
+  )
+}
+
+export type Chunks = {
+  shapes: readonly ChunkShape[]
+  lines: readonly DiffLine[]
+}
+
+/**
+ * The new chunks, with the object of the last one where a chunk shows the
+ * same lines with the same numbers.
+ */
+export function keepChunks(before: Chunks, after: Chunks): Chunks {
+  if (before.shapes.length === 0) return after
+  const same = (one: ChunkShape, two: ChunkShape) =>
+    one.lo === two.lo &&
+    one.hi === two.hi &&
+    one.rows.length === two.rows.length &&
+    two.rows.every((row, at) =>
+      row.every(
+        (index, side) =>
+          one.rows[at]?.[side] === index &&
+          sameLine(before.lines[index], after.lines[index]),
+      ),
+    )
+  return {
+    lines: after.lines,
+    shapes: after.shapes.map((shape, at) => {
+      const old = before.shapes[at]
+      return old !== undefined && same(old, shape) ? old : shape
+    }),
+  }
+}
 
 type Idle = { cancel: () => void }
 
@@ -54,58 +120,67 @@ export type DrawnChunks = {
  */
 export function useDrawnChunks({
   chunks,
+  chunkOf,
   rows,
   scroller,
   forced,
   reset,
 }: {
-  chunks: number
-  /** The rows of the block, also of one that draws whole (0 chunks). */
+  /** The chunks of the block. None for a block that draws whole. */
+  chunks: Chunks
+  /** The chunk of a line. */
+  chunkOf: (line: number) => number
+  /** The rows of the block, also of one that draws whole. */
   rows: number
   scroller: HTMLElement | null
   forced: readonly number[]
   /** A new value draws the chunks again from the start. */
   reset: unknown
 }): DrawnChunks {
+  const count = chunks.shapes.length
+  // What the page does now. A change of the diff reads it once.
+  const [live] = React.useState(() => ({
+    /** A pointer is down in the block, or a selection touches it. */
+    held: false,
+    /** The chunks near the view. */
+    near: new Set<number>(),
+  }))
   // A block that draws whole has each of its chunks.
   const start = () =>
     new Set(
-      chunks > 0
+      count > 0
         ? [0]
         : Array.from({ length: Math.ceil(rows / CHUNK_ROWS) }, (_, at) => at),
     )
   const [state, setState] = React.useState(() => ({
     reset,
-    rows,
+    chunks,
     set: start(),
   }))
   let current = state
   if (state.reset !== reset) {
-    current = { reset, rows, set: start() }
+    current = { reset, chunks, set: start() }
     setState(current)
-  } else if (state.rows !== rows) {
-    // The diff changed. A row that was drawn stays drawn, at its old place
-    // or moved by the rows that came or went above it, so none goes back to
-    // plain text in front of the reader.
-    const shift = rows - state.rows
-    const moved = [...state.set].flatMap((chunk) => {
-      const first = chunk * CHUNK_ROWS + shift
-      return [
-        chunk,
-        Math.floor(first / CHUNK_ROWS),
-        Math.floor((first + CHUNK_ROWS - 1) / CHUNK_ROWS),
-      ]
-    })
-    const most = Math.ceil(rows / CHUNK_ROWS)
+  } else if (state.chunks !== chunks) {
+    const was = state.chunks.shapes
+    // The rows under a selection stay the same nodes, so then each chunk
+    // stays drawn. A block that was drawn whole has few of them.
+    const stay = (chunk: number) =>
+      live.held || was.length === 0 || was[chunk] === chunks.shapes[chunk]
+    const near = nearAfter(state.chunks, chunks, live.near, chunkOf)
     current = {
       reset,
-      rows,
-      set: new Set(moved.filter((chunk) => chunk >= 0 && chunk < most)),
+      chunks,
+      set: new Set(
+        [...[...state.set].filter(stay), ...near].filter(
+          (chunk) => chunk < count,
+        ),
+      ),
     }
     setState(current)
   }
   const missing = forced.filter(
-    (chunk) => chunk >= 0 && chunk < chunks && !current.set.has(chunk),
+    (chunk) => chunk >= 0 && chunk < count && !current.set.has(chunk),
   )
 
   // The picked rows and the Tab stop draw at once, even while a pointer is
@@ -124,22 +199,17 @@ export function useDrawnChunks({
     })
   }, [])
 
-  const held = React.useRef(false)
   const wanted = React.useRef(new Set<number>())
-  const drawnRef = React.useRef(set)
-  React.useLayoutEffect(() => {
-    drawnRef.current = set
-  }, [set])
 
   const want = React.useCallback(
     (add: readonly number[]) => {
-      if (!held.current) {
+      if (!live.held) {
         draw(add)
         return
       }
       for (const chunk of add) wanted.current.add(chunk)
     },
-    [draw],
+    [draw, live],
   )
 
   // A pointer down in the block or a selection that touches it holds new
@@ -154,8 +224,8 @@ export function useDrawnChunks({
         !selection.isCollapsed &&
         selection.rangeCount > 0 &&
         selection.getRangeAt(0).intersectsNode(scroller)
-      held.current = down || selecting
-      if (held.current || wanted.current.size === 0) return
+      live.held = down || selecting
+      if (live.held || wanted.current.size === 0) return
       const add = [...wanted.current]
       wanted.current.clear()
       draw(add)
@@ -179,7 +249,7 @@ export function useDrawnChunks({
       window.removeEventListener("pointercancel", release)
       document.removeEventListener("selectionchange", update)
     }
-  }, [scroller, draw])
+  }, [scroller, draw, live])
 
   // A chunk near the view draws.
   const boxes = React.useRef(new Map<number, HTMLElement>())
@@ -190,24 +260,24 @@ export function useDrawnChunks({
       (entries) => {
         const near: number[] = []
         for (const entry of entries) {
-          if (!entry.isIntersecting) continue
           const chunk = Number((entry.target as HTMLElement).dataset.chunk)
-          near.push(chunk)
-          seen.unobserve(entry.target)
+          if (entry.isIntersecting) {
+            near.push(chunk)
+            live.near.add(chunk)
+          } else live.near.delete(chunk)
         }
         if (near.length > 0) want(near)
       },
       { root: scroller, rootMargin: NEAR },
     )
     observer.current = seen
-    for (const [chunk, element] of boxes.current) {
-      if (!drawnRef.current.has(chunk)) seen.observe(element)
-    }
+    for (const element of boxes.current.values()) seen.observe(element)
     return () => {
       seen.disconnect()
       observer.current = null
+      live.near.clear()
     }
-  }, [scroller, want])
+  }, [scroller, want, live])
 
   const observe = React.useCallback(
     (chunk: number, element: HTMLElement | null) => {
@@ -215,27 +285,28 @@ export function useDrawnChunks({
       if (before !== undefined && before !== element) {
         observer.current?.unobserve(before)
         boxes.current.delete(chunk)
+        live.near.delete(chunk)
       }
       if (element === null) return
       boxes.current.set(chunk, element)
-      if (!drawnRef.current.has(chunk)) observer.current?.observe(element)
+      observer.current?.observe(element)
     },
-    [],
+    [live],
   )
 
   // The other chunks draw one at a time while the page is idle.
   React.useEffect(() => {
-    if (firstMissing(set, chunks) >= chunks) return
+    if (firstMissing(set, count) >= count) return
     const idle = whenIdle(() => {
-      if (held.current) {
+      if (live.held) {
         // A new idle time comes with the next state change: wait for it.
-        wanted.current.add(firstMissing(set, chunks))
+        wanted.current.add(firstMissing(set, count))
         return
       }
-      draw([firstMissing(set, chunks)])
+      draw([firstMissing(set, count)])
     })
     return () => idle.cancel()
-  }, [set, chunks, draw])
+  }, [set, count, draw, live])
 
   return {
     drawn: (chunk) => set.has(chunk),
@@ -248,4 +319,34 @@ function firstMissing(set: ReadonlySet<number>, chunks: number): number {
     if (!set.has(chunk)) return chunk
   }
   return chunks
+}
+
+/**
+ * The chunks to draw at once after a change: those near the view, at their
+ * old place and at the new place of their lines.
+ */
+function nearAfter(
+  before: Chunks,
+  after: Chunks,
+  near: ReadonlySet<number>,
+  chunkOf: (line: number) => number,
+): number[] {
+  if (near.size === 0) return []
+  const first = Math.min(...near)
+  const last = Math.max(...near)
+  const row = (line: number | undefined) =>
+    line === undefined || line < 0
+      ? null
+      : nearestRow(before.lines, after.lines, line)
+  const top = row(before.shapes[first]?.lo)
+  const end = row(before.shapes[last]?.hi)
+  // A chunk of old rows can lie in two of the new ones.
+  const span = last - first + 1
+  const run = (from: number) =>
+    Array.from({ length: span + 1 }, (_, at) => from + at)
+  return [
+    ...near,
+    ...(top === null ? [] : run(chunkOf(top.to))),
+    ...(end === null ? [] : run(chunkOf(end.to) - span)),
+  ].filter((chunk) => chunk >= 0)
 }

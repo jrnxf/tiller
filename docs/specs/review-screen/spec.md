@@ -297,6 +297,7 @@ No browser test for a label, a layout, a width or a theme.
 | [08](issues/08-phone.md) | The phone screens | 04, 05 |
 | [09](issues/09-renamed-files.md) | Renamed files as one file | 01, 04 |
 | [10](issues/10-detail-pass.md) | The detail pass: motion, layout shift, interruption, hostile input, the desktop shell | 05 to 09 |
+| [11](issues/11-large-diff-speed.md) | The speed of a large diff: an edit while it is open, and its scroll | 07 |
 
 | Wave | Issues | In parallel |
 |---|---|---|
@@ -351,7 +352,7 @@ None in this spec. The new path adds to the protocol and stores nothing. The two
 2. Each state of section 3.4 shows as written, on the fake source.
 3. A note on a range of lines reaches the agent with its file, its lines and its copy.
 4. A file that changes while the review is open shows its new diff, and the row at the top of the view stays at its place.
-5. A diff of 10,000 lines opens in under 1s at 4x CPU slowdown, and no scroll frame is over 50ms. Issue 07 measures it and records the numbers.
+5. A diff of 10,000 lines opens in under 1s at 4x CPU slowdown, and no scroll frame is over 50ms. Issues 07 and 11 measure it and record the numbers. The scroll of one diff of 10,000 lines misses it.
 6. No "Loading..." text shows. No part moves when its data comes.
 7. Each key of section 3.8 works, and the key list shows it.
 8. `bun preflight` and `bun run test:desktop` pass.
