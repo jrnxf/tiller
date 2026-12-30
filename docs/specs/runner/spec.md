@@ -628,6 +628,7 @@ A thread can run in a new git worktree of its repository, so two threads of one 
 - A `thread.delete` removes the folder and the ref. The branch stays: a pull request may need it.
 - A file that git ignores (such as `node_modules`) is not kept. An unarchive does not bring it back.
 - A worktree folder that is gone, such as after `rm -rf`: the runner drops the lock of the thread, runs `git worktree prune` and sets `removed` in the summary. A new message in that thread gets the refusal `worktree_gone`. An unarchive makes it again.
+- A new message of the owner in an archived thread unarchives it first, with the steps above, and then starts the turn. When the unarchive is refused, the message gets the same refusal, and the thread stays archived. A message of an agent does not unarchive a thread: the owner put it away.
 
 **The lock.** git refuses to remove or move a locked worktree, also with one `--force`, and a prune skips it. So each worktree that the runner makes has a lock, and a cleanup by an agent or by hand does not take the folder of a thread. The [issue file](../automations/issues/21-lock-thread-worktrees.md) lists each path and what the lock does not stop.
 

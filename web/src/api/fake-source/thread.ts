@@ -388,6 +388,12 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
   if (decision !== null && decision.kind !== "new") return decision.receipt
   switch (command.type) {
     case "message.send": {
+      // As the runner: a message of the owner takes the thread out of the
+      // archive.
+      const summary = store.summaries().find((row) => row.id === thread.id)
+      if (summary?.archived === true) {
+        store.append(thread.id, { type: "thread.update", archived: false })
+      }
       const how = sendHow(command.how, turn !== null)
       const files = command.draft.attachments
       // As `runner/queue/queue.ts`: the notes go with the draft.

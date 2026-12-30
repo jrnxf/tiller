@@ -705,6 +705,9 @@ export function startRunner(options: RunnerOptions): Runner {
       spent: facts.spent,
       ...(facts.subagents === null ? {} : { subagents: facts.subagents }),
       archived: facts.archived,
+      ...(facts.archivedAt === undefined
+        ? {}
+        : { archivedAt: facts.archivedAt }),
       ...(tasks.length === 0 ? {} : { tasks: [...tasks] }),
       ...(worktree === null ? {} : { worktree }),
       ...(pending.length === 0 ? {} : { pending: [...pending] }),

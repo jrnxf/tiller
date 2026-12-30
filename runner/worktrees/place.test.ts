@@ -658,6 +658,53 @@ test("an archive takes the stash of another worktree of the repository", async (
   expect(readFileSync(join(folder, "login.ts"), "utf8")).toBe("x\n")
 })
 
+// Bug: a message to an archived thread was refused for its missing folder, or
+// ran in a thread that no list shows.
+test("a message of the owner to an archived thread takes it out of the archive", async () => {
+  const { main } = repository()
+  const h = harness()
+  await h.core.repositories.add(main, true)
+  const { thread, folder } = await worktreeThread(h, main)
+  writeFileSync(join(folder, "login.ts"), "x\n")
+  await h.core.command(archive(thread))
+  expect(summary(h, thread)?.archivedAt).toBeNumber()
+  expect(existsSync(folder)).toBe(false)
+
+  const fromAgent = {
+    ...message(thread, "The child ended"),
+    from: { kind: "thread", thread: crypto.randomUUID() },
+  } as Command
+  expect((await h.core.command(fromAgent)).state).toBe("refused")
+  expect(summary(h, thread)?.archived).toBe(true)
+
+  expect((await h.core.command(message(thread, "Go on"))).state).toBe(
+    "accepted",
+  )
+  expect(summary(h, thread)?.archived).toBe(false)
+  expect(summary(h, thread)?.archivedAt).toBeUndefined()
+  expect(readFileSync(join(folder, "login.ts"), "utf8")).toBe("x\n")
+  await until(() => results(h, thread).length === 2, "the turn ends")
+  expect(results(h, thread).at(-1)?.status).toBe("success")
+})
+
+test("a message of the owner that cannot take its worktree back is refused, and the thread stays archived", async () => {
+  const { main } = repository()
+  const h = harness()
+  await h.core.repositories.add(main, true)
+  const { thread, folder } = await worktreeThread(h, main)
+  const branch = sh(folder, "branch", "--show-current")
+  await h.core.command(archive(thread))
+  // git gives a branch to one folder only.
+  sh(main, "checkout", "--quiet", branch)
+
+  expect(await h.core.command(message(thread, "Go on"))).toMatchObject({
+    state: "refused",
+    reason: { code: REFUSAL.worktreeFailed },
+  })
+  expect(summary(h, thread)?.archived).toBe(true)
+  expect(results(h, thread)).toHaveLength(1)
+})
+
 test("a message to a thread whose worktree the owner removed starts in a missing folder", async () => {
   const { main } = repository()
   const h = harness()
