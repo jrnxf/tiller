@@ -155,10 +155,24 @@ type Kept = {
 export function makeLimits(now: () => number = Date.now): Limits {
   const kept = new Map<string, Kept>()
   let store: PlanLimitRows | null = null
+  /** The last save failed, and the log says so: one line for each fault. */
+  let saveFailed = false
   function set(provider: string, next: Kept) {
     if (next.windows.size === 0) kept.delete(provider)
     else kept.set(provider, next)
-    store?.save(provider, next.account, [...next.windows.values()])
+    save(provider, next)
+  }
+  // A driver calls this in the middle of a turn. A store that takes no write
+  // (a full disk) costs only the copy for the next start, never the turn.
+  function save(provider: string, { account, windows }: Kept) {
+    try {
+      store?.save(provider, account, [...windows.values()])
+      saveFailed = false
+    } catch (error) {
+      if (saveFailed) return
+      saveFailed = true
+      console.error("The plan limits could not go to the store.", error)
+    }
   }
   function read(
     windows: readonly PlanLimitWindow[],

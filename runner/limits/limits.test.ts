@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -186,5 +186,36 @@ test("a stored limit stops no turn of another account", () => {
     expect(run(statuses)).toEqual(["five_hour allowed"])
   } finally {
     rmSync(folder, { recursive: true })
+  }
+})
+
+// The bug: with a full disk, the save threw into the turn. A Claude turn ended
+// as failed, and a Codex turn never ended.
+test("a store that takes no write keeps the limits of the turn in memory", () => {
+  const limits = makeLimits(() => 1_000_000)
+  limits.keepIn({
+    list: () => [],
+    save: () => {
+      throw new Error("database or disk is full")
+    },
+  })
+  const logged = spyOn(console, "error").mockImplementation(() => {})
+  try {
+    const week = {
+      window: "seven_day",
+      label: "Week",
+      utilization: 0.3,
+      resetsAt: 900_000,
+      status: "allowed" as const,
+    }
+    limits.update("claude", [week], "A")
+    limits.update("claude", [week], "A")
+    expect(limits.list()).toHaveLength(1)
+    // One line, and it holds no window: the windows describe the account.
+    expect(logged.mock.calls.map(String)).toEqual([
+      "The plan limits could not go to the store.,Error: database or disk is full",
+    ])
+  } finally {
+    logged.mockRestore()
   }
 })
