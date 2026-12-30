@@ -13,7 +13,6 @@ import {
   type PlaceChanges,
   type PlaceFileList,
 } from "@jrnxf/tiller/chat/protocol"
-import { realpath } from "node:fs/promises"
 
 import {
   attributes,
@@ -37,11 +36,10 @@ import {
   CHANGES_LIMIT_MS,
   ChangesTimeout,
   comparedCommits,
+  failedRead,
   locate,
   readChanges,
-  readFailure,
   refsOf,
-  runnerRoots,
   wirePath,
 } from "./changes"
 import { plainName, renamedFrom } from "./renames"
@@ -500,13 +498,9 @@ export async function readFileDiff(
     const ended =
       error instanceof DOMException &&
       (error.name === "TimeoutError" || error.name === "AbortError")
-    const real = await realpath(folder).catch(() => folder)
     return {
       kind: "failed",
-      reason: readFailure(
-        ended ? new ChangesTimeout() : error,
-        runnerRoots([folder, real]),
-      ),
+      reason: await failedRead(folder, ended ? new ChangesTimeout() : error),
     }
   } finally {
     if (placed) leavePlace()
