@@ -1,0 +1,44 @@
+// Keeps the line that the owner reads at its place while the files change
+// (review screen spec 3.5). The browser keeps an element at its place, but a
+// diff that changes writes its new lines into the rows that are there. So
+// this part looks up the line before React changes the page, and puts it
+// back after, before the frame draws.
+import * as React from "react"
+
+import type { ChangedFile } from "@jrnxf/tiller/chat/client"
+
+import type { FileReads } from "@/api/review"
+
+/** What the page shows. Another value of a part can move the lines. */
+export type Shown = {
+  order: readonly ChangedFile[]
+  reads: FileReads
+}
+
+type Props = Shown & {
+  /** Finds the line at the top. Gives what puts it back, or null. */
+  hold: (before: Shown, after: Shown) => (() => void) | null
+  children: React.ReactNode
+}
+
+// Only a class gets a call between the render and the change of the page.
+export class KeepLine extends React.Component<Props> {
+  override getSnapshotBeforeUpdate(before: Props) {
+    const { order, reads, hold } = this.props
+    return before.order === order && before.reads === reads
+      ? null
+      : hold(before, this.props)
+  }
+
+  override componentDidUpdate(
+    _props: Props,
+    _state: unknown,
+    putBack: (() => void) | null,
+  ) {
+    putBack?.()
+  }
+
+  override render() {
+    return this.props.children
+  }
+}

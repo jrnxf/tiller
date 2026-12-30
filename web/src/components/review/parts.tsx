@@ -1,6 +1,7 @@
 // The small parts that the thread panel and the review share: the counts and
 // the marks of a file.
 import { MinusIcon, PlusIcon } from "lucide-react"
+import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
@@ -77,6 +78,35 @@ export function FileMark({
         </span>
       )}
     </>
+  )
+}
+
+/** Fades a mark in and out. It leaves the page after the fade. */
+export function Fading({
+  on,
+  className,
+  children,
+}: {
+  on: boolean
+  className?: string
+  children: React.ReactNode
+}) {
+  const [there, setThere] = React.useState(on)
+  if (on && !there) setThere(true)
+  if (!on && !there) return null
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center transition-opacity duration-150 ease-out starting:opacity-0",
+        className,
+        !on && "opacity-0",
+      )}
+      onTransitionEnd={() => {
+        if (!on) setThere(false)
+      }}
+    >
+      {children}
+    </span>
   )
 }
 

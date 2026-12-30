@@ -23,6 +23,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useIsPhone } from "@/hooks/use-media-query"
+import { cn } from "@/lib/utils"
 
 import type { ChangesView } from "@jrnxf/tiller/chat/client"
 
@@ -30,6 +31,8 @@ import type { Refreshed } from "./use-review-reads"
 
 /** The time that the result of a refresh shows. */
 const CHECK_MS = 1200
+/** A read that takes longer than this shows that it runs. */
+const BUSY_MS = 300
 
 /** The color of the icon of a button: quiet until a hover or a press. */
 const ICON =
@@ -209,10 +212,12 @@ const FOUND = {
 
 /**
  * A refresh that finds no change says so with a check mark. After a failed
- * read the box of the file has the reason, so the button shows nothing.
+ * read the box of the file has the reason, so the button shows nothing. A
+ * slow read turns the icon, so a press never looks lost.
  */
 function Refresh({ onRefresh }: { onRefresh: () => Promise<Refreshed> }) {
   const [found, setFound] = React.useState<Refreshed | null>(null)
+  const [busy, setBusy] = React.useState(false)
   const timer = React.useRef<ReturnType<typeof setTimeout>>(undefined)
   const turn = React.useRef(0)
   React.useEffect(
@@ -227,22 +232,35 @@ function Refresh({ onRefresh }: { onRefresh: () => Promise<Refreshed> }) {
     const own = turn.current
     clearTimeout(timer.current)
     setFound(null)
+    timer.current = setTimeout(() => setBusy(true), BUSY_MS)
     const next = await onRefresh()
     if (turn.current !== own) return
+    clearTimeout(timer.current)
+    setBusy(false)
     setFound(next)
     timer.current = setTimeout(() => setFound(null), CHECK_MS)
   }
   return (
     <>
-      <IconButton label="Read the changes again" onClick={() => void press()}>
+      <IconButton
+        label="Read the changes again"
+        aria-busy={busy || undefined}
+        onClick={() => void press()}
+      >
         {found === "same" ? (
           <CheckIcon className="size-3.5 text-pass" />
         ) : (
-          <RefreshCwIcon className={`size-3.5 ${ICON}`} />
+          <RefreshCwIcon
+            className={cn(
+              "size-3.5",
+              ICON,
+              busy && "motion-safe:animate-spin motion-reduce:opacity-50",
+            )}
+          />
         )}
       </IconButton>
       <span role="status" className="sr-only">
-        {found === null ? "" : FOUND[found]}
+        {busy ? "Reading the changes" : found === null ? "" : FOUND[found]}
       </span>
     </>
   )

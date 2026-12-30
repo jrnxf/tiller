@@ -2,24 +2,27 @@
 // the rows of its diff or the state that stands for them.
 //
 // The "Viewed" control (issue 06) goes at the end of the header, after "Open
-// in editor". The notes (issue 05) give `DiffRows` a `place`. The "Updated"
-// mark (issue 07) goes after the counts.
+// in editor". The notes (issue 05) give `DiffRows` a `place`.
 import { ChevronDownIcon, CodeXmlIcon } from "lucide-react"
 import * as React from "react"
 import { flushSync } from "react-dom"
 
 import { CutNote, FileFailure, FileNote, ShowDiff } from "./file-states"
-import { FileFacts, HEAD, ICON_BUTTON } from "./parts"
+import { Fading, FileFacts, HEAD, ICON_BUTTON } from "./parts"
 import { LineBars } from "./skeleton"
 import { moveTo } from "./use-review-scroll"
 import { fileContent, isGenerated } from "@/api/review"
 import { DiffRows } from "@/components/notes/diff-gutter"
+import { rowsHeight } from "@/components/notes/diff-window"
 import { cn } from "@/lib/utils"
 
 import type { ChangedFile } from "@jrnxf/tiller/chat/client"
 
 import type { FileContent, FileRead } from "@/api/review"
 import type { DiffLayout } from "@/components/notes/diff-layout"
+
+/** The space over and under the rows of a diff (`py-2`). */
+const ROWS_SPACE = 16
 
 /** A taller box folds at once: a long slide is slow and costs layout. */
 const SLIDE_MOST = 600
@@ -30,6 +33,8 @@ export type FileBoxProps = {
   open: boolean
   /** The file starts folded, so its closed box offers the diff. */
   offers: boolean
+  /** The diff changed, and the owner has not looked at it yet. */
+  updated: boolean
   layout: DiffLayout
   wrap: boolean
   scroller: HTMLElement | null
@@ -71,6 +76,7 @@ export const FileBox = React.memo(function FileBox({
   read,
   open,
   offers,
+  updated,
   last,
   layout,
   wrap,
@@ -160,6 +166,9 @@ export const FileBox = React.memo(function FileBox({
           <FilePath file={file} />
         </h2>
         <FileFacts file={file} counted={countsOf(content)} />
+        <Fading on={updated}>
+          <span className="meta-size text-muted-foreground">Updated</span>
+        </Fading>
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {reader !== null && (
             <button
@@ -240,33 +249,60 @@ function FileBody({
   if (content.kind === "waiting") {
     return <LineBars count={content.bars} rows={content.rows[layout]} />
   }
-  if (content.kind === "failed") {
-    return (
-      <>
+  // The last good rows stay the same elements under a failure.
+  const failure = content.kind === "failed" ? content : null
+  const shown = content.kind === "failed" ? content.last : content
+  return (
+    <>
+      {failure !== null && (
         <FileFailure
-          reason={content.reason}
-          stale={content.last !== null}
+          reason={failure.reason}
+          stale={failure.last !== null}
           onAgain={onAgain}
         />
-        {content.last !== null && (
-          <FileBody
-            content={content.last}
-            layout={layout}
-            wrap={wrap}
-            scroller={scroller}
-            fades={false}
-            onAgain={onAgain}
-            onOpen={onOpen}
-          />
-        )}
-      </>
-    )
-  }
-  if (content.kind !== "text")
-    return <FileNote content={content} onOpen={onOpen} />
+      )}
+      {shown?.kind === "text" ? (
+        <FileRows
+          content={shown}
+          layout={layout}
+          wrap={wrap}
+          scroller={scroller}
+          fades={fades}
+        />
+      ) : (
+        shown !== null &&
+        shown.kind !== "waiting" &&
+        shown.kind !== "failed" && <FileNote content={shown} onOpen={onOpen} />
+      )}
+    </>
+  )
+}
+
+function FileRows({
+  content,
+  layout,
+  wrap,
+  scroller,
+  fades,
+}: {
+  content: Extract<FileContent, { kind: "text" }>
+  layout: DiffLayout
+  wrap: boolean
+  scroller: HTMLElement | null
+  fades: boolean
+}) {
+  const { lines } = content.hunks
+  const height = React.useMemo(
+    () => rowsHeight(lines, layout) + ROWS_SPACE,
+    [lines, layout],
+  )
   return (
+    // The browser skips the paint of a diff that is out of the view, and
+    // takes this height for one that it never drew.
     <div
+      style={{ "--rows-height": `${height}px` } as React.CSSProperties}
       className={cn(
+        "[contain-intrinsic-height:auto_var(--rows-height)] [content-visibility:auto]",
         fades && "transition-opacity duration-150 starting:opacity-0",
       )}
     >
@@ -281,7 +317,7 @@ function FileBody({
           )}
         >
           <DiffRows
-            lines={content.hunks.lines}
+            lines={lines}
             layout={layout}
             place={null}
             windowed
