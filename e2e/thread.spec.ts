@@ -159,15 +159,9 @@ test("Esc in the field closes its list first, then stops one turn", async ({
   await expect.poll(() => story(thread)).toContain("step 2")
   await page.keyboard.press("Escape")
   // The runner has the next message, so it had that Esc too. The turn of the
-  // queued message runs on. The field empties before the runner answers, and a
-  // reload would then stop the send.
-  const sent = page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/commands") &&
-      response.request().postData()?.includes("Ask @hel") === true,
-  )
+  // queued message runs on. A reload right after the send loses nothing.
   await page.keyboard.press("ControlOrMeta+Enter")
-  await sent
+  await expect(field).toHaveText("")
   await page.reload()
   await expect(view.getByText("1 queued for the next turn")).toBeVisible()
   expect(await story(thread)).toEqual([
@@ -177,6 +171,42 @@ test("Esc in the field closes its list first, then stops one turn", async ({
     "aborted_streaming",
     "step 2",
   ])
+})
+
+// Value 70: the pencil takes a message out of the queue before the field has
+// it, so a fault here loses words that exist nowhere else. The runner, the
+// storage of the browser and the new page decide it together.
+//
+// The bug: a reload before the answer of the pencil lost the message.
+//
+// It runs before the first `release()`, which ends the holds of the file.
+test("a queued message comes back to the field after a reload in the middle of its edit", async ({
+  page,
+}) => {
+  await pair(page)
+  const thread = await runner.start("Fix the login form")
+  await page.locator(`[data-slot="thin-row"][data-thread="${thread}"]`).click()
+  const view = page.locator('[data-slot="thread-view"]')
+  await expect(view).toContainText(half)
+  const field = page.getByRole("textbox", { name: "Message" })
+  await field.fill("Check the signup form too")
+  await page.keyboard.press("ControlOrMeta+Enter")
+  await expect(view.getByText("1 queued for the next turn")).toBeVisible()
+
+  // The runner does the first remove, and its answer never comes.
+  const asked: unknown[] = []
+  await page.route("**/commands", async (route) => {
+    const body = route.request().postData() ?? ""
+    if (!body.includes("queue.remove")) return route.continue()
+    asked.push(JSON.parse(body))
+    await (asked.length === 1 ? route.fetch() : route.continue())
+  })
+  await page.getByRole("button", { name: "Edit the queued message" }).click()
+  await expect(view.getByText("1 queued for the next turn")).toHaveCount(0)
+  await field.fill("And the footer")
+  await page.reload()
+  await expect(field).toHaveText(/^Check the signup form too\s*And the footer$/)
+  expect(asked[1]).toEqual(asked[0])
 })
 
 // Value 95: the core promise of the app, on a thread. The page, the door and

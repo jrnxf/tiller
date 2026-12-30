@@ -41,6 +41,12 @@ export type DraftStore = {
    * other. A draft with no text and no notes goes from the store.
    */
   write(thread: string, change: Partial<ThreadDraft>): void
+  /**
+   * Writes the drafts that storage refused, when it takes them now. Each
+   * `write` does it too. A page calls it before it ends: the owner can have
+   * made room, and no key press follows.
+   */
+  flush(): void
   /** Calls `listener` after each write of this page. Gives the unsubscribe. */
   subscribe(listener: () => void): () => void
 }
@@ -96,9 +102,10 @@ function parseV2(raw: string): Record<string, ThreadDraft> {
  * it refused in the memory of this page.
  */
 export function draftStore(storage: StoragePort): DraftStore {
-  // The drafts that storage refused, by thread. A later write that storage
-  // takes removes the thread from here.
-  const unsaved = new Map<string, ThreadDraft>()
+  // The drafts that storage refused, by thread, each with the older draft
+  // that storage had. A later write that storage takes removes the thread
+  // from here.
+  const unsaved = new Map<string, { draft: ThreadDraft; old: string }>()
   const listeners = new Set<() => void>()
   // The last parse, by the stored string, so a read with no write between
   // gives the same objects.
@@ -130,32 +137,45 @@ export function draftStore(storage: StoragePort): DraftStore {
     const kept = new Map(Object.entries(stored))
     kept.delete(thread)
     if (draft.text !== "" || draft.notes.length > 0) kept.set(thread, draft)
+    const next = JSON.stringify(Object.fromEntries([...kept].slice(-KEEP)))
     try {
-      storage.set(
-        DRAFTS_KEY,
-        JSON.stringify(Object.fromEntries([...kept].slice(-KEEP))),
-      )
-      return true
+      storage.set(DRAFTS_KEY, next)
+      // The storage of the window hides its refusal.
+      return storage.get(DRAFTS_KEY) === next
     } catch {
       // The store is full: the draft stays in the memory of this page.
       return false
     }
   }
 
+  const inStorage = (thread: string) =>
+    JSON.stringify(load()?.[thread] ?? EMPTY)
+  const read = (thread: string) =>
+    unsaved.get(thread)?.draft ?? load()?.[thread] ?? EMPTY
+
+  function flush() {
+    for (const [thread, { draft, old }] of unsaved) {
+      // Another window wrote a later draft there: this one stays in memory.
+      if (inStorage(thread) === old && save(thread, draft)) {
+        unsaved.delete(thread)
+      }
+    }
+  }
+
   return {
-    read(thread) {
-      return unsaved.get(thread) ?? load()?.[thread] ?? EMPTY
-    },
+    read,
     write(thread, change) {
-      const before = unsaved.get(thread) ?? load()?.[thread] ?? EMPTY
+      const before = read(thread)
       const draft: ThreadDraft = {
         text: change.text ?? before.text,
         notes: change.notes ?? before.notes,
       }
       if (save(thread, draft)) unsaved.delete(thread)
-      else unsaved.set(thread, draft)
+      else unsaved.set(thread, { draft, old: inStorage(thread) })
+      flush()
       for (const listener of listeners) listener()
     },
+    flush,
     subscribe(listener) {
       listeners.add(listener)
       return () => {

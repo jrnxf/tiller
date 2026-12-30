@@ -16,9 +16,11 @@ import * as React from "react"
 import {
   attachmentKind,
   isMedia,
+  playable,
   sizeLabel,
   uniqueName,
 } from "@/api/attachments"
+import { ProtocolError } from "@/api/protocol-client"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
@@ -83,6 +85,7 @@ export type FileLimits =
 export const PUT_AGAIN_AFTER_MS = 60 * 60 * 1000
 
 const GONE = "This file is not on this device any more."
+const DROPPED = "The machine does not have this file any more."
 
 /** Stops the upload of a file and frees its preview. */
 function freeFile(file: DraftFile) {
@@ -150,7 +153,8 @@ export function openingText({ text, files }: UnsentFields): string {
 
 /** The file for the viewer, from the bytes on this device. */
 export const draftViewFile = (file: DraftFile): ViewFile => ({
-  key: file.key,
+  // The machine has the bytes of a file of a sent message.
+  key: file.file === null && file.ref !== null ? file.ref.id : file.key,
   name: file.name,
   kind: file.kind,
   bytes: file.bytes,
@@ -158,6 +162,12 @@ export const draftViewFile = (file: DraftFile): ViewFile => ({
 })
 
 type Uploads = Pick<ProtocolClient, "upload">
+
+/**
+ * Reads a file that the machine has. Without `bytes` it only asks whether the
+ * machine has it, and gives null.
+ */
+type ReadSent = (ref: AttachmentRef, bytes: boolean) => Promise<Blob | null>
 
 /** The files that an unsent thread opens with, before their bytes are read. */
 export const keptFiles = (keep: FileKeep | undefined): DraftFile[] =>
@@ -182,12 +192,14 @@ export function openDraftFiles({
   client,
   files: first,
   keep,
+  readSent,
   onError,
   changed,
 }: {
   client: Uploads
   files: readonly DraftFile[]
   keep: FileKeep | undefined
+  readSent?: ReadSent | undefined
   onError: (reason: string | null) => void
   changed: (files: readonly DraftFile[]) => void
 }) {
@@ -256,6 +268,64 @@ export function openDraftFiles({
     else upload(key, file)
   }
 
+  /** Says why the bytes of a sent file did not come. */
+  function lost(key: string, failure: unknown): string {
+    const gone = failure instanceof ProtocolError && failure.status === 404
+    if (gone) set(key, { problem: { text: DROPPED, gone } })
+    return gone ? DROPPED : reasonOf(failure)
+  }
+
+  /** Reads what a file of a sent message needs to show in the draft. */
+  async function look(key: string) {
+    const file = find(key)
+    if (file === undefined || file.ref === null || readSent === undefined) {
+      return
+    }
+    try {
+      const blob = await readSent(file.ref, isMedia(file))
+      const now = find(key)
+      if (now === undefined || blob === null) return
+      const bytes = fileOf(blob, now.name)
+      set(key, { file: bytes, preview: now.preview ?? previewOf(now, bytes) })
+    } catch (failure) {
+      if (find(key) === undefined) return
+      // A read that failed for another reason goes again before the send.
+      const text = lost(key, failure)
+      if (text === DROPPED) onError(`${file.name}: ${text}`)
+    }
+  }
+
+  function restore(sent: readonly DraftFile[], text: string): string {
+    // A file that came since can have the same name.
+    const taken = list().map((f) => f.name)
+    const back = sent.map((f) => {
+      const name = uniqueName(f.name, taken)
+      taken.push(name)
+      return {
+        ...f,
+        name,
+        ref: f.ref === null ? null : { ...f.ref, name },
+        preview: f.file === null ? null : previewOf(f, f.file),
+        out: false,
+      }
+    })
+    change([...all, ...back])
+    const named = new Set<string>()
+    const words = mapFileLinks(text, ({ file: id, name }) => {
+      const file =
+        back.find((f, i) => f.ref?.id === id && sent[i]?.name === name) ??
+        back.find((f) => f.ref?.id === id)
+      if (file === undefined) return name
+      named.add(file.key)
+      return fileLink({ file: file.key, name: file.name })
+    })
+    // A file with no tile shows only by its name.
+    const names = back
+      .filter((f) => !isMedia(f) && !named.has(f.key))
+      .map((f) => fileLink({ file: f.key, name: f.name }))
+    return [...names, words].filter((part) => part !== "").join(" ")
+  }
+
   /** Takes files out of the draft. Their entries stay, for an undo. */
   function takeOut(keys: readonly string[]) {
     const left = list().filter((f) => keys.includes(f.key))
@@ -264,6 +334,12 @@ export function openDraftFiles({
     // Its reason goes with it.
     if (left.some((f) => f.problem !== null)) onError(null)
     change(all.map((f) => (left.includes(f) ? { ...f, out: true } : f)))
+  }
+
+  /** The bytes of a file of a sent message, from the machine. */
+  async function sentBytes({ ref, name }: DraftFile): Promise<File | null> {
+    const blob = ref === null ? null : ((await readSent?.(ref, true)) ?? null)
+    return blob === null ? null : fileOf(blob, name)
   }
 
   /** The files that must go up before a send. */
@@ -380,35 +456,19 @@ export function openDraftFiles({
       // The files show the names already.
       return namesOnly(next) ? "" : commandFirst(next)
     },
-    restore(sent: readonly DraftFile[], text: string): string {
-      // A file that came since can have the same name.
-      const taken = list().map((f) => f.name)
-      const back = sent.map((f) => {
-        const name = uniqueName(f.name, taken)
-        taken.push(name)
-        return {
-          ...f,
-          name,
-          ref: f.ref === null ? null : { ...f.ref, name },
-          preview: f.file === null ? null : previewOf(f, f.file),
-          out: false,
-        }
-      })
-      change([...all, ...back])
-      const named = new Set<string>()
-      const words = mapFileLinks(text, ({ file: id, name }) => {
-        const file =
-          back.find((f, i) => f.ref?.id === id && sent[i]?.name === name) ??
-          back.find((f) => f.ref?.id === id)
-        if (file === undefined) return name
-        named.add(file.key)
-        return fileLink({ file: file.key, name: file.name })
-      })
-      // A file with no tile shows only by its name.
-      const names = back
-        .filter((f) => !isMedia(f) && !named.has(f.key))
-        .map((f) => fileLink({ file: f.key, name: f.name }))
-      return [...names, words].filter((part) => part !== "").join(" ")
+    restore,
+    restoreSent(
+      sent: readonly AttachmentRef[],
+      text: string,
+      at: number | null,
+    ): string {
+      const files = sent.map((ref) => sentFile(ref))
+      const words = restore(files, text)
+      for (const { key } of files) {
+        if (at !== null) putAt.set(key, at)
+        void look(key)
+      }
+      return words
     },
     clear() {
       for (const f of all) freeFile(f)
@@ -419,7 +479,8 @@ export function openDraftFiles({
     async putAgain(signal: AbortSignal): Promise<string | null> {
       for (const f of toPut()) {
         try {
-          const file = f.file ?? (await keep?.get(f.key)) ?? null
+          const file =
+            f.file ?? (await keep?.get(f.key)) ?? (await sentBytes(f))
           if (file === null) {
             set(f.key, { problem: { text: GONE, gone: true } })
             return `${f.name}: ${GONE}`
@@ -436,7 +497,7 @@ export function openDraftFiles({
             set(f.key, { ref, file, preview, problem: null })
           }
         } catch (failure: unknown) {
-          return `${f.name}: ${reasonOf(failure)}`
+          return `${f.name}: ${lost(f.key, failure)}`
         }
       }
       return null
@@ -450,7 +511,9 @@ const refsOf = (files: readonly DraftFile[]): AttachmentRef[] =>
 /** Why the files hold Send, or null. `again`: a send tries a failed one. */
 function holdOf(files: readonly DraftFile[], again: boolean): string | null {
   const gone = files.find((f) => f.problem?.gone === true)
-  if (gone !== undefined) return `${gone.name}: ${GONE} Remove it.`
+  if (gone !== undefined) {
+    return `${gone.name}: ${gone.problem?.text ?? GONE} Remove it.`
+  }
   const failed = files.find((f) => f.problem !== null)
   if (failed !== undefined && !again) {
     return `${failed.name} did not upload. Retry it or remove it.`
@@ -465,6 +528,25 @@ function problemOf(files: readonly DraftFile[]): string | null {
   const file = files.find((f) => f.problem !== null)
   return file?.problem ? `${file.name}: ${file.problem.text}` : null
 }
+
+const fileOf = (blob: Blob, name: string) =>
+  new File([playable(blob, name)], name, { type: playable(blob, name).type })
+
+/** A file of a sent message, as a file of the draft. */
+const sentFile = (ref: AttachmentRef): DraftFile => ({
+  key: crypto.randomUUID(),
+  name: ref.name,
+  kind: ref.kind,
+  type: "",
+  bytes: ref.bytes,
+  preview: null,
+  ref,
+  abort: new AbortController(),
+  file: null,
+  problem: null,
+  kept: true,
+  out: false,
+})
 
 /** The names that left the text of the draft, and the ones that came back. */
 type NamesChange = { gone: readonly string[]; back: readonly string[] }
@@ -493,6 +575,15 @@ export type DraftFiles = {
   message(text: string): string
   /** Puts the files of a message back, and gives its text for the field. */
   restore(files: readonly DraftFile[], text: string): string
+  /**
+   * The same for a message that the machine has. `at`: when it left, as the
+   * machine drops a file that no message holds. Null: the log holds the files.
+   */
+  restoreSent(
+    files: readonly AttachmentRef[],
+    text: string,
+    at: number | null,
+  ): string
   /** Drops each file: the message went. */
   clear(): void
   /** True when a file must go up again before a send. */
@@ -509,6 +600,7 @@ export function useDraftFiles({
   limits,
   onError,
   keep,
+  readSent,
 }: {
   client: Uploads
   limits: FileLimits
@@ -519,12 +611,21 @@ export function useDraftFiles({
   onError: (reason: string | null) => void
   /** Where an unsent thread keeps its files, from the first render. */
   keep?: FileKeep
+  /** Reads a file of a sent message, from the first render. */
+  readSent?: ReadSent
 }): DraftFiles {
   const [files, setFiles] = React.useState<readonly DraftFile[]>(() =>
     keptFiles(keep),
   )
   const [list] = React.useState(() =>
-    openDraftFiles({ client, files, keep, onError, changed: setFiles }),
+    openDraftFiles({
+      client,
+      files,
+      keep,
+      readSent,
+      onError,
+      changed: setFiles,
+    }),
   )
   React.useEffect(() => {
     list.start()
@@ -546,6 +647,7 @@ export function useDraftFiles({
     named: list.named,
     message: list.message,
     restore: list.restore,
+    restoreSent: list.restoreSent,
     clear: list.clear,
     old: list.old,
     putAgain: list.putAgain,

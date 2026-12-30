@@ -2,7 +2,7 @@
 // and on keyboard focus, and it always holds its space, so nothing moves. A
 // touch screen has no hover, so it always shows there.
 import { addDraftNote, type ThreadEntry } from "@jrnxf/tiller/chat/client"
-import { ReplyIcon } from "lucide-react"
+import { PencilIcon, ReplyIcon } from "lucide-react"
 import { flushSync } from "react-dom"
 
 import { TimeText } from "./quiet-row"
@@ -24,6 +24,12 @@ const ownArea =
 const answerArea = "pointer-coarse:after:-inset-y-2.75"
 const copyArea = "pointer-coarse:after:-left-5 pointer-coarse:after:-right-0.5"
 const replyArea = "pointer-coarse:after:-left-0.5 pointer-coarse:after:-right-5"
+// Copy and Edit of the owner stand further apart on a touch screen: the edge
+// of the screen is 11px after the last button.
+const ownCopyArea =
+  "pointer-coarse:after:-left-5 pointer-coarse:after:-right-0.25 pointer-coarse:after:-top-3.75 pointer-coarse:after:-bottom-1.75"
+const editArea =
+  "pointer-coarse:ml-2 pointer-coarse:after:-left-2.25 pointer-coarse:after:-right-2.75 pointer-coarse:after:-top-3.75 pointer-coarse:after:-bottom-1.75"
 
 /**
  * For the text over the line: the touch areas reach its last line, and a link
@@ -40,6 +46,7 @@ export function MessageFoot({
   at,
   reply = null,
   own = false,
+  edit,
   hidden = false,
 }: {
   /** What "Copy" copies. Empty for a message of files alone. */
@@ -48,6 +55,8 @@ export function MessageFoot({
   reply?: ReplySource | null
   /** The message is of the owner: the line is at the right. */
   own?: boolean
+  /** Puts the message of the owner back in the field. Unset: no pencil. */
+  edit?: (() => void) | undefined
   /** The message is not complete: the line only holds its space. */
   hidden?: boolean
 }) {
@@ -72,9 +81,26 @@ export function MessageFoot({
               variant="quiet"
               className={cn(
                 touchArea,
-                own ? ownArea : cn(answerArea, copyArea),
+                own
+                  ? edit === undefined
+                    ? ownArea
+                    : ownCopyArea
+                  : cn(answerArea, copyArea),
               )}
             />
+          )}
+          {edit !== undefined && (
+            <Button
+              variant="quiet"
+              size="icon-xs"
+              className={cn(touchArea, text === "" ? ownArea : editArea)}
+              aria-label="Edit the message"
+              title="Put the message back in the field"
+              data-command="edit-message"
+              onClick={edit}
+            >
+              <PencilIcon />
+            </Button>
           )}
           {reply !== null && <ReplyAction source={reply} />}
           {!own && time}

@@ -77,6 +77,7 @@ export * from "./sender"
 // The phone thread screen (thread screens issue 10): the draft of each
 // thread.
 export * from "./drafts"
+export * from "./queue-edits"
 
 // The new threads that were not sent (draft threads issue 01): their fields
 // and the bytes of their files, on this device.
