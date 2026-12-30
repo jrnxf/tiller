@@ -17,7 +17,8 @@ export const REVIEW_ID = "5b8f2c17-3e94-4a6d-b0c8-91d7e4f2a635"
 
 /**
  * The renamed files, by the new path: the old path, and the counts of the
- * diff against it. The list has a deleted row and a new row for each.
+ * diff against it. The list has a deleted row and a new row for each, and the
+ * new row names the old one.
  */
 export const RENAMED: Readonly<
   Record<string, { from: string; added: number; removed: number }>
@@ -45,7 +46,13 @@ export const RENAMED: Readonly<
 const renamed: PlaceFile[] = Object.entries(RENAMED).flatMap(
   ([path, { from, added, removed }]) => [
     { path: from, added: 0, removed: 48, deleted: true },
-    { path, added: 48 + added - removed, removed: 0, new: true },
+    {
+      path,
+      added: 48 + added - removed,
+      removed: 0,
+      new: true,
+      moved: { from, added, removed },
+    },
   ],
 )
 

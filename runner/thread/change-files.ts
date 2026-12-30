@@ -45,6 +45,14 @@ export const EMPTY = Buffer.alloc(0)
 export const LINK = "120000"
 export const GITLINK = "160000"
 
+/** A name is no pattern. An inherited setting of another kind fails git. */
+export const LITERAL = {
+  GIT_LITERAL_PATHSPECS: "1",
+  GIT_GLOB_PATHSPECS: "0",
+  GIT_NOGLOB_PATHSPECS: "0",
+  GIT_ICASE_PATHSPECS: "0",
+}
+
 // The old side of each change. An absent value is a new path. With
 // --no-renames each record has exactly one NUL-terminated name.
 function oldSides(raw: string) {

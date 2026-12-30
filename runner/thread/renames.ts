@@ -20,6 +20,10 @@
 // row. That is at most 200 files on each side, and the sizes below bound what
 // is read. A pair table holds until
 // a file of it, the index or a commit changes. One table is made at a time.
+//
+// The list of changes names the pairs too, with the counts of their diffs. So
+// a review shows a moved file as one row before any diff comes. That read
+// waits a short time only, and a list with no pair is still a good list.
 import {
   type ChangesView,
   PLACE_FILES_CAP,
@@ -31,6 +35,7 @@ import {
   attributes,
   type Attributes,
   automatic,
+  binaryDiff,
   type Blob,
   blobs,
   blobSizes,
@@ -41,6 +46,7 @@ import {
   LIMIT,
   LINK,
   listCandidates,
+  matchSteps,
   pause,
   stamp,
   workFile,
@@ -66,8 +72,14 @@ const PAIRS_LIMIT_MS = 1_000
 /** The longest list of names in the arguments of git. */
 const NAMES_BYTES = 64 * 1024
 
-/** The tables that stay: a review reads its files one after the other. */
-const TABLES = 4
+/**
+ * The time that a list of changes waits for the pairs of a view. The lines
+ * that were read stay, so the next read goes on from there.
+ */
+const LIST_LIMIT_MS = 250
+
+/** The tables that stay: each read of a list with a moved file uses its own. */
+const TABLES = 16
 
 /** Where a renamed file was. */
 export type Renamed = {
@@ -81,16 +93,29 @@ type Lines = Uint32Array | null
 
 type Gone = { path: string; file: Candidate; blob: Blob }
 type Fresh = { path: string; file: Candidate; attr: Attributes }
+/** A new file on the disk now. */
+type Came = Fresh & {
+  info: NonNullable<Exclude<Awaited<ReturnType<typeof inspect>>, "closed">>
+}
+/** `id` is the blob id of the new content. */
+type Pair = Renamed & { next: Came; id: string }
+type Moved = NonNullable<PlaceFile["moved"]>
 type Listed = {
   key: string
   gone: Gone[]
   fresh: Fresh[]
   settings: Map<string, string>
 }
+/** Null: too many lines to compare. The diff then shows two files. */
+type Count = { added: number; removed: number } | null
 type Table = {
   listed?: Listed
   key?: string
-  pairs: Map<string, Renamed>
+  pairs: Map<string, Pair>
+  /** The line counts of a pair, by its two ids and its path. */
+  counts: Map<string, Count>
+  /** The last pairs of a list. A read that fails or is late gives them again. */
+  moved: Map<string, Moved>
   /** By blob id. */
   old: Map<string, Lines>
   /** By path and stamp. */
@@ -128,21 +153,70 @@ export async function renamedFrom(
   signal: AbortSignal,
 ): Promise<Renamed | null> {
   if (view.more === 0 && !view.rows.some((row) => row.deleted)) return null
-  const before = lane
-  const done = Promise.withResolvers<void>()
-  lane = done.promise
   try {
-    await before
-    signal.throwIfAborted()
-    const limit = AbortSignal.any([signal, AbortSignal.timeout(PAIRS_LIMIT_MS)])
-    const pairs = await pairsOf(view, limit)
-    return pairs.get(path) ?? null
+    return await inLane(signal, async () => {
+      const limit = AbortSignal.any([
+        signal,
+        AbortSignal.timeout(PAIRS_LIMIT_MS),
+      ])
+      return (await pairsOf(view, limit)).get(path) ?? null
+    })
   } catch {
     // The lines that were read stay in the table, so the next read of the
     // view goes on from there.
     signal.throwIfAborted()
     return null
+  }
+}
+
+/**
+ * The rows of a list, where each new row names the deleted row that it came
+ * from. It never throws: a list with no such mark is a good list.
+ */
+export async function withMoves(
+  place: Omit<View, "git">,
+  gitOf: (signal: AbortSignal) => Git,
+  signal: AbortSignal,
+): Promise<PlaceFile[]> {
+  const rows = [...place.rows]
+  const gone = new Set(rows.flatMap((row) => (row.deleted ? [row.path] : [])))
+  if (gone.size === 0 || !rows.some((row) => row.new)) return rows
+  let moved: ReadonlyMap<string, Moved> = new Map()
+  try {
+    const limit = AbortSignal.any([signal, AbortSignal.timeout(LIST_LIMIT_MS)])
+    const view = { ...place, git: gitOf(limit) }
+    moved = await inLane(limit, () => movesOf(view, limit))
+  } catch {
+    // A pair that comes and goes would move the rows of a review.
+    moved = tables.get(tableKey(place))?.moved ?? moved
+  }
+  // An old path past the end of the list has no row to join.
+  return rows.map((row) => {
+    const one = row.new ? moved.get(row.path) : undefined
+    return one !== undefined && gone.has(one.from)
+      ? { ...row, moved: one }
+      : row
+  })
+}
+
+/** Does `work` when the tables before it are made, or throws at the signal. */
+async function inLane<T>(
+  signal: AbortSignal,
+  work: () => Promise<T>,
+): Promise<T> {
+  const before = lane
+  const done = Promise.withResolvers<void>()
+  // A read that gives up keeps its place: the one after it still waits.
+  lane = before.then(() => done.promise)
+  const ended = Promise.withResolvers<never>()
+  const end = () => ended.reject(signal.reason)
+  signal.addEventListener("abort", end, { once: true })
+  try {
+    signal.throwIfAborted()
+    await Promise.race([before, ended.promise])
+    return await work()
   } finally {
+    signal.removeEventListener("abort", end)
     done.resolve()
   }
 }
@@ -157,10 +231,20 @@ function breaths(signal: AbortSignal) {
   }
 }
 
-function tableOf({ top, view }: View): Table {
-  const key = `${top}\0${view}`
+/** The commit that the view compares with. */
+const oldOf = ({ view, from, mergeBase }: Omit<View, "git">) =>
+  view === "branch" ? (mergeBase ?? from) : from
+
+/** With no commit on the branch, both views are the same list. */
+const tableKey = (view: Omit<View, "git">) =>
+  `${view.top}\0${oldOf(view) === view.from ? "uncommitted" : "branch"}`
+
+function tableOf(view: View): Table {
+  const key = tableKey(view)
   const table = tables.get(key) ?? {
     pairs: new Map(),
+    counts: new Map(),
+    moved: new Map(),
     old: new Map(),
     next: new Map(),
   }
@@ -173,19 +257,134 @@ function tableOf({ top, view }: View): Table {
   return table
 }
 
+/** The pairs of a view as its list names them, with the counts of the diffs. */
+async function movesOf(
+  view: View,
+  signal: AbortSignal,
+): Promise<ReadonlyMap<string, Moved>> {
+  const pairs = await pairsOf(view, signal)
+  const table = tableOf(view)
+  const settings = table.listed?.settings ?? new Map<string, string>()
+  const name = (path: string, { blob, id }: Pair) =>
+    `${blob.id}\0${id}\0${path}`
+  const counts = new Map<string, Count>()
+  const left: [string, Pair][] = []
+  for (const [path, pair] of pairs) {
+    const key = name(path, pair)
+    const known = table.counts.get(key)
+    if (pair.blob.id === pair.id) counts.set(key, { added: 0, removed: 0 })
+    else if (known !== undefined) counts.set(key, known)
+    else left.push([path, pair])
+  }
+  if (left.length > 0) {
+    const breathe = breaths(signal)
+    const olds = await blobs(
+      view.git,
+      new Set(left.map(([, { blob }]) => blob.id)),
+    )
+    const read = await reader(
+      view,
+      left.map(([, { next }]) => next),
+      settings,
+      signal,
+    )
+    for (const [path, pair] of left) {
+      await breathe()
+      const before = olds.get(pair.blob.id)
+      const after = await read(pair.next)
+      // It changed under the read: the next read has it.
+      if (before === undefined || after === null) continue
+      const count = await countOf(
+        before,
+        after,
+        pair.next.attr,
+        settings,
+        signal,
+      )
+      const key = name(path, pair)
+      counts.set(key, count)
+      // At once, so a read that ends here keeps what it has.
+      table.counts.set(key, count)
+    }
+  }
+  table.counts = counts
+  table.moved = new Map(
+    [...pairs].flatMap(([path, pair]): [string, Moved][] => {
+      const count = counts.get(name(path, pair))
+      return count ? [[path, { from: pair.path, ...count }]] : []
+    }),
+  )
+  return table.moved
+}
+
+async function countOf(
+  before: Buffer,
+  after: Buffer,
+  attr: Attributes,
+  settings: Map<string, string>,
+  signal: AbortSignal,
+): Promise<Count> {
+  if (binaryDiff(before, after, attr, settings)) return { added: 0, removed: 0 }
+  const steps = matchSteps(before, after)
+  let step = steps.next()
+  while (!step.done) {
+    await pause(signal)
+    step = steps.next()
+  }
+  if (step.value === null) return null
+  const { old, next, common } = step.value
+  return { added: next.length - common, removed: old.length - common }
+}
+
+/** Reads new files as git stores them. Null for a file that changed. */
+async function reader(
+  { top, git }: View,
+  files: readonly Came[],
+  settings: Map<string, string>,
+  signal: AbortSignal,
+) {
+  // The index copy says which line ends a file with automatic ones keeps.
+  const copies = new Set(
+    files.flatMap(({ file: { index }, attr, info }) =>
+      index && info.size <= LINES_SIZE && automatic(attr, settings)
+        ? [index.id]
+        : [],
+    ),
+  )
+  const sizes = await blobSizes(git, copies)
+  let room = LINES_BUDGET
+  const copied = await blobs(
+    git,
+    new Set([...copies].filter((id) => (room -= sizes.get(id) ?? 0) > 0)),
+  )
+  return async ({ file, attr, info }: Came): Promise<Buffer | null> => {
+    const work = await workFile(
+      top,
+      file,
+      attr,
+      info,
+      true,
+      sizes,
+      copied,
+      settings,
+      git,
+      signal,
+    )
+    return work?.bytes && work.mode !== LINK ? work.bytes : null
+  }
+}
+
 async function pairsOf(
   view: View,
   signal: AbortSignal,
-): Promise<Map<string, Renamed>> {
+): Promise<Map<string, Pair>> {
   const table = tableOf(view)
   const { gone, fresh, settings, key } = await listedOf(view, table, signal)
   const { top } = view
 
   // --- What is on the disk now ------------------------------------------------
   const left: Gone[] = []
-  const came: (Fresh & {
-    info: NonNullable<Exclude<Awaited<ReturnType<typeof inspect>>, "closed">>
-  })[] = []
+  const came: Came[] = []
   for (let i = 0; i < Math.max(gone.length, fresh.length); i += 64) {
     signal.throwIfAborted()
     const [olds, nexts] = await Promise.all([
@@ -210,7 +409,7 @@ async function pairsOf(
   if (table.key === now) return table.pairs
 
   const breathe = breaths(signal)
-  const pairs = new Map<string, Renamed>()
+  const pairs = new Map<string, Pair>()
   const known = { old: table.old, next: table.next }
   const used = { old: new Map<string, Lines>(), next: new Map() }
   const oldSizes = await blobSizes(
@@ -222,26 +421,11 @@ async function pairsOf(
 
   // --- The new files ----------------------------------------------------------
   const sizes = new Set(olds.map(sizeOf))
-  const read: { file: (typeof came)[number]; id: string; lines: Lines }[] = []
+  const read: { file: Came; id: string; lines: Lines }[] = []
   let room = LINES_BUDGET
   let equalRoom = EQUAL_BUDGET
   if (olds.length > 0) {
-    // The index copy says which line ends a file with automatic ones keeps.
-    const copies = new Set(
-      came.flatMap(({ file: { index }, attr, info }) =>
-        index && info.size <= LINES_SIZE && automatic(attr, settings)
-          ? [index.id]
-          : [],
-      ),
-    )
-    const copySizes = await blobSizes(view.git, copies)
-    let copyRoom = LINES_BUDGET
-    const copied = await blobs(
-      view.git,
-      new Set(
-        [...copies].filter((id) => (copyRoom -= copySizes.get(id) ?? 0) > 0),
-      ),
-    )
+    const bytesOf = await reader(view, came, settings, signal)
     for (const one of came.toSorted(
       (a, b) => a.info.size - b.info.size || order(a.path, b.path),
     )) {
@@ -254,23 +438,12 @@ async function pairsOf(
       let said = known.next.get(name)
       if (said === undefined) {
         await breathe()
-        const work = await workFile(
-          top,
-          one.file,
-          one.attr,
-          one.info,
-          true,
-          copySizes,
-          copied,
-          settings,
-          view.git,
-          signal,
-        )
+        const bytes = await bytesOf(one)
         // It changed under the read: the next table has it.
-        if (!work?.bytes || work.mode === LINK) continue
+        if (bytes === null) continue
         said = {
-          id: blobId(work.bytes, view.from),
-          lines: small ? linesOf(work.bytes) : null,
+          id: blobId(bytes, view.from),
+          lines: small ? linesOf(bytes) : null,
         }
         known.next.set(name, said)
       }
@@ -281,10 +454,13 @@ async function pairsOf(
 
   // --- Equal content ----------------------------------------------------------
   const taken = new Set<string>()
-  const pair = (old: Gone, next: string) => {
-    if (taken.has(old.path) || pairs.has(next)) return
+  const byPath = new Map(read.map((one) => [one.file.path, one]))
+  const pair = (old: Gone, path: string) => {
+    const next = byPath.get(path)
+    if (next === undefined || taken.has(old.path) || pairs.has(path)) return
     taken.add(old.path)
-    pairs.set(next, { path: old.path, blob: old.blob })
+    const { file, id } = next
+    pairs.set(path, { path: old.path, blob: old.blob, next: file, id })
   }
   const byId = new Map<string, Gone[]>()
   for (const one of olds) {
@@ -388,10 +564,11 @@ async function pairsOf(
 
 /** The rows that can pair, with what git says of them. */
 async function listedOf(
-  { top, gitDir, view, rows, more, from, mergeBase, git }: View,
+  shown: View,
   table: Table,
   signal: AbortSignal,
 ): Promise<Listed> {
+  const { top, gitDir, view, rows, more, from, mergeBase, git } = shown
   const readable = rows.filter((row) => !row.unsearchable)
   const gone = readable.filter((row) => row.deleted).map((row) => row.path)
   const fresh = readable.filter((row) => row.new).map((row) => row.path)
@@ -399,8 +576,7 @@ async function listedOf(
     () => null,
   )
   const key = JSON.stringify([
-    from,
-    mergeBase,
+    oldOf(shown),
     index && [index.ino, index.size, index.mtimeNs, index.ctimeNs].map(String),
     more,
     gone,

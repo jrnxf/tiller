@@ -135,6 +135,21 @@ test("a moved file with a small edit shows as a whole new file", async () => {
 
   const { diff } = await diffOf(folder, "to/edit.ts")
   expect(diff?.match(/^[-+].*/gm)).toEqual(["-edit 9", "+changed"])
+
+  // The list says the same, so a review pairs the rows before a diff comes.
+  // A slow machine names a pair in a later read: the list waits a short time.
+  const newRows = async () => {
+    const list = await readChanges(folder)
+    return list?.uncommitted.files.filter((file) => file.new) ?? []
+  }
+  let said = await newRows()
+  while (said.filter((file) => file.moved).length < 3) said = await newRows()
+  expect(said.map(({ path, moved }) => [path, moved])).toEqual([
+    ["to/edit.ts", { from: "edit.ts", added: 1, removed: 1 }],
+    ["to/like.ts", undefined],
+    ["to/one.ts", { from: "one.ts", added: 0, removed: 0 }],
+    ["to/two.ts", { from: "two.ts", added: 0, removed: 0 }],
+  ])
 })
 
 // The bug: a review request reads a file outside the thread's folder. Here
