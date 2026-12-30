@@ -1,6 +1,6 @@
 # The review on a phone
 
-Status: Built on 2026-12-30.
+Status: Built on 2026-12-30 (PR #1231).
 
 Wave 4. Spec: [the review screen](../spec.md), section 3.9. Depends on: issues 04 and 05.
 
