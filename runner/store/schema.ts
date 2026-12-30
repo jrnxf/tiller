@@ -674,6 +674,15 @@ export const automationReceipts = sqliteTable("automation_receipts", {
   at: time("at").notNull(),
 })
 
+/**
+ * The work that each thread left in its folder, as JSON (`WorkFacts` of
+ * thread-work.ts).
+ */
+export const threadWork = sqliteTable("thread_work", {
+  thread: text("thread").primaryKey(),
+  facts: text("facts").notNull(),
+})
+
 /** The last tick of the clock of the automations. One row. */
 export const automationClock = sqliteTable("automation_clock", {
   id: integer("id").primaryKey(),

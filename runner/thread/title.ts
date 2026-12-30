@@ -1,8 +1,8 @@
 // The title that the agent writes for a thread (thread screens spec 5.2):
-// after the first turn, one question to the small model of the provider of
+// after the first turn that succeeds, one question to the small model of the provider of
 // the thread, with no tool and no saved session.
 //
-// - A thread gets one try, at the end of its first turn. Nothing keeps a
+// - A thread gets one try, at the end of its first good turn. Nothing keeps a
 //   failed one, so a restart in the middle makes no second call.
 // - The answer is text from outside: `cleanTitle` makes one plain line of it.
 // - The text of the thread is data in the prompt, and it is cut.
@@ -36,7 +36,7 @@ const jsonSchema = {
   additionalProperties: false,
 }
 
-/** What the model reads: the first message, and the answer of the first turn. */
+/** What the model reads: the first message, and the answer of the first good turn. */
 export type TitleInput = { message: string; answer: string | null }
 
 /** Text of the thread, which cannot close its tag in any case or spacing. */
@@ -92,9 +92,10 @@ export function cleanTitle(text: string): string | null {
 export type TitleWriter = {
   /**
    * Asks for the title of a thread. It gives null for a failure, a refusal,
-   * a late answer and an answer that is no title.
+   * a late answer and an answer that is no title. `ended` ends the call,
+   * also one that waits.
    */
-  write(ask: Ask, input: TitleInput): Promise<string | null>
+  write(ask: Ask, input: TitleInput, ended: AbortSignal): Promise<string | null>
   /** Ends the call that runs, and each one that waits. */
   stop(): void
 }
@@ -114,10 +115,15 @@ export function makeTitleWriter({
   const stopped = new AbortController()
   let last: Promise<unknown> = Promise.resolve()
 
-  async function call(ask: Ask, input: TitleInput): Promise<string | null> {
-    if (stopped.signal.aborted) return null
+  async function call(
+    ask: Ask,
+    input: TitleInput,
+    ended: AbortSignal,
+  ): Promise<string | null> {
+    const over = AbortSignal.any([stopped.signal, ended])
+    if (over.aborted) return null
     const limit = AbortSignal.timeout(limitMs)
-    const signal = AbortSignal.any([stopped.signal, limit])
+    const signal = AbortSignal.any([over, limit])
     const late = Promise.withResolvers<never>()
     late.promise.catch(() => undefined)
     signal.addEventListener("abort", () => late.reject(new Error()), {
@@ -132,7 +138,7 @@ export function makeTitleWriter({
       if (title === null) log("runner: the agent gave no usable thread title")
       return title
     } catch (error) {
-      if (stopped.signal.aborted) return null
+      if (over.aborted) return null
       // The message of another error can hold text of the thread.
       const why = limit.aborted
         ? "it took too long"
@@ -145,8 +151,8 @@ export function makeTitleWriter({
   }
 
   return {
-    write(ask, input) {
-      const done = last.then(() => call(ask, input))
+    write(ask, input, ended) {
+      const done = last.then(() => call(ask, input, ended))
       last = done
       return done
     },

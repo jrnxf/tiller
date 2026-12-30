@@ -227,6 +227,9 @@ export const planDone: FakeFixture = {
     ),
     result("r1", ago(14)),
   ],
+  gaps: () => ({
+    gitWork: { state: "known", uncommitted: 0, unpushed: 0, pushed: 2 },
+  }),
 }
 
 export const planEvent: FakeFixture = {

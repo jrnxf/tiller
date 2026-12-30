@@ -44,6 +44,8 @@ export type FakeGaps = SummaryGaps & {
   stateSince?: number
   /** The live tasks of the agent (runner spec 5.13). */
   tasks?: ThreadSummary["tasks"]
+  /** What the thread left in its folder. Absent: from the gap fields. */
+  gitWork?: ThreadSummary["gitWork"]
   /** The options that wait for a new process. */
   pending?: ThreadSummary["pending"]
   /** The marks of a settle, a return and a snooze (thread sections spec 4.1). */
@@ -262,8 +264,20 @@ export function makeFakeStore(options: { runner: string }) {
       state === "running" || state === "waiting"
         ? runningTurnOf(thread.entries)
         : null
+    const { uncommitted, toPush, gitWork } = thread.gaps
     const summary = threadSummarySchema.parse({
       ...thread.gaps,
+      ...(uncommitted === undefined && toPush === undefined
+        ? {}
+        : {
+            gitWork: {
+              state: "known",
+              pushed: 0,
+              ...gitWork,
+              uncommitted: uncommitted?.files ?? 0,
+              unpushed: toPush?.commits ?? 0,
+            },
+          }),
       ...logFacts,
       ...(subagents === null ? {} : { subagents }),
       id: thread.id,

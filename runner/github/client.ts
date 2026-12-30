@@ -93,6 +93,11 @@ export type PullRequestRead = {
   review: "approved" | "changes_requested" | "required" | null
   /** The head commit, when GitHub gave one. */
   head?: string
+  /**
+   * The newest 100 commits of a merged one. A squash merge puts none of them
+   * on the base branch, and a merge that GitHub made can be on no clone.
+   */
+  commits?: string[]
   /** When it was merged or closed, in ms. */
   endedAt?: number
   checks: PullRequestCheck[]
@@ -467,6 +472,7 @@ export const READ_QUERY = `query($owner: String!, $name: String!, $number: Int!)
     pullRequest(number: $number) {
       title url state isDraft mergeStateStatus reviewDecision headRefOid mergedAt closedAt
       autoMergeRequest { enabledAt }
+      branch: commits(last: 100) { nodes { commit { oid } } }
       commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {
         __typename
         ... on CheckRun { name status conclusion startedAt completedAt }
@@ -820,6 +826,14 @@ export function readOf(answer: unknown): PullRequestRead | null {
     merge: MERGE[String(pr.mergeStateStatus)] ?? "unknown",
     review: REVIEW[review] ?? null,
     ...(typeof pr.headRefOid === "string" ? { head: pr.headRefOid } : {}),
+    ...(pr.state === "MERGED"
+      ? {
+          commits: nodesOf(pr.branch).flatMap((node) => {
+            const oid = asNode(node.commit)?.oid
+            return typeof oid === "string" ? oid : []
+          }),
+        }
+      : {}),
     ...(endedAt === null ? {} : { endedAt }),
     green: asNode(commit?.statusCheckRollup)?.state === "SUCCESS",
     checks: nodesOf(contexts).flatMap((node) => checkOf(node) ?? []),

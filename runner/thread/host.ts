@@ -522,7 +522,7 @@ export type HostOptions = {
    */
   onTurnEnded?: (turn: string, result: ResultEvent) => void
   /**
-   * The first turn of the thread ended, and the thread has no name and no
+   * The first turn that succeeded ended, and the thread has no name and no
    * title of its agent (thread screens spec 5.2). It comes one time at most.
    */
   onUntitled?: (turn: string) => void
@@ -673,11 +673,6 @@ const OWNER_WAITS: ReadonlySet<string> = new Set([
   RESTART_SUBTYPE.setting,
 ])
 
-/** Each `result` that the restart rule writes for a turn that it cut. */
-const CUT_SUBTYPES: ReadonlySet<string> = new Set(
-  Object.values(RESTART_SUBTYPE),
-)
-
 /** The facts of the log that the host needs, kept up to date at each commit. */
 type Facts = {
   provider: string
@@ -691,10 +686,10 @@ type Facts = {
   /** The title that the agent wrote (spec 5.2), or null. */
   written: string | null
   /**
-   * The count of turns that ended. A turn that a restart of the runner cut
-   * does not count: the agent did not end it.
+   * The count of turns that succeeded. A turn that failed, or that a stop or
+   * a restart of the runner cut, has no work to name the thread by.
    */
-  turnsEnded: number
+  turnsDone: number
   archived: boolean
   /** The time of the entry that archived the thread. Null: not archived. */
   archivedAt: number | null
@@ -813,7 +808,7 @@ function emptyFacts(): Facts {
     provider: "",
     place: {},
     written: null,
-    turnsEnded: 0,
+    turnsDone: 0,
     archived: false,
     archivedAt: null,
     firstAt: null,
@@ -955,7 +950,7 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       return
     case "result":
       endSteers(facts, turn)
-      if (!CUT_SUBTYPES.has(event.subtype)) facts.turnsEnded += 1
+      if (event.status === "success") facts.turnsDone += 1
       if (
         facts.turnOptions?.turn === turn &&
         event.subtype !== RESTART_SUBTYPE.resume
@@ -1552,10 +1547,10 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         }
   facts.seenSeq = store.seenSeq(thread) ?? 0
   facts.written = store.writtenTitle(thread)
-  /** The last title that the agent gave its session in the first turn. */
+  /** The last title that the agent gave its session before a turn succeeded. */
   let sessionTitle: string | null = null
   /**
-   * The first turn ended in this run of the runner, so a title can still
+   * The first good turn ended in this run of the runner, so a title can still
    * come. False for a thread from before: it keeps its title.
    */
   let titleOpen = false
@@ -1688,7 +1683,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       if (closed) return
       const title = cleanTitle(text)
       if (title === null) return
-      if (facts.turnsEnded === 0) sessionTitle = title
+      if (facts.turnsDone === 0) sessionTitle = title
       else writeTitle(title)
     },
     commands(list) {
@@ -3068,7 +3063,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     changes.turnEnded()
     readWorktreeChanges()
     options.onTurnEnded?.(turn, ended)
-    if (facts.turnsEnded !== 1) return
+    if (ended.status !== "success" || facts.turnsDone !== 1) return
     titleOpen = true
     if (sessionTitle !== null) writeTitle(sessionTitle)
     if (!hasName(facts) && facts.written === null) options.onUntitled?.(turn)
