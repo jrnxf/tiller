@@ -3,6 +3,13 @@
 // One fold, so the runner, the saved copy and the screens of the app give the
 // same values.
 import {
+  classifyCall,
+  COMMAND_MAX,
+  commandOf,
+  stripCd,
+  toolArgument,
+} from "./call-class"
+import {
   emptyTurnEnds,
   foldTurnEvent,
   EMPTY_TURN_FOLD,
@@ -37,7 +44,6 @@ import type {
   ApprovalUpdateEvent,
   BackgroundAgentsEvent,
   CostEvent,
-  Json,
   JsonObject,
   QuestionEvent,
   ResultEvent,
@@ -46,6 +52,7 @@ import type {
   StepStartEvent,
   ToolInputEvent,
 } from "./events"
+import type { ThreadStartEvent } from "./schema"
 import type { UserMessageEvent } from "./session"
 
 /** The facts of the log. Null: the log holds none. */
@@ -116,6 +123,8 @@ type Segment = { fold: TurnFold; more: TurnMore }
 /** The state of the fold of one log. `summaryFacts` changes it in place. */
 export type SummaryFold = {
   facts: SummaryFacts
+  /** The folder of the place of the thread, as its step lines read it. */
+  folder: string | null
   ends: ThreadTurnEnds
   more: Map<string, TurnMore>
   /** The tool of each card of the log, by the id of the card. */
@@ -150,6 +159,7 @@ export function emptySummaryFold(): SummaryFold {
       background: new Set(),
     },
     facts: NO_SUMMARY_FACTS,
+    folder: null,
     ends: emptyTurnEnds(),
     more: new Map(),
     tools: new Map(),
@@ -304,17 +314,6 @@ function* linesOutsideCode(text: string): Generator<string> {
 
 // --- The argument of a tool --------------------------------------------------
 
-function isPlain(value: Json | undefined): value is string | number {
-  return typeof value === "string" || typeof value === "number"
-}
-
-/** What a tool line shows after the tool name: the first plain input value. */
-export function toolArgument(input: JsonObject | null): string {
-  if (input === null) return ""
-  const value = Object.values(input).find(isPlain)
-  return value === undefined ? "" : String(value)
-}
-
 /**
  * The fields of the input that the step line of a built-in tool of `claude`
  * shows, by tool: the command, the path, the pattern or the skill.
@@ -363,15 +362,36 @@ export function stepArgument(
   return toolArgument(input)
 }
 
-function argumentOf(toolName: string, input: JsonObject): string | null {
-  const arg = oneLine(stepArgument(toolName, input))
-  return arg === "" ? null : arg
+/**
+ * The values of a call in `latestEvent`. The app words them, and it has only
+ * the first line of a command, so the class of a command comes from here.
+ */
+function callOf(
+  toolName: string,
+  input: JsonObject,
+  folder: string | null,
+): { tool: string; arg: string | null; does?: string } {
+  const tool = oneLine(toolName)
+  if (toolName !== "Bash") {
+    const arg = oneLine(stepArgument(toolName, input))
+    return { tool, arg: arg === "" ? null : arg }
+  }
+  // The `cd` in front can be all of the first line, or most of the cut.
+  const arg = oneLine(stripCd(commandOf(input).slice(0, COMMAND_MAX)))
+  return {
+    tool,
+    arg: arg === "" ? null : arg,
+    does: classifyCall({ toolName, input }, folder).kind,
+  }
 }
 
 // --- The fold ----------------------------------------------------------------
 
 /** The latest event that one event gives, or null for a type with none. */
-function latestOf(event: { type: string }): LatestEvent | null {
+function latestOf(
+  event: { type: string },
+  folder: string | null,
+): LatestEvent | null {
   switch (event.type) {
     case "user.message":
       return {
@@ -390,16 +410,14 @@ function latestOf(event: { type: string }): LatestEvent | null {
       const { toolName, input } = event as ToolInputEvent
       return {
         kind: "tool",
-        tool: oneLine(toolName),
-        arg: argumentOf(toolName, input),
+        ...callOf(toolName, input, folder),
       }
     }
     case "approval": {
       const { toolName, input } = event as ApprovalEvent
       return {
         kind: "approval",
-        tool: oneLine(toolName),
-        arg: argumentOf(toolName, input),
+        ...callOf(toolName, input, folder),
       }
     }
     case "question": {
@@ -456,13 +474,7 @@ function askOf(
   const ask = fold.asks.get(id)
   fold.asks.delete(id)
   if (ask?.kind !== "approval" || fold.facts.latestEvent !== ask) return null
-  return (
-    [...fold.asks.values()].at(-1) ?? {
-      kind: "tool",
-      tool: ask.tool,
-      arg: ask.arg,
-    }
-  )
+  return [...fold.asks.values()].at(-1) ?? { ...ask, kind: "tool" }
 }
 
 function noteMore(more: TurnMore, entry: Entry) {
@@ -692,6 +704,9 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
     const { id, toolName } = event as ApprovalEvent
     fold.tools.set(id, toolName)
   }
+  if (event.type === "thread.start") {
+    fold.folder = (event as ThreadStartEvent).place.folder ?? null
+  }
   const { turn } = entry
   if (turn !== undefined) {
     noteTurnEntry(fold.ends, entry)
@@ -709,7 +724,7 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
     fold.segment = { fold: EMPTY_TURN_FOLD, more: { resultAt: null } }
   }
   noteSpent(fold.spent, event)
-  const own = replyOf(fold, turn, latestOf(event))
+  const own = replyOf(fold, turn, latestOf(event, fold.folder))
   const latest = askOf(fold, event, own) ?? own
   const { usd, steps } = fold.spent
   const spent =

@@ -50,7 +50,13 @@ import {
   openCardOf,
   type OpenCard,
 } from "./open-card"
-import { classifyCall, shortPath, workFolder, type CalledTool } from "./outline"
+import {
+  classifyCall,
+  shortPath,
+  workFolder,
+  type CalledTool,
+  type CallKind,
+} from "./outline"
 import { limitHolds, limitWindowName } from "./owner-label"
 import { closedQuestionOf, type AnsweredQuestion } from "./question-card"
 import { noticeFromOf, type NoticeFrom } from "./sender"
@@ -500,26 +506,25 @@ export function callVerb(step: CalledTool, folder: string | null): string {
   const name = toolNameOf(step.toolName)
   if (name === "thread.start") return "Start"
   if (name === "thread.wait") return "Wait"
-  switch (classifyCall(step, folder).kind) {
-    case "read":
-      return "Read"
-    case "search":
-      return "Search"
-    case "list":
-      return "List"
-    case "edit":
-      return "Edit"
-    case "delete":
-      return "Delete"
-    case "run":
-      return "Run"
-    case "task":
-      return "Plan"
-    case "skill":
-      return "Skill"
-    case "other":
-      return name ?? "Call"
-  }
+  return kindVerb(classifyCall(step, folder).kind) ?? name ?? "Call"
+}
+
+/** The verb of what a call does. Null: the name of the tool says it. */
+const KIND_VERBS: Readonly<Record<CallKind, string | null>> = {
+  read: "Read",
+  search: "Search",
+  list: "List",
+  edit: "Edit",
+  delete: "Delete",
+  run: "Run",
+  task: "Plan",
+  skill: "Skill",
+  other: null,
+}
+
+/** The verb of a kind, or null for a kind with none or one not known. */
+export function kindVerb(kind: string): string | null {
+  return Object.hasOwn(KIND_VERBS, kind) ? KIND_VERBS[kind as CallKind] : null
 }
 
 function argumentOf(step: StreamStep, folder: string | null): string {

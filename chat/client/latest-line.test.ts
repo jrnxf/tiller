@@ -62,7 +62,63 @@ test("a row and the step line of its thread name one call in two ways", () => {
     kind: "tool",
     tool: "Bash",
     arg: toolArgument(input),
+    does: "run",
   })
+})
+
+// Bug: the row picked the verb from the first line of the command, cut at 160
+// characters, and the thread from the whole command: "Run" and "Edit".
+test("a long command has another verb in its row than in its thread", () => {
+  const pattern = `login${"|session".repeat(30)}`
+  const folder = "/home/user/app"
+  const start: Entry = {
+    seq: 0,
+    at: 0,
+    event: {
+      type: "thread.start",
+      runner: "r",
+      place: { repository: "example/app", folder },
+      provider: "claude",
+      model: "m",
+      permissionMode: "default",
+    },
+  }
+  const commands: [string, string][] = [
+    [
+      `python3 -c "\nfrom pathlib import Path\nPath('src/a.ts').write_text('a')\n"`,
+      "Edit",
+    ],
+    // A script that writes outside the folder of the thread is a run.
+    [`python3 -c "\nopen('/tmp/a.ts', 'w').write('a')\n"`, "Run"],
+    [`grep -rE "${pattern}" src && bun test`, "Run"],
+    [`cd ${folder} &&\nbun test login`, "Run"],
+  ]
+  for (const [command, verb] of commands) {
+    const { latestEvent } = summaryFactsOf([
+      start,
+      ...call("Bash", { command }),
+    ])
+    const step = {
+      kind: "tool",
+      toolName: "Bash",
+      input: { command },
+    } as unknown as StreamStep
+    expect(callVerb(step, folder)).toBe(verb)
+    expect(latestLineOf(latestEvent).split(" ")[0]).toBe(verb)
+  }
+  const [, , , [split = ""] = []] = commands
+  expect(
+    latestLineOf(summaryFactsOf(call("Bash", { command: split })).latestEvent),
+  ).toBe("Run bun test login")
+})
+
+// The runner classifies each command at each load, and a pattern takes time in
+// the square of the length: 64 KB of "open(" took 350ms before the bound.
+test("a long command folds at once", () => {
+  const command = `python3 -c "${"open(".repeat(200_000)}`
+  const start = performance.now()
+  summaryFactsOf(call("Bash", { command }))
+  expect(performance.now() - start).toBeLessThan(250)
 })
 
 // Bug: the row said "Asks to run Bash bun run deploy" after the approval,
