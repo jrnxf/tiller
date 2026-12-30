@@ -2022,7 +2022,10 @@ export function ThinSidebar({
           >
             <Settings2Icon aria-hidden />
           </FootButton>
-          <div className="ml-auto flex min-w-0 items-center">{slots.quota}</div>
+          {/* The room that the icons leave, and at least that of "100% used". */}
+          <div className="flex min-w-19 flex-1 items-center justify-end">
+            {slots.quota}
+          </div>
         </div>
       </div>
     </div>
