@@ -17,6 +17,9 @@ import type { StoragePort } from "./threads"
 
 const EDITS_KEY = "tiller.thread.queue-edits.v1"
 
+/** The answer counts as lost after this time. Then the command goes again. */
+const ANSWER_MS = 5000
+
 const editSchema = z.object({
   message: queuedDraftSchema,
   command: queueRemoveSchema,
@@ -33,27 +36,36 @@ export type QueueEditStore = {
   of(thread: string): readonly QueueEdit[]
   /** False: the storage did not take it, so the message must stay queued. */
   keep(edit: QueueEdit): boolean
-  /** True for the one caller that takes the edit out. */
-  drop(edit: QueueEdit): boolean
-  has(edit: QueueEdit): boolean
   /**
-   * Runs `work` in one window at a time for an edit. The window that made the
-   * edit keeps it until the answer, and another one goes on when it closes.
-   * Null when `signal` ended the wait.
+   * Sends the command until the machine answers. One window at a time does
+   * it for an edit, also between two sends: the window that made the edit has
+   * the words that belong with it, so another one goes on only when this one
+   * is gone. It resolves when the edit ended, here or in another window, or
+   * when `signal` ended the work.
    */
-  alone<T>(
-    edit: QueueEdit,
-    signal: AbortSignal,
-    work: () => Promise<T>,
-  ): Promise<T | null>
+  take<Answer>(edit: QueueEdit, how: TakeEdit<Answer>): Promise<void>
+}
+
+export type TakeEdit<Answer> = {
+  /** Ends the work. The edit stays, for the next window. */
+  signal: AbortSignal
+  /** Sends the command once. `lost`: no sure answer came. */
+  ask: () => Promise<Answer | "lost">
+  /** No answer came in time. It goes again after a time, or at a sign. */
+  onLost: () => void
+  /** Hears each sign that the machine is back. Gives the unsubscribe. */
+  onSign: (again: () => void) => () => void
+  /** The answer. The edit left the storage just before the call. */
+  onAnswer: (answer: Answer) => void
 }
 
 export function queueEditStore(
   storage: StoragePort,
-  // A page with no secure address has no locks. Then `drop` decides alone.
+  // A page with no secure address has no locks. Then the first answer wins.
   locks: Pick<LockManager, "request"> | null = (
     globalThis.navigator as Navigator | undefined
   )?.locks ?? null,
+  answerMs = ANSWER_MS,
 ): QueueEditStore {
   /** Each edit by the id of its message, as another version wrote it too. */
   function read(): Record<string, unknown> {
@@ -75,6 +87,59 @@ export function queueEditStore(
     }
   }
   const has = (edit: QueueEdit) => Object.hasOwn(read(), edit.message.id)
+  /** True for the one caller that takes the edit out. */
+  function drop(edit: QueueEdit): boolean {
+    const { [edit.message.id]: mine, ...rest } = read()
+    return mine !== undefined && write(rest)
+  }
+
+  async function askOn<Answer>(
+    edit: QueueEdit,
+    { signal, ask, onLost, onSign, onAnswer }: TakeEdit<Answer>,
+  ): Promise<void> {
+    // A slow answer to an earlier send counts too: it is the same one.
+    const got: { answer?: { value: Answer } } = {}
+    let resting = false
+    let wake: (() => void) | null = null
+    const pause = () =>
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, answerMs)
+        wake = () => {
+          clearTimeout(timer)
+          resolve()
+        }
+        if (signal.aborted) resolve()
+      })
+    const end = () => wake?.()
+    signal.addEventListener("abort", end)
+    const quiet = onSign(() => {
+      if (resting) wake?.()
+    })
+    try {
+      while (!signal.aborted && has(edit)) {
+        void ask().then((value) => {
+          if (value !== "lost") got.answer ??= { value }
+          wake?.()
+        })
+        await pause()
+        if (got.answer === undefined && !signal.aborted) {
+          onLost()
+          resting = true
+          await pause()
+          resting = false
+        }
+        // The next window asks again, and gets the same answer.
+        if (signal.aborted) return
+        if (got.answer !== undefined) {
+          if (drop(edit)) onAnswer(got.answer.value)
+          return
+        }
+      }
+    } finally {
+      quiet()
+      signal.removeEventListener("abort", end)
+    }
+  }
 
   return {
     of: (thread) =>
@@ -83,22 +148,15 @@ export function queueEditStore(
         return edit?.command.thread === thread ? [edit] : []
       }),
     keep: (edit) => write({ ...read(), [edit.message.id]: edit }),
-    drop(edit) {
-      const { [edit.message.id]: mine, ...rest } = read()
-      return mine !== undefined && write(rest)
-    },
-    has,
-    async alone(edit, signal, work) {
-      if (locks === null) return work()
+    async take(edit, how) {
+      const { signal } = how
+      if (locks === null) return askOn(edit, how)
       try {
-        return await locks.request(
-          `${EDITS_KEY} ${edit.message.id}`,
-          { signal },
-          work,
+        await locks.request(`${EDITS_KEY} ${edit.message.id}`, { signal }, () =>
+          askOn(edit, how),
         )
       } catch (failure) {
-        if (signal.aborted) return null
-        throw failure
+        if (!signal.aborted) throw failure
       }
     },
   }

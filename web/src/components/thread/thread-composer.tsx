@@ -144,8 +144,6 @@ import type { ProtocolClient } from "@/api/protocol-client"
 /** A message as the field held it. */
 type SentDraft = { text: string; files: readonly DraftFile[] }
 
-/** The answer of an edit counts as lost after this time. Then it goes again. */
-const EDIT_ANSWER_MS = 5000
 const EDIT_WAITS =
   "The machine did not answer. Your queued message comes back to the field when it does."
 
@@ -423,8 +421,6 @@ export function ThreadComposer({
   const [removing, setRemoving] = React.useState<string | null>(null)
   const [steering, setSteering] = React.useState<string | null>(null)
   const [editing, setEditing] = React.useState<string | null>(null)
-  // An edit got no answer, so it asks again after a time.
-  const [editLost, setEditLost] = React.useState(false)
   const queries = useQueryClient()
   const draftFiles = useDraftFiles({
     client,
@@ -795,7 +791,7 @@ export function ThreadComposer({
    * The pencil of a queued message. The message comes to the field only when
    * the machine took it out of the queue, so it never runs and is edited too.
    */
-  async function editQueued(id: string) {
+  function editQueued(id: string) {
     const message = state?.queued.find((q) => q.id === id)
     if (message === undefined) return
     // The machine does a command once, so a second press asks the same one.
@@ -814,14 +810,9 @@ export function ThreadComposer({
     }
     setEditing(id)
     setError(null)
-    const answer = await takeQueued(edit)
-    setEditing(null)
-    if (answer === null || answer === "lost") return
-    setError(
-      answer.code === REFUSAL.queuedUnknown
-        ? "This message left the queue already, so it did not come back to the field."
-        : answer.reason,
-    )
+    // It waits for an answer already, so the press asks at once.
+    if (taking.current.has(id)) signAll()
+    else void takeQueued(edit)
   }
 
   // Ends with the composer: the next one of the thread asks again, because
@@ -833,67 +824,69 @@ export function ThreadComposer({
     return () => here.abort()
   }, [])
 
-  /** Gives the refusal, or "lost" for no answer: the edit stays kept then. */
+  /** The edits that this composer asks for, by the id of the message. */
+  const taking = React.useRef(new Set<string>())
+  /** Who hears a sign that the machine answers again. */
+  const signs = React.useRef(new Set<() => void>())
+  const signAll = () => {
+    for (const sign of signs.current) sign()
+  }
+
+  /** Brings the message of an edit to the field when the machine says so. */
   async function takeQueued(edit: QueueEdit) {
-    const { signal } = open.current
-    const ended = await appQueueEdits.alone(edit, signal, async () => {
-      // Another window has it by now.
-      if (!appQueueEdits.has(edit)) return null
-      const answer = await Promise.race([
-        run(edit.command),
-        new Promise<"lost">((resolve) => {
-          const lost = () => resolve("lost")
-          setTimeout(lost, EDIT_ANSWER_MS)
-          signal.addEventListener("abort", lost, { once: true })
-        }),
-      ])
-      if (
-        signal.aborted ||
-        answer === "lost" ||
-        answer === "held" ||
-        // A failure with no code: the message can be out of the queue.
-        answer?.code === null
-      ) {
-        return "lost"
-      }
-      const mine = appQueueEdits.drop(edit)
-      if (answer === null && mine) {
-        sentIntoField(edit.message, edit.message.at ?? null)
-      }
-      return answer
-    })
-    if (signal.aborted) return null
-    const lost = ended === "lost"
-    setEditLost(lost)
-    setError((now) =>
-      lost ? (now ?? EDIT_WAITS) : now === EDIT_WAITS ? null : now,
-    )
-    return ended
+    const { id } = edit.message
+    const settled = () => {
+      setEditing((now) => (now === id ? null : now))
+      setError((now) => (now === EDIT_WAITS ? null : now))
+    }
+    taking.current.add(id)
+    try {
+      await appQueueEdits.take(edit, {
+        signal: open.current.signal,
+        ask: async () => {
+          const answer = await run(edit.command)
+          // A failure with no code: the message can be out of the queue.
+          return answer === "held" || answer?.code === null ? "lost" : answer
+        },
+        onLost: () => {
+          setEditing((now) => (now === id ? null : now))
+          setError((now) => now ?? EDIT_WAITS)
+        },
+        onSign: (again) => {
+          signs.current.add(again)
+          return () => signs.current.delete(again)
+        },
+        onAnswer: (answer) => {
+          settled()
+          if (answer === null) {
+            sentIntoField(edit.message, edit.message.at ?? null)
+            return
+          }
+          setError(
+            answer.code === REFUSAL.queuedUnknown
+              ? "This message left the queue already, so it did not come back to the field."
+              : answer.reason,
+          )
+        },
+      })
+    } finally {
+      taking.current.delete(id)
+      settled()
+    }
   }
 
   // An edit that did not end, also of a page that is gone, asks again with the
   // same command. The machine then says if the edit took the message out, or if
-  // the message started.
-  const settling = React.useRef(false)
-  const settle = React.useEffectEvent(async () => {
-    if (settling.current) return
-    settling.current = true
-    try {
-      for (const edit of appQueueEdits.of(threadId)) await takeQueued(edit)
-    } finally {
-      settling.current = false
+  // the message started. A new state is a sign that the machine answers again.
+  const settle = React.useEffectEvent(() => {
+    signAll()
+    for (const edit of appQueueEdits.of(threadId)) {
+      if (!taking.current.has(edit.message.id)) void takeQueued(edit)
     }
   })
-  const editEnded = editing === null
   React.useEffect(() => {
-    // A new state is a sign that the machine answers again.
-    if (state !== null && editEnded) queueMicrotask(() => void settle())
-  }, [state, editEnded])
-  React.useEffect(() => {
-    if (!editLost || !editEnded) return
-    const again = setInterval(() => void settle(), EDIT_ANSWER_MS)
-    return () => clearInterval(again)
-  }, [editLost, editEnded])
+    if (state !== null) queueMicrotask(settle)
+  }, [state])
 
   // The last stopped message that came back, and its text in the field.
   const returned = React.useRef<{ text: string; back: string } | null>(null)
@@ -1228,7 +1221,7 @@ export function ThreadComposer({
                   pending: steering,
                 }}
                 edit={{
-                  run: (id) => void editQueued(id),
+                  run: editQueued,
                   pending: editing,
                 }}
                 inFlow={docked}
