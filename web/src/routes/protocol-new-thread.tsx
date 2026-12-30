@@ -48,6 +48,8 @@ import {
   REFUSAL,
   type AttachmentRef,
   type Draft,
+  type FolderBranch,
+  type ProviderInfo,
   type Repository,
   type RepositorySetup,
 } from "@jrnxf/tiller/chat/protocol"
@@ -65,7 +67,7 @@ import {
 import * as React from "react"
 
 import { isMedia } from "@/api/attachments"
-import { useFolderBranch } from "@/api/folder-branch"
+import { readBranchForSend, useFolderBranch } from "@/api/folder-branch"
 import { usePlanLimits } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
 import {
@@ -741,6 +743,27 @@ const NO_PROVIDERS: never[] = []
 /** A pick of the branch chip, for one folder of one machine. */
 type BranchAt = { at: string; pick: BranchPick }
 
+/** Where a send starts its thread: the branch of the folder, and the pick. */
+type SendPlace = { branch: FolderBranch | null; pick: BranchPick }
+
+/**
+ * The providers for a folder. Its settings can name another default model, and
+ * a worktree takes the settings of the main checkout.
+ */
+function providersAt(
+  listed: readonly ProviderInfo[],
+  item: RepositoryItem | null,
+  rows: readonly Repository[] | null | undefined,
+  defaults: Repository["defaults"],
+): ProviderInfo[] {
+  const place = item === null ? null : placeOf(item)
+  const named =
+    defaults === undefined || !place?.folder
+      ? rows
+      : [{ folder: place.folder, defaults }]
+  return listed.map((one) => providerIn(one, place, named))
+}
+
 /** What the Mac must do first, or that it is off. */
 type MacLine = { slot: string; text: string; Icon: typeof WifiOffIcon }
 
@@ -1009,7 +1032,7 @@ function NewThreadPage({
   const untrusted = folder !== null && needsTrust(folder, trusted)
   // The checkout or a new worktree. The pick of the owner is for one folder
   // of one machine. An open menu holds what it opened with.
-  const branch = useFolderBranch({
+  const { branch, known: branchKnown } = useFolderBranch({
     client,
     machine,
     folder: untrusted ? null : folder,
@@ -1046,17 +1069,11 @@ function NewThreadPage({
         onPick={pickBranch}
       />
     )
-  // The settings of the folder can name another default model. A worktree
-  // takes the settings of the main checkout.
   const worktreeDefaults = branchPick.worktree ? branch?.defaults : undefined
-  const providers = React.useMemo(() => {
-    const place = item === null ? null : placeOf(item)
-    const named =
-      worktreeDefaults === undefined || !place?.folder
-        ? rows
-        : [{ folder: place.folder, defaults: worktreeDefaults }]
-    return listedProviders.map((one) => providerIn(one, place, named))
-  }, [listedProviders, item, rows, worktreeDefaults])
+  const providers = React.useMemo(
+    () => providersAt(listedProviders, item, rows, worktreeDefaults),
+    [listedProviders, item, rows, worktreeDefaults],
+  )
   const provider = providers.find((p) => p.id === providerId) ?? providers[0]
   const [wantedMode, setPickedMode] = React.useState(draft?.mode ?? null)
   // A draft can name a mode or a provider that is no longer in the list. An
@@ -1166,6 +1183,7 @@ function NewThreadPage({
   const [settingUp, setSettingUp] = React.useState<{
     id: string
     setup: RepositorySetup
+    place: SendPlace
   } | null>(null)
   const [setupError, setSetupError] = React.useState<string | null>(null)
   const [approving, setApproving] = React.useState(false)
@@ -1317,8 +1335,8 @@ function NewThreadPage({
   }
 
   /**
-   * Runs an upload before a send, with Send in its sending state. False: it
-   * failed, the draft changed meanwhile, or the page closed.
+   * Runs an upload or a read before a send, with Send in its sending state.
+   * False: it failed, the draft changed meanwhile, or the page closed.
    */
   async function putFirst(
     put: (signal: AbortSignal) => Promise<string | null>,
@@ -1335,7 +1353,7 @@ function NewThreadPage({
     const reason =
       failed ??
       (after.text !== before.text || !sameFiles(after.files, before.files)
-        ? "The message changed during the upload. Send it again."
+        ? "The message changed before it went. Send it again."
         : null)
     if (reason !== null) setError(reason)
     return reason === null
@@ -1361,7 +1379,7 @@ function NewThreadPage({
     })
     if (!went) return
     setWords(made.words)
-    submit(made.words)
+    void submit(made.words)
   }
 
   const empty = text.trim() === "" && files.length === 0
@@ -1374,19 +1392,66 @@ function NewThreadPage({
     filesOff === null &&
     !sending
 
-  async function start(up: WordsFile | null = words) {
+  /**
+   * Where the thread of a send works. A trusted folder waits for the read of
+   * its branch, as another thread can work in the checkout. Null: the read
+   * failed, and the line under the field says why. A machine that is off
+   * answers no read, and its message waits with the pick that shows.
+   */
+  async function placeForSend(): Promise<SendPlace | null> {
+    const shown = { branch: branch ?? null, pick: branchPick }
+    if (folder === null || untrusted || away || branchKnown) return shown
+    const read: { branch: FolderBranch | null } = { branch: null }
+    const went = await putFirst(async (signal) => {
+      try {
+        read.branch = await readBranchForSend({
+          queries,
+          client,
+          machine,
+          folder,
+          signal,
+        })
+        return null
+      } catch (failure) {
+        return reasonOf(failure)
+      }
+    })
+    return went
+      ? { ...read, pick: branchPickOf(read.branch, ownPick ?? heldPick) }
+      : null
+  }
+
+  async function start(
+    up: WordsFile | null = words,
+    settled: SendPlace | null = null,
+  ) {
     if (item === null || runner === null || !provider || empty || sending)
       return
+    const place = settled ?? (await placeForSend())
+    if (place === null) return
     if (draftFiles.old() && !(await putFirst(draftFiles.putAgain))) return
     const message = firstMessage(up)
     if (tooLarge(message)) return
+    // The read can give another place than the page had at the press, and the
+    // default effort is a setting of the place.
+    const [there = provider] = providersAt(
+      [listedProviders.find(({ id }) => id === provider.id) ?? provider],
+      item,
+      rows,
+      place.pick.worktree ? place.branch?.defaults : undefined,
+    )
+    const effort = newThreadModelPick(
+      there,
+      chosenModel,
+      chosenModel === null ? undefined : picks.lastEfforts[provider.id],
+    ).effort?.value
     const command = createOrRetry(page.retry(), {
       runner,
       place: placeOf(item),
-      pick: branchPick,
-      provider,
-      model: chosenModel ?? provider.defaultModel,
-      ...(modelPick?.effort?.value ? { effort: modelPick.effort.value } : {}),
+      pick: place.pick,
+      provider: there,
+      model: chosenModel ?? there.defaultModel,
+      ...(effort ? { effort } : {}),
       mode,
       text: message.text,
       attachments: message.attachments ?? [],
@@ -1394,7 +1459,7 @@ function NewThreadPage({
     if (command === null) return
     // After a failure, the next Send must be the same thread. The first one
     // can have started, and it then works in the checkout.
-    if (branch) pickBranch(branchPick)
+    if (place.branch !== null) pickBranch(place.pick)
     for (const { ref, file } of draftFiles.filesNow()) {
       if (ref !== null && file !== null)
         keepSentFile(queries, command.thread, ref.id, file)
@@ -1494,7 +1559,7 @@ function NewThreadPage({
     })
   }
 
-  function submit(up: WordsFile | null = words) {
+  async function submit(up: WordsFile | null = words) {
     if (item === null || empty || !ready) return
     // Before the dialogs, so none asks for a message that cannot go.
     if (tooLarge(firstMessage(up))) return
@@ -1502,22 +1567,27 @@ function NewThreadPage({
       if (!untrusted) void start(up)
       return
     }
-    const step = sendStep(item, trusted, setup, branchPick)
-    if (step === "trust") {
+    if (untrusted) {
       setTrustError(null)
       setAsking(true)
       return
     }
-    if (step === "setup" && setup !== null) {
+    // The setup step is for a worktree, so the place comes first.
+    const place = await placeForSend()
+    if (place === null) return
+    if (
+      setup !== null &&
+      sendStep(item, trusted, setup, place.pick) === "setup"
+    ) {
       setSetupError(null)
-      setSettingUp(setup)
+      setSettingUp({ ...setup, place })
       return
     }
-    void start(up)
+    void start(up, place)
   }
 
   /** "Approve and start": the hash that the dialog showed, then the thread. */
-  async function approveAndStart(id: string, hash: string) {
+  async function approveAndStart(id: string, hash: string, place: SendPlace) {
     if (approving) return
     setApproving(true)
     setSetupError(null)
@@ -1535,7 +1605,7 @@ function NewThreadPage({
       return
     }
     // The page closed during the answer: the draft stays, as in `putFirst`.
-    if (page.here()) void start()
+    if (page.here()) void start(words, place)
   }
 
   /**
@@ -1589,7 +1659,11 @@ function NewThreadPage({
       !approvedNow
     ) {
       setSetupError(null)
-      setSettingUp({ id: row.id, setup: now })
+      setSettingUp({
+        id: row.id,
+        setup: now,
+        place: { branch: branch ?? null, pick: branchPick },
+      })
       return
     }
     // The page closed during the answer: the draft stays, as in `putFirst`.
@@ -1961,7 +2035,7 @@ function NewThreadPage({
           <div ref={composerSlot} data-slot="new-thread-composer">
             <ComposerShell
               field={renderField}
-              onSubmit={() => submit()}
+              onSubmit={() => void submit()}
               placeholder="Describe the task"
               label="Task"
               empty={empty}
@@ -2109,11 +2183,12 @@ function NewThreadPage({
           field.current?.focus()
         }}
         onApprove={(hash) => {
-          if (settingUp !== null) void approveAndStart(settingUp.id, hash)
+          if (settingUp !== null)
+            void approveAndStart(settingUp.id, hash, settingUp.place)
         }}
         onSkip={() => {
           setSettingUp(null)
-          void start()
+          void start(words, settingUp?.place)
         }}
       />
     </div>

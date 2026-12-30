@@ -1,6 +1,6 @@
 // The branch of the folder of a new thread, as its machine reads it (thread
 // protocol 5.27).
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, type QueryClient } from "@tanstack/react-query"
 import * as React from "react"
 
 import { useThreadListValue } from "@/app/thread-list"
@@ -12,9 +12,60 @@ import type { ProtocolClient } from "./protocol-client"
 /** A branch can change in a terminal while the page shows. */
 const BRANCH_POLL_MS = 15_000
 
+/** The most time that a send waits for the branch. */
+const SEND_WAIT_MS = 10_000
+
+const branchKey = (machine: string, folder: string | null) => [
+  "protocol",
+  "folder-branch",
+  machine,
+  folder,
+]
+
+/**
+ * Reads the branch of `folder` for a send, and shows it on the page. It
+ * throws the reason in words when the machine gives no answer in time. The
+ * read is not the one of the query: that one ends with its page.
+ */
+export async function readBranchForSend({
+  queries,
+  client,
+  machine,
+  folder,
+  signal,
+}: {
+  queries: QueryClient
+  client: ProtocolClient
+  /** The key of its source. */
+  machine: string
+  folder: string
+  signal: AbortSignal
+}): Promise<FolderBranch | null> {
+  const limit = AbortSignal.timeout(SEND_WAIT_MS)
+  try {
+    const branch = await client.folderBranch(
+      folder,
+      AbortSignal.any([signal, limit]),
+    )
+    queries.setQueryData(branchKey(machine, folder), branch)
+    return branch
+  } catch (error) {
+    const why = limit.aborted
+      ? `No answer in ${SEND_WAIT_MS / 1000}s.`
+      : error instanceof Error
+        ? error.message
+        : ""
+    throw new Error(`The branch of this folder did not load. ${why}`.trim(), {
+      cause: error,
+    })
+  }
+}
+
 /**
  * The branch of `folder`. Undefined: the machine did not say yet. Null: the
- * folder has no branch to show.
+ * folder has no branch to show. `known` is false when a send must read it
+ * first: no answer came since the page opened the folder, or the last read
+ * failed.
  */
 export function useFolderBranch({
   client,
@@ -28,7 +79,7 @@ export function useFolderBranch({
   /** Null: no folder, or one that the owner does not trust. */
   folder: string | null
   away: boolean
-}): FolderBranch | null | undefined {
+}): { branch: FolderBranch | null | undefined; known: boolean } {
   // The threads that work on the machine. A change asks at once.
   const working = useThreadListValue(({ all }) =>
     all
@@ -41,8 +92,8 @@ export function useFolderBranch({
       .toSorted()
       .join(" "),
   )
-  const { data, refetch } = useQuery({
-    queryKey: ["protocol", "folder-branch", machine, folder],
+  const { data, refetch, isError, isFetchedAfterMount } = useQuery({
+    queryKey: branchKey(machine, folder),
     queryFn: ({ signal }) =>
       folder === null ? null : client.folderBranch(folder, signal),
     enabled: folder !== null && !away,
@@ -56,5 +107,7 @@ export function useFolderBranch({
     seen.current = working
     if (folder !== null && !away) void refetch()
   }, [working, folder, away, refetch])
-  return folder === null ? null : data
+  return folder === null
+    ? { branch: null, known: true }
+    : { branch: data, known: isFetchedAfterMount && !isError }
 }
