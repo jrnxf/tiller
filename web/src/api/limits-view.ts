@@ -2,9 +2,12 @@
 // the sidebar foot, the meters of Usage, the usage line of the phone and the
 // limit line of the composer. The shell reads `GET /v1/limits` of its runner.
 // Another device reads those of each machine at its door.
-import { providerLabelOf, shortAge } from "@jrnxf/tiller/chat/client"
-
-import { resetLabel, resetWords } from "@/api/usage-view"
+import {
+  providerLabelOf,
+  resetLabel,
+  resetWords,
+  shortAge,
+} from "@jrnxf/tiller/chat/client"
 
 import type {
   PlanLimits,

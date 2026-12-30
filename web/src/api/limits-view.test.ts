@@ -16,7 +16,6 @@ import {
   planLimitsReadOf,
   quotaOfLimits,
 } from "./limits-view"
-import { resetWords } from "./usage-view"
 
 import type { PlanLimits, ProviderInfo } from "@jrnxf/tiller/chat/protocol"
 
@@ -321,19 +320,4 @@ test("a read again waits while the window is hidden, and reads when it shows", a
     client.unmount()
     client.clear()
   }
-})
-
-// The bug: "Resets Wed 01:58", read on a Wednesday, does not say which one.
-test("a reset time names the date when its weekday can be another day", () => {
-  // Wed 30 Dec 2026, 9:00 in the zone of the test.
-  const from = new Date(2026, 11, 30, 9, 0).getTime()
-  const on = (day: number, hour: number) =>
-    resetWords(new Date(2026, 11, day, hour, 58).getTime(), from)
-  expect([on(30, 11), on(31, 8), on(31, 13), on(35, 13), on(37, 1)]).toEqual([
-    "Resets in 2h 58m",
-    "Resets in 23h 58m",
-    "Resets tomorrow at 1:58 PM",
-    "Resets Mon 1:58 PM",
-    "Resets Wed, Jan 6, 2027, 1:58 AM",
-  ])
 })
