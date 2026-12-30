@@ -1,4 +1,4 @@
-import { isSettled, pullRequestStatus } from "../../protocol"
+import { isSettled, pullRequestStatus, plainTitle } from "../../protocol"
 // The starters of the new thread page: up to three threads of the picked
 // repository whose next step is the owner's. A failed check that no agent
 // fixes comes first, then a thread that needs you, then a pull request
@@ -71,7 +71,7 @@ function starterOf(thread: ListThread, context: ThreadContext): Starter | null {
     return {
       thread: summary.id,
       kind: "you",
-      title: summary.title ?? "Untitled thread",
+      title: plainTitle(summary.title) ?? "Untitled thread",
       line: withAge(owner.text, summary, context.now),
     }
   }

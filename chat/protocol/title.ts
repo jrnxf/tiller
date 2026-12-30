@@ -24,6 +24,29 @@ export const LINE_MARK = /^\s*(#{1,6}\s+|[-*+]\s+|>\s*|\d+\.\s+)/
 /** The bold marks that `firstLine` drops, each place of them. */
 export const BOLD_MARK = /\*\*|__/g
 
+/** A code span: a run of backticks, its text, and the same run again. */
+export const CODE_SPAN = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/g
+
+/** The text of a code span. A space at each end pads it (CommonMark). */
+export function codeText(text: string): string {
+  const padded = text.length > 2 && text.startsWith(" ") && text.endsWith(" ")
+  return padded ? text.slice(1, -1) : text
+}
+
+/**
+ * A title as plain text, for each place that shows one: the marks of its
+ * code spans go, "Fix the `deploy` script" to "Fix the deploy script". Null
+ * for no title. The stored title keeps its marks, and Rename starts with it.
+ */
+export function plainTitle(title: string | null | undefined): string | null {
+  const text = (title ?? "")
+    .replace(CODE_SPAN, (_whole, _ticks: string, code: string) =>
+      codeText(code),
+    )
+    .trim()
+  return text === "" ? null : text
+}
+
 /** A line with no bold marks. The name of a link keeps its own: `__init__`. */
 function plainLine(line: string): string {
   return messageParts(line)

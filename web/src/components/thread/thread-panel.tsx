@@ -46,6 +46,7 @@ import {
   type ThreadTurn,
   modelLabelOf,
   type TonedPart,
+  titleOf,
 } from "@jrnxf/tiller/chat/client"
 import {
   githubSignInOf,
@@ -1547,7 +1548,7 @@ function ChildThreads({
                 <ChildMark state={child.state} />
               </span>
               <span className="min-w-0 flex-1 truncate">
-                {child.title ?? "New thread"}
+                {titleOf(child)}
                 <span className="sr-only">
                   , {childStateWords[child.state]}
                 </span>
@@ -1572,7 +1573,7 @@ function ChildThreads({
                 variant="ghost"
                 size="xs"
                 className="mr-0.5 shrink-0"
-                aria-label={`Stop ${child.title ?? "New thread"}`}
+                aria-label={`Stop ${titleOf(child)}`}
                 disabled={stopping !== null}
                 onClick={() => onStop(child, turn)}
               >

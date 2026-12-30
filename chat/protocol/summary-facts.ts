@@ -30,7 +30,7 @@ import {
   type ThreadSpent,
   type ThreadSubagents,
 } from "./thread"
-import { LINE_MARK } from "./title"
+import { CODE_SPAN, codeText, LINE_MARK } from "./title"
 
 import type {
   ApprovalEvent,
@@ -191,9 +191,6 @@ function headOf(line: string, max: number): string {
 
 // --- Plain text --------------------------------------------------------------
 
-/** A code span: a run of backticks, its text, and the same run again. */
-const CODE_SPAN = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/g
-
 /** The place of a code span while the marks around it go. */
 const HELD_SPAN = /\uE000(\d+)\uE001/g
 
@@ -246,10 +243,7 @@ export function plainLine(line: string): string {
     .replace(/[\uE000\uE001]/g, "")
     .replace(LINE_MARK, "")
     .replace(CODE_SPAN, (_whole, _ticks: string, text: string) => {
-      // A space at each end pads a code span (CommonMark).
-      const padded =
-        text.length > 2 && text.startsWith(" ") && text.endsWith(" ")
-      spans.push(padded ? text.slice(1, -1) : text)
+      spans.push(codeText(text))
       return `\uE000${spans.length - 1}\uE001`
     })
   return held

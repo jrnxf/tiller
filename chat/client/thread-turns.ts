@@ -34,6 +34,7 @@ import {
   type ThreadStartEvent,
   type TurnFold,
   type UserMessageEvent,
+  plainTitle,
 } from "../protocol"
 import {
   automationReceiptOf,
@@ -1901,7 +1902,7 @@ export function threadStartOf(
  * The title of a thread: the newest `title` of `thread.start` and
  * `thread.update`. When it is empty, the first line of the first message of
  * the owner: the runner writes no title for a thread that the app makes
- * (spec 5.2). Null when the thread has neither.
+ * (spec 5.2). As plain text (`plainTitle`). Null when the thread has neither.
  */
 export function threadTitle(entries: readonly ThreadEntry[]): string | null {
   let title: string | null = null
@@ -1910,13 +1911,13 @@ export function threadTitle(entries: readonly ThreadEntry[]): string | null {
       continue
     }
     const value = field(event, "title")
-    if (typeof value === "string") title = value.trim() === "" ? null : value
+    if (typeof value === "string") title = plainTitle(value)
   }
   if (title !== null) return title
   const first = entries.find((e) => isUserMessage(e.event))?.event
   const line =
     first !== undefined && isUserMessage(first) ? firstLine(first.text) : ""
-  return line === "" ? null : line
+  return plainTitle(line)
 }
 
 /**

@@ -14,6 +14,7 @@ import {
   type OpenQuestionCard,
   type QuestionDraft,
 } from "@jrnxf/tiller/chat/client"
+import { plainTitle } from "@jrnxf/tiller/chat/protocol"
 import {
   CheckIcon,
   CircleHelpIcon,
@@ -561,7 +562,7 @@ export function QuestionCardView({
                 id={titleId}
                 className="text-sm font-semibold wrap-break-word text-foreground"
               >
-                {title}
+                {plainTitle(title)}
                 {item?.multiSelect === true && (
                   <span className="font-normal text-muted-foreground">
                     {" "}
@@ -650,7 +651,7 @@ export function QuestionCardView({
                       className="flex w-full flex-col rounded-lg border px-3 py-2 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
                     >
                       <span className="text-xs text-muted-foreground">
-                        {q.question}
+                        {plainTitle(q.question)}
                       </span>
                       <span
                         className={cn(
@@ -765,13 +766,13 @@ export function AnsweredQuestionCard({ card }: { card: AnsweredQuestion }) {
         >
           <CheckIcon className="size-3.5" />
         </span>
-        {card.title}
+        {plainTitle(card.title)}
       </header>
       <div className="flex flex-col gap-2.5 px-3.5 pt-2.5 pb-3">
         {card.rows.map((row, index) => (
           <div key={index} className="flex flex-col gap-0.5">
             <p className="mb-0.5 text-ui wrap-break-word text-soft-foreground">
-              {row.question}
+              {plainTitle(row.question)}
             </p>
             {row.skipped ? (
               // A reply that skips this one question: no tick, in the muted
