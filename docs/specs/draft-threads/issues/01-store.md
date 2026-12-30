@@ -1,6 +1,6 @@
 # The store of the unsent threads
 
-Status: open.
+Status: built, in review.
 
 Wave 1. Spec: [draft threads](../spec.md), section 4.
 
@@ -23,6 +23,8 @@ The page and the rows share this contract.
 2. "a bad entry drops alone": one bad entry takes all drafts with it.
 3. "a discard survives a crash": a discard with no undo and a restart brings the draft back later, or an undo has lost the files.
 4. "a sweep keeps new bytes": the start of one window deletes a file that another window is adding.
+5. "a full storage takes the words out of the open page": the storage of the window refuses a write with no error, and the draft is gone at once.
+6. "a removed device gets its drafts back": the page writes its draft once more as it closes, after the clear.
 
 ## Dependencies
 

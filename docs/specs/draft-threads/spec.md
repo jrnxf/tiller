@@ -67,7 +67,9 @@ export type UnsentStore = {
   read(id: string): UnsentThread | null
   /**
    * Makes or changes a draft. A draft with no text and no files goes from
-   * the store, and a later write with the same id makes it again.
+   * the store, and a later write with the same id makes it again. So does a
+   * write of other fields after a discard or a `remove`: a page stops its
+   * writes before it calls one of them.
    */
   write(id: string, fields: UnsentFields): void
   /**
@@ -77,13 +79,19 @@ export type UnsentStore = {
   hide(id: string): () => void
   /** Keeps the bytes of a file. Rejects when the device cannot. */
   putFile(id: string, key: string, file: File): Promise<void>
-  /** The kept file, or null when the device has it no more. */
+  /**
+   * The kept file, or null when the device has it no more. Rejects when the
+   * device does not answer: the file can still be there.
+   */
   file(id: string, key: string): Promise<File | null>
   /** Takes the draft out of the list. The call it gives puts it back. */
   discard(id: string): () => void
   /** The thread started: the draft and its files go for good. */
   remove(id: string): void
-  /** Drops all: the machine removed this device. */
+  /**
+   * Drops all: the machine removed this device. This page keeps nothing
+   * after it, so a page that closes writes no draft back.
+   */
   clear(): Promise<void>
   subscribe(listener: () => void): () => void
 }
@@ -95,6 +103,7 @@ Rules:
 - An entry that does not parse drops alone. An entry that storage refuses stays in memory.
 - A discard is a mark with a time in the entry. A mark older than 1 minute goes for good, with its bytes, at the next start. So a crash during the undo loses nothing.
 - Bytes with no draft go at a start, only when they are older than 1 day. A second window can be between its two writes.
+- A file that a draft names no more goes the same way, at a start and after 1 day.
 - Nothing reads the thread list when the module loads: that breaks the pairing page.
 
 ## 5. The page
