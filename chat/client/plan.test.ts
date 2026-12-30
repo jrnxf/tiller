@@ -113,6 +113,7 @@ function turn(
     origin: null,
     startLines: [],
     messages: [],
+    steers: [],
     notices: [],
     calls: [],
     steps: steps.map((step) => ({

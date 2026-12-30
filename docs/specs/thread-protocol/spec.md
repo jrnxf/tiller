@@ -277,6 +277,7 @@ A command is `{ id, thread, type, ... }`. The sender makes the id, a UUID. An ap
 | `thread.create` | The runner, the place, the provider, the model, the permission mode, and a first message. Optional: `parent`, the id of the parent thread, `from` (section 5.2), and `title`, which the runner copies to `thread.start` | New |
 | `message.send` | A draft with its id, text, attachments, notes and time zone, and `how`: `auto`, `steer` or `interrupt`. Optional: `from`, and `session` and `options` for the turn of the message (section 5.2). The runner refuses an option that its driver does not take. A sender gives the two only to a runner that names the feature `turn.setup` in `hello` (section 5.6) | `send` |
 | `queue.remove` | The id of a queued message | `removeQueued` |
+| `queue.steer` | The id of a queued message. It leaves the queue and goes into the turn that runs, as a `steer` entry. Refused with `queued_unknown` when it is not in the queue | `send` |
 | `turn.cancel` | The id of the turn | `cancel` |
 | `turn.retry` | Nothing | `retry` |
 | `approval.answer` | The id of the approval, the answer or an option id, and a note | `answerApproval` |

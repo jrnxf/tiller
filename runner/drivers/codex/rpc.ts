@@ -12,6 +12,7 @@ type Message = z.infer<typeof incoming>
 type Pending = {
   method: string
   resolve: (value: unknown) => void
+  taken?: (() => void) | undefined
   reject: (error: Error) => void
 }
 
@@ -103,6 +104,7 @@ export function startCodex(
         new Error(`Codex ${request.method} failed (${error.code}).`),
       )
     } else if ("result" in answer.data) {
+      request.taken?.()
       request.resolve(result)
     } else {
       skip(request.method)
@@ -156,11 +158,15 @@ export function startCodex(
   ) {
     write({ id, ...answer })
   }
-  function request(method: string, params?: unknown) {
+  /**
+   * `taken` runs as the result comes, before the next message of Codex. The
+   * promise resolves later: a message of the same read comes before it.
+   */
+  function request(method: string, params?: unknown, taken?: () => void) {
     return new Promise<unknown>((resolve, reject) => {
       const id = ++next
       write({ id, method, params })
-      pending.set(id, { method, resolve, reject })
+      pending.set(id, { method, resolve, reject, taken })
     })
   }
   async function read<T>(

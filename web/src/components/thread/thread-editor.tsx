@@ -17,6 +17,7 @@ import { fieldHeight } from "./composer-frame"
 import { FileRow, fileText, useFileMatches, type FileMatch } from "./file-menu"
 import { chipClass, chipTitle, linkText, pastedText } from "./thread-reference"
 import { useThreadTitles } from "@/app/thread-list"
+import { matchesKey } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 
 // A single plain text block, including literal newlines. No HTML paste,
@@ -131,6 +132,8 @@ type Props = {
   value: string
   onChange(text: string): void
   submit(): void
+  /** Queues the message (the `queue-message` key). Unset: the key submits. */
+  queue?(): void
   disabled: boolean
   placeholder: string
   label: string
@@ -238,7 +241,8 @@ export function ThreadEditor(props: Props) {
     if (event.shiftKey) {
       const view = editor.current?.view
       if (view) view.dispatch(view.state.tr.insertText("\n").scrollIntoView())
-    } else props.submit()
+    } else if (props.queue && matchesKey(event, "queue-message")) props.queue()
+    else props.submit()
     return true
   }
 

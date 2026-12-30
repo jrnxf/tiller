@@ -19,6 +19,7 @@ import type {
   RunCancelEvent,
   RunStartEvent,
   SlashCommand,
+  SteerDropEvent,
   SteerEvent,
   StoredEventBody,
   EndedTask,
@@ -64,7 +65,7 @@ export type DriverDraft = Draft & { files?: readonly DriverFile[] }
 /** The commands that the queue does. The runner routes the others. */
 export type QueueCommand = Extract<
   Command,
-  { type: "message.send" | "queue.remove" | "turn.cancel" }
+  { type: "message.send" | "queue.remove" | "queue.steer" | "turn.cancel" }
 >
 
 /**
@@ -103,6 +104,11 @@ export type Driver = {
    */
   readonly attachments?: boolean
   /**
+   * The driver takes a message into the turn that runs. A driver that leaves
+   * it out takes none: the thread offers the queue in place of a steer.
+   */
+  readonly steers?: boolean
+  /**
    * Start a turn with a message. With `fresh`, the turn starts a new session
    * of the provider, so the agent sees no turn before it. The process that
    * the driver kept, and its tasks, end first. A later `start` goes on in
@@ -118,7 +124,12 @@ export type Driver = {
    * agent as its prompt (runner spec 5.5). It resolves as `start` does.
    */
   resume(turn: string, data: DriverData, note: string): Promise<void>
-  /** Send a message into the turn that runs. */
+  /**
+   * Send a message into the turn that runs. The agent reads it before its
+   * next model call: the driver then gives a `steer.read` event with the id
+   * of the draft. A message that the agent never read comes back in `unread`
+   * of the outcome, so it is not lost.
+   */
   steer(turn: string, message: DriverDraft): Promise<void>
   /**
    * Stop a turn. Unlike the other requests, it resolves only when the turn
@@ -167,7 +178,14 @@ export type Driver = {
  * How a turn ended (runner spec 5.3). The thread host stages `result` as the
  * last entry of the turn.
  */
-export type TurnOutcome = { result: ResultEvent }
+export type TurnOutcome = {
+  result: ResultEvent
+  /**
+   * The draft ids of the steers that the agent did not read, in order. The
+   * agent never reads them later, so the queue can send each one again.
+   */
+  unread?: readonly string[]
+}
 
 /**
  * A question about a tool call. The thread host adds the `id` and the state
@@ -370,6 +388,8 @@ export const QUEUE_REFUSAL = {
    * changed nothing. A retry of the command gets this receipt again.
    */
   agentFailed: "agent_failed",
+  /** The waiting message needs a turn of its own, so it cannot steer. */
+  ownTurn: "own_turn",
 } as const
 
 /**
@@ -399,6 +419,7 @@ export function stoppedResult(result: ResultEvent): ResultEvent {
 export type QueueEvent =
   | (UserMessageEvent & { command: string })
   | (SteerEvent & { command: string })
+  | SteerDropEvent
   | RunCancelEvent
   | RunStartEvent
   | ResultEvent
@@ -492,8 +513,12 @@ export type ThreadQueue = {
    * with no turn until the next `message.send`, which queues its own message
    * and then starts the first one. The same holds when a log write fails
    * after the driver stopped a turn.
+   *
+   * `unread` holds the draft ids of the steers that the agent never read.
+   * They go to the front of the queue, as in Claude Code. The host stages
+   * their `steer.drop` entries, because those go before the `result`.
    */
-  ended(turn: string): Promise<Step>
+  ended(turn: string, unread?: readonly string[]): Promise<Step>
   /**
    * Starts the first waiting message when no turn runs, as at the end of a
    * turn: the step of "Take new runs" (runner spec 5.14). It does nothing

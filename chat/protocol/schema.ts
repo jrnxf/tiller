@@ -429,6 +429,7 @@ export const steerEventSchema = z.looseObject({
   attachments: z.array(attachmentRefSchema).optional(),
   notes: z.array(noteSchema).optional(),
   timeZone: deviceTimeZone,
+  from: z.lazy(() => messageFromSchema).optional(),
   lines: z.array(z.string()).optional(),
 })
 

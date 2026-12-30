@@ -1047,6 +1047,75 @@ function EndLine({
   )
 }
 
+/** A message of the owner: its device, its files and its bubble. */
+function OwnerMessage({
+  message,
+  waiting = false,
+}: {
+  message: ThreadTurn["messages"][number]
+  /** The agent has not read it yet: it is faded, with a clock beside it. */
+  waiting?: boolean
+}) {
+  return (
+    <>
+      <DeviceLine message={message} />
+      {message.attachments !== undefined && message.attachments.length > 0 && (
+        <ThreadFiles files={message.attachments} />
+      )}
+      {/* A message of files alone shows no empty bubble. */}
+      {(message.text !== "" ||
+        message.notes !== undefined ||
+        (message.attachments?.length ?? 0) === 0) && (
+        <div
+          data-slot="thread-message"
+          data-waiting={waiting || undefined}
+          // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
+          className="relative mb-1 max-w-[84%] self-end rounded-xl bg-muted px-3 py-2 text-[13.5px]/[21px] wrap-break-word whitespace-pre-wrap"
+        >
+          <div
+            className={cn(
+              "transition-opacity duration-150 ease-out",
+              waiting && "opacity-60",
+            )}
+          >
+            <ThreadMessage text={message.text} />
+            {message.notes !== undefined && (
+              <NoteList
+                notes={message.notes}
+                className={message.text === "" ? undefined : "mt-2"}
+              />
+            )}
+          </div>
+          {/* Beside the bubble, so the read moves nothing. */}
+          {waiting && (
+            <span
+              data-slot="thread-message-waiting"
+              title="The agent reads this at its next step"
+              className="absolute right-full bottom-2.5 mr-2 text-muted-foreground"
+            >
+              <ClockIcon aria-hidden className="size-3.5" />
+              <span className="sr-only">Not read yet</span>
+            </span>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+/** The messages that the owner sent into the turn, after one of its texts. */
+function Steers({ turn, after }: { turn: ThreadTurn; after: number | null }) {
+  return turn.steers
+    .filter((steer) => steer.after === after)
+    .map((steer) => (
+      <OwnerMessage
+        key={steer.id}
+        message={steer.message}
+        waiting={steer.waiting}
+      />
+    ))
+}
+
 const NONE: readonly ThreadTurn[] = []
 
 /**
@@ -1099,34 +1168,8 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
             />
           ))}
       {turn.messages.map((message, index) => (
-        <React.Fragment
-          // A message has no id of its own, and the messages never reorder.
-          key={index}
-        >
-          <DeviceLine message={message} />
-          {message.attachments !== undefined &&
-            message.attachments.length > 0 && (
-              <ThreadFiles files={message.attachments} />
-            )}
-          {/* A message of files alone shows no empty bubble. */}
-          {(message.text !== "" ||
-            message.notes !== undefined ||
-            (message.attachments?.length ?? 0) === 0) && (
-            <div
-              data-slot="thread-message"
-              // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
-              className="mb-1 max-w-[84%] self-end rounded-xl bg-muted px-3 py-2 text-[13.5px]/[21px] wrap-break-word whitespace-pre-wrap"
-            >
-              <ThreadMessage text={message.text} />
-              {message.notes !== undefined && (
-                <NoteList
-                  notes={message.notes}
-                  className={message.text === "" ? undefined : "mt-2"}
-                />
-              )}
-            </div>
-          )}
-        </React.Fragment>
+        // A message has no id of its own, and the messages never reorder.
+        <OwnerMessage key={index} message={message} />
       ))}
       {turn.startLines.map((line, index) => (
         <SystemLine key={index} line={line} />
@@ -1157,15 +1200,18 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
           <SystemLine key={index} line={line} />
         ),
       )}
+      <Steers turn={turn} after={null} />
       {/* The texts before the answer stay in view, while the turn runs and after it ends. */}
       {turn.notes.map((note) => (
-        <ReplyText
-          key={note.step}
-          entry={turn.stepEnds.get(note.step)}
-          answer={false}
-          text={note.text}
-          streaming={false}
-        />
+        <React.Fragment key={note.step}>
+          <ReplyText
+            entry={turn.stepEnds.get(note.step)}
+            answer={false}
+            text={note.text}
+            streaming={false}
+          />
+          <Steers turn={turn} after={note.step} />
+        </React.Fragment>
       ))}
       {turn.answer !== null && (
         // The answer has no style of its own, as in the products of the
@@ -1181,6 +1227,9 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
           text={answerText(turn.answer)}
           streaming={turn.answer.streaming}
         />
+      )}
+      {turn.answerStep !== null && (
+        <Steers turn={turn} after={turn.answerStep} />
       )}
       <Receipts receipts={turn.receipts} />
       {/* Under the text, where new text comes, as Codex and Claude Code place their live line. */}

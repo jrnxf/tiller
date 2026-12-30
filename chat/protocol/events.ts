@@ -19,7 +19,7 @@
 //   message_delta.
 // - A live cost during a query. Cost arrives with each result.
 
-import type { Note } from "./session"
+import type { MessageFrom, Note } from "./session"
 
 export type Json =
   | null
@@ -262,6 +262,8 @@ export type SteerEvent = {
   notes?: Note[]
   /** The time zone of the device that sent it (`Draft`). */
   timeZone?: string
+  /** The device of the owner that sent it, as on a `user.message`. */
+  from?: MessageFrom
   /**
    * The `Attached:` lines of its files in the sandbox. A Send now after a
    * restart sends them again (spec 5.3).

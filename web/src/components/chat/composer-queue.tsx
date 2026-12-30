@@ -4,6 +4,7 @@
 // action hides its button.
 import {
   CornerDownLeftIcon,
+  CornerDownRightIcon,
   PencilIcon,
   RotateCcwIcon,
   ScissorsIcon,
@@ -48,6 +49,8 @@ export type QueueEntry = {
   status?: React.ReactNode
   /** The host does not have the message yet, so its controls wait. */
   waiting?: boolean
+  /** The turn that runs can take the message (`steer`). */
+  steers?: boolean
 }
 
 /** An action on one message of the queue, by its id. */
@@ -90,6 +93,7 @@ export function ComposerQueue({
   notes = NONE,
   outgoing = null,
   sendNow,
+  steer,
   remove,
 }: {
   /** The messages that wait for their turn, in order. */
@@ -106,6 +110,8 @@ export function ComposerQueue({
    * queued message has no Send now, as no turn runs to cut.
    */
   sendNow?: QueueAction & { can: boolean }
+  /** Sends a queued message into the turn that runs. Unset: no Steer. */
+  steer?: QueueAction
   /** Takes back a queued message. Unset: no remove button. */
   remove?: QueueAction
 }) {
@@ -146,6 +152,12 @@ export function ComposerQueue({
                       : undefined
                   }
                   sending={sendNow?.pending === item.id}
+                  onSteer={
+                    steer !== undefined && item.steers === true
+                      ? () => steer.run(item.id)
+                      : undefined
+                  }
+                  steering={steer?.pending === item.id}
                   removing={remove?.pending === item.id}
                   waiting={item.waiting === true}
                   onRemove={
@@ -406,6 +418,8 @@ function QueuedSteer({
   item,
   onSendNow,
   sending,
+  onSteer,
+  steering = false,
   onRemove,
   removing,
   waiting = false,
@@ -414,6 +428,9 @@ function QueuedSteer({
   /** Set for the first queued steer of a working run. */
   onSendNow: (() => void) | undefined
   sending: boolean
+  /** Unset: the turn that runs cannot take the message. */
+  onSteer?: (() => void) | undefined
+  steering?: boolean
   /** Unset: the host cannot take back a message. */
   onRemove: (() => void) | undefined
   removing: boolean
@@ -447,13 +464,29 @@ function QueuedSteer({
             Send now
           </Button>
         )}
+        {onSteer !== undefined && (
+          <Button
+            size="xs"
+            variant="outline"
+            title="Send it into the turn that runs"
+            disabled={steering || waiting}
+            onClick={onSteer}
+          >
+            {steering ? (
+              <Spinner className="size-3" />
+            ) : (
+              <CornerDownRightIcon />
+            )}
+            Steer
+          </Button>
+        )}
         {onRemove !== undefined && (
           <QueueItemAction
             aria-label="Remove the queued message"
             title="Remove the queued message"
-            aria-disabled={removing || waiting}
+            aria-disabled={removing || steering || waiting}
             className="aria-disabled:pointer-events-none aria-disabled:opacity-40"
-            onClick={removing || waiting ? undefined : onRemove}
+            onClick={removing || steering || waiting ? undefined : onRemove}
           >
             <XIcon />
           </QueueItemAction>

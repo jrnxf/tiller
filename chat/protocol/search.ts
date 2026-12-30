@@ -62,7 +62,7 @@ type SearchFields = { type: string; [key: string]: unknown }
  */
 export function searchText(event: SearchFields): string | null {
   let text: unknown = null
-  if (event.type === "user.message") text = event.text
+  if (event.type === "user.message" || event.type === "steer") text = event.text
   if (event.type === "step.end" && event.kind !== "tool") text = event.text
   if (event.type === "question" && Array.isArray(event.questions)) {
     const items: unknown[] = event.questions

@@ -33,6 +33,7 @@ import {
   sendCommand,
   sendHowOf,
   sendPlace,
+  steerQueuedCommand,
   uniqueNotes,
   withOutbox,
   type Delivery,
@@ -97,9 +98,16 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { InputGroupButton } from "@/components/ui/input-group"
+import { Kbd } from "@/components/ui/kbd"
 import { Spinner } from "@/components/ui/spinner"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { useIsPhone } from "@/hooks/use-media-query"
 import { useMinute } from "@/hooks/use-minute"
+import { keyAria, keyLabel, keyRow, type KeyChord } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 
 import type { Command, SendHow } from "@jrnxf/tiller/chat/protocol"
@@ -173,7 +181,8 @@ export function ThreadComposer({
   pending?: readonly string[]
 }) {
   const machineKey = useMachineKey()
-  const { log, turns, toEnd, provider, viewState, showEarly } = useThreadView()
+  const { log, turns, toEnd, provider, viewState, showEarly, showSteers } =
+    useThreadView()
   const state = log.state
   const controls = composerControls(viewState)
   const turn = cancelTurnOf(turns)
@@ -286,17 +295,20 @@ export function ThreadComposer({
   const shown = withKept.filter(
     (o) => !landed.includes(o) && !outgoingLanded(o, log.entries, state),
   )
-  // A message shows in its final place from the send: as the next turn, or
-  // in the queue. One that failed, or that waits for a machine that is
+  // A message shows in its final place from the send: as the next turn, in
+  // the turn that runs, or in the queue. One that failed, or that waits for a machine that is
   // away, shows over the composer with its line and its actions.
   const placed = shown.filter(
     (o) => o.place !== undefined && o.state !== "refused" && o.state !== "held",
   )
   const early = placed.findLast((o) => o.place === "turn") ?? null
   const joining = placed.filter((o) => o.place === "queue")
+  const earlySteers = placed.filter((o) => o.place === "steer")
   const pendingMessages = shown.filter(
-    (o) => o !== early && !joining.includes(o),
+    (o) => o !== early && !joining.includes(o) && !earlySteers.includes(o),
   )
+  // Before the paint too. The view keeps its list while the steers stay.
+  React.useLayoutEffect(() => showSteers(earlySteers))
   // The last message that showed as a turn. The view drops it by itself once
   // the stream returned it and its state.
   const lastEarly = React.useRef<Outgoing | null>(null)
@@ -367,6 +379,7 @@ export function ThreadComposer({
     })
   }, [stopId, client, threadId])
   const [removing, setRemoving] = React.useState<string | null>(null)
+  const [steering, setSteering] = React.useState<string | null>(null)
   const draftFiles = useDraftFiles({
     client,
     limits: controls.attachments,
@@ -663,6 +676,21 @@ export function ThreadComposer({
     setRemoving(null)
   }
 
+  /** "Steer" of a queued message: it goes into the turn that runs. */
+  async function steerQueued(queued: string) {
+    setSteering(queued)
+    const answer = await run(steerQueuedCommand(threadId, queued))
+    // It left the queue in the meantime, so it is on its way already.
+    const left =
+      answer !== null &&
+      answer !== "held" &&
+      answer.code === REFUSAL.queuedUnknown
+    setError(
+      answer === null || answer === "held" || left ? null : answer.reason,
+    )
+    setSteering(null)
+  }
+
   async function pick(option: string, value: string) {
     setSent((all) => ({ ...all, [option]: value }))
     const reason = await act(optionCommand(threadId, option, value))
@@ -682,12 +710,19 @@ export function ThreadComposer({
     controls.send !== null
       ? {
           how: sendHowOf(controls.send),
-          label: controls.send === "queue" ? "Queue" : "Send",
+          label:
+            controls.send === "queue"
+              ? "Queue"
+              : controls.send === "steer"
+                ? "Steer"
+                : "Send",
         }
       : controls.sendNow
         ? { how: "interrupt", label: "Send now" }
         : null
   const sendNow = controls.sendNow && controls.send !== null && !empty
+  // Send steers, so the queue has its own button and key.
+  const steers = controls.send === "steer"
 
   const queued: QueueEntry[] = (state?.queued ?? []).map((q) => {
     // A message that the owner did not write names its sender here too.
@@ -704,6 +739,14 @@ export function ThreadComposer({
         : {
             status: <QueueSender from={notice} />,
           }),
+      // Only the words of the owner go into a turn that runs, and a message
+      // with a setup needs a turn of its own.
+      ...(steers &&
+      notice === null &&
+      q.session === undefined &&
+      q.options === undefined
+        ? { steers: true }
+        : {}),
     }
   })
   for (const { command } of joining) {
@@ -733,6 +776,7 @@ export function ThreadComposer({
       fieldRef={field}
       value={text}
       onChange={setText}
+      {...(steers ? { queue: () => submit("auto") } : {})}
       threadId={threadId}
       commands={state?.commands}
       findFiles={(q, signal) =>
@@ -826,6 +870,10 @@ export function ThreadComposer({
               <ComposerQueue
                 queued={queued}
                 label="queued for the next turn"
+                steer={{
+                  run: (id) => void steerQueued(id),
+                  pending: steering,
+                }}
                 remove={{
                   run: (id) => void remove(id),
                   pending: removing,
@@ -864,15 +912,22 @@ export function ThreadComposer({
           }
           options={
             <>
+              {steers && !empty && (
+                <SendOption
+                  label="Queue"
+                  hint="Wait for the next turn"
+                  chord={keyRow("queue-message").chord}
+                  off={off}
+                  run={() => submit("auto")}
+                />
+              )}
               {sendNow && (
-                <InputGroupButton
-                  size="pick"
-                  aria-disabled={off}
-                  className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
-                  onClick={() => submit("interrupt")}
-                >
-                  Send now
-                </InputGroupButton>
+                <SendOption
+                  label="Send now"
+                  hint="Stop the turn and send"
+                  off={off}
+                  run={() => submit("interrupt")}
+                />
               )}
               {!phone && mode !== null && (
                 <Pick
@@ -902,7 +957,9 @@ export function ThreadComposer({
                 // takes the mode of now. "Send now" stays.
                 onSendAsFile={() =>
                   void sendAsFile(
-                    large.how === "interrupt"
+                    // "Queue" stays too, where Send steers.
+                    large.how === "interrupt" ||
+                      (large.how === "auto" && steers)
                       ? large.how
                       : (primary?.how ?? large.how),
                   )
@@ -947,6 +1004,45 @@ export function ThreadComposer({
         )}
       </div>
     </div>
+  )
+}
+
+/** Another way to send the message, beside Send: what it does on a hover. */
+function SendOption({
+  label,
+  hint,
+  chord,
+  off,
+  run,
+}: {
+  label: string
+  hint: string
+  chord?: KeyChord
+  off: boolean
+  run: () => void
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <InputGroupButton
+            size="pick"
+            aria-disabled={off}
+            {...(chord === undefined
+              ? {}
+              : { "aria-keyshortcuts": keyAria(chord) })}
+            className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+            onClick={run}
+          />
+        }
+      >
+        {label}
+      </TooltipTrigger>
+      <TooltipContent>
+        {hint}
+        {chord !== undefined && <Kbd>{keyLabel(chord)}</Kbd>}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 

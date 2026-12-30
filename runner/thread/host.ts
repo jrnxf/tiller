@@ -31,6 +31,9 @@ import {
   type DeltaEvent,
   type Draft,
   type Entry,
+  type QueuedDraft,
+  type SteerDropEvent,
+  type SteerEvent,
   type KeptCommand,
   type MessageFrom,
   type OpenState,
@@ -558,7 +561,7 @@ export type ThreadFacts = {
 /** The entry is a message of the owner: no `from`, or that of a device. */
 function isOwnerMessage(entry: Entry): boolean {
   const event = entry.event as { type: string; from?: MessageFrom }
-  if (event.type !== "user.message") return false
+  if (event.type !== "user.message" && event.type !== "steer") return false
   return event.from === undefined || isDeviceFrom(event.from)
 }
 
@@ -670,6 +673,11 @@ type Facts = {
   summary: SummaryFold
   approvals: Map<string, Approval>
   questions: Map<string, Question>
+  /**
+   * The steers that the agent has not read, by draft id, while their turn
+   * has no end in the log. After a crash, they go back to the queue.
+   */
+  steers: Map<string, { turn: string; queued: QueuedDraft }>
   lastRunStart?: RunStartEvent
   /**
    * The `seq` of the last `result` of a cut turn that waits for the owner
@@ -764,6 +772,7 @@ function emptyFacts(): Facts {
     summary: emptySummaryFold(),
     approvals: new Map(),
     questions: new Map(),
+    steers: new Map(),
     ownerWaitSeq: null,
     lastSetup: {},
     freshWaits: false,
@@ -880,7 +889,11 @@ function observe(facts: Facts, entry: Entry, thread: string) {
         facts.runTurn = turn
       }
       return
+    case "run.cancel":
+      endSteers(facts, turn)
+      return
     case "result":
+      endSteers(facts, turn)
       if (
         facts.turnOptions?.turn === turn &&
         event.subtype !== RESTART_SUBTYPE.resume
@@ -919,6 +932,13 @@ function observe(facts: Facts, entry: Entry, thread: string) {
     case "steer":
       // Only the owner steers (`message.send` of the queue).
       keepAsked(facts, turn, event)
+      if (turn !== undefined) {
+        facts.steers.set(event.id, { turn, queued: queuedSteer(entry, event) })
+      }
+      return
+    case "steer.read":
+    case "steer.drop":
+      facts.steers.delete(event.id)
       return
     case "approval":
       if (turn !== undefined) {
@@ -940,6 +960,28 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       if (question) question.state = "closed"
       return
     }
+  }
+}
+
+function endSteers(facts: Facts, turn: string | undefined) {
+  for (const [id, steer] of facts.steers) {
+    if (steer.turn === turn) facts.steers.delete(id)
+  }
+}
+
+/** A steer as a message of the queue, as it was when the owner sent it. */
+function queuedSteer(entry: Entry, event: SteerEvent): QueuedDraft {
+  const { command } = event as { command?: unknown }
+  return {
+    id: typeof command === "string" ? command : event.id,
+    text: event.text,
+    at: entry.at,
+    logSeq: entry.seq,
+    draftId: event.id,
+    ...(event.attachments ? { attachments: event.attachments } : {}),
+    ...(event.notes ? { notes: event.notes } : {}),
+    ...(event.timeZone ? { timeZone: event.timeZone } : {}),
+    ...(event.from ? { from: event.from } : {}),
   }
 }
 
@@ -1451,6 +1493,10 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   for (const one of store.receipts(thread)) kept.set(one.command.id, one)
   const saved = store.driver(thread)
 
+  // The steers that the agent did not read in the turn that ended last. A
+  // stop reads them at once: `endTurn` comes after the job that stops.
+  let unreadSteers: { turn: string; ids: readonly string[] } | null = null
+
   const sink: DriverSink = {
     event(turn, event) {
       if (closed) return
@@ -1466,6 +1512,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     },
     ended(turn, outcome) {
       if (closed) return
+      unreadSteers = { turn, ids: outcome.unread ?? [] }
       void serial(() => endTurn(turn, outcome)).catch(() => undefined)
     },
     approval(turn, request) {
@@ -2231,6 +2278,12 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     return { ...placed, files: await options.copies.files(thread, refs) }
   }
 
+  // The steers that a crash cut before the agent read them go first, as at
+  // the end of a turn. `recover` writes their `steer.drop` entries.
+  const savedQueue = [
+    ...Array.from(facts.steers.values(), (steer) => steer.queued),
+    ...(store.queue(thread)?.queued ?? []),
+  ]
   const queue = makeQueue({
     driver: {
       get modes() {
@@ -2285,7 +2338,10 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       },
       steer: async (turn, message) =>
         needDriver().steer(turn, await withCopies(message)),
-      stop: (turn) => needDriver().stop(turn),
+      stop: async (turn) => {
+        await needDriver().stop(turn)
+        return unreadSteers?.turn === turn ? unreadSteers.ids : []
+      },
     },
     append(turn, event) {
       // The create stages `thread.start` only when its first message
@@ -2300,7 +2356,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       // The turn comes from the restart outcome (recover), never from the
       // saved queue.
       turn: null,
-      queued: store.queue(thread)?.queued ?? [],
+      queued: savedQueue,
       kept: [...kept.values()],
     },
     ...(options.titleOf === undefined ? {} : { titleOf: options.titleOf }),
@@ -2310,7 +2366,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   })
   let queueState: QueueState = {
     turn: null,
-    queued: store.queue(thread)?.queued ?? [],
+    queued: savedQueue,
   }
   // The ids of the queue at a queued start that failed. Nothing starts it
   // again until a turn starts, a new message joins the queue, "Take new
@@ -2414,7 +2470,10 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       ...(unavailable === undefined && paused && { reason: PAUSED_REASON }),
       state: name,
       can: {
-        send: { whileBusy: "queue", interrupt: true },
+        send: {
+          whileBusy: driver?.steers === true ? "steer" : "queue",
+          interrupt: true,
+        },
         cancel: turn !== null,
         approvals: true,
         attachments: driver?.attachments === true ? attachmentsCan : false,
@@ -2828,6 +2887,12 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     return events
   }
 
+  /** Stages the end of a steer that the agent never read. */
+  function dropSteer(turn: string, id: string): Entry {
+    const event: SteerDropEvent = { type: "steer.drop", id }
+    return append(turn, event)
+  }
+
   async function endTurn(turn: string, outcome: TurnOutcome) {
     if (!hasTurn(facts, turn) || hasEnded(facts, turn)) return
     const staged: Entry[] = []
@@ -2835,6 +2900,11 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     // question of the turn closes before it (runner spec 5.5).
     for (const event of [...closeApprovals(turn), ...closeQuestions(turn)]) {
       staged.push(append(turn, event))
+    }
+    // A stop gave the unread steers back already, with its `run.cancel`.
+    const unread = queueState.turn === turn ? (outcome.unread ?? []) : []
+    for (const id of unread) {
+      staged.push(dropSteer(turn, id))
     }
     // A cancel that the queue wrote while the driver gave its result: the
     // log says that the owner stopped the turn, so the result says it too,
@@ -2857,7 +2927,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     // close or the restart check ends it before.
     // Staged after the result, so the next turn's `user.message` has a
     // higher seq. One write holds both (rule 2).
-    const step = await queue.ended(turn)
+    const step = await queue.ended(turn, unread)
     if (step.error !== undefined) markFailed(step.state)
     staged.push(...step.entries)
     commit(
@@ -3330,6 +3400,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         )
       }
       case "queue.remove":
+      case "queue.steer":
       case "turn.cancel":
         return runQueue(command, command)
       case "turn.retry": {
@@ -3959,6 +4030,16 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     const leftover = store.driver(thread)
     if (leftover?.process) await endIfSame(processes, leftover.process)
     agent = null
+
+    // The queue holds these steers already (`savedQueue`). One write tells
+    // the log, so a later restart does not queue them again.
+    const steers = [...facts.steers]
+    if (steers.length > 0) {
+      commit(
+        { queue: queueState },
+        steers.map(([id, { turn }]) => dropSteer(turn, id)),
+      )
+    }
 
     const logFacts = restartFacts()
     const data = (leftover?.data ?? null) as DriverData | null
