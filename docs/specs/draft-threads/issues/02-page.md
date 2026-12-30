@@ -1,6 +1,6 @@
 # The new thread page saves and restores a draft
 
-Status: open.
+Status: built, in review.
 
 Wave 2. Spec: [draft threads](../spec.md), section 5.
 
