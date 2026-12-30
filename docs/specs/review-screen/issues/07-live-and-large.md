@@ -1,6 +1,6 @@
 # Live changes and the large diff
 
-Status: built on 2026-12-30.
+Status: Built on 2026-12-30 (PR #1225).
 
 Wave 3. Spec: [the review screen](../spec.md), sections 3.4, 3.5 and 7. Depends on: issue 04.
 
