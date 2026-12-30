@@ -80,7 +80,9 @@ export async function checkAcpAgent(
   timeoutMs = CHECK_TIMEOUT_MS,
 ): Promise<AcpCheck> {
   const scrub = (text: string) => scrubSecrets(text, process.env, agent.env)
-  const terminal = `Run \`${agent.command}\` in a terminal to see why.`
+  // Its arguments can hold a key, so the text does not name them. The bare
+  // command is another program: many agents start normally without them.
+  const terminal = "Run its full command in a terminal."
   const env = { ...process.env, ...agent.env }
   // A bare name runs from a trusted folder of the `PATH` only, as in the
   // driver: an agent can write the home folder.

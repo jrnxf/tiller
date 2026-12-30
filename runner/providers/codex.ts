@@ -5,7 +5,7 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 import { accessSync, constants } from "node:fs"
 
-import { startCodex } from "../drivers/codex/rpc"
+import { CODEX_EXITED, CodexEnded, startCodex } from "../drivers/codex/rpc"
 import {
   MIN_CODEX_VERSION,
   accountRead,
@@ -19,7 +19,7 @@ import {
   planLimits,
   type AgentLimits,
 } from "../limits"
-import { findOwnerTool, refusedReason } from "../system/tools"
+import { findOwnerTool, refusedReason, terminalCommand } from "../system/tools"
 import { runnerVersion } from "../version"
 import { isDue, statusOf, type AgentFacts, type Ended } from "./recheck"
 
@@ -57,6 +57,8 @@ type Probe = {
   signedIn?: boolean
   /** What went wrong with a Codex that did not answer. */
   fault?: string
+  /** True: Codex ended by itself before it answered. */
+  exited?: boolean
 }
 
 const base = {
@@ -250,8 +252,13 @@ export async function probeCodex(path: string): Promise<Probe> {
         fault: `Did not answer in ${PROBE_TIMEOUT_MS / 1000}s.`,
       }
     )
-  } catch {
-    return { ...unresponsive, fault: "Did not start correctly." }
+  } catch (error) {
+    return {
+      ...unresponsive,
+      fault: "Did not start correctly.",
+      // The same command then ends in a terminal too, and prints its error.
+      exited: error instanceof CodexEnded && error.message === CODEX_EXITED,
+    }
   } finally {
     clearTimeout(timer)
     // In the background: `exited` waits for the pipes to close, and a
@@ -402,7 +409,7 @@ export function codexUpdate(
 
 /** The row of Codex in Settings, from its last probe. */
 function factsOf(path: string, probe: Probe): AgentFacts {
-  const { provider, version, signedIn, fault } = probe
+  const { provider, version, signedIn, fault, exited } = probe
   const known = {
     ...(version !== undefined && { version }),
     ...(signedIn !== undefined && { signedIn }),
@@ -428,8 +435,11 @@ function factsOf(path: string, probe: Probe): AgentFacts {
       return {
         ...known,
         problem: fault ?? "Did not start correctly.",
-        command: "codex",
-        toSee: true,
+        // For the other faults, a Codex in a terminal can start normally.
+        ...(exited === true && {
+          command: `${terminalCommand("codex", path)} app-server`,
+          toSee: true,
+        }),
       }
   }
 }

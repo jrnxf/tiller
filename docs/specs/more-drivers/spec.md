@@ -326,6 +326,7 @@ type ProviderInfo = {
 - The answer never waits for a check. It gives the last result, and starts a check when that result is old: 60s for a good one, 4s for a problem (or two times the time that the check took, when that is longer). One check of an agent runs at a time. Each one has a time limit: 10s for Claude.
 - So a row follows a fix in a terminal with no restart: an open Settings page reads again each 5s while a problem shows, each 15s when all is well, and at a window focus.
 - A command shows only when the runner knows that it is right. An old Codex gets the update command of its installer, by its real path: Homebrew, or npm in a folder that the owner can write. Any other path, and an agent that is not installed, gets no command.
+- An agent that ends by itself gets the command that the check ran, with the path of that copy when a terminal finds another one. An agent that does not answer, or that the runner refuses to start, gets no command: in a terminal it can start normally.
 - When the runner does not answer in 2s, the page says so and shows no earlier state.
 
 `thread.create` gets an optional `effort`. The session frame gets an `effort` option with the efforts of the current model, when the list is not empty. `option.set` with the id `effort` writes `thread.update` with the new effort. Each is an added optional field, so it needs no version of its own (rule 7).

@@ -8,6 +8,11 @@ import type { z } from "zod"
 
 const maxLineBytes = 64 * 1024 * 1024
 
+/** The process ended with open requests. The message says why. */
+export class CodexEnded extends Error {}
+/** The message when the process ended by itself. */
+export const CODEX_EXITED = "Codex exited."
+
 type Message = z.infer<typeof incoming>
 type Pending = {
   method: string
@@ -41,12 +46,12 @@ export function startCodex(
   const pending = new Map<number, Pending>()
   let next = 0
   let ended = false
-  let failure = "Codex exited."
+  let failure = CODEX_EXITED
   const exited = new Promise<void>((resolve) => {
     function finish() {
       ended = true
       for (const request of pending.values()) {
-        request.reject(new Error(failure))
+        request.reject(new CodexEnded(failure))
       }
       pending.clear()
       resolve()
@@ -149,7 +154,7 @@ export function startCodex(
   })
 
   function write(message: unknown) {
-    if (ended) throw new Error(failure)
+    if (ended) throw new CodexEnded(failure)
     child.stdin.write(JSON.stringify(message) + "\n")
   }
   function reply(

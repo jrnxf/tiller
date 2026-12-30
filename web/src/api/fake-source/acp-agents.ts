@@ -114,7 +114,7 @@ async function command(request: Request, store: FakeStore): Promise<Response> {
       ready: !fails,
       ...(fails
         ? {
-            reason: `${sent.name} exited before it answered. Run \`${sent.command}\` in a terminal to see why.`,
+            reason: `${sent.name} exited before it answered. Run its full command in a terminal.`,
           }
         : {}),
       models: [{ value: "", label: "Default", efforts: [] }],

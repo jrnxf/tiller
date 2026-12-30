@@ -6,6 +6,7 @@
 import { spawn } from "node:child_process"
 import { mkdir } from "node:fs/promises"
 
+import { terminalCommand } from "../../system/tools"
 import { killGroup } from "./process"
 
 import type { AgentFacts } from "../../providers/recheck"
@@ -76,9 +77,7 @@ function terminalName(executable: string): string {
   if (Bun.which("claude", { PATH: process.env.PATH ?? "" }) !== null) {
     return "claude"
   }
-  return /^[\w./-]+$/.test(executable)
-    ? executable
-    : `'${executable.replaceAll("'", `'\\''`)}'`
+  return terminalCommand("claude", executable)
 }
 
 export async function checkClaudeStatus(options: {
@@ -91,29 +90,32 @@ export async function checkClaudeStatus(options: {
 }): Promise<AgentFacts> {
   const { executable, cwd, limitMs = STATUS_LIMIT_MS } = options
   const claude = terminalName(executable)
-  const broken = (problem: string): AgentFacts => ({
-    problem,
-    command: claude,
-    toSee: true,
-  })
-  const late = `Did not answer in ${limitMs / 1000}s.`
+  // A command goes with a problem only when it shows the same failure in a
+  // terminal: another copy of Claude Code, or a later start, can work.
+  const late = { problem: `Did not answer in ${limitMs / 1000}s.` }
   try {
     await options.before?.()
     await mkdir(cwd, { recursive: true, mode: 0o700 })
   } catch {
-    return broken("Did not start.")
+    return { problem: "Did not start." }
   }
   const until = Date.now() + limitMs
   const ask = (args: string[], ms: number) =>
     outputOf(executable, args, cwd, ms).catch(() => null)
   const said = await ask(["--version"], limitMs)
-  if (said === "late") return broken(late)
-  if (said === null || said.code !== 0) return broken("Did not start.")
+  if (said === "late") return late
+  if (said === null || said.code !== 0) {
+    return {
+      problem: "Did not start.",
+      command: `${terminalCommand("claude", executable)} --version`,
+      toSee: true,
+    }
+  }
   const version = said.text.match(/^\d+\.\d+\.\d+[\w.+-]*/)?.[0]
   const facts = version === undefined ? {} : { version }
   const left = Math.max(1, until - Date.now())
   const auth = await ask(["auth", "status"], left)
-  if (auth === "late") return { ...facts, ...broken(late) }
+  if (auth === "late") return { ...facts, ...late }
   const signedIn = auth === null ? undefined : signedInOf(auth.text)
   if (signedIn === undefined) return facts
   if (signedIn) return { ...facts, signedIn }
