@@ -1,6 +1,6 @@
 # Notes on lines, and the note dock
 
-Status: built on 2026-12-30.
+Status: built on 2026-12-30 in PR 1217.
 
 Wave 3. Spec: [the review screen](../spec.md), sections 3.2 and 3.6, and the [notes spec](../../notes/spec.md), section 5.4. Depends on: issue 04.
 
