@@ -681,15 +681,18 @@ describe("the tool server", () => {
     return thread
   }
 
+  /** Sends a message of the owner, and gives the id of its command. */
   async function send(s: Setup, thread: string) {
+    const id = crypto.randomUUID()
     const receipt = await s.runner.command({
-      id: crypto.randomUUID(),
+      id,
       thread,
       type: "message.send",
       draft: { id: crypto.randomUUID(), text: "Go on." },
       how: "auto",
     })
     expect(receipt.state).toBe("accepted")
+    return id
   }
 
   /** Runs the hooks in a Claude turn that started in default, then calls a tool that changes something, which must be refused. */
@@ -787,9 +790,13 @@ describe("the tool server", () => {
   /**
    * A runner whose agent ends the plan of its first turn. It gives the
    * answers that Claude Code got. With `steers`, the agent reads one more
-   * message after the plan. With `holds`, the turn stands still after it.
+   * message after the plan. The turn stands still at the message `holdAt`:
+   * 1 is before the plan, and 4 is after it.
    */
-  function planSetup(from: string, { steers = false, holds = false } = {}) {
+  function planSetup(
+    from: string,
+    { steers = false, holdAt }: { steers?: boolean; holdAt?: number } = {},
+  ) {
     const messages = turn(from, "plan")
     const readBack = messages[1]
     if (steers && readBack !== undefined) messages.splice(4, 0, readBack)
@@ -802,7 +809,7 @@ describe("the tool server", () => {
           at: 3,
           toolUseID: "exit",
         },
-        ...(holds ? { holdAt: 4 } : {}),
+        ...(holdAt === undefined ? {} : { holdAt }),
       },
       { messages: load("text") },
     ])
@@ -859,7 +866,7 @@ describe("the tool server", () => {
   // tools, because its turn started there.
   test("a plan builds in the mode that the owner picked, and the thread names it", async () => {
     const { s, sdk, answers, card, press } = planSetup("plan", {
-      holds: true,
+      holdAt: 4,
     })
     const thread = await claudeThread(s, "plan")
     const approval = await card(thread)
@@ -903,6 +910,36 @@ describe("the tool server", () => {
     // The agent reads the message in this turn.
     expect(events(thread, "steer.read")).toHaveLength(1)
     expect(s.runner.modeOf(thread)?.setting).toBe("plan")
+  })
+
+  // Bug: a message that waited in the queue before the card, and that the
+  // owner then steers, leaves the card open. The agent does not read it, and
+  // "Build it" builds the old plan.
+  test("a queued message that the owner steers closes the card", async () => {
+    const { s, sdk, answers, events, card } = planSetup("plan", {
+      steers: true,
+      holdAt: 1,
+    })
+    const thread = await claudeThread(s, "plan")
+    await sdk.held()
+    const queued = await send(s, thread)
+    sdk.release()
+    await card(thread)
+    const steered = await s.runner.command({
+      id: crypto.randomUUID(),
+      thread,
+      type: "queue.steer",
+      queued,
+    })
+    expect(steered.state).toBe("accepted")
+    await turnsEnd(s, thread, 1)
+    expect(answers).toMatchObject([
+      { behavior: "deny", message: KEEP_PLANNING_DENY },
+    ])
+    expect(events(thread, "approval.update")).toMatchObject([
+      { state: "denied", option: "keep-planning" },
+    ])
+    expect(events(thread, "steer.read")).toHaveLength(1)
   })
 
   // Bug: an automation in plan mode waits for a card that nobody reads, so

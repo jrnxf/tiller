@@ -3548,8 +3548,13 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         if (isOwnerTurn({ command, receipt })) keepPlanning()
         return receipt
       }
+      case "queue.steer": {
+        const receipt = await runQueue(command, command)
+        // The queue steers only a message of the owner.
+        if (receipt.state === "accepted") keepPlanning()
+        return receipt
+      }
       case "queue.remove":
-      case "queue.steer":
       case "turn.cancel":
         return runQueue(command, command)
       case "turn.retry": {
