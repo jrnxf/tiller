@@ -196,9 +196,11 @@ export function ComposerShell({
       }
       aria-label={stop ? stopLabel : sendLabel}
       title={stop ? (renderSend ? undefined : stopLabel) : sendLabel}
-      // A touch screen gives it a 44px area, with no change to its look: up to
-      // the option before it, and 8px on each other side.
-      className="relative ml-1 aria-disabled:pointer-events-none aria-disabled:opacity-30 pointer-coarse:after:absolute pointer-coarse:after:-inset-2.25"
+      // A touch screen gives it a larger area, with no change to its look: 8px
+      // on three sides. The left side ends where the option before it does,
+      // 6px away, so a tap on the edge of that option never sends or stops.
+      // The offsets count from inside the 1px border, so each is 1px more.
+      className="relative ml-1 aria-disabled:pointer-events-none aria-disabled:opacity-30 pointer-coarse:after:absolute pointer-coarse:after:-inset-2.25 pointer-coarse:after:-left-1.75"
     >
       {stop ? (
         <SquareIcon className="size-3 fill-current" />
