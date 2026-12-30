@@ -121,6 +121,7 @@ export const review: FakeFixture = {
     uncommitted: { files, more: 14 },
     branch: {
       base: "main",
+      commits: 3,
       files: [...states, ...refused].map((file) => ({
         ...file,
         uncommitted: true as const,

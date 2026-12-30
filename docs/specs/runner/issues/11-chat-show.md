@@ -1,6 +1,6 @@
 # The agent shows a file: `chat.show` on the runner
 
-Status: built in PR 573.
+Status: built in PR 573. Changed on 2026-12-30: images only, and the temp folder too ([images in replies](../../reply-media/issues/02-local-images-plan.md)). The `.html` page below is no longer a file that this tool takes.
 
 Wave 7. Spec: [the runner](../spec.md), section 5.10, and the reversible picks of the second round (item 4). Tools: [tools for threads](../../thread-tools/spec.md), sections 5.2 and 5.3. Notes: [notes on any output](../../notes/spec.md), section 5.5.
 

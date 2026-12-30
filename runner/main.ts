@@ -392,6 +392,7 @@ async function makeDriver(
       options: () => claudeThreadOptions(settings()),
       onNoSandbox: () => void sandbox?.check(),
       ownerMode: () => settings().ownerMode ?? "",
+      ownerAsks: () => settings().ownerAsks ?? true,
       ...(data !== null && isClaudeData(data) ? { data } : {}),
     })
   }

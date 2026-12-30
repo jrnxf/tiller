@@ -1885,4 +1885,35 @@ describe("the task turns", () => {
     expect(turn?.receipts).toMatchObject([{ automation: "one", act: "made" }])
     expect(turn?.fold?.workMs).toBe(6 * s)
   })
+
+  test("an image that the agent shows stands at another text of the reply", () => {
+    const show = (step: number, id: string, size = {}): Line[] => [
+      ...bash("a", step, id, step * s, step * s + 1),
+      {
+        turn: "a",
+        at: step * s,
+        body: {
+          type: "chat.show",
+          toolUseId: `tool-${step}`,
+          file: { id, name: `${id}.png`, kind: "image", bytes: 9, ...size },
+          caption: null,
+        },
+      },
+    ]
+    const log = play([
+      { turn: "a", at: 0, body: message("Show me both") },
+      { turn: "a", at: 0, body: runStart() },
+      ...show(1, "early", { width: 30, height: 20 }),
+      ...say("a", 2, "This is the list.", 2 * s),
+      ...show(3, "middle"),
+      ...say("a", 4, "It is done.", 4 * s),
+      { turn: "a", at: 6 * s, body: result("success") },
+    ])
+    const [turn] = threadTurns({ log, now: 9 * s, clock })
+    expect(turn?.shown).toMatchObject([
+      { file: { id: "early" }, after: null, size: { width: 30, height: 20 } },
+      // An entry of an older runner has no size.
+      { file: { id: "middle" }, after: 2, size: null },
+    ])
+  })
 })

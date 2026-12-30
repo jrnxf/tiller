@@ -53,7 +53,41 @@ No page read gives the size of Mermaid in a bundle. The diagram issue measures i
 ### 3.2 Images
 
 - **A remote image stays text.** No change.
-- **A local image** (a path in the folder of the thread, or a file the agent made) is the costly choice of section 4.2. This build writes its plan ([issue 02](issues/02-local-images-plan.md)) and builds nothing.
+- **A local image** shows only when the agent attaches it with the tool `chat.show` (option (b) of section 4.2, [issue 02](issues/02-local-images-plan.md)). No text of a reply becomes a file read.
+
+**Other products** (their own pages, read on 2026-12-30). Each one has a separate step that sends a file:
+
+| Product | How an image of the agent shows | What the page says about guards |
+|---|---|---|
+| [Claude Code](https://code.claude.com/docs/en/tools-reference.md) | The tool `SendUserFile` delivers a file with an optional caption | Nothing on paths, types or sizes |
+| [Devin](https://docs.devin.ai/work-with-devin/testing-and-recordings.md) | A recording is attached to a message of the session | Nothing |
+| [OpenClaw](https://docs.openclaw.ai/tools/media-overview.md) | A media path with a caption. It also takes image syntax in a reply, which our rule forbids | Reads only the root of the session and its media store |
+
+**The parts.**
+
+- **Tool.** `chat.show` exists for each driver. It wrote an entry that no view read. Now it takes images only, and its text says when to use it: the owner asked to see something, or a picture is the answer.
+- **Allowed places.** The folder of the thread, its folder of copies, and the temp folders. Agents save screenshots in a temp folder: Claude Code gives its agent one, and [Codex](https://developers.openai.com/codex/agent-approvals-security.md) counts `/tmp` as part of the workspace.
+- **Entry.** `chat.show` gets an optional `width` and `height`. An older app ignores them. An entry with no size gets a place of a fixed size.
+- **Door.** No change. `GET /v1/attachments/:id` needs a paired device, and sends the type of the content, `nosniff` and a policy with no script.
+- **View.** The image stands after the last text before the call, outside the fold. Its place comes from its size, at most 224px tall, so nothing moves when the bytes come. Under it is the caption or the file name. A press opens the full view of the attachments. A file that is gone shows "Image not available".
+
+**The threats.**
+
+| Threat | Guard |
+|---|---|
+| A symbolic link, `..` or an absolute path out of the allowed places | The real path is checked, and the open follows no link |
+| A hard link to a file of another place | A file with more than one link is refused |
+| A path that changes after the check | One open. The checks and the read use that handle |
+| A folder, a device, or a pipe with no end | Only a plain file, opened without a wait |
+| A file of another user in the temp folder, or the store of the runner in it | Refused |
+| A secret file named by mistake | The first bytes must be an image before the runner reads or stores more |
+| SVG or HTML, which can hold a script | Refused by content, whatever the name says |
+| An image header with other content after it | The runner walks the format to its end. A cut image is refused, and bytes after the end are not copied |
+| Few bytes with very many pixels | At most 50 million pixels, read from the header |
+| A large file, or many | 10 MiB for an image, 20 images for a turn, 100 MiB for a thread |
+| Copies that stay on the disk | A delete of the thread frees them, and the next sweep removes them |
+
+**What the guards do not stop.** An agent that wants to leak a file can put its bytes in the pixels of a real image. It can read the file already, and only a paired device of the owner sees the image. The runner does not decode the pixels, so an image with the right blocks and bad pixels gets a copy, and shows as "Image not available".
 
 ## 4. Decisions
 

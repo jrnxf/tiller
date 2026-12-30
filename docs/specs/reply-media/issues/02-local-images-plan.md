@@ -1,29 +1,31 @@
-# The plan for local images, for the owner
+# Local images that the agent attaches
 
-Status: not written.
+Status: built on 2026-12-30, in PR 1236. The owner decided the design on 2026-12-30: option (b) of section 4.2. The design and its threat list are in section 3.2.
 
-Spec: [diagrams and images in replies](../spec.md), section 4.2. Depends on: nothing. No code.
+Spec: [diagrams and images in replies](../spec.md), section 4.2. Depends on: nothing.
 
 ## What
 
 1. Read how the attachments of a thread work today: the upload path, the read path, the limits, the saved copy of the phone, and the thread that builds chips and a full view for attachments this week.
 2. Read how three products show an image that an agent made, from their own pages, with links.
-3. Write the plan as one section of the spec: the three options of section 4.2 with what each one needs in the runner, the protocol, the door and the page; the threat list of each (a link that leaves the folder, an SVG with a script, a huge file, a file with a secret that the agent names by mistake); and the pick.
-4. Put the question in the document for the owner's return.
+3. Write the design as one section of the spec: what option (b) needs in the runner, the protocol, the door and the page, and its threat list (a link that leaves the folder, an SVG with a script, a huge file, a file with a secret that the agent names by mistake).
+4. Build it: a tool of the thread tools copies the file to the attachments of the thread, with a size limit and a type check by content, and no SVG. The reply shows the image where the agent attached it.
 
 ## Why
 
-A local image needs a new way for agent output to read a file of the Mac. The owner said to keep the rule of the page, and to bring such a choice back as a plan.
+A local image needs a new way for agent output to read a file of the Mac. The owner keeps the rule of the page: no text of a reply becomes a file read. A tool call is a step that the owner can see.
 
 ## Acceptance check
 
-- The spec holds the plan, and the owner's document links to it.
-- Nothing is built.
+- An image that the agent attaches shows in the reply, on the app of the computer and through the door.
+- A Markdown image with a local path or a remote address still shows as text.
+- A link that leaves the allowed place, an SVG, a wrong type and a file that is too large are refused, and the agent reads why.
+- `bun preflight` passes.
 
 ## Tests
 
-None.
+The refusals above, in the runner.
 
 ## Files
 
-Changed: `docs/specs/reply-media/spec.md`.
+`runner/tools/chat.ts`, `runner/attachments/whole-image.ts`, `chat/client/thread-turns.ts`, `web/src/components/thread/thread-files.tsx` and `thread-turn.tsx`.

@@ -614,7 +614,8 @@ export type PlaceFileList = { files: PlaceFile[]; more: number }
  * optional field, and an old reader ignores it.
  * - uncommitted: the work tree against `HEAD`, with untracked files.
  * - branch: the work tree against the merge-base of `HEAD` with the base
- *   branch, so a commit does not empty it. `base` names that branch. Left
+ *   branch, so a commit does not empty it. `base` names that branch, and
+ *   `commits` counts the commits since that merge-base, pushed or not. Left
  *   out when the place has no base branch: the two views would be the same.
  * - ahead: the commits that wait for a push: those of the current branch
  *   that its remote branch does not have, or, with no remote branch, those
@@ -634,6 +635,7 @@ export type PlaceFileList = { files: PlaceFile[]; more: number }
  * - offGithub: the `origin` remote is missing or not on github.com, so the
  *   runner refuses each push and pull request. A runner from before this
  *   field leaves it out, and the app then offers both steps.
+ * - linked: the place is a linked git worktree, not the main checkout.
  *
  * The runner leaves `ahead` and `head` out on the base branch, on a detached
  * `HEAD`, before the first commit, and when it has no owner git. Then the
@@ -641,7 +643,7 @@ export type PlaceFileList = { files: PlaceFile[]; more: number }
  */
 export type PlaceChanges = {
   uncommitted: PlaceFileList
-  branch?: PlaceFileList & { base: string }
+  branch?: PlaceFileList & { base: string; commits?: number }
   ahead?: number
   filtered?: string[]
   head?: string
@@ -649,6 +651,7 @@ export type PlaceChanges = {
   operation?: string
   unborn?: true
   offGithub?: true
+  linked?: true
 }
 
 /**

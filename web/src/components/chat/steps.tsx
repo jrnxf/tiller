@@ -5,7 +5,7 @@ import {
   type CallKind,
   type StreamStep,
 } from "@jrnxf/tiller/chat/client"
-import { EXIT_PLAN_TOOL, OWNER_PLAN_DENY } from "@jrnxf/tiller/chat/protocol"
+import { EXIT_PLAN_TOOL, isPlanDeny } from "@jrnxf/tiller/chat/protocol"
 import {
   BotIcon,
   DatabaseIcon,
@@ -153,14 +153,14 @@ export function planText(step: StreamStep): string | null {
 }
 
 /**
- * True for the deny of an ExitPlanMode call in a thread that the owner set
- * to plan mode. The deny kept the mode of the owner, so it is no failure.
+ * True for a deny of an ExitPlanMode call that keeps the thread in plan mode.
+ * It is what the owner wants, so it is no failure.
  */
 export function ownerPlanDeny(step: StreamStep): boolean {
   return (
     step.kind === "tool" &&
     step.toolName === EXIT_PLAN_TOOL &&
-    step.output?.trim() === OWNER_PLAN_DENY
+    isPlanDeny(step.output?.trim() ?? "")
   )
 }
 

@@ -38,6 +38,7 @@ import { questions } from "./fixtures/questions"
 import { receiptThreads } from "./fixtures/receipts"
 import { reminderThreads } from "./fixtures/reminders"
 import { review } from "./fixtures/review"
+import { shownImages } from "./fixtures/shown-images"
 import { splitTimer } from "./fixtures/split-timer"
 import { stops } from "./fixtures/stops"
 import { taskThreads } from "./fixtures/tasks"
@@ -132,6 +133,8 @@ export const fixtures: FakeFixture[] = [
   // The threads that automations started (automations issue 16).
   ...automationRuns,
   ...receiptThreads,
+  // The images that the agent shows (spec of the images in replies).
+  shownImages,
   // A parent with many children (thread family issue 03).
   ...family,
 ]
@@ -182,7 +185,7 @@ export function loadFixture(
   }
   if (fixture.gaps !== undefined) store.setGaps(fixture.id, fixture.gaps(now))
   for (const file of fixture.files ?? []) {
-    seedFile(file.id, file.name, file.text)
+    seedFile(file.id, file.name, file.text, file.type)
   }
 }
 
