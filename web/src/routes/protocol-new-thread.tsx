@@ -131,7 +131,7 @@ import {
 import {
   PhoneHeader,
   PhoneHeaderSkeleton,
-  PlusSheet,
+  PhonePick,
 } from "@/components/thread/thread-phone"
 import {
   unsentFiles,
@@ -1811,7 +1811,7 @@ function NewThreadPage({
   }
 
   // The phone (spec 5.12): the repository as chips over the composer, and
-  // the mode and the model in the plus sheet. It has no folder dialog and no
+  // a sheet for the list of each pick. It has no folder dialog and no
   // trust dialog: a new folder and its trust start on the Mac.
   const first = listed[0]
   // A runner that is down says nothing of the list, so the last shape stays.
@@ -1914,9 +1914,7 @@ function NewThreadPage({
   )
   // An error does not come back with the page.
   useDraftBox(empty || error !== null ? null : session.id, composerSlot)
-  const [plusOpen, setPlusOpen] = React.useState(false)
   const [foldersOpen, setFoldersOpen] = React.useState(false)
-  const plusButton = React.useRef<HTMLButtonElement>(null)
   // The slash commands and the files of the picked folder, which a thread
   // gets from its own state (thread protocol 5.27).
   const providerKey = provider?.id
@@ -1977,6 +1975,41 @@ function NewThreadPage({
       label="Task"
       placeholder={phone ? "What should the agent do?" : "Describe the task"}
     />
+  )
+
+  // On the phone a pick opens its list in a sheet.
+  const PickHere = phone ? PhonePick : Pick
+  const optionPicks = providersLoading ? (
+    // The picks as bars while the providers load, so the foot wraps as it
+    // will with them, and the box keeps its height.
+    <Bars bars={PICK_BARS} />
+  ) : (
+    providerPick &&
+    modelPick && (
+      <>
+        <PickHere
+          pick={providerPick}
+          label="Provider"
+          field={field}
+          onPick={pickProvider}
+        />
+        {modePick && (
+          <PickHere
+            pick={modePick}
+            label="Mode"
+            field={field}
+            icon={<ShieldIcon className="size-3.5" />}
+            onPick={pickMode}
+          />
+        )}
+        <PickHere
+          pick={modelPick}
+          label="Model"
+          field={field}
+          onPick={pickModel}
+        />
+      </>
+    )
   )
 
   if (phone) {
@@ -2100,25 +2133,11 @@ function NewThreadPage({
             label="Task"
             empty={empty}
             send={{ pending: sending, ready: ready && !untrusted }}
-            plus={() => setPlusOpen(true)}
-            plusRef={plusButton}
+            phone
             className={PHONE_BOX}
             {...composerFiles}
+            options={optionPicks}
             error={errorLine}
-          />
-          <PlusSheet
-            open={plusOpen}
-            onOpenChange={setPlusOpen}
-            provider={providerPick}
-            mode={modePick}
-            model={modelPick}
-            onPick={(option, value) => {
-              if (option === providerPick?.option) pickProvider(value)
-              else if (option === modePick?.option) pickMode(value)
-              else pickModel(value, option)
-            }}
-            addFiles={fileLimits === false ? null : addFiles}
-            opener={plusButton}
           />
         </div>
       </div>
@@ -2154,40 +2173,7 @@ function NewThreadPage({
               }}
               className={LIFTED_BOX}
               {...composerFiles}
-              options={
-                providersLoading ? (
-                  // The picks as bars while the providers load, so the foot
-                  // wraps as it will with them, and the box keeps its height.
-                  <Bars bars={PICK_BARS} />
-                ) : (
-                  providerPick &&
-                  modelPick && (
-                    <>
-                      <Pick
-                        pick={providerPick}
-                        label="Provider"
-                        field={field}
-                        onPick={pickProvider}
-                      />
-                      {modePick && (
-                        <Pick
-                          pick={modePick}
-                          label="Mode"
-                          field={field}
-                          icon={<ShieldIcon className="size-3.5" />}
-                          onPick={pickMode}
-                        />
-                      )}
-                      <Pick
-                        pick={modelPick}
-                        label="Model"
-                        field={field}
-                        onPick={pickModel}
-                      />
-                    </>
-                  )
-                )
-              }
+              options={optionPicks}
               error={errorLine}
             />
           </div>
