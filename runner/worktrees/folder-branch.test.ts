@@ -11,6 +11,7 @@ import { join } from "node:path"
 
 import { markableTempdir } from "../repositories/markable-temp"
 import { readFolderBranch } from "./folder-branch"
+import { lastLine } from "./git"
 
 import type { ThreadSummary } from "@jrnxf/tiller/chat/protocol"
 
@@ -179,16 +180,17 @@ test("a branch with a missing object does not fail the read", async () => {
 })
 
 // The bug: for a folder of another owner, the line under the field was a bare
-// `git config` command, with no word of why the read failed.
-test("a folder of another owner says so before the command of git", async () => {
-  const main = repository()
-  commit(main)
-  process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = "1"
-  try {
-    await expect(readFolderBranch(main, [])).rejects.toThrow(
-      /dubious ownership .+ git config --global --add safe\.directory/,
-    )
-  } finally {
-    delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER
-  }
+// `git config` command, with no word of why the read failed. The text is the
+// one of git, because a machine can trust each folder of another owner.
+test("a folder of another owner says so before the command of git", () => {
+  const err = [
+    "fatal: detected dubious ownership in repository at '/srv/shop'",
+    "To add an exception for this directory, call:",
+    "",
+    "\tgit config --global --add safe.directory /srv/shop",
+    "",
+  ].join("\n")
+  expect(lastLine({ code: 128, out: "", err })).toMatch(
+    /dubious ownership .+ git config --global --add safe\.directory/,
+  )
 })
