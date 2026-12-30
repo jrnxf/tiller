@@ -7,7 +7,7 @@ Spec: [diagrams and images in replies](../spec.md), sections 3.1 and 6. Depends 
 ## What
 
 1. Add `mermaid` at the version that is 7 days old or more at the time of the build (the package check has that rule).
-2. A closed fenced block with the language `mermaid` draws as a diagram. A worker makes the SVG, and a frame with an empty sandbox shows it. The policy of the worker file is `default-src 'none'`. The policy of the frame adds only `style-src 'unsafe-inline'`.
+2. A closed fenced block with the language `mermaid` draws as a diagram. A worker makes the SVG, and an `<img>` shows it. The policy of the worker file is `default-src 'none'`.
 3. `securityLevel: "stricter"`, and a 2s limit for one diagram. The app ends the worker at the limit.
 4. The Mermaid code and the code of the worker are one file with no import on demand (13.0.0: 2,619 KB, 900 KB with gzip, 708 KB with Brotli). It loads when the first closed Mermaid block comes near the view.
 5. The box rules of spec section 3.1: no shift but one, the error line, "Show code" and "Copy code", light and dark.
@@ -19,7 +19,9 @@ The owner fixed "diagrams in the thread" in decision 0013, and the replies about
 
 ## What changed from the plan
 
-The plan put the renderer in the frame, with a nonce and a size message. A frame that never stops blocks the app for as long as it runs (3s of 3s measured in Chromium), so the 2s limit could not work there. The renderer is now in a worker, which the app can end. The frame has no script, so it has no message either.
+The plan put the renderer in the frame, with a nonce and a size message. A frame that never stops blocks the app for as long as it runs (3s of 3s measured in Chromium), so the 2s limit could not work there. The renderer is now in a worker, which the app can end.
+
+A first build showed the SVG in a frame with an empty sandbox. The review found two faults: the frame was blank for 33 to 100ms after each mount, and Chromium looked up the host names in a hostile drawing. An `<img>` has neither, so the frame is gone.
 
 ## Acceptance check
 
@@ -31,7 +33,7 @@ The plan put the renderer in the frame, with a nonce and a size message. A frame
 
 ## Tests
 
-1. Browser, scored first: "a diagram in a reply asks a remote server for a file". It guards a security rule that no lower level can prove. Under 60, do not add it, and prove the content policy of the frame document in a unit test.
+1. Browser, scored first: "a diagram in a reply asks a remote server for a file". It guards a security rule that no lower level can prove. Under 60, do not add it. Its raw SVG goes into an image on a page with no policy. It cannot see a name lookup: that check needs the network log of a full Chromium with a profile, and it ran by hand.
 2. Unit: "a Mermaid block that is still streaming draws a broken diagram" (the split of open and closed fences).
 
 ## Files

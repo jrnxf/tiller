@@ -1,8 +1,8 @@
 // The worker that draws a Mermaid diagram as SVG text (reply media spec,
 // section 3.1). Mermaid 13 needs no page: it measures text with an
-// OffscreenCanvas. It does not run in the frame of the diagram, because a
-// busy sandboxed frame blocks the thread of the app (3s of 3s measured in
-// Chromium), and a worker does not. The app can end it at any time.
+// OffscreenCanvas. It does not run in a sandboxed frame, because a busy one
+// blocks the thread of the app (3s of 3s measured in Chromium), and a worker
+// does not. The app can end it at any time.
 //
 // The text of a diagram comes from an agent. The build makes this one file
 // with no import on demand, and its server gives it a policy with no network
@@ -35,8 +35,8 @@ export type DiagramAnswer =
   | { type: "drawn"; id: number; svg: string; width: number; height: number }
   | { type: "failed"; id: number; fault: DiagramFault }
 
-// At these limits the page stands still for under 0.1s while the frame lays
-// the drawing out (1000 edges on 50 nodes in Chromium on a 12-core machine).
+// At these limits no frame of the page takes 40ms or more (1000 edges on 50
+// nodes in Chromium on a 12-core machine).
 // The defaults of Mermaid are 5,000 edges and 4,000,000 characters.
 const LIMITS = {
   maxSourceLength: 50_000,

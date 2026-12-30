@@ -1,7 +1,9 @@
 // The image of a drawn diagram (reply media spec, section 3.1). An SVG in an
 // `<img>` runs no script, loads nothing from outside its own file, and is no
-// document of the page. The browser holds that rule, whatever the text of the
-// agent put in the drawing.
+// document of the page. It also looks up no name: a sandboxed frame with a
+// policy of `default-src 'none'` still did, for a nested frame, a
+// `dns-prefetch` link and a `preconnect` link. The browser holds that rule,
+// whatever the text of the agent put in the drawing.
 //
 // The file has a URL of this origin. As a page of its own, it would have the
 // rights that the policy of the app leaves it. So nothing links to it, and the

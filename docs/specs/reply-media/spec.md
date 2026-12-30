@@ -42,7 +42,10 @@ Measured in Chromium on 2026-12-30, on a 12-core Linux machine:
 | Does a busy worker block the app? | No. With a diagram that never ends, the longest stop of the page was 73ms, and the error line came 2.2s after the code |
 | Does Mermaid 13 draw in a worker? | Yes. It needs no page, and measures text with an `OffscreenCanvas` |
 | What policy does a worker have? | The one in the answer that carries its script, not the one of the page |
-| What does the largest drawing cost? | 1000 edges on 50 nodes: drawn in 0.4s, and the page stops for 65ms at most |
+| What does the largest drawing cost? | 1000 edges on 50 nodes: drawn in 0.4s, and no frame of the page takes 40ms or more |
+| Does a frame with a policy stop each request? | It stops the request, but not the lookup of the name. A nested `<iframe src>`, a `dns-prefetch` link and a `preconnect` link each made Chromium look up the host |
+| Does an SVG in an `<img>` do the same? | No. It made no lookup for the three (read from the network log of Chromium, with a host in the page that did show) |
+| How long is a drawing blank when it mounts again? | In a frame: 33 to 100ms, at the end of a text, on a return to the thread and after a long jump. In an `<img>` whose file is in memory: no frame |
 
 ## 3. The design
 
@@ -50,11 +53,12 @@ Measured in Chromium on 2026-12-30, on a 12-core Linux machine:
 
 - A fenced block with the language `mermaid` draws as a diagram when its fence is closed. While it streams, it shows as code, as today.
 - **Where it draws.** In a worker of its own, because a busy frame blocks the app and a worker does not. The worker is one script file. The door and the shell give that file the policy `default-src 'none'`, so it can ask for nothing.
-- **Where it shows.** In a frame with an empty sandbox: an opaque origin, no script at all, and a content policy that allows only the styles in the drawing. The frame gets the finished SVG, so it sends no message. A fault of the renderer cannot reach the app or the network.
+- **Where it shows.** In an `<img>` with a `blob:` address. The browser runs no script in an SVG image, loads no other file for it, and looks up no name. A fault of the renderer cannot reach the app or the network. The address has the origin of the app, so nothing links to it, and the image takes no press.
+- **No blank box.** Each drawing in memory has one address and one loaded image, so a diagram that mounts again shows in the same frame. The memory holds 100 drawings and 8,000,000 characters at most. An address ends when its drawing left the memory and no diagram shows it.
 - **How it draws.** Mermaid with `securityLevel: "stricter"`, `startOnLoad: false`, and a time limit of 2s for one diagram. At the limit the app ends the worker, and the next diagram gets a new one. One worker draws one diagram at a time.
 - **What the app trusts.** Nothing in the answer of the worker. It takes an answer only from the worker that runs now and for the diagram that it asked for. A size must be a number from 1 to 20,000px. A second answer is dropped.
 - **Limits.** 50,000 characters of code, 1000 edges, 1000 nodes and 1,000,000 characters of SVG. Over one of them the code stays, with "This diagram is too large to draw, so it shows as text."
-- **When it loads.** The worker starts when the first closed Mermaid block comes near the view, and ends after 30s with no work. A thread with no diagram loads none of it. The service worker does not save the file, so with no connection a new diagram stays code. A diagram far from the view keeps its box and holds no frame.
+- **When it loads.** The worker starts when the first closed Mermaid block comes near the view, and ends after 30s with no work. A thread with no diagram loads none of it. The service worker does not save the file, so with no connection a new diagram stays code. A diagram that is drawn keeps its image when it is far from the view, so a jump to it shows it at once.
 - **No shift.** The code block stays until the diagram is drawn and measured. Then the box changes once to the height of the diagram. A diagram that was drawn before keeps its height in memory for the session, so a return to the thread does not shift. A diagram above the view that changes its box moves the scroll place by the same amount, so the text in the view stays.
 - **A diagram that does not parse** stays as code, with one quiet line under it: "This diagram has an error, so it shows as text."
 - **Controls.** "Show code" and "Copy code" in the head of the box, as the code blocks have. No download and no full screen in this build. A diagram that is too wide shrinks to 80% at most, and then it scrolls in its box. The keyboard can scroll it.
@@ -109,7 +113,7 @@ Measured in Chromium on 2026-12-30, on a 12-core Linux machine:
 
 | # | Pick | Options that lost | Reason |
 |---|---|---|---|
-| 1 | Draw in a worker with no network, and show the SVG in a frame with an empty sandbox | Draw in the page of the app with Mermaid's own guard. Draw in the frame, with a script and a size message | The rule of the page then rests on the browser, not on one library. A busy frame blocks the app, so no limit could end it. A frame with no script has no message to check |
+| 1 | Draw in a worker with no network, and show the SVG as an image | Draw in the page of the app with Mermaid's own guard. Draw in a sandboxed frame. Show the SVG in a sandboxed frame | The rule of the page then rests on the browser, not on one library. A busy frame blocks the app, so no limit could end it. A frame that only shows the SVG is blank for some frames after each mount, and it lets a name lookup through |
 | 2 | Mermaid, by its own package | `@streamdown/mermaid` | The Markdown view replaces the elements of streamdown on purpose, and the plugin draws in the page |
 | 3 | `stricter` | `strict` | Only `stricter` refuses external addresses. A link in a diagram is not needed |
 | 4 | Draw when the fence closes | Draw while it streams | A half diagram fails to parse. Streamdown shows code until the block is complete |
