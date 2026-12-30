@@ -116,6 +116,16 @@ test("no part of a secret shows in the live output", () => {
       (call) => call.print(`${secret.slice(5)}\nnext\n`, { cut: true }),
     ],
     [
+      "in two parts, the first in a short line after a gap",
+      (call) => {
+        call.print("one\n")
+        // More than waits for one update, and nearly all of it is colors.
+        call.print("\u001b[0m".repeat(40_000) + secret.slice(0, 12))
+        call.pass(1000)
+        call.print(`${secret.slice(12)}\nnext\n`)
+      },
+    ],
+    [
       "in a URL",
       (call) => {
         call.print("clone https://me:pass")
@@ -166,6 +176,16 @@ test("a line with no end shows its last part", () => {
   }
   expect(call.page().endsWith("a99")).toBe(true)
   expect(call.page().length).toBeGreaterThan(5000)
+})
+
+// Bug: a progress bar that wrote more than waits for one update stays empty
+// until its line ends.
+test("a progress bar shows again after a gap", () => {
+  const call = start()
+  call.print("get\n")
+  for (let at = 0; at < 20_000; at++) call.print(`\r${at} of 20000`)
+  call.pass(1000)
+  expect(call.page()).toBe("19999 of 20000")
 })
 
 // Bug: a late timer opens the output of a call again after its result, or a

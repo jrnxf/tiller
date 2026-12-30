@@ -42,6 +42,10 @@ const LINE_CHARS = 4096
 // password.
 const BLIND_CHARS = 1024
 
+// Stands in front of a text whose start is gone. It leaves with its line when
+// the command writes that line again, as a progress bar does.
+const LOST = "\uFFFF"
+
 // The shortest start of a secret that waits for its rest, as in the redact
 // of the thread token.
 const PIECE_CHARS = 6
@@ -51,10 +55,13 @@ type Call = {
   secrets: readonly string[]
   /** What came after the last update, as the command wrote it. */
   raw: string
-  /** True when characters between `text` and `raw` are gone. */
-  gap: boolean
   /** The plain text so far, with its secrets. It never leaves this file. */
   text: string
+  /**
+   * True when `text` has no safe start: characters in front of it are gone,
+   * so it can start inside a secret. Nothing of it shows until it has one.
+   */
+  gap: boolean
   /** True when the start of the output is not in `text`. */
   cut: boolean
   /** What the page has. */
@@ -109,13 +116,14 @@ export function liveOutputSink(
     call.delta = delta
     if (delta.cut === true || delta.replace === true) {
       call.raw = ""
-      call.text = ""
+      call.text = delta.cut === true ? LOST : ""
       call.cut = false
       call.gap = delta.cut === true
     }
     call.raw += delta.text
     if (call.raw.length > 2 * RAW_CHARS) {
       call.raw = call.raw.slice(-RAW_CHARS)
+      call.text = LOST
       call.gap = true
     }
     if (call.pause === null) update(turn, call)
@@ -125,6 +133,8 @@ export function liveOutputSink(
   function update(turn: string, call: Call) {
     call.waits = false
     read(call)
+    // The page keeps its old text until a safe one comes.
+    if (call.gap) return
     const text = scrubValues(
       call.text.slice(0, heldAt(call.text, call.secrets)),
       call.secrets,
@@ -193,49 +203,59 @@ function read(call: Call) {
   const end = unfinishedAt(call.raw)
   const raw = call.raw.slice(0, end)
   call.raw = call.raw.slice(end)
-  if (call.gap) call.text = ""
   // The last line can go on, or start again.
   const line = call.text.lastIndexOf("\n") + 1
   call.text = call.text.slice(0, line) + plainText(call.text.slice(line) + raw)
-  if (call.gap) {
-    call.text = call.text.slice(safeStart(call.text, 0, call.secrets))
-    call.cut = true
-    call.gap = false
-  }
+  if (call.gap) startAt(call, safeStart(call, 0))
   if (call.text.length > LIVE_MAX_CHARS) {
-    const from = call.text.length - KEEP_CHARS
-    call.text = call.text.slice(safeStart(call.text, from, call.secrets))
-    call.cut = true
+    startAt(call, safeStart(call, call.text.length - KEEP_CHARS))
   }
+}
+
+/** Drops the text in front of `start`, or all of it when no start is safe. */
+function startAt(call: Call, start: number | null) {
+  // A text after a gap waits for more, up to the limit.
+  if (start === null && call.gap && call.text.length <= LIVE_MAX_CHARS) return
+  call.gap = start === null
+  call.text = start === null ? LOST : call.text.slice(start)
+  call.cut = true
 }
 
 /**
  * The first place at or after `from` where a text can start with no part of
- * a secret in front: the start of a line. A line with no end has no such
- * place, so it loses more than the longest secret.
+ * a secret in front, or null: the start of a line. A line with no end has no
+ * such place, so it loses more than the longest secret.
  */
-function safeStart(text: string, from: number, secrets: readonly string[]) {
+function safeStart(call: Call, from: number): number | null {
+  const { text, secrets } = call
   // A secret of more lines can start before the text.
   const lines = secrets.find((secret) => secret.includes("\n"))?.length ?? 0
+  // The command wrote the first line again, so its start is whole.
+  if (call.gap && lines === 0 && !text.startsWith(LOST)) return 0
   const line = text.indexOf("\n", from + lines)
-  let start =
+  let start: number | null =
     line >= 0 && line - from - lines < LINE_CHARS
       ? line + 1
-      : from + Math.max(BLIND_CHARS, secrets[0]?.length ?? 0)
+      : placeAt(call, from + Math.max(BLIND_CHARS, secrets[0]?.length ?? 0))
   // A secret can go over the start: then the text starts after it.
-  for (let moved = true; moved;) {
+  for (let moved = true; moved && start !== null;) {
     moved = false
     for (const secret of secrets) {
       const at = text.indexOf(secret, Math.max(0, start - secret.length + 1))
       if (at < 0 || at >= start) continue
-      start = at + secret.length
+      start = placeAt(call, at + secret.length)
       moved = true
+      break
     }
   }
+  return start
+}
+
+/** `from` as a start, or null when the text ends before it. */
+function placeAt({ text }: Call, from: number): number | null {
+  if (from > text.length) return null
   // Not in the middle of an emoji.
-  return /^[\uDC00-\uDFFF]/.test(text.slice(start, start + 1))
-    ? start + 1
-    : start
+  return /^[\uDC00-\uDFFF]/.test(text.slice(from, from + 1)) ? from + 1 : from
 }
 
 /** Where the end of the text starts that can still become a secret. */
