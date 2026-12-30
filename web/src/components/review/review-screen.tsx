@@ -223,6 +223,11 @@ export function ReviewScreen({
   const none = empty || order.length > 0 ? null : noneOf(all, words, viewed)
 
   // --- The scroll -------------------------------------------------------------
+  const held = openNotesOf(threadId)
+  const openNote = React.useCallback(() => {
+    const note = held.read()
+    return note === null || note.parked ? null : note.file
+  }, [held])
   const {
     current,
     jump,
@@ -234,6 +239,7 @@ export function ReviewScreen({
     scroller,
     order,
     moved,
+    noted: openNote,
     filtered: words.trim() !== "",
     layout: `${layout} ${wrap} ${paneWidth}`,
     landed: land,
@@ -311,7 +317,6 @@ export function ReviewScreen({
       folds.fold(path, open)
     })
   const phone = useIsPhone()
-  const held = openNotesOf(threadId)
   // On a phone the sheet of a note has the place of the toast.
   const onSheet = React.useCallback(() => {
     if (phone) toast.close(undo)

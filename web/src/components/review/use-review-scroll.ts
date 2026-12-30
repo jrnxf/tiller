@@ -71,6 +71,7 @@ export function useReviewScroll({
   scroller,
   order,
   moved,
+  noted,
   filtered,
   layout,
   landed,
@@ -80,6 +81,8 @@ export function useReviewScroll({
   order: readonly ChangedFile[]
   /** The new path of each old path that has no box now. */
   moved: ReadonlyMap<string, string>
+  /** The file of the open note, or null. */
+  noted: () => string | null
   /** The rail has a filter. */
   filtered: boolean
   /** Changes when the rows take another shape: the layout, wrap, width. */
@@ -304,12 +307,14 @@ export function useReviewScroll({
       }
       const box = boxes.current.get(path ?? "")
       if (path === undefined || box === undefined) return null
+      // The lines of the open note go to the renamed file, and the view too.
+      const same = (path === noted() && moved.get(path)) || path
       const lines = linesOf(before, path, before.reads.get(path))
       const line = lineBelow(box, edge)
       const to = line === null ? null : nearestLine(line)
       const from = to === null ? null : lineTop(box, to.from)
       const start = box.getBoundingClientRect().top
-      const next = nearestFile(before.order, after.order, path)
+      const next = nearestFile(before.order, after.order, same)
       // How far the view is from the file of the last jump. Null with none.
       const past = () => {
         const pinned = boxes.current.get(pin.current ?? "")
@@ -324,7 +329,7 @@ export function useReviewScroll({
         if (now === undefined) return
         const line = to === null ? null : lineTop(now, to.to)
         const far =
-          next === path && line !== null && from !== null
+          next === same && line !== null && from !== null
             ? line - from
             : next === path
               ? now.getBoundingClientRect().top - start
@@ -340,12 +345,12 @@ export function useReviewScroll({
       }
 
       function nearestLine(index: number) {
-        const now = linesOf(after, path ?? "", after.reads.get(path ?? ""))
+        const now = linesOf(after, same, after.reads.get(same))
         if (now === lines) return { from: index, to: index }
         return nearestRow(lines, now, index)
       }
     },
-    [scroller, look, moved],
+    [scroller, look, moved, noted],
   )
 
   const place = React.useCallback((path: string, box: HTMLElement | null) => {
