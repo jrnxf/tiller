@@ -1,0 +1,325 @@
+# Spec: the full-screen review of a thread's changes
+
+Status: planned on 2026-12-30. Not built. The owner asked for this build on 2026-12-30 and is away while it runs, so each pick below is a pick of the planner or of the coordinator, under the owner's rule of that day (section 6).
+
+This spec is the "spec of its own" that the [thread screens spec](../thread-screens/spec.md) names in its sections 5.11, 6.1 item 6, 6.3 item 5 and 10. It reads the [notes spec](../notes/spec.md) (sections 5.4 and 10) for notes on lines.
+
+Two smaller builds follow this one, in this order: [diagrams and images in replies](../reply-media/spec.md), then the proposal to [edit a message or branch a thread](../edit-and-branch/spec.md).
+
+Each task has its own file in [issues/](issues/). The layout is in [the issue tracker note](../../agents/issue-tracker.md).
+
+## 1. Objective
+
+The owner reads each change of a thread in the app, file by file, and tells the agent what to fix, with no visit to GitHub and no editor.
+
+1. A click on a changed file in the thread panel opens the review at that file.
+2. The review shows the diff of each changed file of the thread's folder, for the uncommitted view and for the branch view.
+3. A note on one line or a range of lines goes to the draft of the thread, and one send gives each note to the agent.
+4. The review stays true while the agent works: a file that changes shows its new diff, and the place of the owner in the page does not move.
+5. It works on a phone, with a keyboard only, with reduced motion, and on a diff of thousands of lines.
+
+## 2. Facts
+
+### 2.1 The code on main (3d490ae5e, read on 2026-12-30)
+
+| Fact | Where |
+|---|---|
+| The runner sends the changed files of a thread's folder in the `changes` field of the `session` frame: two views, `uncommitted` and `branch`, at most 200 files each (`PLACE_FILES_CAP`), with `more` for the rest. Each file has its path, its counts and its marks (`new`, `deleted`, `binary`, `uncounted`, `uncommitted`, `unreadable`, `unsearchable`, `stagedRemoval`) | `chat/protocol/session.ts`, `PlaceFile` and `PlaceChanges` |
+| **The runner serves no diff text of a changed file.** The only file path of a thread is `GET /v1/threads/:id/files`, the `@` list. So this build adds one read path | `runner/server/server.ts`, `runner/server/door-paths.ts` |
+| The list has no rename mark. A renamed file shows as one deleted file and one new file | `PlaceFile` |
+| The runner reads the list only while a reader has the stream open, and sends a new frame only when the list changed. An edit that keeps the counts of a file sends no frame | The comment at the top of `runner/thread/changes.ts` |
+| An uncaught error in a changes read ends the runner and each of its threads. Code on that path must not throw | Found in a review of an earlier pull request on `runner/thread/changes.ts` |
+| A click on a file row of the panel opens nothing. The comment says: "A click on the row stays free for the full-screen review." "Open PR" links to GitHub | `web/src/components/thread/thread-panel.tsx`, `FileRow` and `Changes` |
+| The diff rows exist: unified and split, a gutter that takes notes on a line or a range, with the keyboard, and a phone sheet. One layout choice holds for each diff of the app. A phone always shows unified | `web/src/components/notes/diff-gutter.tsx`, `diff-layout.ts`, `diff-sheet.tsx` |
+| Long diffs draw in chunks of 50 rows from 100 rows up. Measured at 4x CPU slowdown: a write of 10,000 lines took 8.6s to open before the chunks | `web/src/components/notes/diff-window.tsx` |
+| A larger surface exists for the diffs of one turn: a dialog with a rail of files and the notes of the draft | `web/src/components/notes/diff-surface.tsx` |
+| `parseHunks` turns the rows of a unified diff into `DiffLine` rows with old and new line numbers | `chat/client/steps.ts` |
+| The diff anchor of a note takes `source: { commit }` for a branch diff. The schema holds it already | `chat/protocol/session.ts`, `DiffAnchor` |
+| No diff has syntax colours. The app has no Shiki and no other highlighter | `package.json` |
+| One-key keys work only outside a text field and with no open layer. `v` is taken (the next view of a thread). `j` and `k` are free in a thread | `web/src/lib/keys.ts` |
+| The app's motion tokens: `--ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1)`, and `cubic-bezier(0.32, 0.72, 0, 1)` for the sidebar and its sheets | `web/src/index.css` |
+| `bun run dev --fixtures` shows the app on its fake source with no runner. The thread panel is about 300px wide at a 1440px window | Run on 2026-12-30 |
+
+### 2.2 The review screens of other products
+
+Read on 2026-12-30. "Quoted" is text of the page. "Summary" is a reader's summary of a long page, not checked word for word. "Inferred" is the planner's reading.
+
+| Product | Layout | Scopes | Notes to the agent | Viewed | Live while the agent works | Source |
+|---|---|---|---|---|---|---|
+| GitHub | A resizable file tree beside the diffs. Unified or split, and the choice holds for each pull request (quoted). One scroll of all files (inferred) | The pull request | A blue mark on hover, a drag or shift click for a range. Comments wait as a review (quoted) | "If the file changes after you view the file, it will be unmarked as viewed." A progress bar in the header (quoted) | Not stated | [Reviewing proposed changes](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/reviewing-proposed-changes-in-a-pull-request), [the 2025-06-26 changelog](https://github.blog/changelog/2025-06-26-improved-pull-request-files-changed-experience-now-in-public-preview/) |
+| Graphite | "The file tree is expanded by default next to the diff." A click on a file "will scroll you to that file in the diff" (quoted) | The pull request | A click on a line number, a drag for a range. Cmd+Enter sends (quoted) | Not on the page read | Not stated | [PR page overview](https://graphite.com/docs/pr-page-overview) |
+| Claude Code desktop | "the diff view lets you review modifications file by file" (quoted). A pane that can pop out to a window | Not stated | "hover over a line and click the +". "submit all comments at once" with Cmd+Enter (quoted) | Not stated | Not stated | [Desktop](https://code.claude.com/docs/en/desktop) |
+| Codex app | A file list with diffs that open and close (summary) | Unstaged, staged, commit, branch, last turn (summary) | A + on hover, then a message to the chat (summary) | Not stated. Stage and revert for a file and a hunk (summary) | Not stated | [Code review](https://learn.chatgpt.com/docs/code-review?surface=app) |
+| Warp | A file sidebar, and a click scrolls to the file. A pane on the right (quoted) | Uncommitted, against main, against another branch (quoted) | "batch your feedback, and send all requested changes to the agent in a single pass" (quoted) | Not stated | "The panel updates in real time." (quoted) | [Code review](https://docs.warp.dev/code/code-review/) |
+| Zed | A multi-buffer tab with all changes. "Split view is the default." (quoted) | Uncommitted | None. Accept or reject each hunk | Not stated | "changes you make on the command line are instantly reflected" (quoted) | [Agent panel](https://zed.dev/docs/ai/agent-panel), [Git](https://zed.dev/docs/git) |
+| VS Code | A multi-file diff editor by default, one file as an option. "Automatic switches to inline when the editor is too narrow" (quoted) | A "Branch Changes" menu | A range in the diff, then "Submit Feedback to send all comments to the agent" (quoted) | "Mark as Reviewed" on each file | Not stated | [Review code edits](https://code.visualstudio.com/docs/copilot/chat/review-code-edits) |
+| Conductor | "Use the file list to move between changed files." Unified as an option (quoted) | One commit at a time | "Comments can point at changed lines." (quoted) | Not stated | Not stated | [Diff viewer](https://www.conductor.build/docs/reference/diff-viewer) |
+| T3 Code | A file tree that opens beside the diffs. Each file folds. Split or unified (source code) | "Changes", "Uncommitted", "Latest turn", each turn, commits (source code) | Not found in the file read | "Mark files viewed" for a pull request | No poll: "A git diff is too costly to repeat on a timer nobody asked for." It reads again when the panel shows, and has a "Refresh diff" button (source code) | [DiffPanel.tsx](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/DiffPanel.tsx) |
+| Linear | Unified and split. "Hide generated" and "Hide reviewed" in the file list. A viewed mark made on a phone shows on the desktop | The pull request | Review comments | Yes, across devices | Not stated | [Diffs](https://linear.app/docs/diffs), from a search summary. The page was not opened |
+
+Not read: Cursor. Each of its docs addresses redirected to another site on 2026-12-30. A search summary says that it has a bar to accept or reject the changes of a file and to move to the next file.
+
+The counts that the picks use:
+
+- **One scroll of all files with a file list beside it:** 7 of 10 (GitHub, Graphite, Codex app, Warp, Zed, VS Code, T3 Code). One file at a time: Claude Code desktop, and VS Code as an option.
+- **Notes on lines that go to the agent in one send:** 4 of the 7 agent apps say so (Claude Code desktop, Warp, VS Code, Codex app).
+- **A viewed mark that a change of the file removes:** GitHub says so. Linear, VS Code and T3 Code have a viewed mark.
+- **An uncommitted scope and a branch scope:** Warp, Codex app, T3 Code, VS Code.
+- **Live update:** Warp and Zed say that the view follows the files. T3 Code does not poll.
+- **No data:** no source gives a phone layout of a diff review in detail, a key for "next file", or a key for "viewed".
+
+## 3. The design
+
+### 3.1 The route and the entries
+
+- The review is a route: `/threads/$threadId/review`, with the search fields `view` (`uncommitted` or `branch`) and `file` (a path of the list). A route gives Back and Forward, a link that opens at a file, and the push stack of the phone, with no code of its own for them.
+- It takes the main area of the app: the conversation and the thread panel give way. The sidebar keeps its state.
+- **Entries:**
+  1. A click on a file row of the Changes section opens the review at that file, in the view that the panel shows.
+  2. A "Review" button in the head of the Changes section opens it at the first file. It shows when the list has a file. "Open PR" stays beside it.
+  3. The key `mod+shift+d` (id `review`), as "Toggle diff pane" of Claude Code desktop. The same key closes it.
+  4. The palette: "Review changes".
+- Escape or the back button closes the review. Focus returns to the file row or the button that opened it.
+- A thread with no folder, or whose source reads no changes, has no entry.
+
+### 3.2 The layout
+
+Three layouts go to hi-fi mocks before the screen is built ([issue 03](issues/03-mocks-and-pick.md)). The coordinator picks one and records why.
+
+1. **A rail and one scroll.** A file rail on the left. Each file of the view in one scroll on the right, each under a header that sticks. **The planner's pick**: 7 of 10 products use it (section 2.2), and the chunked rows of `diff-window.tsx` already carry a long scroll.
+2. **One file at a time.** The same rail. The right side holds one file, with previous and next in its header. Claude Code desktop reads this way. It draws the least, so it is the fallback if layout 1 cannot hold a frame under 50ms on a large diff.
+3. **The review beside the conversation.** The review takes the main area, and the conversation stays as a column of about 360px on the right. Warp and Claude Code desktop keep the chat in view. It costs the width that a split diff needs.
+
+The parts, in any layout:
+
+- **The header:** back, the title "Changes" with the thread title dimmed, the view switch (Uncommitted, Branch against `<base>`), the counts of the view, "n of m viewed", the layout toggle (unified or split, the app-wide choice of `diff-layout.ts`), the wrap toggle, a refresh button, and "Open PR" when the thread has a pull request.
+- **The rail:** a filter field, then the files as a tree by folder. A folder with one child folder joins it in one row (`web/src/components`). A file row shows its name, its marks (`new`, `deleted`), its counts and its viewed mark. The rail has a drag edge and keeps its width in the browser. Under 900px of main area it starts closed.
+- **A file:** a header with the path (folder dimmed), the marks, the counts, "Viewed", "Open in editor" where the panel has it, and a fold control. Then the rows of `DiffRows`.
+- **The note dock:** at the bottom of the review, the draft of the thread: the note tray and the composer field, folded to one line ("3 notes · Send") until it has a note or focus. Cmd+Enter sends. A send keeps the review open.
+
+### 3.3 The data
+
+One new read path of the runner ([issue 01](issues/01-diff-of-a-changed-file.md)):
+
+```text
+GET /v1/threads/:id/diff?view=uncommitted|branch&path=<path of the list>
+```
+
+It answers one file:
+
+| Field | What it holds |
+|---|---|
+| `path` | The path that was asked |
+| `diff` | The unified diff of the file as text, with 3 lines of context. Absent for a file with no text diff |
+| `state` | `text`, `binary`, `too_large`, `unreadable` or `gone` (the file left the view since the list) |
+| `key` | A short hash of the diff text, or of the size and time of a file with no text. The viewed mark and the stale check compare it |
+| `commit` | The full id of the commit that the view compares against: `HEAD` for `uncommitted`, the merge-base for `branch` |
+| `head` | The full id of `HEAD` at the read |
+| `cut` | True when the diff is over the limit and holds only its start |
+
+- **One file for each request.** The review asks for a file when it comes near the view, at most 4 at one time. So an answer has a size limit, a list of 200 files costs nothing until the owner scrolls, and one bad file fails alone. T3 Code loads the files of a long diff on demand the same way.
+- **The limits.** A diff over 1 MiB of text or 20,000 rows comes back `cut` at that point. A file over 8MB on either side is `too_large`, as the list already leaves it `uncounted`. [Issue 01](issues/01-diff-of-a-changed-file.md) measures both numbers and may change them.
+- **Safety.** The runner serves a diff only for a path that is in the list of that view at the read. It passes the path to git after `--`, never through a shell, and it never follows the path itself. A path that is not in the list answers 404. A read has the time limit of a changes read, and no failure throws (section 2.1).
+- **The door.** The path joins `DOOR_PATHS`, so the phone reads it. It names file contents of the thread's folder, as the events of the thread already do.
+- **Additive.** A source with no such path gives 404, and the review then says "This source shows no diffs." The protocol only grows (protocol rule 7).
+
+### 3.4 The states
+
+| State | What shows |
+|---|---|
+| The list is `reading` | A skeleton in the shape of the screen: rail rows, one file header, bars for lines. No "Loading..." text |
+| The list has no file | "No changes yet." in the middle, and the rail stays closed |
+| The list read failed (`changesError`) | The reason and the retry time, as the panel shows them. The last good list stays below it |
+| A file waits for its diff | The header at once, from the list. Bars for its lines, as many as its counts say, up to 40, so the page moves little when the diff comes |
+| A file's diff failed | In its box: one sentence with the reason, and "Try again". The other files are not touched |
+| `binary` | "Binary file. No text diff." and "Open in editor" where the shell has it |
+| `too_large`, or `uncounted` in the list | "Too large to show here." and "Open in editor" |
+| `cut` | The start of the diff, then "The rest is not shown: this diff is over 20,000 lines." |
+| A diff over 2,000 changed lines, a deleted file, or a generated file | Folded, with its counts and "Show diff". Generated: lock files and minified files by name, as GitHub hides generated files by default |
+| A new file | Every line added. In the split view it spans both columns, as GitHub does since 2026-10-22 |
+| A renamed file | Until [issue 09](issues/09-renamed-files.md): one deleted file and one new file, as the list gives them. After it: one file with "old path → new path" and only its changed lines |
+| `unreadable` or `unsearchable` | The row and the header show the mark of the panel. The box says why no diff shows |
+| `gone` | The file leaves the page at the next list. Until then its box says "This file has no change now." |
+| More than 200 files | The rail ends with "and n more files, not listed". The list has a limit of 200 |
+| The thread has no place folder | No entry, and the route shows the "no changes" state |
+
+### 3.5 Live changes
+
+- The list is live already: each `changes` frame gives the new list.
+- A shown file reads its diff again when: the list changes, a tool step that wrote that path ends, a turn ends, the window gets focus again, or the owner presses refresh. No timer runs. Warp and Zed follow the files; T3 Code reads again only when shown.
+- A read sends the last `key`. An answer with the same `key` changes nothing on the screen.
+- **The page never moves under the owner.** The review keeps the first row in view at its place when a file above or below it changes its height.
+- A file whose `key` changed gets a quiet "Updated" mark on its header until the owner scrolls to it, and its viewed mark goes.
+- An open note popover, a picked range and a typed note stay. When the lines of a picked range are gone, the range drops and the note text stays in the popover.
+- A note that is already in the draft keeps its copy of the lines (notes spec, rule 1), so a change of the file does not harm it.
+
+### 3.6 Notes on lines
+
+- The gutter of `DiffRows` works as in a step diff: a press on a line number, a drag or a shift click for a range, the + on hover, Enter or Space from the keyboard.
+- The anchor is the `diff` anchor with `source: { commit }`, the `commit` of the answer of section 3.3.
+- A note goes to the draft of the thread, so the tray of the thread view and the dock of the review show the same notes.
+- One send gives each note to the agent (notes spec decision: no marker in the text, the notes are a list after the text).
+- The review takes no accept, reject, stage or revert of a hunk. The owner's git steps stay in the panel ([owner git spec](../owner-git/spec.md)).
+
+### 3.7 The viewed mark
+
+- "Viewed" on a file header folds the file and marks its rail row. The header counts "n of m viewed".
+- The mark holds the `key` of the diff. A diff with another `key` is not viewed, as on GitHub.
+- The marks live in the browser, for each thread and view. They do not follow the owner to another device. A mark kept by the runner is a later step ([issue 06](issues/06-viewed-keys-and-filter.md) says why).
+- "Hide viewed" in the rail leaves the viewed files out of the rail and the scroll, as Linear's "Hide reviewed".
+
+### 3.8 The keyboard
+
+Each row gets a stable id in `web/src/lib/keys.ts`, in the form of the ids there. The place `review` is new.
+
+| Id | Key | What it does |
+|---|---|---|
+| `review` | `mod+shift+d` | Open or close the review of the open thread |
+| `review-next-file` | `j` | The next file. With a fold, the next file that is not folded away |
+| `review-previous-file` | `k` | The file before |
+| `review-viewed` | `m` | Mark the file at the top of the view as viewed, or take the mark off |
+| `review-filter` | `t` | Focus the filter of the rail, as `T` on GitHub |
+| `review-rail` | `f` | Show or hide the rail, as `F` on Graphite |
+| `review-fold` | `x` | Fold or open the file at the top of the view |
+| `review-send` | `mod+enter` | Send the draft with its notes |
+| `escape` (exists) | Escape | Close a popover, then drop a range, then close the review |
+
+- The gutter keeps its own keys: one Tab stop for each file, the arrows inside it.
+- No source backs `j`, `k`, `m` or `x`: no product read gives a key for these. `j` and `k` are the keys of the full list of this app.
+- The key list (`mod+/`) and the palette read the rows from the table.
+
+### 3.9 The phone
+
+The phone is the web UI at phone width (thread screens spec, rule 7). The phone has no thread panel, so the entry is "Changes" in the more menu sheet, and a file row there.
+
+- **Two screens on the push stack.** First the file list: the header (back, "Changes", the view switch), then the files with their marks and counts, at 44px a row. A tap on a file pushes that file.
+- **One file at a time.** The header: back, the file name, "n of m". Then the unified diff. A bottom bar: previous, "Viewed", next. This is layout 2: one scroll of each file is too long for a thumb.
+- Notes use the phone sheet of `diff-sheet.tsx`: a tap picks a line, and the sheet has "Add a note".
+- The note dock is one row above the bottom bar ("3 notes · Send"). It opens the composer sheet of the thread.
+- A long line wraps by default on the phone. A wide diff never scrolls the page sideways.
+
+### 3.10 Motion
+
+The build follows the `emil-design-eng` skill. Its rules, as they land here:
+
+| Part | Motion | Why |
+|---|---|---|
+| Open and close of the review | None | A key opens it, and the owner opens it many times a day. A keyboard action never animates |
+| A jump to a file, from a key or the rail | An instant scroll | Tens of times in one review |
+| The rail, shown or hidden with the pointer | `transform` and `opacity`, 200ms, `--ease-out-strong`. Hidden with a key: instant | It leaves and enters the screen. A CSS transition, so a second press turns it back mid-way |
+| A file that folds or opens | The height of the box by `grid-template-rows`, 200ms, `--ease-out-strong`, only for a box under 600px. A taller box snaps | A long box that slides is slow and costs layout |
+| "Viewed" | The check mark: `opacity` and `scale` from 0.95, 150ms. The fold follows the rule above | The mark confirms the press |
+| A press on a button | `scale(0.97)` while pressed, 120ms | The press must feel heard |
+| The "Updated" mark | `opacity`, 150ms | It must not pull the eye |
+| A popover and a menu | From its trigger (`--transform-origin`), `scale` from 0.97 with `opacity`, 150ms in, faster out | Base UI gives the origin |
+| A skeleton that becomes rows | `opacity`, 150ms, no move | The shape holds, so nothing shifts |
+| The phone sheets | The curve of the app's sheets, `cubic-bezier(0.32, 0.72, 0, 1)` | One feel for each sheet of the app |
+
+- Only `transform` and `opacity` animate, except the fold above. No `transition: all`. No `ease-in`. Nothing enters from `scale(0)`.
+- A hover style sits behind `@media (hover: hover) and (pointer: fine)`.
+- With reduced motion: no movement and no scale. The `opacity` changes stay.
+- The final pass ([issue 10](issues/10-detail-pass.md)) reviews each animation in real time and frame by frame, with the skills `review-animations`, `interrupt-ui`, `fix-layout-shift` and `break-ui`.
+
+### 3.11 Accessibility
+
+- The rail is a tree with one Tab stop and the arrow keys. Each row names the file, its marks, its counts and "viewed".
+- Each file is a region with a heading of its path. The gutter is one Tab stop for each file, as today.
+- A status region says "n files changed" when the list changes, and nothing for each line.
+- Focus is visible on each control. A focus ring is never clipped by a box that scrolls.
+- Add and remove are never told by colour alone: the rows keep their `+` and `−` marks.
+- Light and dark use the tokens of the diff rows. No new colour.
+- Each target on the phone is 44px or more.
+
+### 3.12 Stable ids
+
+- The route has the id `review` in the command list of the palette.
+- The parts get `data-panel` and `data-slot` names in the form of the thread panel: `review`, `review-rail`, `review-file`, `review-dock`.
+- No code of another part reads a DOM selector of the review, and the review reads none of another part (decision 0017).
+
+## 4. Tests
+
+The bar is `docs/testing.md`. Each test names its bug.
+
+| Level | Test, by the bug it catches |
+|---|---|
+| Runner | "a review request reads a file outside the thread's folder" (a path with `..`, an absolute path, a path that is not in the list) |
+| Runner | "a new file that git does not track yet shows no diff" |
+| Runner | "a diff of a huge file fills the memory of the runner" (the answer is `cut` or `too_large`) |
+| Runner | "a failed diff read ends the runner" (git fails, and the path answers a problem) |
+| Runner | "the phone cannot open a diff" (the door serves the path) |
+| View model | "a file that changed after I marked it viewed still shows as viewed" |
+| View model | "the next file key stops at a folded file" |
+| View model | "a file list that changes moves me to another file" |
+| Browser, one test | "I open the review from a changed file, write a note on a line, send it, and the agent does not get the note". The coordinator scores it. Under 60, the view model and the runner tests carry it |
+
+No browser test for a label, a layout, a width or a theme.
+
+## 5. The tickets and the waves
+
+| Issue | What it builds | Depends on |
+|---|---|---|
+| [01](issues/01-diff-of-a-changed-file.md) | The runner path, its limits, the door, the protocol client and the fake source | None |
+| [02](issues/02-review-view-model.md) | The pure view model: the file tree, the order, the viewed marks, the stale check, next and previous | None. It codes against the answer of section 3.3 |
+| [03](issues/03-mocks-and-pick.md) | Hi-fi mocks of the three layouts, and the pick | None |
+| [04](issues/04-the-screen.md) | The route, the entries, the header, the rail, the files, each state and its skeleton | 01, 02, 03 |
+| [05](issues/05-notes-and-the-dock.md) | Notes on lines with a `commit` source, and the note dock | 04 |
+| [06](issues/06-viewed-keys-and-filter.md) | The viewed mark, the keys, the filter and "Hide viewed" | 04 |
+| [07](issues/07-live-and-large.md) | Live changes with no move of the page, and the large diff | 04 |
+| [08](issues/08-phone.md) | The phone screens | 04, 05 |
+| [09](issues/09-renamed-files.md) | Renamed files as one file | 01, 04 |
+| [10](issues/10-detail-pass.md) | The detail pass: motion, layout shift, interruption, hostile input, the desktop shell | 05 to 09 |
+
+| Wave | Issues | In parallel |
+|---|---|---|
+| 1 | 01, 02, 03 | All three. They share no file |
+| 2 | 04 | One worker. It owns the new folder `web/src/components/review/` |
+| 3 | 05, 06, 07 | Three workers, each in the files its issue names. They rebase on each other at merge |
+| 4 | 08, 09 | Two workers |
+| 5 | 10 | One worker, then a second review |
+
+The machine is shared with another build, so a wave runs at most three workers.
+
+## 6. Decisions
+
+The owner's rule of 2026-12-30: a reversible choice takes the recommended option, with its reason, and the work goes on. A choice that is costly to undo waits for the owner as one plan, and the work that it does not block goes on.
+
+### 6.1 Reversible, taken
+
+| # | Pick | Options that lost | Reason |
+|---|---|---|---|
+| 1 | A route, not a dialog | The dialog of `diff-surface.tsx`, made larger. A second window | Back, Forward, a link to a file and the phone stack come with a route. The owner settled "a full screen" in round 11 |
+| 2 | Layout 1, a rail and one scroll, on the desktop | Layouts 2 and 3 (section 3.2) | 7 of 10 products. The mocks of issue 03 can change it |
+| 3 | One file for each request | One answer with each file | A bounded answer, and one bad file fails alone |
+| 4 | Two scopes: uncommitted and branch | "Last turn", each turn, commits | The list has these two views today. A turn view needs a snapshot for each turn, which the runner does not keep |
+| 5 | Notes only. No accept, reject, stage or revert | The hunk actions of Codex, Warp and Zed | Claude Code desktop has none. The owner commits with the git steps of the panel |
+| 6 | The viewed marks live in the browser | A table in the store of the runner, which follows the owner to the phone (as Linear) | No stored data and no migration. The later step is additive |
+| 7 | A read again on a change, a step end, a turn end, focus and refresh. No timer | A poll. A file watcher for each open diff | The list already has a watcher. T3 Code gives the cost of a timer |
+| 8 | The `commit` of a note is the commit that the view compares against | `HEAD` for both views | It is the commit whose line numbers the old side has. No code reads the value for logic, and the note keeps a copy of its lines |
+| 9 | No syntax colours in this build | Shiki in the review only | No diff of the app has them. One later change gives them to each diff, after the bundle weight is measured |
+| 10 | `mod+shift+d` opens the review | No key | Claude Code desktop uses it for its diff pane |
+| 11 | A phone shows one file at a time | One scroll | No source. A thumb scroll over each file is long, and the phone already shows unified only |
+| 12 | A rename shows as two files until issue 09 | Block the screen on rename data | The list has no rename mark today |
+
+### 6.2 Costly to undo, for the owner
+
+None in this spec. The new path adds to the protocol and stores nothing. The two costly choices of this night's work are in the other two specs: local images in replies, and the stored shape of a branch of a thread.
+
+## 7. Done when
+
+1. A click on a file of the Changes section opens the review at that file, on the desktop and on the phone.
+2. Each state of section 3.4 shows as written, on the fake source.
+3. A note on a range of lines reaches the agent with its file, its lines and its copy.
+4. A file that changes while the review is open shows its new diff, and the row at the top of the view stays at its place.
+5. A diff of 10,000 lines opens in under 1s at 4x CPU slowdown, and no scroll frame is over 50ms. Issue 07 measures it and records the numbers.
+6. No "Loading..." text shows. No part moves when its data comes.
+7. Each key of section 3.8 works, and the key list shows it.
+8. `bun preflight` and `bun run test:desktop` pass.
+
+## 8. Out of scope
+
+- Accept, reject, stage and revert of a hunk or a file.
+- The diff of one turn, of one commit, and against another branch.
+- Syntax colours, a word-level diff inside a line, and a rich view of an image or of Markdown.
+- A viewed mark that follows the owner to another device.
+- Review comments of GitHub in the review, and a review sent to GitHub.
+- Edits of a file in the review.
