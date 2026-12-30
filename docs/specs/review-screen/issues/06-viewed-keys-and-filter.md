@@ -1,6 +1,6 @@
 # The viewed mark, the keys and the filter
 
-Status: built on 2026-12-30 in PR NNNN.
+Status: built on 2026-12-30 in PR 1218.
 
 Wave 3. Spec: [the review screen](../spec.md), sections 3.7 and 3.8. Depends on: issue 04.
 
