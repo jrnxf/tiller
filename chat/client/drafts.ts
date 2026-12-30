@@ -130,12 +130,11 @@ export function draftStore(storage: StoragePort): DraftStore {
     const kept = new Map(Object.entries(stored))
     kept.delete(thread)
     if (draft.text !== "" || draft.notes.length > 0) kept.set(thread, draft)
+    const next = JSON.stringify(Object.fromEntries([...kept].slice(-KEEP)))
     try {
-      storage.set(
-        DRAFTS_KEY,
-        JSON.stringify(Object.fromEntries([...kept].slice(-KEEP))),
-      )
-      return true
+      storage.set(DRAFTS_KEY, next)
+      // The storage of the window hides its refusal.
+      return storage.get(DRAFTS_KEY) === next
     } catch {
       // The store is full: the draft stays in the memory of this page.
       return false

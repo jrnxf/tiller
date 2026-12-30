@@ -41,6 +41,21 @@ test("a sent draft stays gone when another tab writes", () => {
   expect(draftStore(storage).read("thread-b").text).toBe("Merge it now")
 })
 
+// The storage was full, and the window hides that. My new words were gone when
+// I came back to the thread, and an old draft stood there.
+test("a full storage that says nothing keeps my new words", () => {
+  const storage = memoryStorage()
+  let full = false
+  const drafts = draftStore({
+    get: storage.get,
+    set: (key, value) => full || storage.set(key, value),
+  })
+  drafts.write("thread-a", { text: "before" })
+  full = true
+  drafts.write("thread-a", { text: "before my long new draft" })
+  expect(drafts.read("thread-a").text).toBe("before my long new draft")
+})
+
 const textNote: NewNote = {
   text: "Is this still true after a restart?",
   on: {
