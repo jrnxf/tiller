@@ -75,6 +75,7 @@ function summaryOf(input: OwnerInput) {
     ...(input.pullRequests === undefined
       ? {}
       : { pullRequests: [...input.pullRequests] }),
+    ...(input.gitWork === undefined ? {} : { gitWork: input.gitWork }),
   })
 }
 

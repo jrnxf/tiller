@@ -45,6 +45,7 @@ const GLOW: Record<BoardColumn, string> = {
   need: "var(--attn-dot)",
   work: "var(--live-dot)",
   review: "var(--merged)",
+  done: "var(--muted-foreground)",
   landed: "var(--pass)",
 }
 
@@ -104,7 +105,7 @@ export function useCardFlight(root: React.RefObject<HTMLElement | null>) {
     const next = new Map<string, Placed>()
     for (const el of box.querySelectorAll<HTMLElement>("[data-card]")) {
       const id = el.dataset.card ?? ""
-      const column = (el.dataset.column ?? "landed") as BoardColumn
+      const column = (el.dataset.column ?? "done") as BoardColumn
       const before = placed.current.get(id)
       const now: Placed = {
         x: el.offsetLeft,

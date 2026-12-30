@@ -71,6 +71,7 @@ import {
   type Watch,
   type WatchPace,
 } from "../watch/watch"
+import { makeWork } from "../work/work"
 import { workingIn, type WorkingThread } from "../worktrees/folder-branch"
 import { defaultWorktreeRoot } from "../worktrees/place"
 import { makeChildren, type Children } from "./children"
@@ -440,6 +441,9 @@ function commandKey(provider: string, folder: string | undefined): string {
   return JSON.stringify([provider, folder ?? null])
 }
 
+/** The mode of each provider in which the agent only writes a plan. */
+const PLAN_MODE = "plan"
+
 function modeOf(host: ThreadHost) {
   return (
     host.state().options.find((option) => option.id === "permissionMode")
@@ -618,6 +622,8 @@ export function startRunner(options: RunnerOptions): Runner {
     if ((previous?.id ?? null) === id) return
     turns.delete(thread)
     previous?.abort.abort()
+    if (id === null) work.turnEnded(thread, previous?.mode === PLAN_MODE)
+    else if (previous === undefined) work.turnStarted(thread)
     if (id !== null) {
       started.set(thread, (started.get(thread) ?? 0) + 1)
       turns.set(thread, {
@@ -627,6 +633,27 @@ export function startRunner(options: RunnerOptions): Runner {
       })
     }
   }
+
+  // What each thread left in its folder (`gitWork` of the summary).
+  const work = makeWork({
+    rows: store.threadWork,
+    threads: () => [...hosts.keys()],
+    thread(id) {
+      const host = hosts.get(id)
+      if (host === undefined || host.closed || host.deleting) return null
+      const { place, parent, archived, section } = host.facts()
+      return {
+        folder: place.folder,
+        worktree: place.worktree !== undefined,
+        parent,
+        away: archived || section.settled !== null,
+        live: host.turn() !== null,
+        tasks: host.tasks().length > 0,
+      }
+    },
+    merged: () => watch?.merged() ?? { heads: [], commits: [] },
+    changed: show,
+  })
 
   function discard(host: ThreadHost) {
     const thread = host.thread
@@ -640,6 +667,7 @@ export function startRunner(options: RunnerOptions): Runner {
     limitWakes.delete(thread)
     modes.delete(thread)
     models.delete(thread)
+    work.deleted(thread)
     options.onDeleted?.(thread)
     notify(thread)
   }
@@ -691,6 +719,7 @@ export function startRunner(options: RunnerOptions): Runner {
     const tasks = host.tasks()
     const worktree = host.worktree()
     const pending = host.pending()
+    const gitWork = work.view(host.thread)
     const summary: ThreadSummary = {
       id: host.thread,
       runner: id,
@@ -732,6 +761,7 @@ export function startRunner(options: RunnerOptions): Runner {
         : { archivedAt: facts.archivedAt }),
       ...(tasks.length === 0 ? {} : { tasks: [...tasks] }),
       ...(worktree === null ? {} : { worktree }),
+      ...(gitWork === undefined ? {} : { gitWork }),
       ...(pending.length === 0 ? {} : { pending: [...pending] }),
       ...pullRequestsOf(host.thread),
     }
@@ -958,7 +988,10 @@ export function startRunner(options: RunnerOptions): Runner {
   function makeHost(thread: string): ThreadHost {
     const host = makeThreadHost({
       ...(watch ? { pullRequest: watch.command } : {}),
-      git: ownerGit(thread, () => pulls),
+      git: (command, place) =>
+        work.during(thread, () =>
+          ownerGit(thread, () => pulls)(command, place),
+        ),
       ...(draftCall === undefined
         ? {}
         : {
@@ -1125,6 +1158,7 @@ export function startRunner(options: RunnerOptions): Runner {
       }
       unhold(thread)
       show(thread)
+      if (failedAt !== undefined) work.opened(thread)
     }
     return host
       .recover({
@@ -1505,6 +1539,10 @@ export function startRunner(options: RunnerOptions): Runner {
       if (name !== null) hosts.get(id)?.nameRepository(name)
     }
   }
+  void ready.then(
+    () => work.start(),
+    () => undefined,
+  )
   void ready
     .then(() => (stopped ? undefined : nameThreads()))
     .catch((error: unknown) => {
@@ -1772,6 +1810,7 @@ export function startRunner(options: RunnerOptions): Runner {
         titleWriter.stop()
         watch?.stop()
         settling.stop()
+        work.stop()
         watchers.clear()
         for (const kept of held.values()) clearTimeout(kept.timer)
         held.clear()

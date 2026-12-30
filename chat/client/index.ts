@@ -15,6 +15,8 @@ export * from "./turns"
 // the pull request view model.
 export * from "./open-card"
 export * from "./owner-label"
+// What a thread with no next step left: landed, or only done.
+export * from "./finish"
 // The latest event of a summary in words.
 export * from "./latest-line"
 

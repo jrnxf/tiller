@@ -1,9 +1,10 @@
-// The board: the threads in four columns by who owes the next step. Needs
-// you, Working, In review, Landed. The agents move the cards: a card flies to
+// The board: the threads in five columns by who owes the next step. Needs
+// you, Working, In review, Done, Landed. The agents move the cards: a card flies to
 // its new column when its thread changes state (`useCardFlight`), and it
 // holds still while the pointer is over the column it would leave or enter.
 import {
   bandOf,
+  finishOf,
   providerLabelOf,
   modelLabel,
   placeLabel,
@@ -34,6 +35,7 @@ import { PromptInputButton } from "@/components/ai/prompt-input"
 import {
   COLUMN_NAMES,
   columnOf,
+  foldsIntoParent,
   heldColumns,
   sameColumns,
   type BoardColumn,
@@ -62,7 +64,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useClock } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
-const LANDED_SHOWN = 8
+/** The rows that Done and Landed show before "more". */
+const FINISHED_SHOWN = 8
 const ALL = "__all__"
 
 type Card = {
@@ -75,6 +78,7 @@ const dotTone: Record<BoardColumn, string> = {
   need: "bg-attn-dot",
   work: "bg-live-dot animate-[live-pulse_2s_ease-in-out_infinite] motion-reduce:animate-none",
   review: "bg-merged",
+  done: "bg-muted-foreground",
   landed: "bg-pass",
 }
 
@@ -108,7 +112,6 @@ export function BoardScreen() {
   const navigate = useNavigate()
   const [repo, setRepo] = React.useState<string>(ALL)
   const [hovered, setHovered] = React.useState<BoardColumn | null>(null)
-  const [allLanded, setAllLanded] = React.useState(false)
 
   const cards = React.useMemo(() => {
     const ids = new Set(snapshot.threads.map((t) => t.summary.id))
@@ -126,13 +129,12 @@ export function BoardScreen() {
         now,
       })
       const column = columnOf(thread, band, snapshot.needsYou)
-      // A child folds into its parent, unless it needs you.
       if (summary.parent !== undefined && ids.has(summary.parent)) {
         childCount.set(
           summary.parent,
           (childCount.get(summary.parent) ?? 0) + 1,
         )
-        if (column !== "need") continue
+        if (foldsIntoParent(thread, column)) continue
       }
       made.push({ card: { thread, band, children: 0 }, column })
     }
@@ -159,17 +161,15 @@ export function BoardScreen() {
     need: [],
     work: [],
     review: [],
+    done: [],
     landed: [],
   }
   for (const { card } of cards) {
-    columns[next.get(card.thread.summary.id) ?? "landed"].push(card)
+    columns[next.get(card.thread.summary.id) ?? "done"].push(card)
   }
   for (const key of Object.keys(columns) as BoardColumn[]) {
     columns[key] = sortCards(key, columns[key])
   }
-  const landed = allLanded
-    ? columns.landed
-    : columns.landed.slice(0, LANDED_SHOWN)
   const manyPlaces =
     new Set(snapshot.threads.map((thread) => thread.place)).size > 1
 
@@ -242,12 +242,13 @@ export function BoardScreen() {
       {/* The board scrolls sideways; each column scrolls by itself. */}
       <div className="min-h-0 flex-1 bg-page">
         <ScrollArea scrollbars="scroll" fill clampContentMinWidth={false}>
-          <div className="relative grid h-full min-w-[960px] grid-cols-[minmax(270px,1.4fr)_minmax(230px,1fr)_minmax(230px,1fr)_minmax(190px,0.8fr)] grid-rows-[minmax(0,1fr)] gap-3 p-4 pb-0">
+          <div className="relative grid h-full min-w-[1176px] grid-cols-[minmax(262px,1.3fr)_minmax(222px,1fr)_minmax(222px,1fr)_minmax(200px,0.9fr)_minmax(200px,0.9fr)] grid-rows-[minmax(0,1fr)] gap-3 p-4 pb-0">
             {!snapshot.loaded ? (
               <>
                 <SkeletonColumn column="need" />
                 <SkeletonColumn column="work" />
                 <SkeletonColumn column="review" />
+                <SkeletonColumn column="done" />
                 <SkeletonColumn column="landed" />
               </>
             ) : (
@@ -321,28 +322,21 @@ export function BoardScreen() {
                     )}
                   </ColumnBody>
                 </section>
-                <section
-                  className="flex min-h-0 min-w-0 flex-col gap-0.5"
-                  {...columnProps("landed")}
-                >
-                  <ColumnHead column="landed" count={columns.landed.length} />
-                  <ColumnBody gap="gap-0.5">
-                    {landed.map((card) => (
-                      <LandedRow key={card.thread.summary.id} card={card} />
-                    ))}
-                    {columns.landed.length > LANDED_SHOWN && (
-                      <button
-                        type="button"
-                        onClick={() => setAllLanded((all) => !all)}
-                        className="h-7 rounded-md px-2 text-left text-xs text-muted-foreground hover:bg-muted"
-                      >
-                        {allLanded
-                          ? "Show fewer"
-                          : `${columns.landed.length - LANDED_SHOWN} more`}
-                      </button>
-                    )}
-                  </ColumnBody>
-                </section>
+                {(["done", "landed"] as const).map((column) => (
+                  <section
+                    key={column}
+                    className="flex min-h-0 min-w-0 flex-col gap-0.5"
+                    {...columnProps(column)}
+                  >
+                    <ColumnHead
+                      column={column}
+                      count={columns[column].length}
+                    />
+                    <ColumnBody gap="gap-0.5">
+                      <FinishedRows column={column} cards={columns[column]} />
+                    </ColumnBody>
+                  </section>
+                ))}
               </>
             )}
           </div>
@@ -661,24 +655,56 @@ function ReviewCard({
   )
 }
 
-function LandedRow({ card }: { card: Card }) {
+/** The rows of Done or Landed: the newest ones, and the rest on a press. */
+function FinishedRows({
+  column,
+  cards,
+}: {
+  column: "done" | "landed"
+  cards: Card[]
+}) {
+  const [all, setAll] = React.useState(false)
+  return (
+    <>
+      {(all ? cards : cards.slice(0, FINISHED_SHOWN)).map((card) => (
+        <FinishedRow key={card.thread.summary.id} card={card} column={column} />
+      ))}
+      {cards.length > FINISHED_SHOWN && (
+        <button
+          type="button"
+          onClick={() => setAll((was) => !was)}
+          className="h-7 rounded-md px-2 text-left text-xs text-muted-foreground hover:bg-muted"
+        >
+          {all ? "Show fewer" : `${cards.length - FINISHED_SHOWN} more`}
+        </button>
+      )}
+    </>
+  )
+}
+
+/** A finished thread: its title, and what is left or where the work went. */
+function FinishedRow({
+  card,
+  column,
+}: {
+  card: Card
+  column: "done" | "landed"
+}) {
   const { thread, band } = card
   const failed = band.owner.case === "failed"
   const quiet = isQuiet(thread.summary)
-  const merged = band.work.some(
-    (line) =>
-      (line.kind === "pull-request" && line.chip.state === "merged") ||
-      (line.kind === "pull-requests" &&
-        line.chips.some((c) => c.state === "merged")),
+  const { left } = finishOf(thread.summary)
+  const merged = thread.summary.pullRequests?.some(
+    (pr) => pr.state === "merged",
   )
   const Icon = failed ? CircleXIcon : merged ? GitMergeIcon : CircleCheckIcon
   return (
     <Link
       data-card={thread.summary.id}
-      data-column="landed"
+      data-column={column}
       to="/threads/$threadId"
       params={{ threadId: thread.summary.id }}
-      className="flex h-8 min-w-0 items-center gap-1.75 rounded-md px-2 text-xs text-soft-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.75 gap-y-0.5 rounded-md px-2 py-1.5 text-xs text-soft-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
     >
       <Icon
         aria-hidden
@@ -686,16 +712,25 @@ function LandedRow({ card }: { card: Card }) {
           "size-3 shrink-0",
           failed
             ? "text-fail"
-            : merged
-              ? "text-merged"
-              : quiet
-                ? "text-muted-foreground"
+            : column === "done"
+              ? "text-muted-foreground"
+              : merged
+                ? "text-merged"
                 : "text-pass",
         )}
       />
-      <span className="min-w-0 flex-1 truncate">{titleOf(thread.summary)}</span>
+      <span className="truncate">{titleOf(thread.summary)}</span>
       <span className="shrink-0 text-muted-foreground num">
         {failed ? "Failed" : quiet ? "Quiet" : (band.label.age ?? "")}
+      </span>
+      <span
+        data-slot="finish-line"
+        className={cn(
+          "col-span-2 col-start-2 num",
+          left === null ? "text-muted-foreground" : "text-attn",
+        )}
+      >
+        {left ?? band.owner.text}
       </span>
     </Link>
   )
