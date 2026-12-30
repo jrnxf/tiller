@@ -100,7 +100,7 @@ export type Ask = { id: string; end: "running" | "refused" | "late" }
 
 /**
  * Ends the ask `id` as `end`. An answer of an earlier ask changes nothing:
- * its fetch can end after "Draft again" sent the next one.
+ * its fetch can end after "Rewrite" sent the next one.
  */
 export function endAsk(
   ask: Ask | null,
@@ -127,9 +127,8 @@ export function draftState(
 }
 
 /**
- * Sends `git.draft` once when the dialog opens, and again on "Draft
- * again". The ref keeps a second effect run (React strict mode) from a
- * second ask.
+ * Sends `git.draft` once when the dialog opens, and again on "Rewrite".
+ * The ref keeps a second effect run (React strict mode) from a second ask.
  */
 function useAsk(
   thread: string,
@@ -177,7 +176,7 @@ function MessageSkeleton({ subject }: { subject: boolean }) {
   return (
     <div
       data-slot="git-draft-skeleton"
-      className="flex h-32 flex-col gap-2 rounded-lg border border-input px-2.5 py-2.5"
+      className="flex h-48 flex-col gap-2 rounded-lg border border-input px-2.5 py-2.5"
     >
       {subject && <Skeleton className="h-3.5 w-3/5" />}
       <Skeleton className={subject ? "mt-3 h-3 w-11/12" : "h-3 w-11/12"} />
@@ -222,7 +221,7 @@ function DraftNote({
     modelLabelOf,
   )
   return (
-    // Under 10rem of room the line takes the whole width and "Draft again"
+    // Under 10rem of room the line takes the whole width and "Rewrite"
     // goes under it, at the right: beside it, the line was one word wide.
     <div className="flex min-h-7 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
       <p
@@ -245,7 +244,7 @@ function DraftNote({
         onClick={onAgain}
         disabled={!canAgain || state === "drafting"}
       >
-        Draft again
+        Rewrite
       </Button>
     </div>
   )
@@ -361,7 +360,9 @@ function CommitForm({
             const { name, folder } = splitPath(file.path)
             return (
               <li key={file.path}>
-                <label className="flex h-7 cursor-default items-center gap-2 rounded-md px-1 hover:bg-muted">
+                {/* The hit area of the checkbox is taller than the row. Cut
+                    at the row, it gives a short list no scrollbar. */}
+                <label className="flex h-7 cursor-default items-center gap-2 overflow-hidden rounded-md px-1 hover:bg-muted">
                   <Checkbox
                     aria-label={file.path}
                     checked={ticked.has(file.path)}
@@ -416,7 +417,7 @@ function CommitForm({
               aria-label="Commit message"
               value={message}
               onChange={(event) => setMessage(event.target.value)}
-              className="field-sizing-fixed h-32 resize-none"
+              className="field-sizing-fixed h-48 resize-none"
             />
           )}
           <DraftNote
@@ -428,7 +429,7 @@ function CommitForm({
             canAgain={paths.length > 0 && waits === null}
           />
         </div>
-        <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+        <div className="flex flex-col gap-1 text-sm text-pretty text-muted-foreground">
           <p>{HOOKS_LINE}</p>
           <p>{UNSIGNED_LINE}</p>
         </div>
@@ -572,7 +573,7 @@ function PullRequestForm({
                 aria-label="Body"
                 value={text}
                 onChange={(event) => setText(event.target.value)}
-                className="field-sizing-fixed h-32 resize-none"
+                className="field-sizing-fixed h-48 resize-none"
               />
             </>
           )}

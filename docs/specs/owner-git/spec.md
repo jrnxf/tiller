@@ -88,9 +88,17 @@ The end slot of the Changes head shows one step, in the style of the "Open PR" l
 | Pushed, no open pull request, commits ahead of the base | Create PR |
 | An open pull request | The "Open PR" link, as today |
 
-A thread with no place, or on the default branch, shows no step. The agent push refuses the default branch already.
+A place that the runner takes no owner commit from shows no step. When it has changed files, or commits past the base branch, one quiet line in place of the step says why, and the way out:
+
+| Place | Line |
+|---|---|
+| The base branch, or a local `main` or `master`. The agent push refuses the default branch already | "Commit and Push are off on main. Make a branch for this work with git switch -c <name>." |
+| A detached `HEAD` | "No branch is checked out. Make one for this work with git switch -c <name>." |
+| A repository with no commit | "This repository has no commit yet. Make the first one from a terminal." |
 
 A changed file that the commit dialog leaves out (section 5.2) does not keep the step on "Commit": a place whose only changed files are in a closed folder goes on to Push or Create PR, so no dialog opens with 0 files.
+
+With no `origin` remote on github.com, "Push" and "Create PR" can never work, so neither shows, and no draft runs for them. The pull request card says at once: "Pull requests need an origin remote on github.com." "Commit" stays. A new `origin` brings the steps back on the next read.
 
 ### 5.2 The commit
 
@@ -126,7 +134,7 @@ A changed file that the commit dialog leaves out (section 5.2) does not keep the
 - The caps are those of T3 Code (section 2.2). No other product states a cap.
 - The runner makes one Agent SDK call with Haiku 5.5 (`claude-haiku-5-5`), no tools, no setting sources, no saved session, a JSON answer, `maxTurns` 3, a private folder in the data folder as its working folder, and a 15s limit.
 - The answer goes to the session field `gitDraft`, not to the log: "choice 1 = session field". Each device of the thread sees it.
-- The dialog says what the model read: "Drafted by Haiku 5.5 from the 4 ticked files." When text was cut, it adds which file was cut. A "Draft again" button sends `git.draft` again.
+- The dialog says what the model read: "Drafted by Haiku 5.5 from the 4 ticked files." When text was cut, it adds which file was cut. A "Rewrite" button sends `git.draft` again.
 - A failed or late draft leaves an empty message box and a line that says the draft failed. The owner can still write the message.
 
 ### 5.5 During a turn
@@ -141,7 +149,7 @@ The phone shows the same panel in its sheet. The dialog footer stacks below 640p
 
 - Four commands in `commandSchema`: `git.draft`, `git.commit`, `git.push` and `pr.create`.
 - The session field `gitDraft`.
-- Four optional fields of `PlaceChanges`: `ahead` (commits that wait for a push), `filtered` (changed paths that have a git filter), `head` (the full id of `HEAD`, which each git command of the owner sends back) and `current` (the short name of the current branch). The runner leaves out `ahead` and `head` on the base branch, on a detached `HEAD`, and when it has no owner git. Then the app shows no git step.
+- Six optional fields of `PlaceChanges`: `ahead` (commits that wait for a push), `filtered` (changed paths that have a git filter), `head` (the full id of `HEAD`, which each git command of the owner sends back) `current` (the short name of the current branch, left out on a detached `HEAD`), `unborn` (the repository has no commit yet) and `offGithub` (the `origin` remote is missing or not on github.com). The runner leaves out `ahead` and `head` on the base branch, on a detached `HEAD`, before the first commit, and when it has no owner git. Then the app shows no git step.
 - The refusal codes `turn_running`, `head_moved`, `clean_filter` and `git_failed`.
 
 ## 6. Decisions
@@ -162,7 +170,7 @@ The owner took the recommended option of each choice on 2026-12-23, after a revi
 
 1. **Owner commits are not signed.** `gpg.program` and `gpg.ssh.program` in a git config that an agent can write would run agent code. The dialog says "This commit is not signed." This part ships in no release until the owner confirms it.
 2. **A path with a clean filter refuses the commit.** A clean filter runs a program at `git add`. The Changes head shows the reason in place of the button: "A changed file uses a git filter, so commit it from a terminal." Git LFS repositories lose the button until the follow-up of section 10.
-3. **The draft lives in memory.** No store table and no migration. A restart of the runner drops a draft, and the owner presses "Draft again".
+3. **The draft lives in memory.** No store table and no migration. A restart of the runner drops a draft, and the owner presses "Rewrite".
 
 ## 7. Questions
 

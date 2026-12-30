@@ -152,7 +152,7 @@ The `session` frame of a thread whose place has a folder has an optional `change
 
 | Form | Meaning | What the panel shows |
 |---|---|---|
-| Left out | No list: the place has no folder or no git, or the source does not read changes | "No changes yet." |
+| Left out | No list: the place has no folder or no git, or the source does not read changes | No Changes section for a place in no repository. Else "No changes yet." |
 | `"reading"` | No read has succeeded since the first reader opened the stream | A skeleton of the switch and three rows. With `changesError`, "Can’t read changes.", the reason and "Tries again in 10s" in the same room. With no `changesError` after 15s (a runner from before the field), a notice fills the switch slot and the rows stay in place. |
 | An object | The lists below, possibly empty | The list |
 
@@ -245,9 +245,9 @@ The `session` frame can carry `commands`: the commands and skills that the agent
 
 #### The owner's git fields
 
-The owner's git buttons ([owner git spec 5.7](../owner-git/spec.md#57-what-this-spec-asks-of-the-protocol-spec)) add five optional fields. An app that does not know them ignores them (rule 7).
+The owner's git buttons ([owner git spec 5.7](../owner-git/spec.md#57-what-this-spec-asks-of-the-protocol-spec)) add seven optional fields. An app that does not know them ignores them (rule 7).
 
-- `changes` gets `ahead` (the commits that wait for a push), `filtered` (the changed paths that have a git filter), `head` (the full id of `HEAD`) and `current` (the short name of the current branch). The runner leaves `ahead` and `head` out on the base branch, on a detached `HEAD`, and when it has no owner git.
+- `changes` gets `ahead` (the commits that wait for a push), `filtered` (the changed paths that have a git filter), `head` (the full id of `HEAD`) `current` (the short name of the current branch, left out on a detached `HEAD`), `unborn` (the repository has no commit yet) and `offGithub` (the `origin` remote is missing or not on github.com, so each push and pull request refuses). An app that reads no `offGithub` offers both steps. The runner leaves `ahead` and `head` out on the base branch, on a detached `HEAD`, before the first commit, and when it has no owner git.
 - The `session` frame can carry `gitDraft`, the last draft that a `git.draft` asked for: `kind`, `command`, `state` (`drafting`, `ready` or `failed`), and the text fields. A `gitDraft` that an app cannot read counts as no draft. The schema is `gitDraftSchema` in `chat/protocol/schema.ts`.
 - A hub that cannot parse a `gitDraft`, such as one with a newer `state`, drops it from its copy, and an app reads that as no draft. A hub from before this field passes it on as it came.
 - The refusal codes `turn_running`, `head_moved`, `clean_filter` and `git_failed` are in `REFUSAL` of `chat/protocol/commands.ts`.
