@@ -1735,7 +1735,7 @@ export function ThinSidebar({
                 className="px-2.5 py-1 text-xs text-muted-foreground"
               >
                 {needsOnly
-                  ? "Nothing needs you."
+                  ? "Nothing needs you. To see all threads, press the Needs you button below."
                   : strip.length > 0
                     ? "No open threads."
                     : "No threads yet."}
