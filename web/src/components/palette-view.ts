@@ -1,5 +1,5 @@
 // The items of the palette (desktop shell spec 5.11, issue 08): "Go to",
-// then threads, then the hits of the log search. The automations
+// then threads, then the messages that the log search found. The automations
 // have a group too, and a sentence that asks for one gives the first row
 // (automations spec 5.15). Pure, so the
 // palette reads it on each key press: the thread search runs in the shared
@@ -8,13 +8,22 @@
 import {
   bandLabelOf,
   placeLabel,
+  restAge,
   searchThreads,
+  titleHolds,
   titleOf,
   wordsOf,
   type ListThread,
   type LogSearch,
 } from "@jrnxf/tiller/chat/client"
-import { isSettled, isSnoozeHeld } from "@jrnxf/tiller/chat/protocol"
+import {
+  isSettled,
+  isSnoozeHeld,
+  markedParts,
+  matchIndex,
+  plainLine,
+  searchTerms,
+} from "@jrnxf/tiller/chat/protocol"
 import {
   AlarmClockIcon,
   AlarmClockOffIcon,
@@ -294,20 +303,30 @@ export type PaletteItem =
   | {
       kind: "hit"
       value: string
-      /** The text around the match, cut so the match shows at the start. */
+      /** The title of the thread. */
       label: string
+      /** The line of the message, with the words that were found marked. */
+      line: HitPart[]
       thread: ListThread
       /** The entry of the hit: the thread opens there. */
       seq: number
-      /** The name of the place (`placeLabel`). */
-      place: string
-      /** The title of the thread. */
+      /** The words of the search: the thread opens where they stand. */
+      words: string
+      /** The age of the message. */
       hint: string | null
     }
+
+/** A part of the line of a message, as plain text. */
+export type HitPart = { text: string; marked: boolean }
 
 export type PaletteGroup = {
   value: "Sentence" | "Go to" | "Automations" | "Threads" | "Messages"
   items: PaletteItem[]
+  /**
+   * The rows of a late answer that belong above the marked row. They come
+   * last, in a group of their own (`holdPlace`).
+   */
+  late?: true
   /** The matches past the cap that the group does not draw. */
   more: number
   /**
@@ -341,12 +360,20 @@ export type PaletteLogSearch =
  */
 const HIT_LEAD = 24
 
-/** The text of a hit row: the snippet, from a little before the match. */
-export function hitLabel(snippet: string, query: string): string {
-  const at = snippet.toLowerCase().indexOf(query.trim().toLowerCase())
-  if (at <= HIT_LEAD) return snippet
-  const from = snippet.lastIndexOf(" ", at - HIT_LEAD)
-  return `…${snippet.slice(from < 0 ? at - HIT_LEAD : from + 1)}`
+/**
+ * The line of a hit row: the snippet with no marks of Markdown, from a little
+ * before the match.
+ */
+export function hitLine(snippet: string, query: string): HitPart[] {
+  const q = query.trim()
+  const plain = plainLine(snippet)
+  // The words of a query can be a mark of Markdown, or stand around one.
+  const line = matchIndex(plain, q) < 0 ? snippet : plain
+  const at = matchIndex(line, q)
+  if (at <= HIT_LEAD) return markedParts(line, q)
+  const space = line.lastIndexOf(" ", at - HIT_LEAD)
+  const from = space < 0 ? at - HIT_LEAD : space + 1
+  return markedParts(`…${line.slice(from)}`, q)
 }
 
 /**
@@ -416,11 +443,14 @@ function automationItems(
   return [...commands, ...runs]
 }
 
+function keyOf(thread: ListThread): string {
+  return `${thread.source}:${thread.summary.id}`
+}
+
 /**
  * The groups of the palette for a query. An action with no handler hides
- * its item: the full list and the Archived view land in other issues. An
- * ended thread shows, with "Ended 2d" as its hint. An archived one does not:
- * the Archived view lists it (spec 5.17).
+ * its item. An ended thread shows, with "Ended 2d" as its hint. An archived
+ * one shows only for a query, with a label.
  */
 export function paletteGroups(input: {
   query: string
@@ -450,8 +480,19 @@ export function paletteGroups(input: {
           ? `${input.needsCount} waiting`
           : null,
     }))
+  const logSearch = input.logSearch ?? { state: "off" }
+  // The archived threads come with the answer of the log search. The list
+  // wins: it knows of a thread that left the archive since then.
+  const byKey = new Map(input.threads.map((thread) => [keyOf(thread), thread]))
+  if (logSearch.state === "done") {
+    for (const thread of logSearch.search.archived) {
+      if (!byKey.has(keyOf(thread))) byKey.set(keyOf(thread), thread)
+    }
+  }
   const found = searchThreads(
-    input.threads.filter((thread) => !thread.summary.archived),
+    [...byKey.values()].filter(
+      (thread) => words.length > 0 || !thread.summary.archived,
+    ),
     input.query,
   )
   const threads: PaletteItem[] = found
@@ -460,59 +501,54 @@ export function paletteGroups(input: {
       const place = placeLabel(thread.summary.place)
       return {
         kind: "thread",
-        value: `thread:${thread.source}:${thread.summary.id}`,
+        value: `thread:${keyOf(thread)}`,
         label: titleOf(thread.summary),
         thread,
         place,
         hint: hintOf(thread, input.now) ?? place,
       }
     })
-  // A hit of a thread that the threads group draws already, or that the
-  // list does not hold (an archived one, or one that the list has not read
-  // yet), does not show: it would repeat a row, or have no title.
+  // A thread that shows by its title does not show again by a message. One
+  // that shows by its branch or model does: its message says more.
   const drawn = new Set(
-    threads.map((item) => (item.kind === "thread" ? item.value : "")),
+    threads.flatMap((item) =>
+      item.kind === "thread" && titleHolds(item.thread.summary, words)
+        ? [keyOf(item.thread)]
+        : [],
+    ),
   )
-  const byKey = new Map(
-    input.threads
-      .filter((thread) => !thread.summary.archived)
-      .map((thread) => [`${thread.source}:${thread.summary.id}`, thread]),
-  )
-  const logSearch = input.logSearch ?? { state: "off" }
   // An answer of other words: the search of the query waits or runs. Only
-  // a hit whose text or title holds the query stays, so Enter does not open
-  // a thread that the query does not find. The snippet has its white space
-  // made into single spaces, and the index keeps it, so this test can drop a
-  // hit that the index finds (a query with two spaces, or a line break). That
+  // a hit whose text or title holds each word of the query stays, so Enter
+  // does not open a thread that the query does not find. The snippet is a part
+  // of the message, so this test can drop a hit that the index finds. That
   // lasts one search round trip at most: the answer for the query replaces
   // the old one, and a hit of the current words is never tested.
-  const query = input.query.trim().toLowerCase()
+  const query = input.query.trim()
   const stale =
-    logSearch.state === "done" && logSearch.words.toLowerCase() !== query
+    logSearch.state === "done" && logSearch.words !== query.normalize("NFC")
+  // One or two letters find titles only.
+  const searchesText = searchTerms(query).long.length > 0
   const hits: PaletteItem[] =
-    logSearch.state !== "done"
+    logSearch.state !== "done" || !searchesText
       ? []
       : logSearch.search.hits.flatMap((hit) => {
           const key = `${hit.source}:${hit.thread}`
           const thread = byKey.get(key)
-          if (thread === undefined || drawn.has(`thread:${key}`)) return []
-          if (
-            stale &&
-            !`${hit.snippet}\n${titleOf(thread.summary)}`
-              .toLowerCase()
-              .includes(query)
-          ) {
-            return []
-          }
+          // A thread that the list has not read yet has no title to show.
+          if (thread === undefined || drawn.has(key)) return []
+          const { summary } = thread
+          if (stale && !holds(words, hit.snippet, titleOf(summary))) return []
+          const at = hit.at ?? summary.lastAt
           return [
             {
               kind: "hit",
               value: `hit:${key}`,
-              label: hitLabel(hit.snippet, input.query),
+              label: titleOf(summary),
+              line: hitLine(hit.snippet, query),
               thread,
               seq: hit.seq,
-              place: placeLabel(thread.summary.place),
-              hint: titleOf(thread.summary),
+              words: query,
+              hint: at === null ? null : restAge(input.now - at),
             } satisfies PaletteItem,
           ]
         })
@@ -531,8 +567,9 @@ export function paletteGroups(input: {
   )
   const sentence: PaletteItem[] =
     input.hasAutomations === true &&
-    // The words of a thread are a search, and a read costs a model turn.
-    found.length === 0 &&
+    // The words of a thread are a search, and a read costs a model turn. An
+    // archived thread comes late, and takes no row away.
+    found.every((thread) => thread.summary.archived) &&
     asksForAutomation(input.query)
       ? [
           {
@@ -558,12 +595,82 @@ export function paletteGroups(input: {
       items: hits,
       more: 0,
       // An old answer with no hit left is no answer yet.
-      pending: logSearch.state === "pending" || (stale && hits.length === 0),
-      refine: logSearch.state === "done" && !stale && logSearch.search.more,
+      pending:
+        searchesText &&
+        (logSearch.state === "pending" || (stale && hits.length === 0)),
+      refine:
+        searchesText &&
+        logSearch.state === "done" &&
+        !stale &&
+        logSearch.search.more,
     },
   ]
   return groups.filter(
     (group) =>
       group.items.length > 0 || group.pending === true || group.refine === true,
   )
+}
+
+/** The key of a group: a late one stands beside the group that it is of. */
+export function groupKey(group: PaletteGroup): string {
+  return group.late === true ? `${group.value}:late` : group.value
+}
+
+/**
+ * The next groups of the same query, with the marked row in its place. A
+ * late answer can put rows above that row, and then Enter or a click opens
+ * another thread than the one that the owner looks at. So the rows down to
+ * the marked one stay as `shown` has them, each in its new version. The
+ * rest follows, and the rows that belong above come last, as `late` groups.
+ */
+export function holdPlace(
+  shown: readonly PaletteGroup[],
+  next: readonly PaletteGroup[],
+  marked: string | undefined,
+): readonly PaletteGroup[] {
+  const at = shown.findIndex((group) =>
+    group.items.some((item) => item.value === marked),
+  )
+  const last = shown[at]
+  // The row of a sentence has its own place and foot: it is not held.
+  const hasSentence = (groups: readonly PaletteGroup[]) =>
+    groups.some((group) => group.value === "Sentence")
+  if (last === undefined || hasSentence(shown) !== hasSentence(next)) {
+    return next
+  }
+  const fresh = new Map(
+    next.flatMap((group) => group.items.map((item) => [item.value, item])),
+  )
+  const held = new Set<string>()
+  const top = shown.slice(0, at + 1).map((group): PaletteGroup => {
+    const end = group.items.findIndex((item) => item.value === marked)
+    const items = end < 0 ? group.items : group.items.slice(0, end + 1)
+    for (const item of items) held.add(item.value)
+    const now = next.find((one) => groupKey(one) === groupKey(group))
+    return {
+      ...(now ?? { value: group.value, more: 0 }),
+      ...(group.late === true && { late: true }),
+      items: items.map((item) => fresh.get(item.value) ?? item),
+    }
+  })
+  const topKeys = new Set(top.map(groupKey))
+  const place = next.findIndex((group) => groupKey(group) === groupKey(last))
+  const below: PaletteGroup[] = []
+  const late: PaletteGroup[] = []
+  for (const [index, group] of next.entries()) {
+    const items = group.items.filter((item) => !held.has(item.value))
+    const again = topKeys.has(groupKey(group))
+    if (index === place) {
+      top.at(-1)?.items.push(...items)
+    } else if (index > place && !again) {
+      below.push({ ...group, items })
+    } else if (items.length > 0) {
+      const own = top.find((one) => groupKey(one) === `${group.value}:late`)
+      if (own !== undefined) own.items.push(...items)
+      // The group above says how many more there are.
+      else
+        late.push({ ...group, items, late: true, more: again ? 0 : group.more })
+    }
+  }
+  return [...top, ...below, ...late]
 }
