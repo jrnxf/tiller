@@ -7,7 +7,7 @@ import * as React from "react"
 
 import { useFieldEmpty } from "./thread-actions"
 import { matchesKey } from "@/lib/keys"
-import { isTextTarget, openLayer } from "@/lib/shortcut"
+import { isLinkTarget, isTextTarget, openLayer } from "@/lib/shortcut"
 
 /**
  * How long a card stands before its keys work. Firefox holds the buttons of
@@ -43,8 +43,11 @@ export type KeyPress = {
   repeat: boolean
   /** An input method has the key. */
   composing: boolean
-  /** Where the focus is. `text` is each text field except the composer. */
-  focus: "card" | "composer" | "text" | "page"
+  /**
+   * Where the focus is. `text` is each text field except the composer, and
+   * `link` each link except the row of the open thread.
+   */
+  focus: "card" | "composer" | "text" | "link" | "page"
   /** The start of what the key answers for is in view. A deny needs none. */
   seen: boolean
 }
@@ -58,6 +61,8 @@ export function pressDoes(
   watch: Watch,
 ): "answer" | "stop" | "pass" {
   if (press.composing || press.focus === "text") return "pass"
+  // The browser opens the link in a new tab.
+  if (press.focus === "link") return "pass"
   // On a button of the card, the browser would press that button, and it can
   // be the one that gives a lasting grant.
   if (watch.mark === null) return press.focus === "card" ? "stop" : "pass"
@@ -198,9 +203,11 @@ export function useApprovalKeys({
               ? "composer"
               : isTextTarget(target)
                 ? "text"
-                : card.current?.contains(target) === true
-                  ? "card"
-                  : "page",
+                : isLinkTarget(target)
+                  ? "link"
+                  : card.current?.contains(target) === true
+                    ? "card"
+                    : "page",
           seen: key === "deny" || seen,
         },
         watch[key],

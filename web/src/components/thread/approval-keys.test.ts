@@ -86,6 +86,12 @@ test.each<[string, Watch, KeyPress, ReturnType<typeof pressDoes>]>([
     "stop",
   ],
   ["another text field", read, press(9050, { focus: "text" }), "pass"],
+  [
+    "a link to another page, which ⌘↵ opens in a new tab",
+    read,
+    press(9050, { focus: "link" }),
+    "pass",
+  ],
   ["an input method", read, press(9050, { composing: true }), "pass"],
 ])("the approval keys: %s", (_, watch, key, does) => {
   expect(pressDoes(key, watch)).toBe(does)
