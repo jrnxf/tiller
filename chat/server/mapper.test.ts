@@ -646,7 +646,12 @@ test("the status of an error of the model API is lost", () => {
 
 // Bug: auto mode could not check a call, so Claude Code refused it, and the
 // thread gave the first line of the good answer as the cause of the failure.
-test("a turn with a call that auto mode could not check names the call", () => {
+// Bug: after an outage of the check, the text told the user only to leave auto
+// mode, when a second try can be enough.
+test.each([
+  ["no_verdict", /Bash\. To run them, try again or use/],
+  ["no_check_in_session", /Bash\. To run them, use/],
+] as const)("a call refused with %s is named", (reason, line) => {
   const frames = load("text").map((message) =>
     message.type === "result" && message.subtype === "success"
       ? {
@@ -657,7 +662,7 @@ test("a turn with a call that auto mode could not check names the call", () => {
               tool_name: "Bash",
               tool_use_id: "toolu_1",
               tool_input: { command: "touch made" },
-              auto_mode_unchecked: "no_verdict" as const,
+              auto_mode_unchecked: reason,
             },
           ],
         }
@@ -668,8 +673,27 @@ test("a turn with a call that auto mode could not check names the call", () => {
   expect(result).toMatchObject({
     status: "error",
     text: expect.any(String),
-    errors: [expect.stringContaining("Bash")],
+    errors: [expect.stringMatching(line)],
   })
+})
+
+// Bug: Claude Code stopped a turn after ten refused calls, and the thread
+// showed its internal diagnostic line as the cause.
+test("the cause of a failed turn is not the diagnostic line", () => {
+  const diagnostic = "[ede_diagnostic] result_type=user stop_reason=tool_use"
+  const frames = load("text").map((message) =>
+    message.type === "result" && message.subtype === "success"
+      ? {
+          ...message,
+          subtype: "error_during_execution" as const,
+          is_error: true,
+          errors: [diagnostic, "Too many refused calls."],
+        }
+      : message,
+  )
+  const mapper = createEventMapper({ now: () => 0 })
+  const result = finalResult(frames.flatMap((m) => mapper.map(m)))
+  expect(result.errors).toEqual(["Too many refused calls.", diagnostic])
 })
 
 // Bug: a session that stopped on a failure shows steps after the failure.
