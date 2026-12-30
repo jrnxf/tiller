@@ -67,6 +67,7 @@ import {
   PhoneSheet,
   PlaceLine,
 } from "./thread-phone"
+import { ThreadTitle } from "./thread-title"
 import { ThreadTurnView } from "./thread-turn"
 import { HOME, isOther } from "@/api/other-machines"
 import { ownMachine } from "@/api/own-machine"
@@ -467,6 +468,7 @@ function ProjectCrumb({
 }
 
 function TopBar({
+  threadId,
   title,
   repository,
   label,
@@ -479,6 +481,8 @@ function TopBar({
   openIn = null,
   views,
 }: {
+  /** The thread that a click on the title renames. The skeleton has none. */
+  threadId?: string | undefined
   title: string
   repository: string | undefined
   label: string | null
@@ -507,7 +511,7 @@ function TopBar({
     >
       <SidebarButton />
       {label !== null && <ProjectCrumb label={label} repository={repository} />}
-      <h1 className="min-w-0 truncate text-sm font-semibold">{title}</h1>
+      <ThreadTitle threadId={threadId} title={title} />
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         {views !== undefined && <ThreadViewSwitch {...views} />}
         {openIn !== null && <OpenInEditor thread={openIn} />}
@@ -1986,6 +1990,7 @@ export function ThreadView({
                 />
               ) : (
                 <TopBar
+                  threadId={threadId}
                   title={title}
                   repository={threadPlace?.repository}
                   label={label}

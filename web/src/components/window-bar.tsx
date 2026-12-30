@@ -22,7 +22,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useIsPhone } from "@/hooks/use-media-query"
-import { keyAria, keyLabel, keyRow, newThreadKey } from "@/lib/keys"
+import { keyAria, keyLabel, keyRow } from "@/lib/keys"
+import { useNewThreadKey } from "@/lib/new-thread-key"
 import { cn } from "@/lib/utils"
 
 // A press shrinks a button for 120ms, so each click gets an answer at once.
@@ -196,7 +197,7 @@ export function SidebarTop({ children }: { children?: React.ReactNode }) {
   )
 }
 
-/** The icon link to the new thread page, with its key in the tooltip. */
+/** The icon link to the new thread page, with the key that works here in the tooltip. */
 function NewThreadLink({
   to,
   slot,
@@ -208,7 +209,8 @@ function NewThreadLink({
   onClick?: () => void
   className: string
 }) {
-  const { chord } = keyRow(newThreadKey)
+  const key = useNewThreadKey()
+  const chord = key === null ? null : keyRow(key).chord
   return (
     <Tooltip>
       <TooltipTrigger
@@ -219,7 +221,7 @@ function NewThreadLink({
             state={{ startFocus: true }}
             onClick={onClick}
             aria-label={newThreadPage.label}
-            aria-keyshortcuts={keyAria(chord)}
+            aria-keyshortcuts={chord === null ? undefined : keyAria(chord)}
             className={className}
           />
         }
@@ -228,7 +230,7 @@ function NewThreadLink({
       </TooltipTrigger>
       <TooltipContent side="bottom">
         {newThreadPage.label}
-        <Kbd>{keyLabel(chord)}</Kbd>
+        {chord !== null && <Kbd>{keyLabel(chord)}</Kbd>}
       </TooltipContent>
     </Tooltip>
   )

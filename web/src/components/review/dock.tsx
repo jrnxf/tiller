@@ -42,6 +42,8 @@ export type ReviewDockProps = {
   width: number
   /** The row has room for no chips, and its parts are for a thumb. */
   phone: boolean
+  /** The dock is at the end of the screen, over the home bar of a phone. */
+  atEnd: boolean
   /** Takes the focus when the part of the dock that had it goes. */
   rest: HTMLElement | null
   /** Goes back to the thread, where a question of the agent shows. */
@@ -88,7 +90,7 @@ export function ReviewDock(props: ReviewDockProps) {
     >
       {/* The thread is on its way: the row has its height already. */}
       {dock === null ? (
-        <Row phone={props.phone} />
+        <Row phone={props.phone} atEnd={props.atEnd} />
       ) : (
         <Dock {...props} dock={dock} box={ref} />
       )}
@@ -104,6 +106,7 @@ function Dock({
   onOpen,
   width,
   phone,
+  atEnd,
   rest,
   onThread,
 }: ReviewDockProps & {
@@ -238,7 +241,7 @@ function Dock({
         {sent ?? waitsWord(state)}
       </span>
       {state.question ? (
-        <Row phone={phone}>
+        <Row phone={phone} atEnd={atEnd}>
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
             The agent asks a question.
           </span>
@@ -257,6 +260,7 @@ function Dock({
             state={state}
             threadId={threadId}
             phone={phone}
+            atEnd={atEnd}
             sent={sent}
             onOpen={show}
             keepFocus={keepFocus}
@@ -281,7 +285,7 @@ function Dock({
           className={cn(
             ICON_BUTTON,
             // A thumb needs more room than the mark.
-            "absolute top-1.5 right-2.5 after:absolute after:-inset-2",
+            "absolute top-1.5 right-2.5 after:absolute after:-inset-2.5",
           )}
         >
           <ChevronDownIcon className="size-3.5" />
@@ -291,16 +295,21 @@ function Dock({
   )
 }
 
-/** A row of the folded dock, over the home bar of a phone. */
+/** A row of the folded dock. */
 function Row({
   phone,
+  atEnd,
   children,
 }: {
   phone: boolean
+  atEnd: boolean
   children?: React.ReactNode
 }) {
   return (
-    <div data-slot="review-dock-row" data-narrow={phone ? "" : undefined}>
+    <div
+      data-slot="review-dock-row"
+      data-narrow={phone && atEnd ? "" : undefined}
+    >
       <div
         className={cn(
           "relative flex items-center gap-2 pr-3 pl-4",
@@ -343,6 +352,7 @@ function DockRow({
   state,
   threadId,
   phone,
+  atEnd,
   sent,
   onOpen,
   keepFocus,
@@ -351,6 +361,7 @@ function DockRow({
   state: ComposerState
   threadId: string
   phone: boolean
+  atEnd: boolean
   sent: string | null
   onOpen: (pointer: boolean) => void
   keepFocus: () => void
@@ -362,7 +373,7 @@ function DockRow({
   const count = notes.length
   const holds = count > 0 || state.files > 0 || state.text.trim() !== ""
   return (
-    <Row phone={phone}>
+    <Row phone={phone} atEnd={atEnd}>
       {phone && (
         <MessageSquareIcon
           aria-hidden
