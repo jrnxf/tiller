@@ -503,7 +503,7 @@ export const FILTERED_LINE =
   "A changed file uses a git filter, so commit it from a terminal."
 
 /** Why a place with work to ship has no git step. */
-export type GitBlock = "filtered" | "base" | "detached" | "unborn"
+export type GitBlock = "operation" | "filtered" | "base" | "detached" | "unborn"
 
 /**
  * The git step of the Changes head (owner git spec 5.1 and 5.5).
@@ -513,6 +513,7 @@ export type GitBlock = "filtered" | "base" | "detached" | "unborn"
  *   The pull request card then says why.
  * - blocked: there is work to ship, and no button of the app can ship it.
  *   The line shows in place of the step, and says why and the way out. A
+ *   merge or a rebase is in progress (with or without changed files), a
  *   changed path has a git filter (decision 6.2.2), the base branch or no
  *   branch is checked out, or the repository has no commit yet.
  * - step: the next step, with the `head` that its command sends back.
@@ -590,7 +591,13 @@ export function gitStep(
   if (changes === null || changes === undefined || changes === "reading")
     return NO_STEP
   if (openPullRequest) return NO_STEP
-  const { head, ahead = 0 } = changes
+  const { head, ahead = 0, operation } = changes
+  if (operation !== undefined)
+    return {
+      kind: "blocked",
+      by: "operation",
+      line: `A ${operation} is in progress. Finish it from a terminal first.`,
+    }
   if (head === undefined) return headlessStep(changes)
   const { uncommitted, branch } = changes
   let id: GitStepId

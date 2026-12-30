@@ -2004,6 +2004,8 @@ function shipWhy(step: GitStep): string {
     }
   }
   switch (step.by) {
+    case "operation":
+      return "Finish the work in progress from a terminal first."
     case "filtered":
       return "Commit from a terminal, then push and open one under Changes."
     case "unborn":

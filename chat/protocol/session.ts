@@ -617,6 +617,9 @@ export type PlaceFileList = { files: PlaceFile[]; more: number }
  * - head: the full id of `HEAD`. Each git command of the owner sends it back.
  * - current: the short name of the current branch, such as `feat/zones`.
  *   Left out on a detached `HEAD`.
+ * - operation: what git is in the middle of, in the words of the owner:
+ *   `merge`, `rebase`, `cherry-pick`, `revert` or `git am`. Git refuses to
+ *   switch the branch until it ends, and the runner refuses a commit.
  * - unborn: the repository has no commit yet.
  * - offGithub: the `origin` remote is missing or not on github.com, so the
  *   runner refuses each push and pull request. A runner from before this
@@ -633,6 +636,7 @@ export type PlaceChanges = {
   filtered?: string[]
   head?: string
   current?: string
+  operation?: string
   unborn?: true
   offGithub?: true
 }

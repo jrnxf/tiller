@@ -351,6 +351,11 @@ test("a place that takes no owner commit says why, only when it has work", () =>
   }
 
   expect(by({ current: "main" })).toBe("base")
+  // Git refuses `git switch -c` then, and a commit would lose the merge.
+  expect(by({ current: "main", operation: "merge" })).toBe("operation")
+  expect(by({ current: "fix", head: "c0ffee", operation: "merge" })).toBe(
+    "operation",
+  )
   expect(by({})).toBe("detached")
   expect(by({ current: "main", unborn: true })).toBe("unborn")
   expect(by({ current: "main", uncommitted: { files: [], more: 0 } })).toBe(

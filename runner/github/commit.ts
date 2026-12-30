@@ -53,6 +53,7 @@ import {
   filteredPaths,
   locate,
   noFilters,
+  operationOf,
   ownBranch,
   refsOf,
   wirePath,
@@ -426,6 +427,14 @@ async function commit(
       code: REFUSAL.headMoved,
       message: "The branch moved since you looked. Look at the changes again.",
     }
+  }
+  // `commit-tree` gives the commit one parent, so a merge would lose its
+  // other side.
+  const operation = await operationOf(tree.gitDir)
+  if (operation !== null) {
+    return failed(
+      `A ${operation} is in progress. Finish it from a terminal first.`,
+    )
   }
   const { base, current } = await refsOf(top, signal, repository)
   // HEAD can name any ref under `refs/`: the commit moves only a branch.
