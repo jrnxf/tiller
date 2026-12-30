@@ -1878,7 +1878,7 @@ export function ThreadView({
     ? (plainTitle(summary?.title) ??
       threadTitle(log.entries.filter((e) => e.event.type !== "user.message")) ??
       "Thread")
-    : (threadTitle(log.entries) ?? (log.live ? "New thread" : ""))
+    : (threadTitle(log.entries, summary) ?? (log.live ? "New thread" : ""))
   const runner = start?.runner ?? summary?.runner
   const threadPlace = start?.place ?? summary?.place
   const place = placeOf(runner, info, machine)

@@ -38,6 +38,7 @@ import {
   type TaskStoppedEvent,
   type TasksEndedEvent,
   type ThreadStartEvent,
+  type ThreadSummary,
   type TurnFold,
   type UserMessageEvent,
   plainTitle,
@@ -2014,11 +2015,15 @@ export function threadStartOf(
 
 /**
  * The title of a thread: the newest `title` of `thread.start` and
- * `thread.update`. When it is empty, the first line of the first message of
- * the owner: the runner writes no title for a thread that the app makes
- * (spec 5.2). As plain text (`plainTitle`). Null when the thread has neither.
+ * `thread.update`. When it is empty, the title of the summary: the runner
+ * writes the title of the agent there, and never in the log (spec 5.2). With
+ * no summary, the first line of the first message of the owner. As plain text
+ * (`plainTitle`). Null when the thread has none of them.
  */
-export function threadTitle(entries: readonly ThreadEntry[]): string | null {
+export function threadTitle(
+  entries: readonly ThreadEntry[],
+  summary?: Pick<ThreadSummary, "title"> | null,
+): string | null {
   let title: string | null = null
   for (const { event } of entries) {
     if (event.type !== "thread.start" && event.type !== "thread.update") {
@@ -2027,6 +2032,7 @@ export function threadTitle(entries: readonly ThreadEntry[]): string | null {
     const value = field(event, "title")
     if (typeof value === "string") title = plainTitle(value)
   }
+  title ??= plainTitle(summary?.title)
   if (title !== null) return title
   const first = entries.find((e) => isUserMessage(e.event))?.event
   const line =

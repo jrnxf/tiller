@@ -34,12 +34,19 @@ const TEXT_ITEMS: ReadonlySet<string> = new Set([
 export function makeCodexAsk(options: {
   /** The path of the Codex CLI, or null when it is not installed. */
   path: () => string | null
+  /**
+   * The model of the question. With none, Codex takes its default. When it
+   * gives null, the account has no such model, and nobody answers.
+   */
+  model?: () => string | null
   log?: (line: string) => void
 }): Ask {
   return async ({ prompt, schema, signal }) => {
     signal.throwIfAborted()
     const path = options.path()
     if (path === null) throw new NoReader(installCodex)
+    const model = options.model?.()
+    if (model === null) throw new NoReader("Codex has no small model.")
     const cwd = await mkdtemp(join(tmpdir(), "tiller-codex-ask-"))
     const answer = Promise.withResolvers<string>()
     // The start can fail first, and then nobody waits for the answer.
@@ -94,6 +101,7 @@ export function makeCodexAsk(options: {
         "thread/start",
         {
           cwd,
+          ...(model === undefined ? {} : { model }),
           ephemeral: true,
           isolatedDynamicTools: true,
           environments: [],

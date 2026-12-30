@@ -60,8 +60,11 @@ import {
   type ThreadHost,
 } from "../thread/host"
 import { makeSystemProcesses, type ProcessTable } from "../thread/process"
+import { makeTitleWriter } from "../thread/title"
 import { causeId } from "../tools/ids"
 import { callerRank } from "../tools/modes"
+import { turnAnswer } from "../tools/read"
+import { namedFiles } from "../tools/references"
 import {
   endedAtOf,
   startWatch,
@@ -181,6 +184,14 @@ export type RunnerOptions = {
    * none.
    */
   asks?: Readonly<Record<string, Ask>>
+  /**
+   * The question to the small model of each provider that writes the title of
+   * a thread, by provider id (thread screens spec 5.2). A thread of a
+   * provider with none keeps its first message as its title.
+   */
+  titles?: Readonly<Record<string, Ask>>
+  /** The longest wait for a title. A test makes it short. */
+  titleLimitMs?: number
   /** The times of the watch. A test makes them short. */
   watchPace?: Partial<WatchPace>
   /**
@@ -519,6 +530,9 @@ export function startRunner(options: RunnerOptions): Runner {
         : null,
     repositories: () => repositories.list(),
   })
+  const titleWriter = makeTitleWriter(
+    options.titleLimitMs === undefined ? {} : { limitMs: options.titleLimitMs },
+  )
   // The keep-awake acts on the setting that the store keeps, so a change
   // holds after a restart (desktop shell spec 5.14).
   const keepAwake = options.keepAwake ?? makeKeepAwake()
@@ -987,6 +1001,13 @@ export function startRunner(options: RunnerOptions): Runner {
         if (stopped || hosts.get(thread) !== host) return
         children.turnEnded(thread, turn, result)
       },
+      // A title is never worth the runner: a failed read or write of the
+      // store keeps the first message.
+      onUntitled: (turn) => {
+        writeTitle(thread, turn).catch(() =>
+          console.error("runner: no thread title: the store failed"),
+        )
+      },
       working: (folder) => workingIn(checkoutOf(folder), workNow()),
       // "" for a thread with no title, undefined for no thread: a link to
       // a thread that is gone gets its own reference block.
@@ -1152,6 +1173,23 @@ export function startRunner(options: RunnerOptions): Runner {
     const host = hosts.get(thread)
     if (host === undefined || host.closed || host.deleting) return false
     return host.link(event, read).catch(() => false)
+  }
+
+  /** Asks the provider of a thread for its title, after its first turn. */
+  async function writeTitle(thread: string, turn: string) {
+    const provider = hosts.get(thread)?.facts().provider ?? ""
+    const titles = options.titles ?? {}
+    const ask = Object.hasOwn(titles, provider) ? titles[provider] : undefined
+    const log = stopped || ask === undefined ? null : store.log(thread)
+    if (ask === undefined || log === null) return
+    const first = log.entries.find(({ event }) => event.type === "user.message")
+    const { text } = (first?.event ?? {}) as { text?: unknown }
+    const title = await titleWriter.write(ask, {
+      message: typeof text === "string" ? namedFiles(text) : "",
+      answer: turnAnswer(log.entries, turn),
+    })
+    // The thread can have another host now, after a failed step.
+    if (title !== null && !stopped) hosts.get(thread)?.writeTitle(title)
   }
 
   const draftCall = options.draft
@@ -1721,6 +1759,7 @@ export function startRunner(options: RunnerOptions): Runner {
         if (sweepTimer !== null) clearInterval(sweepTimer)
         sweepStop.abort()
         drafts.stop()
+        titleWriter.stop()
         watch?.stop()
         settling.stop()
         watchers.clear()
