@@ -24,7 +24,11 @@ export function plainText(raw: string): string {
     .replaceAll(sequences, "")
     .split("\n")
     .map((line) => {
-      const kept = line.replace(/\r+$/, "")
+      // A pattern (`\r+$`) takes quadratic time on a long run of returns
+      // with a character after it.
+      let end = line.length
+      while (line[end - 1] === "\r") end -= 1
+      const kept = line.slice(0, end)
       return kept.slice(kept.lastIndexOf("\r") + 1).replaceAll(controls, "")
     })
     .join("\n")
