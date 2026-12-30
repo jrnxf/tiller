@@ -54,7 +54,7 @@ The spec is a success when all of these are true:
 | `GET /v1/info` gives the kind, the id, the name and the versions of the source. Through the hub, the source is the hub. The owner of a thread in the state of the hub holds only the id of the runner, whether its line is open, and when the hub last heard from it | `chat/protocol/version.ts`, `chat/protocol/thread.ts` (`threadOwnerSchema`) |
 | The permission mode is a free string on the wire. A driver lists the modes of its provider and its default | `chat/protocol/schema.ts`, runner spec section 5.3 |
 | `step.usage` gives the tokens of one step: input, output, cache read and cache creation | `chat/protocol/events.ts` (`StepUsageEvent`) |
-| The `check` event is a check run of the host sandbox, from `check.run` or the gate of `pr.open`. No event carries the checks of GitHub or the state of a pull request | `chat/protocol/events.ts` (`CheckEvent`) |
+| No event carries the checks of GitHub or the state of a pull request | `chat/protocol/events.ts` |
 | A turn cut by a restart of the runner ends with a `result` of status `error` and terminal reason `runner_restart`. Its subtype says why: `runner_restart_resume`, `_cancel`, `_approval`, `_limit`, `_setting` or `_no_session` | Runner spec section 5.5, `runner/restart/` (PR 438) |
 | The hub serves the state of a thread with `mailbox`. A command in the mailbox is `waiting`, `sent`, `accepted`, `refused` or `taken_back`. The list of the hub holds only `waiting`, `sent` and `refused`: an `accepted` or a `taken_back` command leaves it. The hub refuses to take back a command that it sent | `chat/protocol/thread.ts` (`threadStateSchema`), `chat/protocol/mailbox.ts` |
 | A command with an id that the runner knows gets its first receipt again and has no second effect | Protocol rule 6, `chat/protocol/commands.ts` |
@@ -453,7 +453,7 @@ Round 11 notes that the review of changes should be a full screen. Round 12 give
 - It opens the pull request on GitHub, in a new tab. A thread with no pull request hides the button. A thread with more than one open pull request opens the pull request of the open card (section 5.7). The owner settled this in the owner's answers of 2026-12-20 (question 7.3, and the owner's note on the label).
 - When the full-screen review exists, a click on a file row opens the review at that file. Until then, a click on the row opens nothing.
 - In the shell, for a thread of this Mac, a file row has an "Open" button that shows on hover and on focus. It opens the file in the app used last of "Open" (section 5.2), with no line: the Changes list sends no line numbers. A deleted file has no button. [Claude Code desktop](https://code.claude.com/docs/en/desktop#open-files-in-other-apps) opens a file of its diff in an installed editor the same way. A link in a message that names a file of the thread (`web/a.ts:12`, `a.ts#L12`) opens that file at that line the same way. A row or a link that names a folder opens nothing. A row or a link that names a `.code-workspace` file opens nothing in an editor (Finder still shows it). An editor opens those as a workspace.
-- The full-screen review is later work, in a spec of its own.
+- The full-screen review is later work, in a spec of its own: [the review screen](../review-screen/spec.md).
 
 ### 5.12 The phone
 
@@ -534,7 +534,7 @@ Each part of a screen, with what fills it. "On the wire" means an event, a frame
 | The cost of a query | `cost` (`queryCostUsd`) | Only through Spent. The cost of each step is an estimate, so no step shows it |
 | The second `run.start` of a resumed turn | `run.start` with `resumed` true, then the `run.start` of the driver | Not shown. The turn stays one turn (section 5.9) |
 | A request for an approval of the old stream | `approval.request` | Not shown: the `approval` event fills the card |
-| The host events of a sandbox run: `check`, `chat.show`, `model.spend`, `sandbox`, `sandbox.network`, `sandbox.profile`, and the fault of the session store, `mirror_error` | — | Not shown: the host writes them for a host run, and a runner thread has none. They show when the host runner moves to the protocol (decision 0014, item 4) |
+| A file that the agent showed, and the fault of the session store | `chat.show`, `mirror_error` | Not shown: the thread view reads neither one |
 | A steer | `steer` | On the wire. On the host, it shows in the queue list above the field, as the run page does today, until `steer.read`. The runner writes `steer` only for a `message.send` with `how: "steer"` (`runner/queue/queue.ts`). Its `whileBusy` is `queue`, so the composer sends no steer to a runner thread (section 5.6). A runner steer that another client sent shows as a message of the owner at its place: the driver gives it to the live turn at once, and the runner writes no `steer.read` |
 | The model read a steer | `steer.read` | Host only. A runner thread has none, because the runner queues and does not steer (section 2.1). On the host, the steer leaves the queue list and shows as a message of the owner in the turn, at its place |
 | The owner took a steer back | `steer.remove` | Host only, as `steer.read`. On the host, the steer leaves the queue list |
@@ -557,7 +557,7 @@ Each part of a screen, with what fills it. "On the wire" means an event, a frame
 | The delivery line on the sender | `mailbox` of the state, `user.message` (`draftId`, `command`), the mailbox `DELETE` path | On the wire. The hub copy builds it |
 | "From your phone" on the other device | — | Gap: the protocol names the device (hub copy issue 01); the screen shows it in hub copy issue 08 |
 | A held command that is no message: `turn.cancel`, `queue.remove`, `option.set`, `approval.answer` | `mailbox` of the state, the `waiting` answer of the hub | Gap in the app: the hub keeps the command and answers `waiting`, but no screen shows it. The control acts as if the command went, and the effect comes when the Mac wakes. Until a later issue gives these commands a line, only a `message.send` and a `turn.retry` show that they wait |
-| Pull requests, their checks, who fixes a check, the try count | — | Gap: the pull request tools of the tools for threads spec. The `check` event covers the host sandbox only |
+| Pull requests, their checks, who fixes a check, the try count | — | Gap: the pull request tools of the tools for threads spec. |
 | Merge, merge when green, ask to fix, retry | `message.send` for "Ask to fix", `turn.retry` for "Retry". Merge acts on GitHub | Gap for the two merges: the tools for threads spec |
 | Changes: files and counts | `changes` of the `session` frame (protocol spec 5.3), read from git | On the wire. No "last turn" view |
 | The Review entry ("Open PR") | The pull request link | Gap: as the pull requests |

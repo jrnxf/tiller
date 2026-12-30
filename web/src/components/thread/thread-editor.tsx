@@ -330,7 +330,12 @@ export function ThreadEditor(props: Props) {
     })
     editor.current = instance
     fieldRef.current = instance.view.dom as HTMLDivElement
-    if (autoFocus) instance.view.focus()
+    if (autoFocus) {
+      // A kept draft goes on where its words end.
+      const { state, view } = instance
+      view.dispatch(state.tr.setSelection(Selection.atEnd(state.doc)))
+      view.focus()
+    }
     return () => {
       fieldRef.current = null
       editor.current = null

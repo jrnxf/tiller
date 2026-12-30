@@ -6,7 +6,11 @@ import * as React from "react"
 
 import { unsentStore } from "@/api/unsent-threads"
 
-import type { UnsentFields, UnsentThread } from "@jrnxf/tiller/chat/client"
+import type {
+  ThreadCreate,
+  UnsentFields,
+  UnsentThread,
+} from "@jrnxf/tiller/chat/client"
 
 import type { FileKeep } from "./draft-files"
 
@@ -62,15 +66,66 @@ export function useUnsentSession(draft: string | undefined): UnsentSession {
   return session
 }
 
+/** How a send ended: the thread of the draft, or why there is none. */
+export type SendEnd =
+  | { thread: string; search: { machine?: string } }
+  | { error: string }
+
+/**
+ * The sends that run, by draft. A page that opens the draft again before the
+ * end shows the send, and starts no second thread.
+ */
+const sends = new Map<string, Promise<SendEnd>>()
+
+/**
+ * The `thread.create` of a send that failed, by draft. It may have reached the
+ * runner, so a Send of the same draft sends it again, also from a later page.
+ */
+const retries = new Map<string, ThreadCreate>()
+
+const sameJson = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b)
+
+/**
+ * The fields to write: what this page changed since `base`, over `stored`, so
+ * a second window keeps its own changes. The picks that depend on each other
+ * go as one.
+ */
+function mergedFields(
+  base: UnsentFields | null,
+  stored: UnsentFields | null,
+  next: UnsentFields,
+): UnsentFields {
+  if (base === null || stored === null) return next
+  const parts = [
+    ({ text }: UnsentFields) => ({ text }),
+    ({ files }: UnsentFields) => ({ files }),
+    ({ machine, folder }: UnsentFields) => ({ machine, folder }),
+    ({ provider, model, effort, mode }: UnsentFields) => ({
+      provider,
+      model,
+      effort,
+      mode,
+    }),
+  ]
+  const merged = { ...next }
+  for (const part of parts) {
+    if (sameJson(part(base), part(next))) Object.assign(merged, part(stored))
+  }
+  return merged
+}
+
 /** Writes the draft, and stops when it is gone or its thread started. */
 function draftWriter(id: string) {
+  /** What this page last read from the store or wrote to it. */
+  let base: UnsentFields | null = unsentStore.read(id)
   /** The change that is not in the store yet. */
   let next: UnsentFields | null = null
   /** The last change as text: the same fields are no change. */
   let last: string | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
   let ended = false
-  let held = unsentStore.read(id) !== null
+  let held = base !== null
 
   function drop() {
     next = null
@@ -81,7 +136,10 @@ function draftWriter(id: string) {
   function flush() {
     const fields = next
     drop()
-    if (fields !== null) unsentStore.write(id, fields)
+    if (fields === null) return
+    const merged = mergedFields(base, unsentStore.read(id), fields)
+    base = fields
+    unsentStore.write(id, merged)
   }
 
   return {
@@ -101,12 +159,20 @@ function draftWriter(id: string) {
       ended = true
       drop()
     },
-    /** Follows the store. A discard, as from a row, drops the late change. */
-    follow: () =>
+    /**
+     * Follows the store. A discard, as from a row, drops the late change.
+     * `onSent`: another page or window started the thread.
+     */
+    follow: (onSent: () => void) =>
       unsentStore.subscribe(() => {
         const holds = unsentStore.read(id) !== null
-        if (held && !holds) drop()
+        const gone = held && !holds
         held = holds
+        if (!gone || ended) return
+        drop()
+        if (!unsentStore.sent(id)) return
+        ended = true
+        onSent()
       }),
   }
 }
@@ -116,6 +182,8 @@ export function useUnsentWrites(
   { id, kept, at }: UnsentSession,
   path: NewThreadPath,
   fields: UnsentFields,
+  /** A send of an earlier page of this draft ended with no thread. */
+  onFailed: (error: string) => void,
 ) {
   const router = useRouter()
   const [writer] = React.useState(() => draftWriter(id))
@@ -125,7 +193,17 @@ export function useUnsentWrites(
 
   React.useEffect(() => {
     mounted.current = true
-    const stop = writer.follow()
+    const stop = writer.follow(() => {
+      // The page of a send that runs in this window opens the thread.
+      if (sends.has(id)) return
+      // The words went: a fresh page, so no second Send starts them again.
+      void router.navigate({
+        to: path,
+        search: (search) => ({ ...search, draft: undefined }),
+        replace: true,
+        resetScroll: false,
+      })
+    })
     const hidden = () => {
       if (document.visibilityState === "hidden") writer.flush()
     }
@@ -138,7 +216,30 @@ export function useUnsentWrites(
       writer.flush()
       stop()
     }
-  }, [writer])
+  }, [writer, id, path, router])
+
+  // The send that an earlier page of this draft started.
+  const [running] = React.useState(() => sends.get(id))
+  const failed = React.useEffectEvent(onFailed)
+  React.useEffect(() => {
+    let closed = false
+    void running?.then((end) => {
+      if (closed || router.history.location.pathname !== path) return
+      if ("error" in end) {
+        failed(end.error)
+        return
+      }
+      void router.navigate({
+        to: "/threads/$threadId",
+        params: { threadId: end.thread },
+        search: end.search,
+        replace: true,
+      })
+    })
+    return () => {
+      closed = true
+    }
+  }, [running, path, router])
 
   // A draft has no row while it is open for the first time.
   const fresh = kept === null
@@ -160,20 +261,31 @@ export function useUnsentWrites(
   }, [wanted, at, path, router])
 
   return {
+    /** True: the page opened during a send of its draft. */
+    opensSending: running !== undefined,
+    /** The command of the last send, when it can have reached the runner. */
+    retry: () => retries.get(id) ?? null,
     /** False: the owner left the page, or is on the way to another one. */
     here: () => mounted.current && router.history.location.pathname === path,
     /**
      * Takes the draft out of the list for the time of a send, so it never
-     * shows beside its thread. `started`: the draft goes for good.
+     * shows beside its thread. With a thread at the end, the draft goes for
+     * good. `retry`: the command, when no answer came.
      */
     sending() {
       const show = unsentStore.hide(id)
-      return (started: boolean) => {
-        if (started) {
+      const { promise, resolve } = Promise.withResolvers<SendEnd>()
+      sends.set(id, promise)
+      return (end: SendEnd, retry?: ThreadCreate) => {
+        if (retry === undefined) retries.delete(id)
+        else retries.set(id, retry)
+        if ("thread" in end) {
           writer.end()
           unsentStore.remove(id)
         }
+        sends.delete(id)
         show()
+        resolve(end)
       }
     },
   }

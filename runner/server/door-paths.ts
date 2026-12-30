@@ -54,12 +54,16 @@ export const DOOR_PATHS: readonly DoorPath[] = [
   // By the name of the repository. No answer names a folder.
   { method: "GET", path: "/v1/repository-icon" },
   { method: "GET", path: "/v1/limits" },
+  // Numbers only: no path, no user and no process.
+  { method: "GET", path: "/v1/machine" },
   { method: "GET", path: "/v1/search" },
   { method: "GET", path: "/v1/threads" },
   { method: "GET", path: "/v1/threads/events", serve: "stream" },
   { method: "GET", path: "/v1/threads/:id/events", serve: "stream" },
   { method: "GET", path: "/v1/threads/:id/history" },
   { method: "GET", path: "/v1/threads/:id/files" },
+  // Only a file of the list of changes, which the events already name.
+  { method: "GET", path: "/v1/threads/:id/diff" },
   // The path of the folder and the count of its files, and none of them.
   { method: "GET", path: "/v1/threads/:id/home" },
   { method: "PUT", path: "/v1/threads/:id/seen", maxBody: KIB },

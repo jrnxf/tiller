@@ -34,6 +34,9 @@ export * from "./history"
 // More drivers, issue 08.
 export * from "./limits"
 
+// Desktop shell issue 24: the numbers of a machine.
+export * from "./machine"
+
 // Sign-in, issue 03.
 export * from "./access"
 // The repository list and the trust mark (runner issue 12).

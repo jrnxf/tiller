@@ -110,12 +110,12 @@ Rules:
 
 ## 5. The page
 
-1. Each change of the text, the files or a pick writes the draft, at most 300ms later. Leaving the page, `pagehide` and a hidden page write at once.
+1. Each change of the text, the files or a pick writes the draft, at most 300ms later. Leaving the page, `pagehide` and a hidden page write at once. A page writes only what it changed (the text, the files, the place, the picks), so a second window keeps its own changes.
 2. Content is text that is not only spaces, or a file.
 3. Opening a draft gives back each field of 4. A machine that this device no longer follows gives the home machine and its default folder, and the words and the files stay. A model, a mode or a provider that is no longer in the list gives its default.
 4. A file with no kept bytes shows by its name with the reason "This file is not on this device any more.", and Send stays off until the owner removes it.
 5. The send removes the draft when the machine accepted the thread, or when the message waits on this device. A refusal or an error keeps it. A send that ends after the owner left the page still removes the draft, and does not navigate.
-6. From the send to its end, the draft and its thread never show at the same time.
+6. From the send to its end, the draft and its thread never show at the same time. A page that opens the draft during its send shows the send, and then opens the thread. A second window that shows a sent draft goes to a fresh page.
 7. "Take back" on a waiting thread makes a draft from the words and the picks of the command, and opens it. The device gave the files to the machine, so they show by their names, as in 5.4.
 8. An id in the address with no draft shows a fresh page, and the parameter goes.
 

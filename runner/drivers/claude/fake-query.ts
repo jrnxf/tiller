@@ -31,7 +31,7 @@
 // at the init of a turn of its own stopped it before its model call (the
 // measure of runner issue 15). Without perTaskStopAffordance, an interrupt
 // also kills the background agents and workflows, and the task list
-// changes (the SDK types of 0.3.332). A shell lives on.
+// changes (the SDK types). A shell lives on.
 
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
