@@ -343,10 +343,11 @@ export function PhonePick({
         aria-expanded={open}
         data-slot={`composer-pick-${pick.option}`}
         // The name of the agent keeps its place up to 96px, and the mode and
-        // the model share the rest. The touch area is 44px tall, with square
-        // corners, so a tap on a round corner reaches no other button.
+        // the model share the rest. The touch area is 44px tall and 1px wider on
+        // each side. Its corners are square, so a tap on a round corner reaches
+        // no other button.
         className={cn(
-          "relative min-w-0 px-1.25 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-px pointer-coarse:after:-inset-y-2.25",
+          "relative min-w-0 px-1.25 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-0.5 pointer-coarse:after:-inset-y-2.25",
           pick.option === "provider" ? "max-w-24" : "shrink",
         )}
         onClick={() => setOpen(true)}
