@@ -24,7 +24,7 @@ export const UNSENT_KEY = "tiller.threads.unsent.v1"
 
 /** A discard can be undone for this long, also from another window. */
 const DISCARD_MS = 60_000
-/** Bytes that no draft names go after this time. */
+/** Bytes that no draft names go after this time, and the mark of a sent draft. */
 const ORPHAN_MS = 24 * 60 * 60 * 1000
 /** A clear that the device refused goes again after this time. */
 const CLEAR_AGAIN_MS = 2000
@@ -69,7 +69,8 @@ export type UnsentStore = {
    * Makes or changes a draft. A draft with no text and no files goes from
    * the store, and a later write with the same id makes it again. So does a
    * write of other fields after a discard or a `remove`: a page stops its
-   * writes before it calls one of them.
+   * writes before it calls one of them. A write of the same fields does not,
+   * so a second window that closes brings no sent draft back.
    */
   write(id: string, fields: UnsentFields): void
   /**
@@ -141,33 +142,43 @@ const entrySchema = z.object({
   changedAt: z.number(),
   /** When the owner discarded it. The entry stays for the undo. */
   discardedAt: z.number().optional(),
+  /** When its thread started. The entry stays for a second window. */
+  removedAt: z.number().optional(),
 })
+
+type Mark = { discardedAt?: number | undefined; removedAt?: number | undefined }
 
 /** One entry, and its text in storage: the same text is the same draft. */
 type Entry = {
   json: string
   thread: UnsentThread
-  discardedAt: number | undefined
+  mark: Mark
 }
+/** A change that storage refused, and the text that it was to replace. */
+type Refused = { entry: Entry | null; over: string | undefined }
 type Entries = ReadonlyMap<string, Entry>
 
 function entryOf(id: string, value: unknown): Entry | null {
   const parsed = entrySchema.safeParse(value)
   if (!parsed.success) return null
-  const { discardedAt, ...fields } = parsed.data
+  const { discardedAt, removedAt, ...fields } = parsed.data
   return {
     json: JSON.stringify(parsed.data),
     thread: { id, ...fields },
-    discardedAt,
+    mark: { discardedAt, removedAt },
   }
 }
 
 /** The entry of a draft, as storage holds it. */
-function entryFor(thread: UnsentThread, discardedAt?: number): Entry {
+function entryFor(thread: UnsentThread, mark: Mark = {}): Entry {
   const { id, ...fields } = thread
-  const json = JSON.stringify(entrySchema.parse({ ...fields, discardedAt }))
-  return { json, thread, discardedAt }
+  const json = JSON.stringify(entrySchema.parse({ ...fields, ...mark }))
+  return { json, thread, mark }
 }
+
+/** Not discarded and not sent. */
+const isLive = ({ mark }: Entry) =>
+  mark.discardedAt === undefined && mark.removedAt === undefined
 
 /** The fields of a draft as text, to compare two of them. */
 const fieldsJson = (fields: UnsentFields) =>
@@ -180,9 +191,10 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
   const { storage, bytes, now = Date.now } = options
   /**
    * The changes that storage refused, by draft. Null: the draft is gone.
-   * They cover what storage holds, and go to it with a later write.
+   * They cover what storage holds, and go to it with a later write. One goes
+   * when another window changed its draft after it.
    */
-  const unsaved = new Map<string, Entry | null>()
+  const unsaved = new Map<string, Refused>()
   /** The drafts that the list leaves out, one item for each `hide`. */
   const hidden = new Map<symbol, string>()
   const listeners = new Set<() => void>()
@@ -225,11 +237,22 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
     return entries
   }
 
+  /** Drops each refused change that is older than the draft in storage. */
+  function dropStale() {
+    const entries = stored()
+    // With nothing to read, storage says nothing about the drafts.
+    if (cache.raw === null) return
+    for (const [id, { over }] of unsaved) {
+      if (entries.get(id)?.json !== over) unsaved.delete(id)
+    }
+  }
+
   /** The entries of now, with what storage refused. */
   function entriesNow(): Entries {
     if (closed) return new Map()
+    dropStale()
     const entries = new Map(stored())
-    for (const [id, entry] of unsaved) {
+    for (const [id, { entry }] of unsaved) {
       if (entry === null) entries.delete(id)
       else entries.set(id, entry)
     }
@@ -251,8 +274,9 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
 
   /** Writes each change that storage takes, over the newest copy. */
   function save(id: string, change: Entry | null) {
-    unsaved.set(id, change)
-    for (const [draft, entry] of unsaved) {
+    dropStale()
+    unsaved.set(id, { entry: change, over: stored().get(id)?.json })
+    for (const [draft, { entry }] of unsaved) {
       const next = new Map(stored())
       if (entry === null) next.delete(draft)
       else next.set(draft, entry)
@@ -269,11 +293,12 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
     for (const listener of listeners) listener()
   }
 
-  /** Drops what an earlier page left: old discards, and bytes of no draft. */
+  /** Drops what an earlier page left: old marks, and bytes of no draft. */
   function sweep() {
     const old = new Set<string>()
-    for (const [id, { discardedAt }] of stored()) {
-      if (discardedAt === undefined || now() - discardedAt <= DISCARD_MS) {
+    for (const [id, { mark }] of stored()) {
+      const { discardedAt = Infinity, removedAt = Infinity } = mark
+      if (now() - discardedAt <= DISCARD_MS && now() - removedAt <= ORPHAN_MS) {
         continue
       }
       old.add(id)
@@ -285,6 +310,7 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
       .drop(({ draft, key, at }) => {
         // Another window can have changed the drafts since the start.
         const entry = entriesNow().get(draft)
+        if (entry?.mark.removedAt !== undefined) return true
         if (entry?.thread.files.some((file) => file.key === key)) return false
         return (entry === undefined && old.has(draft)) || now() - at > ORPHAN_MS
       })
@@ -321,10 +347,7 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
     list() {
       const out = new Set(hidden.values())
       const next = [...entriesNow().values()]
-        .filter(
-          ({ thread, discardedAt }) =>
-            discardedAt === undefined && !out.has(thread.id),
-        )
+        .filter((entry) => isLive(entry) && !out.has(entry.thread.id))
         .map(({ thread }) => thread)
         .toSorted((a, b) => b.createdAt - a.createdAt)
       const same =
@@ -335,20 +358,20 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
     },
     read(id) {
       const entry = entriesNow().get(id)
-      return entry === undefined || entry.discardedAt !== undefined
-        ? null
-        : entry.thread
+      return entry !== undefined && isLive(entry) ? entry.thread : null
     },
     write(id, fields) {
       if (closed) return
       const before = entriesNow().get(id)
       if (isEmpty(fields)) {
-        if (before !== undefined) save(id, null)
+        if (before !== undefined && isLive(before)) save(id, null)
         return
       }
-      // A page that only opened and closed a draft changes nothing.
+      // A page that only opened and closed a draft changes nothing. A change
+      // that storage refused goes again.
       if (
         before !== undefined &&
+        !unsaved.has(id) &&
         fieldsJson(before.thread) === fieldsJson(fields)
       ) {
         return
@@ -392,24 +415,29 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
     },
     discard(id) {
       const entry = entriesNow().get(id)
-      if (entry === undefined || entry.discardedAt !== undefined) {
+      if (entry === undefined || !isLive(entry)) {
         return () => undefined
       }
       const at = now()
-      save(id, entryFor(entry.thread, at))
+      save(id, entryFor(entry.thread, { discardedAt: at }))
       let undone = false
       return () => {
         if (undone || closed) return
         undone = true
         const current = entriesNow().get(id)
-        // Another window wrote it again: its words are the newer ones.
-        if (current !== undefined && current.discardedAt !== at) return
+        // Another window wrote it again or sent it: that is newer.
+        if (current !== undefined && current.mark.discardedAt !== at) return
         save(id, entryFor(entry.thread))
       }
     },
     remove(id) {
       if (closed) return
-      if (entriesNow().has(id)) save(id, null)
+      const entry = entriesNow().get(id)
+      if (entry !== undefined && entry.mark.removedAt === undefined) {
+        save(id, entryFor(entry.thread, { removedAt: now() }))
+        // A full storage has no room for the mark, but it can drop the draft.
+        if (unsaved.has(id)) save(id, null)
+      }
       // Bytes that stay have no draft, so a later start drops them.
       bytes.drop(({ draft }) => draft === id).catch(() => undefined)
     },

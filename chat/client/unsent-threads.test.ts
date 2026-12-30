@@ -150,3 +150,44 @@ test("a removed device gets its drafts back", async () => {
   expect(later.list()).toEqual([])
   expect(await later.file("one", photo.key)).toBeNull()
 })
+
+test("a sent draft stays gone when a second window closes", async () => {
+  const { clock, open } = device()
+  const [first, second] = [await open(), await open()]
+  await first.putFile("one", photo.key, photoFile())
+  first.write("one", fields("Add a test", [photo]))
+  const undo = second.discard("one")
+  undo()
+  first.remove("one")
+  // The page of the second window writes what it shows when it closes.
+  second.write("one", fields("Add a test", [photo]))
+  undo()
+  expect(second.list()).toEqual([])
+  expect((await open()).read("one")).toBeNull()
+
+  clock.now += DAY + MINUTE
+  expect((await open()).list()).toEqual([])
+})
+
+test("refused words go to storage later, but not over newer ones", async () => {
+  const kept = memoryStorage()
+  let full = false
+  const { open } = device({
+    get: kept.get,
+    set: (key, value) => {
+      if (!full) kept.set(key, value)
+    },
+  })
+  const [first, second] = [await open(), await open()]
+  for (const id of ["again", "newer"]) first.write(id, fields("Old words"))
+  full = true
+  for (const id of ["again", "newer"]) first.write(id, fields("Refused words"))
+  full = false
+  second.write("newer", fields("Newest words"))
+  // The page closes: it writes the same words again.
+  first.write("again", fields("Refused words"))
+
+  const later = await open()
+  expect(later.read("again")?.text).toBe("Refused words")
+  expect(later.read("newer")?.text).toBe("Newest words")
+})
