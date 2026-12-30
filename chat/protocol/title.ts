@@ -5,15 +5,11 @@
 
 import { messageParts, nameOf } from "./thread-reference"
 
-/** The longest derived title: the first line of a message may be this long. */
-export const TITLE_MAX = 120
-
 /**
- * The longest named title: one that a person types in Rename or a model
- * writes. The host API takes 1 to this many characters, so it is lower
- * than a derived title.
+ * The longest title: the first line of a message, and a name that a person
+ * types in Rename.
  */
-export const RENAME_MAX = 60
+export const TITLE_MAX = 120
 
 /**
  * The mark at the start of a line that `firstLine` drops: a heading, a list
