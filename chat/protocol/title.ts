@@ -20,6 +20,15 @@ export function titleLength(title: string): number {
   return length
 }
 
+/** A title cut to `max` code points, with `…` when it is longer. */
+export function cutTitle(title: string, max = TITLE_MAX): string {
+  // A title of this many code units has no more code points.
+  if (title.length <= max || titleLength(title) <= max) return title
+  // A code point has at most two code units, so the head holds the cut.
+  const head = Array.from(title.slice(0, max * 2))
+  return `${head.slice(0, max - 1).join("")}…`
+}
+
 /** The name of a rename: the dialog, the runner and the agent tool share it. */
 export const titleSchema = z
   .string()
@@ -78,9 +87,5 @@ export function firstLine(text: string): string {
       .split("\n")
       .map((l) => plainLine(l.replace(LINE_MARK, "")))
       .find((l) => l !== "") ?? ""
-  // A line of this many code units has no more code points.
-  if (line.length <= TITLE_MAX || titleLength(line) <= TITLE_MAX) return line
-  // A code point has at most two code units, so the head holds the cut.
-  const head = Array.from(line.slice(0, TITLE_MAX * 2))
-  return `${head.slice(0, TITLE_MAX - 1).join("")}…`
+  return cutTitle(line)
 }

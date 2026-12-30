@@ -1,3 +1,9 @@
+import {
+  TITLE_MAX,
+  type Command,
+  type Entry,
+  type ThreadPlace,
+} from "@jrnxf/tiller/chat/protocol"
 // The child thread tools on a real runner core and a real tool server, with
 // the fake driver (tools for threads spec, section 5.6). Each test speaks
 // HTTP to the tool server as Claude Code does, with the id of the tool call
@@ -21,8 +27,6 @@ import { markableTempdir } from "../repositories/markable-temp"
 import { openStore, STORE_FILE } from "../store/store"
 import { threadTools } from "./index"
 import { MAX_CHAIN, MAX_RUNNING_CHILDREN, MAX_SENDS_PER_TURN } from "./limits"
-
-import type { Command, Entry, ThreadPlace } from "@jrnxf/tiller/chat/protocol"
 
 import type { ProcessTable } from "../thread/process"
 
@@ -327,6 +331,9 @@ describe("the child thread tools", () => {
     const summary = s.runner.threads().find((one) => one.id === child)
     expect(summary?.parent).toBe(parent)
     expect(summary?.title).toBe("Fix the login bug")
+    // Bug: a title that Rename refuses, so Rename opened on "too long".
+    const long = { title: "a".repeat(TITLE_MAX + 1), prompt: "Go." }
+    expect((await call(s, parent, "start", long)).error).not.toBeNull()
 
     expect(await listed(s, child)).not.toContain("start")
     const grandchild = await call(s, child, "start", {
