@@ -1,3 +1,4 @@
+import { summaryFactsOf, type Entry } from "@jrnxf/tiller/chat/protocol"
 import { expect, test } from "bun:test"
 
 import { EFFECT_MAX } from "../shown"
@@ -171,4 +172,44 @@ test("a Codex session answer hides what it allows", () => {
     "Allow writes under `/repo/out` for the rest of the session",
   )
   expect(session(file, { grantRoot: `/${"a".repeat(300)}` })).toBeUndefined()
+})
+
+// Bug: the row of a denied file change named no file: "Denied: edit".
+test.each([
+  [["src/a.ts"], "src/a.ts"],
+  [["src/a.ts", "src/b.ts", "src/c.ts"], "src/a.ts and 2 more"],
+])("a denied Codex change of %j does not name its files", (paths, arg) => {
+  const asked = approvalAsk(
+    "item/fileChange/requestApproval",
+    { turnId: "t1", itemId: "c1" },
+    () => ({
+      step: 1,
+      item: {
+        changes: paths.map((path) => ({ path, kind: { type: "update" } })),
+      },
+    }),
+  )
+  if (asked === null || !("ask" in asked)) throw new Error("No card.")
+  const { step, toolName, toolUseId, input } = asked.ask
+  const { latestEvent } = summaryFactsOf([
+    {
+      seq: 1,
+      at: 1_000,
+      event: {
+        type: "approval",
+        id: "a",
+        step,
+        toolName,
+        toolUseId,
+        input,
+        reason: null,
+      },
+    },
+    {
+      seq: 2,
+      at: 2_000,
+      event: { type: "approval.update", id: "a", state: "denied" },
+    },
+  ] as Entry[])
+  expect(latestEvent).toMatchObject({ kind: "answer", arg })
 })
