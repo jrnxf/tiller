@@ -12,6 +12,7 @@ import {
   prLinkEventSchema,
   prMergeCancelledEventSchema,
   reminderEventSchema,
+  steerEventSchema,
   replayQuestions,
   runCancelEventSchema,
   restartFailedEventSchema,
@@ -113,6 +114,27 @@ export type LiveRow = {
   verb: string
   argument: string
   ms: number
+}
+
+/**
+ * A message that the owner sent into the turn while it ran (`steer`). One
+ * that the turn ended without reading (`steer.drop`) is left out: it comes
+ * again as the `user.message` of a later turn.
+ */
+export type ThreadSteer = {
+  /** The draft id. */
+  id: string
+  message: UserMessageEvent
+  /** When the owner sent it, or null when the log has no time for it. */
+  at: number | null
+  /** The turn runs, and the agent has not read the message yet. */
+  waiting: boolean
+  /**
+   * The step of the text of the turn that the message comes after, from
+   * `notes` or `answer`. Null: it comes before each text. The place is where
+   * the agent read it, and the end of the turn until then.
+   */
+  after: number | null
 }
 
 /** A `user.message` with `from`: a notice row, never a message of the owner. */
@@ -227,6 +249,8 @@ export type ThreadTurn = {
   startLines: ThreadLine[]
   /** The messages of the owner in the turn, in order. */
   messages: UserMessageEvent[]
+  /** The messages that the owner sent into the turn while it ran, in order. */
+  steers: ThreadSteer[]
   /** When each of `messages` came, in their order. */
   sentAt: (number | null)[]
   /**
@@ -1704,6 +1728,10 @@ export function threadTurns(
       id,
       origin: entries.some((e) => isTaskStart(e.event)) ? "task" : null,
       startLines,
+      steers: steersOf(entries, {
+        texts: [...notes, ...(answerStep === null ? [] : [answerStep])],
+        running,
+      }),
       marker: markerOf(entries, index),
       messages: sent.map((entry) => entry.event),
       sentAt: sent.map((entry) => entry.at),
@@ -1775,6 +1803,58 @@ export function threadTurns(
           entries.every((e) => e.at === null || e.turn === null)),
     }
   }
+}
+
+/** The steers of a turn, each after the last text before its read. */
+function steersOf(
+  entries: readonly ThreadEntry[],
+  turn: {
+    /** The texts in view, in order. */
+    texts: readonly StreamStep[]
+    running: boolean
+  },
+): ThreadSteer[] {
+  // By its start: Codex takes a message while it still writes a text, and
+  // that text stays above the message.
+  const starts = new Map<unknown, number>()
+  const read = new Map<unknown, number>()
+  const gone = new Set<unknown>()
+  for (const { event, seq } of entries) {
+    const type = event.type as string
+    if (type === "step.start") starts.set(field(event, "step"), seq)
+    else if (type === "steer.read") read.set(field(event, "id"), seq)
+    else if (type === "steer.drop" || type === "steer.remove") {
+      gone.add(field(event, "id"))
+    }
+  }
+  return entries.flatMap(({ event, seq, at }): ThreadSteer[] => {
+    if ((event.type as string) !== "steer") return []
+    const parsed = steerEventSchema.safeParse(event)
+    if (!parsed.success || gone.has(parsed.data.id)) return []
+    const { id, text, attachments, notes, from } = parsed.data
+    const waiting = turn.running && !read.has(id)
+    const place = waiting ? Number.POSITIVE_INFINITY : (read.get(id) ?? seq)
+    const before = turn.texts.findLast(
+      ({ step }) =>
+        waiting || (starts.get(step) ?? Number.POSITIVE_INFINITY) < place,
+    )
+    return [
+      {
+        id,
+        message: {
+          type: "user.message",
+          text,
+          draftId: id,
+          ...(attachments === undefined ? {} : { attachments }),
+          ...(notes === undefined ? {} : { notes }),
+          ...(from === undefined ? {} : { from }),
+        },
+        at,
+        waiting,
+        after: before?.step ?? null,
+      },
+    ]
+  })
 }
 
 /**

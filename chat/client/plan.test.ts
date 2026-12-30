@@ -114,6 +114,7 @@ function turn(
     marker: false,
     startLines: [],
     messages: [],
+    steers: [],
     sentAt: [],
     notices: [],
     calls: [],

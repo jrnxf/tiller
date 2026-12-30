@@ -76,7 +76,10 @@ test("a note on a line of the review reaches the agent", async ({
   await page.goto(await runner.pair())
   await expect(page).toHaveURL(`${runner.url}/`)
   await page.goto(`${runner.url}/threads/${thread}`)
-  await expect(page.getByText("The sum is done.")).toBeVisible()
+  // The row of the thread in the list can show the same words.
+  await expect(
+    page.getByRole("region", { name: "Thread" }).getByText("The sum is done."),
+  ).toBeVisible()
 
   await page.getByRole("button", { name: "Show or hide the panel" }).click()
   await page.getByRole("button", { name: /total\.ts/ }).click()

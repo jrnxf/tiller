@@ -29,6 +29,7 @@ import { cutsOf } from "@jrnxf/tiller/chat/protocol"
 import {
   BrainIcon,
   CheckIcon,
+  ClockIcon,
   FilePenIcon,
   FileTextIcon,
   FolderIcon,
@@ -1056,6 +1057,81 @@ function EndLine({
   )
 }
 
+/** A message of the owner: its device, its files and its bubble. */
+function OwnerMessage({
+  message,
+  at,
+  waiting = false,
+}: {
+  message: ThreadTurn["messages"][number]
+  at: number | null
+  /** The agent has not read it yet: it is faded, with a clock beside it. */
+  waiting?: boolean
+}) {
+  return (
+    <div className="group/message flex flex-col gap-2">
+      <DeviceLine message={message} />
+      {message.attachments !== undefined && message.attachments.length > 0 && (
+        <ThreadFiles files={message.attachments} />
+      )}
+      {/* A message of files alone shows no empty bubble. */}
+      {(message.text !== "" ||
+        message.notes !== undefined ||
+        (message.attachments?.length ?? 0) === 0) && (
+        <div
+          data-slot="thread-message"
+          data-waiting={waiting || undefined}
+          // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
+          className="relative max-w-[84%] self-end rounded-xl bg-muted px-3 py-2 text-[13.5px]/[21px] wrap-break-word whitespace-pre-wrap"
+        >
+          <div
+            className={cn(
+              "transition-opacity duration-150 ease-out",
+              waiting && "opacity-60",
+            )}
+          >
+            <ThreadMessage text={message.text} />
+            {message.notes !== undefined && (
+              <NoteList
+                notes={message.notes}
+                className={message.text === "" ? undefined : "mt-2"}
+              />
+            )}
+          </div>
+          {/* Beside the bubble, so the read moves nothing. */}
+          {waiting && (
+            <span
+              data-slot="thread-message-waiting"
+              title="The agent reads this at its next step"
+              className="absolute right-full bottom-2.5 mr-2 text-muted-foreground"
+            >
+              <ClockIcon aria-hidden className="size-3.5" />
+              <span className="sr-only">Not read yet</span>
+            </span>
+          )}
+        </div>
+      )}
+      <div className="-mt-2 flex flex-col">
+        <MessageFoot own text={message.text} at={at} />
+      </div>
+    </div>
+  )
+}
+
+/** The messages that the owner sent into the turn, after one of its texts. */
+function Steers({ turn, after }: { turn: ThreadTurn; after: number | null }) {
+  return turn.steers
+    .filter((steer) => steer.after === after)
+    .map((steer) => (
+      <OwnerMessage
+        key={steer.id}
+        message={steer.message}
+        at={steer.at}
+        waiting={steer.waiting}
+      />
+    ))
+}
+
 const NONE: readonly ThreadTurn[] = []
 
 /**
@@ -1083,6 +1159,10 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
   // A label that holds past the end of the turn keeps the turn live: the
   // fold says "Worked for" and the end lines show once it goes.
   const holding = live.mode === "live" && (!turn.running || turn.waiting)
+  // A message of the owner stands between the answer and the live row.
+  const steered =
+    turn.answerStep !== null &&
+    turn.steers.some((steer) => steer.after === turn.answerStep)
   // A turn that ends with an end line has the line take the place of the
   // row in one frame. Else the row closes. A system line that showed while
   // the turn ran (a cancelled merge) is no end line: with it, the row left
@@ -1092,7 +1172,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
     turn.failed !== null ||
     turn.lineEnds ||
     // The line under the answer takes the place of the row then too.
-    turn.answer !== null
+    (turn.answer !== null && !steered)
   // The live row and the line under the answer have one place, 30px high,
   // so nothing moves when one takes the place of the other.
   const rowUp = live.mode === "live" || live.mode === "slot"
@@ -1129,42 +1209,12 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
             />
           ))}
       {turn.messages.map((message, index) => (
-        <div
-          // A message has no id of its own, and the messages never reorder.
+        // A message has no id of its own, and the messages never reorder.
+        <OwnerMessage
           key={index}
-          className="group/message flex flex-col gap-2"
-        >
-          <DeviceLine message={message} />
-          {message.attachments !== undefined &&
-            message.attachments.length > 0 && (
-              <ThreadFiles files={message.attachments} />
-            )}
-          {/* A message of files alone shows no empty bubble. */}
-          {(message.text !== "" ||
-            message.notes !== undefined ||
-            (message.attachments?.length ?? 0) === 0) && (
-            <div
-              data-slot="thread-message"
-              // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
-              className="max-w-[84%] self-end rounded-xl bg-muted px-3 py-2 text-[13.5px]/[21px] wrap-break-word whitespace-pre-wrap"
-            >
-              <ThreadMessage text={message.text} />
-              {message.notes !== undefined && (
-                <NoteList
-                  notes={message.notes}
-                  className={message.text === "" ? undefined : "mt-2"}
-                />
-              )}
-            </div>
-          )}
-          <div className="-mt-2 flex flex-col">
-            <MessageFoot
-              own
-              text={message.text}
-              at={turn.sentAt[index] ?? null}
-            />
-          </div>
-        </div>
+          message={message}
+          at={turn.sentAt[index] ?? null}
+        />
       ))}
       {turn.startLines.map((line, index) => (
         <SystemLine key={index} line={line} />
@@ -1195,15 +1245,18 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
           <SystemLine key={index} line={line} />
         ),
       )}
+      <Steers turn={turn} after={null} />
       {/* The texts before the answer stay in view, while the turn runs and after it ends. */}
       {turn.notes.map((note) => (
-        <ReplyText
-          key={note.step}
-          entry={turn.stepEnds.get(note.step)}
-          answer={false}
-          text={note.text}
-          streaming={false}
-        />
+        <React.Fragment key={note.step}>
+          <ReplyText
+            entry={turn.stepEnds.get(note.step)}
+            answer={false}
+            text={note.text}
+            streaming={false}
+          />
+          <Steers turn={turn} after={note.step} />
+        </React.Fragment>
       ))}
       {turn.answer !== null && (
         <div className="group/message flex flex-col">
@@ -1216,7 +1269,8 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
             text={answerText(turn.answer)}
             streaming={turn.answer.streaming}
           />
-          {!rowUp && (
+          {/* The next text makes this one a note, which has no such line. */}
+          {!rowUp && !(steered && turn.running) && (
             <div className="pb-1">
               <MessageFoot
                 text={answerText(turn.answer)}
@@ -1227,6 +1281,9 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
             </div>
           )}
         </div>
+      )}
+      {turn.answerStep !== null && (
+        <Steers turn={turn} after={turn.answerStep} />
       )}
       <Receipts receipts={turn.receipts} />
       {/* Under the text, where new text comes, as Codex and Claude Code place their live line. */}

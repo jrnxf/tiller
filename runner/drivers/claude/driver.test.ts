@@ -1153,10 +1153,10 @@ describe("the Claude driver", () => {
     expect(result.text).toBe("Goodbye!")
   })
 
-  // A steer that Claude Code never reads leaves the turn stuck, or the
-  // answer to the first message passes for the answer to the steer.
+  // A steer that Claude Code never reads leaves the turn stuck, or nobody
+  // hears that it got no answer.
   test.each(["stays open", "exits"])(
-    "an unread steer fails the turn when Claude Code %s",
+    "an unread steer is lost when Claude Code %s",
     async (state) => {
       const recorded = load("steer-late")
       const messages = recorded.slice(
@@ -1172,11 +1172,26 @@ describe("the Claude driver", () => {
       await fake.held()
       await driver.steer("turn-1", { id: "d2", text: "Then say bye." })
       fake.release()
-      const { result } = await record.ended("turn-1")
-      expect(result.subtype).toBe("driver_failed")
-      expect(result.errors.join(" ")).toContain("d2")
+      const { result, unread } = await record.ended("turn-1")
+      expect(result.status).toBe("success")
+      expect(unread).toEqual(["d2"])
     },
   )
+
+  // Bug: after a stop, Claude Code ran the unread steer as a turn of its
+  // own, with tools, while the thread showed the turn as stopped.
+  test("a stop leaves an unread steer in the queue of Claude Code", async () => {
+    const messages = load("steer-late")
+    const record = recordingSink()
+    const { fake, driver } = make([{ messages, holdAt: 3 }], record.sink)
+    await driver.start("turn-1", { id: "d1", text: "Write about the sea." })
+    await fake.held()
+    await driver.steer("turn-1", { id: "d2", text: "Then say bye." })
+    await driver.stop("turn-1")
+
+    expect(fake.calls[0]?.queueCancelled).toBe(true)
+    expect((await record.ended("turn-1")).unread).toEqual(["d2"])
+  })
 
   // Bug: a Claude Code that failed as it started showed "Prompt <id> got no
   // answer from Claude Code." first, and the cause after it, cut at the
