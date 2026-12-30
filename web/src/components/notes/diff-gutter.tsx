@@ -888,6 +888,9 @@ function NotedRows({
           blocked={gone ? GONE : null}
           caret={note === first ? () => null : field.caret}
           positionMethod="fixed"
+          // Under the header of the review, and over its dock. The box of a
+          // diff in the chat is too short for a popover.
+          within={held === undefined ? null : scroller}
           fieldRef={comment}
           returnsFocus={!toLine}
           onSubmit={add}

@@ -140,10 +140,13 @@ export function ReviewHeader({
             {title}
           </span>
         </h1>
-        <span
-          aria-hidden
-          className="mx-0.5 h-4 w-px shrink-0 bg-border @max-[640px]/review:hidden"
-        />
+        {(rail !== null || views !== null || sum !== null) && (
+          <span
+            aria-hidden
+            data-slot="review-divider"
+            className="mx-0.5 h-4 w-px shrink-0 bg-border @max-[640px]/review:hidden"
+          />
+        )}
         {rail !== null && (
           <IconButton
             label={rail.open ? "Hide the files" : "Show the files"}

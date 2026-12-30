@@ -15,6 +15,10 @@ export const COUNTS = "shrink-0 gap-1.25 font-sans meta-size"
 /** The color of a mark that says a fact, not a state: "quoted name". */
 export const QUIET_MARK = "bg-muted text-muted-foreground"
 
+/** What "quoted name" means. */
+export const QUOTED_MEANS =
+  "The name as git quotes it: it is not valid UTF-8, starts with a quote or holds a control character."
+
 /** "+12 −3": the lines that a change added and removed. */
 export function Counts({
   added,
@@ -139,6 +143,8 @@ type Facts = {
   counted?: { added: number; removed: number }
   /** Says "not counted" for a file with no count. A header reads its diff. */
   says?: boolean
+  /** The word that stands for the counts can shorten, in a narrow row. */
+  shortens?: boolean
 }
 
 /** The marks and the counts after the name of a file of the review. */
@@ -191,12 +197,25 @@ export function FileMarks({ file }: Pick<Facts, "file">) {
 }
 
 /** The counts of a file, or the word that stands for them. */
-export function FileCounts({ file, counted, says = false }: Facts) {
+export function FileCounts({
+  file,
+  counted,
+  says = false,
+  shortens = false,
+}: Facts) {
   const word =
     countsWord(file) ?? (says && file.uncounted ? "not counted" : null)
   if (word !== null)
     return (
-      <span className="shrink-0 meta-size text-muted-foreground">{word}</span>
+      <span
+        title={shortens ? word : undefined}
+        className={cn(
+          "meta-size text-muted-foreground",
+          shortens ? "min-w-0 truncate" : "shrink-0",
+        )}
+      >
+        {word}
+      </span>
     )
   const all = file.uncounted ? counted : file
   // An empty file, or a file that only moved, has no line to count.

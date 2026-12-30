@@ -44,6 +44,8 @@ export type NotePopoverProps = {
    * popover there makes the document as tall, and the window scrolls to it.
    */
   positionMethod?: Popover.Positioner.Props["positionMethod"]
+  /** The box that the popover stays in. With none, it is the window. */
+  within?: Element | null
   /** The comment, for a part that gives it the focus later. */
   fieldRef?: React.RefObject<HTMLTextAreaElement | null>
   /** False when another part takes the focus as the popover closes. */
@@ -73,6 +75,7 @@ export function NotePopover({
   blocked = null,
   caret,
   positionMethod,
+  within,
   fieldRef,
   returnsFocus = true,
   onSubmit,
@@ -122,6 +125,7 @@ export function NotePopover({
           align="start"
           sideOffset={6}
           positionMethod={positionMethod}
+          collisionBoundary={within ?? undefined}
           collisionPadding={8}
           // The popover stays in view when its line scrolls away.
           sticky
