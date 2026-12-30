@@ -558,7 +558,7 @@ function startsOwnTurn(message: SDKMessage): boolean {
 /**
  * The permission mode that a message of Claude Code reports, or null. The
  * init of each turn holds it, and a status message holds it when the mode
- * changed (`SDKStatusMessage` of sdk.d.ts in 0.3.332): Claude Code sends one
+ * changed (`SDKStatusMessage` of sdk.d.ts): Claude Code sends one
  * when the agent enters plan mode, and one when the owner approves its exit.
  */
 function permissionModeOf(message: SDKMessage): string | null {
@@ -1687,7 +1687,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       // Claude Code writes the cause of a failed start into an error result,
       // which the SDK throws, and not only into stderr, which the spawn below
       // leaves on the runner log (`CLAUDE_CODE_STARTUP_FAILURE_RESULTS` of
-      // `SDKResultError.startup_failure_reason`, SDK 0.3.332). A set `env`
+      // `SDKResultError.startup_failure_reason`). A set `env`
       // replaces the env of the process, and the SDK default is
       // `process.env` (`Options.env`), so this keeps the env of the runner.
       // The spawn adds its own keys on top of it.
@@ -2030,7 +2030,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     if (options.mode !== q.options.mode) {
       const asked = options.mode ?? "default"
       // Claude Code answers with the mode now in effect, which is not
-      // always the one asked for (sdk.d.ts of 0.3.332).
+      // always the one asked for (sdk.d.ts).
       const answer = await running.setPermissionMode(asked)
       q.options = { ...q.options, mode: options.mode }
       const resolved: unknown = answer?.mode

@@ -415,6 +415,30 @@ test("a phone gets no icon of my repository, or one that runs as a page", async 
   expect((await h.call(`${path}acme/widgets`)).status).toBe(401)
 })
 
+// The door serves only the paths of its list, so a new path is a 404 there.
+test("the phone cannot open a diff", async () => {
+  const h = setup()
+  await h.on()
+  const { cookie } = await h.phone()
+  const folder = mkdtempSync(join(markableTempdir(), "runner-door-repo-"))
+  cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
+  expect(Bun.spawnSync(["git", "-C", folder, "init", "-q"]).exitCode).toBe(0)
+  writeFileSync(join(folder, "notes.md"), "n\n")
+  await h.core.repositories.add(folder, true)
+  const thread = crypto.randomUUID()
+  const made = await h.socket("POST", `/v1/threads/${thread}/commands`, {
+    ...create(thread),
+    place: { folder },
+  })
+  expect(await made.json()).toMatchObject({ state: "accepted" })
+
+  const path = `/v1/threads/${thread}/diff?view=uncommitted&path=notes.md`
+  const answer = await h.call(path, { headers: { cookie } })
+  expect(answer.status).toBe(200)
+  expect(await answer.json()).toMatchObject({ diff: "@@ -0,0 +1 @@\n+n\n" })
+  expect((await h.call(path)).status).toBe(401)
+})
+
 // The bug: a phone gets the command line of an agent, which can hold a key, or
 // the setup steps that only this computer approves.
 test("a phone gets the arguments of an agent or the setup steps with the facts of a new thread", async () => {

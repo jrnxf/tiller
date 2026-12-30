@@ -504,6 +504,8 @@ export type HostOptions = {
   titleOf?: (thread: string) => string | undefined
   /** The times of the reads of the changes of the place. A test makes them short. */
   changesTiming?: Partial<ChangesTiming>
+  /** The data folder of the runner, for the fetch of a worktree base. */
+  dataFolder: string
   /**
    * The root of new worktrees (runner spec 5.12). With none,
    * `~/.tiller/worktrees`. A test passes a temp folder.
@@ -3801,6 +3803,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         ask: command.worktree,
         text: command.message.text,
         root: options.worktreeRoot ?? defaultWorktreeRoot(),
+        data: options.dataFolder,
       })
       if ("refusal" in planned) {
         closed = true

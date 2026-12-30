@@ -137,7 +137,7 @@ The terms of [the protocol spec](../thread-protocol/spec.md) and [the runner spe
 4. **A child is a thread.** A child thread has its own log, queue, driver, approvals and restart rule, as any thread. The owner can open it, steer it and stop it.
 5. **No tool widens a mode.** A child runs in the mode of its parent or in a narrower one. A tool never sets `bypassPermissions` for a child of a parent that does not have it. A message to a thread with a wider mode than the caller's mode asks the owner first (section 5.10).
 6. **The owner merges.** The agent asks the owner before each merge. The handler of `pr.merge` asks the owner through the approval path of the runner before it merges, for each driver (Claude, Codex and ACP) in each mode that allows changes. Rule 6 covers the tool path, and shell approval covers an agent shell running as the owner that can still call `gh pr merge` directly.
-7. **The runner never reads a GitHub token.** It runs `gh`, and `gh` holds the sign-in. A push uses `git` with the git credentials of the owner. This follows decision 0013, decision 1: "Each driver runs the provider's own CLI with the sign-in that the CLI holds."
+7. **The runner never reads a GitHub token.** It runs `gh`, and `gh` holds the sign-in. A push uses `git`, which signs in with the `gh` login of the runner user (runner spec 5.12). This follows decision 0013, decision 1: "Each driver runs the provider's own CLI with the sign-in that the CLI holds."
 8. **Each act has one effect.** A command that a tool or the watch sends has an id that the runner makes from its cause. A second send after a restart gets the first receipt (protocol rule 6).
 
 ## 5. Design
@@ -222,7 +222,7 @@ allowedTools: ["mcp__thread__*", "mcp__pr__*"],
 | `thread.search` | `query` (3 to 200 characters), `archived`: `exclude` (default) or `only` | Searches the text of the threads of this runner, as `GET /v1/search` does (thread protocol spec 5.22) | At most 50 hits, best first, one for each thread: its id, its title and the snippet. Also `more` when more threads match |
 | `thread.update` | `threads` (1 to 50 ids), `action`, `title` (only with `rename`), `until` (an ISO 8601 time with its offset, only with `snooze`) | Does one action on each thread, any thread of this runner, with no card (section 5.13) | For each thread: its id, its title, and the receipt state, with the reason of a refusal |
 | `thread.delete` | `threads` (1 to 50 ids) | Asks the owner with one card for all the threads, then deletes each one (section 5.13) | For each thread: its id, its title, and the receipt state |
-| `pr.open` | `title`, `body`, `draft` (default false), `base` (optional) | Pushes the branch of the place with `git push` and the git credentials of the owner, opens a pull request with `gh pr create`, and links it | The number, the link and the state |
+| `pr.open` | `title`, `body`, `draft` (default false), `base` (optional) | Pushes the branch of the place with `git push` and the `gh` login of the runner user, opens a pull request with `gh pr create`, and links it | The number, the link and the state |
 | `pr.link` | `number` or `url` | Links a pull request that exists | The same as `pr.read` |
 | `pr.read` | `number` (optional: the last linked one) | Reads the pull request live from GitHub | The state, the draft mark, the merge state, the review state, each check with its state, and the link |
 | `pr.check_log` | `number` (optional), `check` | The log of a failed check, from `gh run view --log-failed` | The last 300 lines |
