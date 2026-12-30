@@ -62,9 +62,9 @@ Measured in Chromium on 2026-12-30, on a 12-core Linux machine:
 - **No shift.** The code block stays until the diagram is drawn and measured. Then the box changes once to the height of the diagram. A diagram that was drawn before keeps its height in memory for the session, so a return to the thread does not shift. A diagram above the view that changes its box moves the scroll place by the same amount, so the text in the view stays.
 - **A diagram that does not parse** stays as code, with one quiet line under it: "This diagram has an error, so it shows as text."
 - **Controls.** "Show code" and "Copy code" in the head of the box, as the code blocks have. A copy of text across a diagram has its Mermaid code. A screen reader hears the kind of the drawing and its title ("Gantt chart: Release"). No download and no full screen in this build. A diagram that is too wide shrinks to 80% at most, and then it scrolls in its box. Text of 14px then stays at 11px or more. The dates of a Gantt chart have a fixed 10px in Mermaid, so the worker sets them to 14px and drops a date that has no room. The keyboard can scroll it.
-- **Themes.** The diagram takes the tokens of the app in light and dark, and draws again when the theme changes.
+- **Themes.** The diagram takes the tokens of the app in light and dark, and draws again when the theme changes. Until the new drawing is there, the box keeps its size and shows no drawing of the other theme.
 - **Motion** (`emil-design-eng`): the swap of code for the diagram is an `opacity` change of 150ms with no move. With reduced motion it is the same. Nothing else animates.
-- **Notes on a diagram** are a later step. The anchor exists, so it adds no stored shape.
+- **Notes on a diagram** are a later step. The anchor exists, so it adds no stored shape. A note on the text around a diagram leaves the drawing and its head clean.
 - **Every Markdown text of the app** draws them: a reply, a plan, a child chat and a Markdown file.
 - **The phone and the desktop** use the same code, so the renderer is the same on each device.
 

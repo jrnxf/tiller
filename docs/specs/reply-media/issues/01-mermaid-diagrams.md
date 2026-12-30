@@ -36,6 +36,11 @@ A first build showed the SVG in a frame with an empty sandbox. The review found 
 1. Browser, scored first: "a diagram in a reply asks a remote server for a file". It guards a security rule that no lower level can prove. Under 60, do not add it. Its raw SVG goes into an image on a page with no policy. It cannot see a name lookup: that check needs the network log of a full Chromium with a profile, and it ran by hand.
 2. Unit: "a Mermaid block that is still streaming draws a broken diagram" (the split of open and closed fences).
 
+## Browsers checked
+
+- Chromium: all checks in this file.
+- WebKit 27.2 on Linux: the reviewer ran it, and the diagrams draw. It is not Safari on a Mac or a phone, which no check covers.
+
 ## Open
 
 - The worker can write the Cache Storage of the app, because it has the same origin. A policy cannot stop that. A worker of another origin could, and it is left for later.
