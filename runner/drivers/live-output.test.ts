@@ -7,6 +7,8 @@ import type { ToolOutputEvent } from "@jrnxf/tiller/chat/protocol"
 
 // A secret of the environment, with a name that says so.
 const secret = "hunter2-hunter2-hunter2"
+// A password that only its URL gives away.
+const password = "swordfish-91-swordfish"
 
 afterEach(() => {
   delete process.env["LIVE_TEST_TOKEN"]
@@ -126,6 +128,28 @@ test("no part of a secret shows in the live output", () => {
       },
     ],
     [
+      "in a URL, at each place of a cut, in one line with no end",
+      (call) => {
+        const url = `https://me:${password}@example.com/a `
+        for (let step = 0; step < 60; step++) {
+          call.print(url.repeat(220) + "z".repeat(step))
+          call.pass(1000)
+        }
+        call.print("next\n")
+      },
+    ],
+    [
+      "in a URL, at each place of a cut, in one line with no space",
+      (call) => {
+        const url = `https://me:${password}@example.com/a,`
+        for (let step = 0; step < 60; step++) {
+          call.print(url.repeat(220) + "z".repeat(step))
+          call.pass(1000)
+        }
+        call.print("next\n")
+      },
+    ],
+    [
       "in a URL",
       (call) => {
         call.print("clone https://me:pass")
@@ -143,8 +167,10 @@ test("no part of a secret shows in the live output", () => {
       .deltas()
       .map((one) => one.text)
       .join("")
-    for (let at = 0; at + 7 <= secret.length; at++) {
-      expect(all, name).not.toContain(secret.slice(at, at + 7))
+    for (const hidden of [secret, password]) {
+      for (let at = 0; at + 7 <= hidden.length; at++) {
+        expect(all, name).not.toContain(hidden.slice(at, at + 7))
+      }
     }
     expect(call.page(), name).toContain("next")
   }

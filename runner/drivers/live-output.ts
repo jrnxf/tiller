@@ -224,7 +224,8 @@ function startAt(call: Call, start: number | null) {
 /**
  * The first place at or after `from` where a text can start with no part of
  * a secret in front, or null: the start of a line. A line with no end has no
- * such place, so it loses more than the longest secret.
+ * such place, so it loses more than the longest secret, and then all to the
+ * end of a word.
  */
 function safeStart(call: Call, from: number): number | null {
   const { text, secrets } = call
@@ -236,14 +237,14 @@ function safeStart(call: Call, from: number): number | null {
   let start: number | null =
     line >= 0 && line - from - lines < LINE_CHARS
       ? line + 1
-      : placeAt(call, from + Math.max(BLIND_CHARS, secrets[0]?.length ?? 0))
+      : wordEnd(call, from + Math.max(BLIND_CHARS, secrets[0]?.length ?? 0))
   // A secret can go over the start: then the text starts after it.
   for (let moved = true; moved && start !== null;) {
     moved = false
     for (const secret of secrets) {
       const at = text.indexOf(secret, Math.max(0, start - secret.length + 1))
       if (at < 0 || at >= start) continue
-      start = placeAt(call, at + secret.length)
+      start = wordEnd(call, at + secret.length)
       moved = true
       break
     }
@@ -251,9 +252,19 @@ function safeStart(call: Call, from: number): number | null {
   return start
 }
 
-/** `from` as a start, or null when the text ends before it. */
-function placeAt({ text }: Call, from: number): number | null {
+/**
+ * The first place at or after `from` that is not inside the user part of a
+ * URL, where a password can stand: after a space, an `@` or a `/` (but not
+ * the slashes of `://`). A text with none of them, as a base64, can start at
+ * `from` when no URL is open there.
+ */
+function wordEnd({ text, gap }: Call, from: number): number | null {
   if (from > text.length) return null
+  const ends = /[\s@]|(?<![:/])\//g
+  ends.lastIndex = from
+  if (ends.test(text)) return ends.lastIndex
+  const url = text.lastIndexOf("://")
+  if (gap || (url >= 0 && !/[\s@]/.test(text.slice(url)))) return null
   // Not in the middle of an emoji.
   return /^[\uDC00-\uDFFF]/.test(text.slice(from, from + 1)) ? from + 1 : from
 }
