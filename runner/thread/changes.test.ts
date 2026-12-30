@@ -1086,7 +1086,40 @@ describe("readChanges", () => {
     ] as const) {
       stops(...start)
       expect(await operation()).toBe(name)
+      // Bug: the panel said "No branch checked out" during a rebase.
+      const { current, rebasing } = (await readChanges(folder)) ?? {}
+      expect({ current, rebasing }).toEqual(
+        name === "rebase"
+          ? { current: undefined, rebasing: "main" }
+          : { current: "main", rebasing: undefined },
+      )
       git(folder, name, "--abort")
+      expect(await operation()).toBeUndefined()
+    }
+  })
+
+  // Bug: between two commits of one cherry-pick or revert, the panel offered
+  // Push for half the work.
+  test("a cherry-pick of two commits ends at the commit of the first one", async () => {
+    const folder = repository()
+    const commit = (text: string) => {
+      writeFileSync(join(folder, "a.txt"), `${text}\n`)
+      git(folder, "commit", "-q", "-am", text)
+    }
+    git(folder, "switch", "-q", "-c", "side")
+    for (const text of ["one", "two"]) commit(text)
+    git(folder, "switch", "-q", "main")
+    for (const text of ["three", "four", "five"]) commit(text)
+    const operation = async () => (await readChanges(folder))?.operation
+
+    for (const [name, commits] of [
+      ["cherry-pick", "main..side"],
+      ["revert", "HEAD~3..HEAD~1"],
+    ] as const) {
+      expect(() => git(folder, name, commits)).toThrow()
+      commit(`${name} resolved`)
+      expect(await operation()).toBe(name)
+      git(folder, name, "--quit")
       expect(await operation()).toBeUndefined()
     }
   })

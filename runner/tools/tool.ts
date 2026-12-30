@@ -11,7 +11,6 @@ import type {
   ChatShowEvent,
   Command,
   Entry,
-  GithubSignIn,
   PrLinkEvent,
   Receipt,
   SearchAnswer,
@@ -24,7 +23,11 @@ import type { z } from "zod"
 import type { StoredAttachment } from "../attachments/store"
 import type { ClockApi } from "../clock/clock"
 import type { Children } from "../core/children"
-import type { GithubClient, PullRequestRead } from "../github/client"
+import type {
+  GithubClient,
+  GithubSignInCheck,
+  PullRequestRead,
+} from "../github/client"
 import type {
   ApprovalAsk,
   ApprovalReply,
@@ -122,9 +125,10 @@ export type PullRequestAccess = {
   data: string
   /**
    * The sign-in of `gh`, or undefined with no answer yet. After a check that
-   * found none, it checks again now (`Watch.signInNow`).
+   * found none, it checks again now (`Watch.signInNow`), and says `timeout`
+   * when that check got no answer.
    */
-  signIn(): Promise<GithubSignIn | undefined>
+  signIn(): Promise<GithubSignInCheck | undefined>
   /** The pull request rows of a thread, oldest link first. */
   rows(thread: string): StoredPullRequest[]
   /**

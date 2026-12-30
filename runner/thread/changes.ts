@@ -46,6 +46,7 @@ import {
   pushedHead,
   safeGit,
 } from "../github/git"
+import { readSmallFile } from "../launchd/starts"
 import { MissingTool, trustedPath } from "../system/tools"
 import { changedFiles, type FileMemo, type Git } from "./change-files"
 
@@ -807,10 +808,30 @@ const OPERATIONS = [
   ["REVERT_HEAD", "revert"],
 ] as const
 
+/** The folder of a cherry-pick or a revert of more than one commit. */
+const SEQUENCER = "sequencer"
+
+/** The most bytes of its list, about 10,000 commits. */
+const TODO_LIMIT = 1024 * 1024
+
 /** Their names in the git folder itself, for its watcher. */
-const OPERATION_FILES: ReadonlySet<string> = new Set(
-  OPERATIONS.map(([file]) => file),
-)
+const OPERATION_FILES: ReadonlySet<string> = new Set([
+  ...OPERATIONS.map(([file]) => file),
+  SEQUENCER,
+])
+
+/**
+ * The operation of the commits that wait in the sequencer, or null. A
+ * `git commit` that resolves a conflict removes `CHERRY_PICK_HEAD`, and the
+ * other commits still wait. The first word of the list says what they are, as
+ * `git status` reads it.
+ */
+function sequenced(gitDir: string): string | null {
+  const todo = readSmallFile(join(gitDir, SEQUENCER, "todo"), TODO_LIMIT) ?? ""
+  const word = /^\s*(\w+)\s/.exec(todo)?.[1]
+  if (word === "pick" || word === "p") return "cherry-pick"
+  return word === "revert" ? "revert" : null
+}
 
 /**
  * The operation that git is in the middle of in a work tree, such as a merge
@@ -826,7 +847,26 @@ export async function operationOf(gitDir: string): Promise<string | null> {
       ),
     ),
   )
-  return OPERATIONS[found.indexOf(true)]?.[1] ?? null
+  return OPERATIONS[found.indexOf(true)]?.[1] ?? sequenced(gitDir)
+}
+
+/** The most bytes of the file with the branch of a rebase. */
+const HEAD_NAME_LIMIT = 4 * 1024
+
+/**
+ * The branch that a rebase moves, such as `feat/x`, or null. `HEAD` is
+ * detached until the rebase ends. A rebase of a detached `HEAD` has none.
+ */
+function rebasedBranch(gitDir: string): string | null {
+  for (const folder of ["rebase-merge", "rebase-apply"]) {
+    const name = readSmallFile(
+      join(gitDir, folder, "head-name"),
+      HEAD_NAME_LIMIT,
+    )?.trim()
+    if (name?.startsWith("refs/heads/") === true)
+      return name.slice("refs/heads/".length)
+  }
+  return null
 }
 
 /**
@@ -1097,6 +1137,8 @@ async function readWith(
       mergeBase === null ? 0 : commitsSince(top, from, mergeBase, memo, signal),
     ])
   if (signal.aborted) throw new ChangesTimeout()
+  const rebasing =
+    current === null && operation === "rebase" ? rebasedBranch(gitDir) : null
   return {
     uncommitted: listOf(uncommitted),
     ...(mergeBase === null || base === null
@@ -1112,6 +1154,7 @@ async function readWith(
       ? { head: from, ahead: Number(ok(ahead, "rev-list").trim()) }
       : {}),
     ...(operation === null ? {} : { operation }),
+    ...(rebasing === null ? {} : { rebasing }),
     ...(born ? {} : { unborn: true as const }),
     ...(known.offGithub ? { offGithub: true as const } : {}),
     ...(gitDir === commonDir ? {} : { linked: true as const }),

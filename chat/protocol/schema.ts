@@ -931,6 +931,7 @@ export const placeChangesSchema = z.looseObject({
   head: commitShaSchema.optional(),
   current: z.string().optional(),
   operation: z.string().optional(),
+  rebasing: z.string().optional(),
   unborn: z.literal(true).optional(),
   offGithub: z.literal(true).optional(),
   linked: z.literal(true).optional(),
