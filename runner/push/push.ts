@@ -492,7 +492,9 @@ export function startPush(options: PushOptions): Push {
           const outcome = await deliver(row, push)
           if (outcome.state === "sent") out = true
           if (outcome.state === "failed" && outcome.again) again = true
-          else if (!stopped) {
+          // One that is gone has no subscription, so no try follows. When its
+          // owner turns the notifications on again, it gets this reminder.
+          else if (outcome.state !== "gone" && !stopped) {
             core.push.settle(key, outcome.state === "sent", now())
           }
         } catch (error) {

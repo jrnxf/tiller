@@ -532,6 +532,27 @@ test("a reminder is not sent while its only push waits for the network", async (
   expect(await ended(h)).toEqual(["laptop: Call the bank"])
 })
 
+// "I turned the notifications of my phone on again, and the reminder that
+// waited for me never came."
+test("a phone that turns its notifications on again gets the reminder that waits", async () => {
+  const h = await setup()
+  const phone = await h.phone("phone")
+  h.sent.length = 0
+  h.answers.set("phone", { state: "gone", status: 410 })
+  h.clock.ahead = 120_000
+  const outcome = await dueReminder(h)
+  await waitFor(async () => (await outcome()) === "failed", "the failure")
+  // With no subscription, no try goes out.
+  h.core().clock.tellAgain()
+  expect(await ended(h)).toHaveLength(1)
+
+  h.answers.delete("phone")
+  await phone.push("PUT", "", phone.subscription)
+  h.core().clock.tellAgain()
+  await waitFor(async () => (await outcome()) === "ran", "the push")
+  expect(h.sent).toHaveLength(2)
+})
+
 // "The runner keeps sending to a phone that removed the app."
 test("a phone that removed the app gets no more pushes", async () => {
   const h = await setup()
