@@ -85,7 +85,7 @@ export function typedCode(value: string): string {
 function errorLine(error: unknown): string {
   if (error instanceof ApiRequestError) {
     if (error.code === "pairing_invalid") {
-      return "This code does not work. It may be used or ended. Ask for a new one."
+      return "This code does not work. It may be used or ended. Get a new one."
     }
     if (error.code === "pairing_limit") {
       return "Too many failed tries. Wait a minute, then try again."
@@ -191,7 +191,12 @@ function SignInForm() {
       <div className="flex flex-col gap-1.5">
         <h1 className="text-lg leading-6 font-semibold">Sign in</h1>
         <p className="text-ui leading-5 text-muted-foreground">
-          Type or paste the code from another device.
+          Type or paste a pairing code. The tiller app on your Mac shows one in
+          Settings → Phone, under “Pair a phone”. On a machine with no app, run{" "}
+          <code className="font-mono whitespace-nowrap text-foreground">
+            tiller-runner pair
+          </code>
+          .
         </p>
       </div>
       <Field.Root invalid={error !== null} className="flex flex-col gap-2">
