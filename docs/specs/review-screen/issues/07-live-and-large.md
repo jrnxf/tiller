@@ -15,7 +15,8 @@ Wave 3. Spec: [the review screen](../spec.md), sections 3.4, 3.5 and 7. Depends 
 
 ## What the build settled
 
-- **The place of the page.** `keep-line.tsx` and `hold` in `use-review-scroll.ts` find the line under the header of the file before each change, and put it back before the frame draws. `diff-move.ts` finds the new row of that line. A line that the diff holds more than once goes to the copy with the same lines round it. When the line is gone, the nearest one that stays keeps its place. At the end of a page that got too short, the page can only go to its end.
+- **The place of the page.** `keep-line.tsx` and `hold` in `use-review-scroll.ts` find the line under the header of the file before each change, and put it back before the frame draws. `diff-move.ts` finds the new row of that line. A line that the diff holds more than once goes to the copy with the same lines round it. When the line is gone, the nearest one that stays keeps its place. At the end of a page that got too short, the page can only go to its end. At the start of the page nothing is held, so a new line shows.
+- **After a jump** (`file=`, `j` or `k`) the header of the file stays at the top while the diffs above it load. An edit that puts lines above the line at the top ends the jump, and the line stays. The review of the pull request found that the line moved here until the owner scrolled.
 - **What reads again.** `use-live-reads.ts` turns a new list, the end of a tool step, the end of a turn and the focus of the window into the events of `staleFiles`. A file near the view reads at once. The others are marked, and read when they come near. A change that lands while a read runs gives one more read.
 - **No flash.** A chunk of rows that was drawn stays drawn through a change (`useDrawnChunks`). Before, a change put the rows back to plain text.
 - **The "Updated" mark** goes 2.5s after its file reaches the top, and the time starts again at a new change. The dot in the rail is left of the name, away from the counts.
@@ -38,14 +39,20 @@ Production build with the fake data, 4x CPU slowdown, headless Chromium with no 
 | 200 files, scroll: the longest task | 249 to 302ms | 59 to 82ms |
 | 200 files: memory of the page | 31MB | 33MB |
 | 10,000 lines: from "Show diff" to the rows | 332ms (one run) | 184 to 382ms |
-| 10,000 lines, scroll: tasks over 50ms | 366 | 19 to 35 |
-| 10,000 lines, scroll: the longest task | 235 to 260ms | 73 to 155ms |
 | 10,000 lines: memory of the page | 68MB | 73MB |
 
 - **Both targets are missed at 4x.** The 10,000 lines open in under 1s, but the view of 200 files takes 1.1 to 1.5s. With no slowdown it takes 0.25s. The scroll still has tasks over 50ms.
+- **The scroll of one 10,000-line diff is not faster.** The review measured it on main and on this branch, and both gave the same: 50ms and 167ms. The runs of the build had shown a gain (366 tasks over 50ms on main, 19 to 35 after). The review did not see it, so do not count on it.
 - Before the marks and the notes came in, the same change gave 0 to 5 tasks over 50ms in a scroll. Nobody measured which part of the two adds the rest.
-- An edit of a 10,000-line diff that is open takes one task of 80 to 96ms with no slowdown, and 300 to 430ms at 4x. Such a diff starts folded.
 - The notes made the first diff of a large view later: 0.2s with no slowdown, and 0.9s at 4x. The open has two forced layouts of the whole page, and one of them is the `clientWidth` read in `useWidth`. With `content-visibility` each one costs less, so the gap is closed. To read the width before the files mount gave no gain over the noise.
+
+## What is left for speed
+
+This is a follow-up. It does not block the merge. The numbers are from the review of the pull request, and nobody has measured a cause.
+
+- An edit of a 10,000-line diff that is open stops the page for about 0.2s with no slowdown, and for 0.8 to 1.2s at 4x. The runs of the build gave less (80 to 96ms, and 300 to 430ms at 4x). Such a diff starts folded.
+- A view of 200 files at 4x shows its first rows after about 1.9s. The runs of the build gave 1.1 to 1.6s.
+- The longest scroll frame of that view at 4x is 117 to 133ms. The runs of the build gave a longest task of 59 to 82ms.
 
 ## Why
 

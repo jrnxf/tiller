@@ -1,9 +1,10 @@
 // A text with its hidden characters as chips (thread screens, the approval
-// card and the thread rows). Each hidden character comes as its own piece
-// of the event, so the app draws the chip and model text cannot fake one.
+// card and the thread rows). Each hidden character, and each long run of
+// empty lines or spaces, comes as its own piece of the event, so the app draws the chip and model text cannot fake one.
 // The approval card, the rows of the list and the phone cards share it, so
 // a chip looks the same in each place.
 import {
+  blankName,
   holdsHidden,
   textPartSchema,
   type TextPart,
@@ -17,9 +18,24 @@ import {
 } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
 
-/** A code point as the card names it: `U+202E`. */
-function codePointName(code: number) {
-  return `U+${code.toString(16).toUpperCase().padStart(4, "0")}`
+type Chip = Exclude<TextPart, string>
+
+/** The words of a chip: on it, for a screen reader, and in its explanation. */
+function chipTexts(chip: Chip) {
+  if ("hidden" in chip) {
+    const name = `U+${chip.hidden.toString(16).toUpperCase().padStart(4, "0")}`
+    return {
+      name,
+      label: `Hidden character ${name}`,
+      why: `A hidden character, ${name}. The text holds it, but it shows nothing or changes how the text reads.`,
+    }
+  }
+  const name = blankName(chip)
+  return {
+    name,
+    label: name,
+    why: `The text holds ${name} here. The card shows this mark in their place.`,
+  }
 }
 
 // The look of a chip. It is inline with a line height of 1, so its border
@@ -38,8 +54,8 @@ const chipTone = {
 }
 
 /**
- * A hidden character as a chip: its code point in a bordered pill, drawn by
- * the app and not by the text, so model text cannot make one. VS Code
+ * A hidden character or a long run of nothing as a chip: its code point or
+ * its size in a bordered pill, drawn by the app and not by the text, so model text cannot make one. VS Code
  * (1.63 and later) does the same in its editor: it highlights each
  * invisible character, with a hover that explains it. The explanation is a
  * Popover that opens on hover, focus and a tap: Base UI turns a Tooltip off
@@ -48,16 +64,15 @@ const chipTone = {
  * button takes the focus, and the label names the character.
  */
 function HiddenChip({
-  code,
+  chip,
   interactive,
   filled,
 }: {
-  code: number
+  chip: Chip
   interactive: boolean
   filled: boolean
 }) {
-  const name = codePointName(code)
-  const label = `Hidden character ${name}`
+  const { name, label, why } = chipTexts(chip)
   const className = cn(chipClass, filled ? chipTone.filled : chipTone.page)
   // A screen reader reads the label of the chip and the text after it as
   // one word ("U+202Etxt.exe") unless a space comes between them. The space
@@ -101,8 +116,7 @@ function HiddenChip({
           {name}
         </PopoverTrigger>
         <PopoverContent fit side="top">
-          A hidden character, {name}. The text holds it, but it shows nothing or
-          changes how the text reads.
+          {why}
         </PopoverContent>
       </Popover>
       {gap}
@@ -112,7 +126,7 @@ function HiddenChip({
 
 /**
  * A piece that the card can draw: text with no hidden character in it, or a
- * hidden character. A text piece that holds one would draw it raw, so the
+ * chip. A text piece that holds one would draw it raw, so the
  * list shows the text form, with its escapes, instead.
  */
 function drawable(part: unknown): part is TextPart {
@@ -156,7 +170,7 @@ export function ShownText({
         ) : (
           <HiddenChip
             key={index}
-            code={part.hidden}
+            chip={part}
             interactive={interactive}
             filled={filled}
           />
