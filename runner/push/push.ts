@@ -502,8 +502,8 @@ export function startPush(options: PushOptions): Push {
         }
       }),
     )
-    if (again) throw new Error("A reminder did not reach each device.")
-    return out ? undefined : "nobody"
+    if (!out) return "nobody"
+    return again ? "again" : undefined
   }
 
   /** True when the push of the thread itself tells this news. */

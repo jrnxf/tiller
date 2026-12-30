@@ -189,6 +189,8 @@ export function startClock({
         taken = false
       } else if (answer.value === "nobody" && taken !== false) {
         taken = "nobody"
+      } else if (answer.value === "again" && taken === undefined) {
+        taken = "again"
       }
     }
     return taken

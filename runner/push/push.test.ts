@@ -377,7 +377,7 @@ test("a reminder that comes again goes only to the device that missed it", async
     })
 
   h.answers.set("laptop", { state: "failed", message: "503", again: true })
-  await expect(Promise.resolve(reminder())).rejects.toThrow()
+  expect(await reminder()).toBe("again")
   h.sent.length = 0
   h.answers.delete("laptop")
   await reminder()
@@ -508,6 +508,28 @@ test("a reminder that the system refused reached nobody, until it shows", async 
   expect(await outcome()).toBe("failed")
   await appWindow(h, "mac")
   await waitFor(async () => (await outcome()) === "ran", "the end of it")
+})
+
+// "My computer was offline, and the history said that my reminder was sent."
+test("a reminder is not sent while its only push waits for the network", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  await h.phone("laptop")
+  const offline = { state: "failed", message: "offline", again: true } as const
+  h.answers.set("phone", offline)
+  h.answers.set("laptop", offline)
+  const outcome = await dueReminder(h)
+  await waitFor(async () => (await outcome()) === "failed", "the failure")
+
+  // One of the two is enough for "sent", and the other one still gets it.
+  h.answers.delete("phone")
+  h.core().clock.tellAgain()
+  await waitFor(async () => (await outcome()) === "ran", "the first push")
+  h.sent.length = 0
+  h.answers.delete("laptop")
+  h.core().clock.tellAgain()
+  await waitFor(() => h.sent.length > 0, "the second push")
+  expect(await ended(h)).toEqual(["laptop: Call the bank"])
 })
 
 // "The runner keeps sending to a phone that removed the app."
