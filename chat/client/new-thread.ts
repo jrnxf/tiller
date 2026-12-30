@@ -75,7 +75,11 @@ export function repositoryItems(
   return items
 }
 
-function itemOf(folder: string, repository: string | undefined) {
+/** The item of a folder, with the repository that it is a checkout of. */
+export function itemOf(
+  folder: string,
+  repository: string | undefined,
+): RepositoryItem {
   const name = repository?.trim()
   const place =
     name === undefined || name === ""

@@ -16,6 +16,7 @@ import {
   fileDraft,
   largeDraft,
   folderItem,
+  itemOf,
   noFolderOff,
   newThreadModelPick,
   newThreadModePick,
@@ -870,7 +871,7 @@ type Opened = {
  */
 export function ProtocolNewThreadPage(page: PageProps) {
   const entry = useNewThreadEntry(page.path)
-  const session = useUnsentSession(entry.draft)
+  const session = useUnsentSession(entry)
   const props = { ...page, entry, session }
   return atDoor || shell !== undefined ? (
     <OnMachines key={session.id} {...props} />
@@ -906,6 +907,7 @@ function OnMachines({
 }: PageProps & Opened) {
   const { settings } = page
   const { kept } = page.session
+  const { startIn } = page.entry.state
   const views = useRunnerViews()
   // A machine that is off runs the model of the draft too.
   const [guessFrom] = React.useState<SettingsPort>(() => ({
@@ -919,9 +921,10 @@ function OnMachines({
     isAway: (key) => isAway(views.get(key) ?? RUNNER_OK, key),
     // A machine that this device follows no longer gives the home.
     opensOn:
-      kept === null
+      kept === null && startIn === undefined
         ? undefined
-        : (otherMachines.at(kept.machine)?.runner ?? HOME),
+        : (otherMachines.at(kept?.machine ?? startIn?.source ?? HOME)?.runner ??
+          HOME),
   })
   const remote = atDoor || isOther(machine)
   return (
@@ -938,6 +941,19 @@ function OnMachines({
       </FileViewerProvider>
     </MachineProvider>
   )
+}
+
+/** The folder that a press asks for, or null: the folder used last. */
+function openingItem(
+  { noFolder, startIn }: Opened["entry"]["state"],
+  machine: string,
+): RepositoryItem | null {
+  if (noFolder === true) return NO_FOLDER
+  // A folder path of one machine means nothing at another one.
+  if (startIn === undefined || startIn.source !== machine) return null
+  return startIn.folder === undefined
+    ? NO_FOLDER
+    : itemOf(startIn.folder, startIn.repository)
 }
 
 function NewThreadPage({
@@ -1018,7 +1034,7 @@ function NewThreadPage({
   const [picked, setPicked] = React.useState<RepositoryItem | null>(
     () =>
       (draft === null
-        ? opensNone === true && NO_FOLDER
+        ? openingItem(entry.state, machine)
         : draft.machine === machine && draft.folder) ||
       (listed[0] ?? null),
   )

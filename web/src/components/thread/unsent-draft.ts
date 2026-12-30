@@ -28,11 +28,16 @@ export type UnsentSession = {
   kept: UnsentThread | null
   /** The draft that the address names now. */
   at: string | undefined
+  /** The key of the "New thread in" that opened it, if one did. */
+  press: string | undefined
 }
 
-function openSession(draft: string | undefined): UnsentSession {
+function openSession(
+  draft: string | undefined,
+  press: string | undefined,
+): UnsentSession {
   const kept = draft === undefined ? null : unsentStore.read(draft)
-  return { id: kept?.id ?? crypto.randomUUID(), kept, at: draft }
+  return { id: kept?.id ?? crypto.randomUUID(), kept, at: draft, press }
 }
 
 /**
@@ -53,16 +58,23 @@ export function useNewThreadEntry(path: NewThreadPath) {
 /**
  * The draft that the address names. The page of a session keeps its state while
  * the address gets the id. Any other change of the draft is a new session, also
- * "New thread" over an open draft.
+ * "New thread" over an open draft. "New thread in" a project is one too, also
+ * over an empty form: the page opens on another machine and folder.
  */
-export function useUnsentSession(draft: string | undefined): UnsentSession {
-  const [session, setSession] = React.useState(() => openSession(draft))
-  if (session.at !== draft) {
+export function useUnsentSession({
+  draft,
+  state: { startIn },
+}: ReturnType<typeof useNewThreadEntry>): UnsentSession {
+  const press = startIn?.key
+  const [session, setSession] = React.useState(() => openSession(draft, press))
+  if (press !== undefined && press !== session.press) {
+    setSession(openSession(draft, press))
+  } else if (session.at !== draft) {
     const sameOne =
       draft === session.id ||
       // The id of a draft that is gone leaves the address.
       (draft === undefined && session.at !== session.id)
-    setSession(sameOne ? { ...session, at: draft } : openSession(draft))
+    setSession(sameOne ? { ...session, at: draft } : openSession(draft, press))
   }
   return session
 }
@@ -370,8 +382,13 @@ export function useUnsentWrites(
     void router.navigate({
       to: path,
       search: (search) => ({ ...search, draft: wanted }),
-      // The page took both when it opened: a draft has its own picks.
-      state: ({ startFocus: _focus, noFolder: _none, ...state }) => state,
+      // The page took them when it opened: a draft has its own picks.
+      state: ({
+        startFocus: _focus,
+        noFolder: _none,
+        startIn: _in,
+        ...state
+      }) => state,
       replace: true,
       resetScroll: false,
     })
