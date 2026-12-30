@@ -34,7 +34,7 @@ The review (`pairRenames` in `web/src/api/review.ts`):
 11. **Both paths stand in the header when they fit.** If not, they stand in full on a line at the top of the file. The mark "renamed" is neutral. A move alone says "Renamed. The content is the same."
 12. The thread panel still counts a rename as two files, because it reads no diff.
 13. **A viewed mark on the old path does not pass to the renamed file**, because the owner did not see that diff.
-14. **Only a file that the owner jumped to follows its rename in the scroll.** Otherwise the page would move down with the renames while they arrive.
+14. **Only a file that the owner jumped to, or that has the open note, follows its rename in the scroll.** The line under the eye keeps its place with the note. With any other file, the page would move down with the renames while they arrive.
 15. **Two answers can name one old path**, when a better match came after the first answer. The first file keeps the pair, the other one shows as waiting, and both read again. They read again once for each set of answers, so there is no loop. A row never shows a diff against an old file that it does not have.
 16. **An open note stays with the file that has its lines.** When the pair ends, a note on a removed line goes back to the deleted file. That file is folded, so the note waits above the message box, and "Continue" opens it at its line. The pick goes with the note, so on a phone no sheet of the old lines covers it.
 
@@ -42,7 +42,6 @@ Known limits, left for the detail pass:
 
 - A table that passes its 1s is not asked for again by itself. The file shows as two files until it reads again, for example after "Read the changes again". A second read by itself needs a new field in the answer.
 - When the better match goes away, a new file that lost its old file reads again only when it comes near the view or the deleted files change.
-- When a pair forms again while the owner is in the deleted file with an open note, the view goes to the next file and the note covers the top bar.
 
 The time for the first answer with the table, on a machine under load:
 
@@ -53,7 +52,7 @@ The time for the first answer with the table, on a machine under load:
 | The same, 100 lines each, no file alike | 63ms | 4ms | 0 |
 | The same, 5,000 lines each (over the limit) | 280ms | 16ms | 97 |
 
-Each later diff took about 16ms, and about 13ms before this issue. In the browser, 200 renamed files took 13s to 20s to become 200 rows, with one task over 50ms (54ms). With 16 renames in the view, the line under the eye moved 0px over 95 frames. With 24 renames above it, the review of the pull request measured a drift of 12px, in steps of 0.5px to 1px.
+Each later diff took about 16ms, and about 13ms before this issue. In the browser, 200 renamed files took 13s to 20s to become 200 rows, with one task over 50ms (54ms). With 16 renames in the view, the line under the eye moved 0px over 95 frames. With 24 renames above it, the line stayed within 0.5px over 220 frames. It moved 12px before the scroll kept the part of a px that it could not scroll.
 
 ## Acceptance check
 
