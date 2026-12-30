@@ -8,6 +8,8 @@
 //   once, and no rule of the outbox asks where a row is.
 // - `edit()` runs one step on these rows. The database takes it together with
 //   the edits that wait, or the second store takes it.
+// - While the database cannot be read, a row that only it has is an old copy:
+//   another page can have changed it. It shows (`unread`), and it does not go.
 import {
   openDB,
   type DBSchema,
@@ -28,6 +30,8 @@ const BESIDE_KEY = "tiller.outbox.beside.v1"
 
 /** A browser can leave IndexedDB with no answer. */
 export const STORE_MS = 3000
+/** One step is a write, and a read when the database refuses the write. */
+export const STEP_MS = 3 * STORE_MS
 /**
  * After no answer, no call waits for the database until that answer comes, or
  * for this long.
@@ -54,19 +58,27 @@ export type OutboxStore = {
   now(): OutboxRow[]
   /** Reads the database again. False: it gave nothing, so `now` can miss rows. */
   read(): Promise<boolean>
+  /** The rows of the database for the other pages. Null: this page has none. */
+  told(): readonly OutboxRow[] | null
+  /** Another page told what the database has. This one can fail to read it. */
+  hear(rows: readonly OutboxRow[]): void
   /** The place of a new row: after each row that this page knows. */
   place(): number
   /** Keeps a new row at once, before the database can. */
   hold(row: OutboxRow): void
   /**
    * One step: `work` gets the rows of now and gives its edits, or null for no
-   * step. It can run twice, so it only reads. False: there was no step.
+   * step. It can run twice, so it only reads. `old` has the ids of the rows
+   * that are an old copy. False: there was no step.
    *
    * `sure`: rejects, and changes nothing, when a reload would bring the old
    * row back. `from`: the step also gets the rows of another address.
    */
   edit(
-    work: (rows: readonly OutboxRow[]) => readonly Edit[] | null,
+    work: (
+      rows: readonly OutboxRow[],
+      old: ReadonlySet<string>,
+    ) => readonly Edit[] | null,
     how?: { sure?: boolean; from?: string },
   ): Promise<boolean>
   /** Some rows of the machine wait for the database. */
@@ -340,33 +352,47 @@ export function openOutboxStore({
   const beside = besideOf(storage)
   /** The rows of the database at the last look, of all machines. */
   let known: readonly OutboxRow[] = []
+  /** `known` is from the last call of the database, and not from before it. */
+  let fresh = false
   let last = 0
   let ended = false
   /** Two steps at once would each put the same edits in the database. */
   let steps: Promise<unknown> = Promise.resolve()
   const step = <T>(work: () => Promise<T>): Promise<T> => {
-    const mine = steps.then(() =>
-      alone(locks, `${NAME} rows`, 2 * STORE_MS, work),
-    )
+    const mine = steps.then(() => alone(locks, `${NAME} rows`, STEP_MS, work))
     steps = mine.catch(() => undefined)
     return mine
   }
 
   const besideAt = (bases: readonly string[]) =>
     [...beside.all().values()].filter((edit) => bases.includes(edit.base))
+  const read = async () => {
+    try {
+      known = await database.read()
+      fresh = true
+    } catch {
+      fresh = false
+    }
+    return fresh
+  }
+  /** The ids of the rows that only the database has, while it gives nothing. */
+  const oldIds = (): ReadonlySet<string> => {
+    if (fresh) return new Set()
+    const edits = beside.all()
+    return new Set(known.flatMap(({ id }) => (edits.has(id) ? [] : [id])))
+  }
   return {
-    now: () =>
-      over(known, besideAt([base]), [base]).map((row) =>
-        beside.loose(row.id) ? { ...row, unsaved: true } : row,
-      ),
-    async read() {
-      try {
-        known = await database.read()
-        return true
-      } catch {
-        return false
-      }
+    now() {
+      const old = oldIds()
+      return over(known, besideAt([base]), [base]).map((row) => ({
+        ...row,
+        ...(beside.loose(row.id) && { unsaved: true }),
+        ...(old.has(row.id) && { unread: true }),
+      }))
     },
+    read,
+    told: () => (fresh ? known : null),
+    hear: (rows) => void (known = rows),
     place() {
       const rows = over(known, [...beside.all().values()], [base])
       last = Math.max(now(), last + 1, (rows.at(-1)?.order ?? 0) + 1)
@@ -383,7 +409,7 @@ export function openOutboxStore({
         try {
           const rows = await database.write(async (commands) => {
             const all = await commands.getAll()
-            const edits = work(over(all, waiting, bases))
+            const edits = work(over(all, waiting, bases), new Set())
             // A clear came first, and its delete does not see a later row.
             if (edits === null || ended) return null
             const byId = new Map(all.map((row) => [row.id, row]))
@@ -397,6 +423,7 @@ export function openOutboxStore({
           })
           if (rows === null) return false
           known = rows
+          fresh = true
           // One that changed since stays for the next step.
           const left = beside.all()
           beside.set(
@@ -409,9 +436,11 @@ export function openOutboxStore({
           )
           return true
         } catch {
-          // The database did not take it, so it goes beside.
+          // The database did not take it, so it goes beside. The rows of the
+          // last look can be old by now.
+          await read()
         }
-        const edits = work(over(known, besideAt(bases), bases))
+        const edits = work(over(known, besideAt(bases), bases), oldIds())
         if (edits === null || ended) return false
         const all = beside.all()
         const changes = edits.map(({ row, gone }) => {

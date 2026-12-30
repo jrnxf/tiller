@@ -31,6 +31,7 @@ import {
   alone,
   NAME,
   openOutboxStore,
+  STEP_MS,
   STORE_MS,
   wait,
   type Edit,
@@ -48,7 +49,7 @@ const SEND_MS = 30_000
 /** The caller of `send` hears "waiting" after this time. */
 const WAIT_MS = 4000
 /** A page that a browser froze holds the lock no longer than this. */
-const LOCK_MS = PROBE_MS + SEND_MS + 2 * STORE_MS
+const LOCK_MS = PROBE_MS + SEND_MS + STORE_MS + 2 * STEP_MS
 const RETRY_MS = 2000
 const MOST_RETRY_MS = 30_000
 /** So many answers of a machine that failed count as its answer. */
@@ -111,6 +112,11 @@ export type OutboxRow = {
   reason: Refusal | null
   /** In a snapshot: no storage took it, so a reload of this page loses it. */
   unsaved?: true
+  /**
+   * In a snapshot: the database that has it gives no answer. Another page can
+   * have changed it, so it goes only after a read.
+   */
+  unread?: true
 }
 
 /** What became of a command that left the store. */
@@ -128,6 +134,10 @@ export const OUTBOX_REFUSAL = {
   /** No sure answer came, and it goes no more by itself. It can be done. */
   failed: "outbox_failed",
 } as const
+
+/** The row is an old copy, so an act on it can undo what another page did. */
+const cannotRead = () =>
+  new Error("This browser cannot read this message now. Try again.")
 
 /** This device keeps and sends nothing for the machine any more. */
 export class CannotWait extends Error {
@@ -269,7 +279,13 @@ export function openOutbox(options: OutboxOptions): Outbox {
   const channel =
     typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(NAME)
   ;(channel as { unref?: () => void } | null)?.unref?.()
-  type News = { base: string; ended?: [string, OutboxEnd]; cleared?: true }
+  type News = {
+    base: string
+    /** What the database has now. */
+    rows?: readonly OutboxRow[] | null
+    ended?: [string, OutboxEnd]
+    cleared?: true
+  }
   channel?.addEventListener("message", (message: MessageEvent<News>) => {
     if (message.data.base !== base || closed) return
     if (message.data.cleared === true) {
@@ -278,6 +294,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
       options.onSignedOut?.()
       return
     }
+    if (message.data.rows) store.hear(message.data.rows)
     // The page that sent this can end, or a browser can freeze it.
     void reload(message.data.ended).then(later, () => undefined)
   })
@@ -317,20 +334,23 @@ export function openOutbox(options: OutboxOptions): Outbox {
   /** Shows the rows of now in each page. */
   function publish(ended?: [string, OutboxEnd]) {
     if (closed) return
-    announce({ base, ...(ended && { ended }) })
+    announce({ base, rows: store.told(), ...(ended && { ended }) })
     show(ended)
   }
 
-  /** Changes or drops one row. Null: it is gone, or `to` left it as it is. */
+  /**
+   * Changes or drops one row. Null: it is gone, or `to` left it as it is.
+   * `old`: `row` is an old copy.
+   */
   async function change(
     id: string,
-    to: (row: OutboxRow) => OutboxRow | "drop" | null,
+    to: (row: OutboxRow, old: boolean) => OutboxRow | "drop" | null,
     how?: { sure: boolean },
   ): Promise<OutboxRow | null> {
     const found: { row: OutboxRow | null } = { row: null }
-    const done = await store.edit((rows): Edit[] | null => {
+    const done = await store.edit((rows, old): Edit[] | null => {
       const row = rows.find((one) => one.id === id)
-      const next = row === undefined ? null : to(row)
+      const next = row === undefined ? null : to(row, old.has(id))
       if (row === undefined || next === null) return null
       found.row = next === "drop" ? row : next
       return next === "drop" ? [{ row, gone: true }] : [{ row: next }]
@@ -446,16 +466,19 @@ export function openOutbox(options: OutboxOptions): Outbox {
     if (unreadMs() > 0) return "away"
     const first = store
       .now()
-      .find((row) => row.state === "waiting" && !held.has(row.lane))
+      .find(
+        (row) =>
+          row.state === "waiting" && row.unread !== true && !held.has(row.lane),
+      )
     if (first === undefined || closed) return "none"
     const machine = await probe()
     if (machine === "signed_out") return signedOut()
     if (machine === "away" || closed) return "away"
 
     // From here on it can reach the machine, so the store says so first.
-    const row = await change(first.id, (one) =>
-      // Another page changed it: the next look finds out.
-      one.state === "waiting" ? startOf(one, machine, now()) : null,
+    const row = await change(first.id, (one, old) =>
+      // Another page changed it, or can have: the next look finds out.
+      one.state === "waiting" && !old ? startOf(one, machine, now()) : null,
     )
     if (row === null) return "went"
     publish()
@@ -583,6 +606,8 @@ export function openOutbox(options: OutboxOptions): Outbox {
   /** Moves the rows beside the database into it, when it can write again. */
   async function settle() {
     await store.edit(() => []).catch(() => false)
+    // A page that cannot read the database lost sight of them.
+    if (!closed) announce({ base, rows: store.told() })
     await reload()
   }
 
@@ -678,7 +703,11 @@ export function openOutbox(options: OutboxOptions): Outbox {
     async takeBack(id) {
       const row = await change(
         id,
-        (one) => (one.starts === 0 && one.state === "waiting" ? "drop" : null),
+        (one, old) => {
+          if (one.starts > 0 || one.state !== "waiting") return null
+          if (old) throw cannotRead()
+          return "drop"
+        },
         { sure: true },
       )
       if (row !== null) publish([id, "taken_back"])
@@ -695,10 +724,11 @@ export function openOutbox(options: OutboxOptions): Outbox {
       return follow(
         next,
         () =>
-          store.edit((rows) => {
+          store.edit((rows, old) => {
             const row = rows.find((one) => one.id === id)
             // Another page sent it again, or dropped it.
             if (row?.state !== "refused") return null
+            if (old.has(id)) throw cannotRead()
             const again = againOf(row, next, store.place(), now())
             return next === id
               ? [{ row: again }]
@@ -710,7 +740,11 @@ export function openOutbox(options: OutboxOptions): Outbox {
     async remove(id) {
       const row = await change(
         id,
-        (one) => (one.state === "refused" ? "drop" : null),
+        (one, old) => {
+          if (one.state !== "refused") return null
+          if (old) throw cannotRead()
+          return "drop"
+        },
         { sure: true },
       )
       if (row !== null) publish([id, "removed"])
@@ -724,11 +758,12 @@ export function openOutbox(options: OutboxOptions): Outbox {
     },
     async take(from, machine) {
       await store.edit(
-        (rows) =>
+        (rows, old) =>
           rows
             .filter(
               (row) =>
                 row.base === from &&
+                !old.has(row.id) &&
                 (row.machine === null || row.machine === machine),
             )
             // The same id and the same place in the queue.
@@ -737,6 +772,8 @@ export function openOutbox(options: OutboxOptions): Outbox {
       )
       publish()
       later()
+      // Some can still be at the old address, so the caller tries again.
+      if (store.told() === null) throw cannotRead()
     },
     clear,
     close() {

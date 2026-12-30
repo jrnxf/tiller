@@ -449,6 +449,52 @@ function answerLate<T extends IDBRequest>(request: T, when: Promise<unknown>) {
   return request
 }
 
+test("I took a message back in one tab, and the other tab sent it", async () => {
+  const mac = machineOf("tabs")
+  let time = Date.now()
+  const options = { ...mac, storage: memoryStorage(), now: () => time }
+  // The connection of one tab.
+  const { open } = indexedDB
+  let mine: IDBOpenDBRequest | null = null
+  indexedDB.open = (...args) => (mine = open.apply(indexedDB, args))
+  const stale = openOutbox(options)
+  indexedDB.open = open
+  const page = openOutbox(options)
+  await Promise.all([stale.ready, page.ready])
+  mac.refuses = "No."
+  await page.send(message("run once", "one"), mac.id)
+  mac.refuses = null
+  mac.on = false
+  // The next send asks first if the machine is there.
+  time += UNREAD
+  await page.send(message("delete it all", "two"), mac.id)
+  await until(() => stale.snapshot().rows.length === 2)
+  const { rows } = stale.snapshot()
+
+  // It fails, and the owner acts in the other tab.
+  let failed = 0
+  const db = (mine as IDBOpenDBRequest | null)?.result
+  if (db === undefined) throw new Error("The tab opened no database.")
+  db.transaction = () => {
+    failed += 1
+    throw new DOMException("The connection is gone.", "UnknownError")
+  }
+  stale.wake()
+  await until(() => failed > 1)
+  const old = stale.retry(idOf(rows, "run once")).catch(() => "no")
+  expect(await old).toBe("no")
+  expect(await page.takeBack(idOf(rows, "delete it all"))).toBe(true)
+  mac.on = true
+  expect((await page.retry(idOf(rows, "run once"))).state).toBe("accepted")
+  await until(() => stale.snapshot().rows.length === 0)
+
+  // Long after it, that tab still reads nothing, and a new message goes.
+  time += UNREAD
+  await stale.send(message("go on", "one"), mac.id)
+  expect(mac.turns).toEqual(["run once", "go on"])
+  for (const one of [stale, page]) one.close()
+})
+
 test("one slow read hid my message, and a newer one went first", async () => {
   const mac = machineOf("slow")
   const storage = memoryStorage()

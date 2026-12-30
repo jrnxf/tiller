@@ -105,9 +105,16 @@ export function outboxDelivery(row: OutboxRow, machine: string): Delivery {
     : { kind: "sent", text: `Sent to ${machine}, no answer yet${loss}` }
 }
 
-/** What a line about a row that waits adds when no storage took it. */
+/**
+ * What a line about a row that waits adds: no storage took it, or the browser
+ * does not give it back now. It goes by itself after the next read.
+ */
 export const lossOf = (row: OutboxRow) =>
-  row.unsaved === true ? " (a reload of this page loses it)" : ""
+  row.unsaved === true
+    ? " (a reload of this page loses it)"
+    : row.unread === true
+      ? " (it goes when this browser can read it again)"
+      : ""
 
 /** Why the machine refused a row, and what a reload does to it. */
 export const refusalText = (reason: string | null, row?: OutboxRow) =>
