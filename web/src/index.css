@@ -1074,7 +1074,32 @@
 [data-slot="review-file"][data-slides] [data-slot="review-chevron"] {
   transition: rotate 200ms var(--ease-out-strong);
 }
+[data-slot="review-file"]:not([data-pressed]) [data-slot="review-tick"] {
+  transition: none;
+}
+[data-slot="review-file"][data-pressed]
+  [data-slot="review-tick"]
+  [data-slot="checkbox-indicator"] {
+  transition:
+    opacity 150ms var(--ease-out-strong),
+    scale 150ms var(--ease-out-strong);
+}
+[data-slot="review-tick"]
+  [data-slot="checkbox-indicator"]:is(
+    [data-starting-style],
+    [data-ending-style]
+  ) {
+  opacity: 0;
+  scale: 0.95;
+}
 @media (prefers-reduced-motion: reduce) {
+  [data-slot="review-tick"]
+    [data-slot="checkbox-indicator"]:is(
+      [data-starting-style],
+      [data-ending-style]
+    ) {
+    scale: none;
+  }
   [data-slot="review"][data-slides] [data-slot="review-rail"] {
     transition: opacity 200ms var(--ease-out-strong);
   }

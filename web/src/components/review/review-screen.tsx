@@ -3,26 +3,37 @@
 // This file puts the parts together and holds what they share. The parts:
 //
 // - `header.tsx`: the header.
-// - `rail.tsx`: the tree of the files.
+// - `rail.tsx` and `rail-filter.tsx`: the tree of the files, and its filter.
 // - `file-box.tsx` and `file-states.tsx`: a file, and what stands for a diff.
 // - `use-review-reads.ts` and `read-queue.ts`: the diffs, and their order.
 // - `use-review-scroll.ts`: the file at the top, and the place that stays.
 // - `use-folds.ts`: which files are open.
+// - `use-viewed.ts`: which files the owner saw.
 // - `skeleton.tsx`: the shape before the data.
 //
 // The note dock (issue 05) goes after the row of the rail and the files, as
 // the last part of the column.
 import * as React from "react"
+import { flushSync } from "react-dom"
 
 import { FileBox } from "./file-box"
 import { ReviewHeader } from "./header"
 import { RailTree } from "./rail"
+import { RailFilter } from "./rail-filter"
 import { FilesSkeleton, RailSkeleton } from "./skeleton"
-import { useFolds } from "./use-folds"
+import { holdPlace, type Press, useFolds } from "./use-folds"
 import { useReviewReads } from "./use-review-reads"
 import { useReviewScroll } from "./use-review-scroll"
-import { keepFiles, reviewOrder, reviewTree } from "@/api/review"
+import { takesMark, useViewed } from "./use-viewed"
+import {
+  keepFiles,
+  reviewOrder,
+  reviewTree,
+  shownFiles,
+  stepFile,
+} from "@/api/review"
 import { useDiffLayout } from "@/components/notes/diff-layout"
+import { Button } from "@/components/ui/button"
 import { WidthEdge } from "@/components/width-edge"
 import { OpenPathContext } from "@/lib/editor"
 import { isKey } from "@/lib/keys"
@@ -90,9 +101,8 @@ export function ReviewScreen({
   const [files, setFiles] = React.useState(listed)
   const kept = keepFiles(files, listed)
   if (kept !== files) setFiles(kept)
-  const tree = React.useMemo(() => reviewTree(kept), [kept])
-  const order = React.useMemo(() => reviewOrder(tree), [tree])
-  const empty = !panel.reading && order.length === 0
+  const all = React.useMemo(() => reviewOrder(reviewTree(kept)), [kept])
+  const empty = !panel.reading && all.length === 0
 
   // --- The rail ---------------------------------------------------------------
   const [railPick, setRailPick] = React.useState<boolean | null>(null)
@@ -108,25 +118,50 @@ export function ReviewScreen({
   const [wrapPick, setWrapPick] = React.useState<boolean | null>(null)
   const wrap = wrapPick ?? layout === "split"
 
-  // --- The diffs, the folds and the scroll ------------------------------------
+  // --- The diffs, the marks and the folds -------------------------------------
   const { reads, update, watch, readAgain, refresh, land } = useReviewReads({
     client,
     machine,
     threadId,
     view,
-    files: order,
+    files: all,
     scroller,
   })
-  const { offers, isOpen, fold } = useFolds(scope, order, reads)
+  const { viewed, first, mark } = useViewed({
+    scope,
+    threadId,
+    view,
+    files: all,
+    list: panel.reading || failure !== null ? null : panel.list,
+    reads,
+  })
+  const folds = useFolds(scope, all, reads, viewed)
+  const { offers, isOpen } = folds
   const shut = new Set(
-    order.filter((one) => !isOpen(one)).map(({ path }) => path),
+    all.filter((one) => !isOpen(one)).map(({ path }) => path),
   )
-  React.useEffect(() => update((path) => shut.has(path)))
+  React.useEffect(() => update((path) => shut.has(path), first))
+
+  // --- The files that show ----------------------------------------------------
+  const [filter, setFilter] = React.useState("")
+  const [hides, setHides] = React.useState(false)
+  // The field takes each letter at once, and the files follow.
+  const words = React.useDeferredValue(filter)
+  const hidden = hides ? viewed : undefined
+  const order = React.useMemo(
+    () => shownFiles(all, { filter: words, hidden }),
+    [all, words, hidden],
+  )
+  const tree = React.useMemo(() => reviewTree(order), [order])
+  const none = empty || order.length > 0 ? null : noneOf(all, words, viewed)
+
+  // --- The scroll -------------------------------------------------------------
   const {
     current,
     jump,
     toStart,
     place: placeBox,
+    boxOf,
   } = useReviewScroll({
     scroller,
     order,
@@ -148,29 +183,146 @@ export function ReviewScreen({
   // --- The place in the address -----------------------------------------------
   const asked = React.useRef<string | null>(null)
   const { file } = search
-  const listsFile = order.some(({ path }) => path === file)
+  const showsFile = order.some(({ path }) => path === file)
   React.useLayoutEffect(() => {
-    if (file === undefined || !listsFile) return
+    if (file === undefined || !showsFile) return
     if (asked.current === `${view} ${file}`) return
     if (jump(file)) asked.current = `${view} ${file}`
-  }, [file, view, jump, listsFile])
+  }, [file, view, jump, showsFile])
+  const toDiffs = React.useCallback(
+    () => scroller?.focus({ preventScroll: true }),
+    [scroller],
+  )
   // The rail over the files takes the focus with it when it closes, so the
   // diffs get it: the arrow keys scroll them at once.
   const closeDrawer = React.useCallback(() => {
     setRailPick(false)
-    scroller?.focus({ preventScroll: true })
-  }, [scroller])
+    toDiffs()
+  }, [toDiffs])
+  const goTo = React.useCallback(
+    (path: string) => {
+      // A file that the filter just found has no box yet: the effect above
+      // goes to it when it has.
+      asked.current = jump(path) ? `${view} ${path}` : null
+      onMove({ changes: view, file: path })
+    },
+    [view, jump, onMove],
+  )
   const go = React.useCallback(
     (path: string) => {
-      asked.current = `${view} ${path}`
-      jump(path)
-      onMove({ changes: view, file: path })
+      goTo(path)
       if (!beside) closeDrawer()
     },
-    [view, jump, onMove, beside, closeDrawer],
+    [goTo, beside, closeDrawer],
   )
 
-  // --- The focus and Escape ---------------------------------------------------
+  // --- A fold and a mark ------------------------------------------------------
+  // The last press of the pointer. A key, an answer and a change of the agent
+  // move nothing, so the press holds only for the state that it made.
+  const [pressed, setPressed] = React.useState<{
+    path: string
+    viewed: boolean
+    press: Press
+  } | null>(null)
+  const [said, setSaid] = React.useState("")
+  const foldFile = (path: string, open: boolean, press: Press) =>
+    holdPlace(scroller, boxOf(path), () => {
+      setPressed({ path, viewed: viewed.has(path), press })
+      folds.fold(path, open)
+    })
+  const markFile = (path: string, on: boolean, press: Press) => {
+    // The box leaves with its control, so the focus goes to the diffs.
+    if (on && hides && boxOf(path)?.contains(document.activeElement)) toDiffs()
+    holdPlace(scroller, boxOf(path), () => {
+      setPressed({ path, viewed: on, press })
+      folds.mark(path, on)
+      mark(path, on)
+      setSaid(
+        `${path.slice(path.lastIndexOf("/") + 1)} ${on ? "" : "not "}viewed`,
+      )
+    })
+  }
+  // The box of a file draws only when its own values change, so these two
+  // stay the same functions.
+  const latest = React.useRef({ foldFile, markFile })
+  React.useLayoutEffect(() => {
+    latest.current = { foldFile, markFile }
+  })
+  const onFold = React.useCallback(
+    (path: string, open: boolean, press: Press) =>
+      latest.current.foldFile(path, open, press),
+    [],
+  )
+  const onMark = React.useCallback(
+    (path: string, on: boolean, press: Press) =>
+      latest.current.markFile(path, on, press),
+    [],
+  )
+
+  // --- The keys (spec 3.8) ----------------------------------------------------
+  const field = React.useRef<HTMLInputElement>(null)
+  const intoTree = React.useRef<(() => void) | null>(null)
+  const toggleRail = (pointer: boolean) => {
+    root.current?.toggleAttribute("data-slides", pointer)
+    // A closed rail takes no focus.
+    if (
+      railOpen &&
+      field.current?.closest("nav")?.contains(document.activeElement)
+    )
+      toDiffs()
+    setRailPick(!railOpen)
+  }
+  const step = (by: 1 | -1) => {
+    if (current === null) return
+    const next = stepFile({
+      order: all,
+      shown: order,
+      folded: shut,
+      from: current,
+      by,
+    })
+    if (next !== null) goTo(next)
+  }
+  const drawer = railOpen && !beside
+  /** Runs the command of a key. False for a key of another part. */
+  const run = (key: string): boolean => {
+    // The shell closes the review itself, after its own layers.
+    if (isKey(key, "escape")) {
+      if (drawer) closeDrawer()
+      return drawer
+    }
+    if (empty || panel.reading) return false
+    const file = order.find(({ path }) => path === current)
+    if (isKey(key, "review-next-file")) step(1)
+    else if (isKey(key, "review-previous-file")) step(-1)
+    else if (isKey(key, "review-rail")) toggleRail(false)
+    else if (isKey(key, "review-filter")) {
+      root.current?.removeAttribute("data-slides")
+      // A closed rail is inert, so it opens before it takes the focus.
+      if (!railOpen) flushSync(() => setRailPick(true))
+      field.current?.focus()
+      field.current?.select()
+    } else if (isKey(key, "review-viewed")) {
+      if (file === undefined) return true
+      const on = !viewed.has(file.path)
+      if (!on || takesMark(file.path, reads.get(file.path)))
+        markFile(file.path, on, null)
+    } else if (isKey(key, "review-fold")) {
+      if (file !== undefined) foldFile(file.path, !isOpen(file), null)
+    } else return false
+    return true
+  }
+  const onKey = React.useEffectEvent((event: KeyboardEvent) => {
+    const key = shortcutKey(event)
+    if (key !== null && run(key)) event.preventDefault()
+  })
+  React.useEffect(() => {
+    // The shell listens on the window, so the review takes a key first.
+    document.addEventListener("keydown", onKey)
+    return () => document.removeEventListener("keydown", onKey)
+  }, [])
+
+  // --- The focus --------------------------------------------------------------
   React.useEffect(() => {
     if (scroller === null) return
     // The focus that comes with the screen shows no ring. A Tab does.
@@ -189,19 +341,6 @@ export function ReviewScreen({
       setReviewFocus(null)
     }
   }, [scroller])
-  const drawer = railOpen && !beside
-  React.useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!isKey(shortcutKey(event), "escape")) return
-      event.preventDefault()
-      if (drawer) closeDrawer()
-      else onClose()
-    }
-    // The shell listens on the window, so the review takes the key first.
-    document.addEventListener("keydown", onKey)
-    return () => document.removeEventListener("keydown", onKey)
-  }, [onClose, drawer, closeDrawer])
-
   const openPath = React.useContext(OpenPathContext)
   const onOpen = React.useMemo(
     () =>
@@ -228,10 +367,7 @@ export function ReviewScreen({
             ? null
             : {
                 open: railOpen,
-                onToggle: (pointer) => {
-                  root.current?.toggleAttribute("data-slides", pointer)
-                  setRailPick(!railOpen)
-                },
+                onToggle: toggleRail,
               }
         }
         views={
@@ -248,6 +384,14 @@ export function ReviewScreen({
               }
         }
         sum={panel.reading || empty ? null : sumOf(panel)}
+        seen={
+          panel.reading || empty
+            ? null
+            : {
+                viewed: viewed.size,
+                files: all.length + panel.list.more,
+              }
+        }
         noSplit={fits ? undefined : `Side by side needs ${SPLIT_FROM}px`}
         wrap={wrap}
         onWrap={setWrapPick}
@@ -255,6 +399,9 @@ export function ReviewScreen({
         pullRequest={pullRequest}
       />
       <Announce scope={scope} files={kept} />
+      <span role="status" className="sr-only">
+        {said}
+      </span>
       <div className="relative min-h-0 flex-1">
         <Rail
           open={railOpen}
@@ -264,6 +411,28 @@ export function ReviewScreen({
           root={root}
           onWidth={setRailWidth}
         >
+          {(!panel.reading || failure === null) && (
+            <RailFilter
+              field={field}
+              filter={filter}
+              onFilter={setFilter}
+              hides={hides}
+              onHide={setHides}
+              onEnter={() => {
+                // The files of the last letters can still be on their way.
+                const [hit] = shownFiles(all, { filter, hidden })
+                if (hit === undefined) return
+                go(hit.path)
+                toDiffs()
+              }}
+              onDown={() => intoTree.current?.()}
+              onLeave={() => {
+                setFilter("")
+                if (drawer) closeDrawer()
+                else toDiffs()
+              }}
+            />
+          )}
           {panel.reading ? (
             failure === null && <RailSkeleton />
           ) : (
@@ -272,6 +441,10 @@ export function ReviewScreen({
               tree={tree}
               more={panel.list.more}
               current={current}
+              viewed={viewed}
+              filtered={words.trim() !== ""}
+              empty={none?.rail ?? null}
+              entry={intoTree}
               onPick={go}
             />
           )}
@@ -297,13 +470,31 @@ export function ReviewScreen({
             )}
           >
             {/* One box for each state: the scroll watches its size. */}
-            <div className={empty ? "h-full" : undefined}>
+            <div className={empty || none !== null ? "h-full" : undefined}>
               {panel.reading ? (
                 failure === null && <FilesSkeleton />
               ) : empty ? (
                 <p className="flex h-full items-center justify-center px-6 text-center text-sm text-muted-foreground">
                   {panel.empty}
                 </p>
+              ) : none !== null ? (
+                <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-sm text-muted-foreground">
+                  <p className="max-w-full wrap-anywhere">{none.page}</p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      if (none.act === "clear") setFilter("")
+                      else setHides(false)
+                      // The button goes away with its press.
+                      toDiffs()
+                    }}
+                  >
+                    {none.act === "clear"
+                      ? "Clear the filter"
+                      : "Show the viewed files"}
+                  </Button>
+                </div>
               ) : (
                 <>
                   {order.map((one, at) => (
@@ -313,17 +504,25 @@ export function ReviewScreen({
                       read={reads.get(one.path)}
                       open={isOpen(one)}
                       offers={offers(one)}
+                      viewed={viewed.has(one.path)}
+                      press={
+                        pressed?.path === one.path &&
+                        pressed.viewed === viewed.has(one.path)
+                          ? pressed.press
+                          : null
+                      }
                       last={at === order.length - 1}
                       layout={layout}
                       wrap={wrap}
                       scroller={scroller}
                       onBox={onBox}
-                      onFold={fold}
+                      onFold={onFold}
+                      onMark={onMark}
                       onAgain={onAgain}
                       onOpen={onOpen}
                     />
                   ))}
-                  <End more={panel.list.more} />
+                  <End left={all.length - viewed.size} more={panel.list.more} />
                 </>
               )}
             </div>
@@ -339,15 +538,49 @@ export function ReviewScreen({
   )
 }
 
-/** The room after the last file. "n files left to view" is issue 06. */
-function End({ more }: { more: number }) {
+/** The room after the last file: how much is left. */
+function End({ left, more }: { left: number; more: number }) {
+  const unlisted =
+    more === 0
+      ? ""
+      : `${more} more ${more === 1 ? "file is" : "files are"} not listed`
   return (
-    <p className="flex h-24 items-center justify-center px-4 text-center text-xs text-muted-foreground num">
-      {more > 0
-        ? `${more} more ${more === 1 ? "file is" : "files are"} not listed`
-        : ""}
+    <p className="flex h-24 flex-col items-center justify-center gap-1 px-4 text-center text-xs text-muted-foreground num">
+      <span>
+        {left > 0
+          ? `${left} ${left === 1 ? "file" : "files"} left to view`
+          : more > 0
+            ? "Every listed file is viewed"
+            : "Every file is viewed"}
+      </span>
+      {unlisted !== "" && <span>{unlisted}</span>}
     </p>
   )
+}
+
+/** Why no file shows, and the way back. */
+function noneOf(
+  files: readonly ChangedFile[],
+  filter: string,
+  viewed: ReadonlySet<string>,
+): { rail: string; page: string; act: "clear" | "show" } {
+  if (filter.trim() === "")
+    return {
+      rail: "Every file is viewed.",
+      page: "Every file is viewed.",
+      act: "show",
+    }
+  if (shownFiles(files, { filter }).some(({ path }) => viewed.has(path)))
+    return {
+      rail: "Each match is viewed.",
+      page: `Each file that matches “${filter.trim()}” is viewed.`,
+      act: "show",
+    }
+  return {
+    rail: "No file matches.",
+    page: `No file matches “${filter.trim()}”.`,
+    act: "clear",
+  }
 }
 
 function sumOf(panel: Extract<ChangesPanel, { reading: false }>) {

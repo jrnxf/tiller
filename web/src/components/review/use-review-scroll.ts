@@ -33,6 +33,8 @@ export type ReviewScroll = {
   toStart: () => void
   /** The box of a file, or null when it leaves. */
   place: (path: string, box: HTMLElement | null) => void
+  /** The box of a file, or null for a file that does not show. */
+  boxOf: (path: string) => HTMLElement | null
 }
 
 export function useReviewScroll({
@@ -52,7 +54,8 @@ export function useReviewScroll({
   const [current, setCurrent] = React.useState<string | null>(null)
   const [known, setKnown] = React.useState(order)
   let shown = current
-  if (known !== order || (shown === null && order.length > 0)) {
+  // A filter with no hit leaves an empty page. The place holds until then.
+  if (order.length > 0 && (known !== order || shown === null)) {
     // A file that left gives its place to the nearest one that stays.
     shown = nearestFile(known, order, current ?? "")
     setKnown(order)
@@ -64,9 +67,6 @@ export function useReviewScroll({
   const pin = React.useRef<string | null>(null)
   const at = React.useRef<Place | null>(null)
   const files = React.useRef(order)
-  React.useLayoutEffect(() => {
-    files.current = order
-  })
 
   /** Reads the file at the top of the view, and the place in it. */
   const look = React.useCallback(() => {
@@ -88,6 +88,29 @@ export function useReviewScroll({
     at.current = { path, px, part: px / Math.max(1, box.offsetHeight) }
     if (pin.current === null) setCurrent(path)
   }, [scroller])
+
+  // The list has other files now: a filter, or "Hide viewed". The file at the
+  // top keeps its place. When it left, the header of the nearest one goes to
+  // the top, not a line in its middle.
+  React.useLayoutEffect(() => {
+    const was = files.current
+    files.current = order
+    if (scroller === null || shown === null || was === order) return
+    const place = at.current
+    if (place === null) return
+    if (was.length > 0 && order.some(({ path }) => path === place.path)) {
+      const stays = boxes.current.get(pin.current ?? place.path)
+      if (stays === undefined) return
+      moveTo(scroller, stays.offsetTop + (pin.current === null ? place.px : 0))
+      look()
+      return
+    }
+    const box = boxes.current.get(shown)
+    if (box === undefined) return
+    pin.current = shown
+    moveTo(scroller, box.offsetTop)
+    look()
+  }, [order, shown, scroller, look])
 
   const jump = React.useCallback(
     (path: string) => {
@@ -167,5 +190,10 @@ export function useReviewScroll({
     else boxes.current.set(path, box)
   }, [])
 
-  return { current: shown, jump, toStart, place }
+  const boxOf = React.useCallback(
+    (path: string) => boxes.current.get(path) ?? null,
+    [],
+  )
+
+  return { current: shown, jump, toStart, place, boxOf }
 }

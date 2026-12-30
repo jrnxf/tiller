@@ -1,6 +1,7 @@
 // Which file of the review asks for its diff next (review screen spec 3.6).
 // The queue has no list of waiting files: each time a place is free, it
-// takes the wanted file that is nearest to the view then. So a file that the
+// takes the wanted file that is nearest to the view then. The files with a
+// viewed mark come first: only their answer says that the mark still holds. So a file that the
 // owner scrolled past does not stand in front of the one they stopped at.
 // No React here.
 
@@ -28,12 +29,18 @@ export type ReadQueue = {
   land: () => void
 }
 
+/** A file that does not show is endlessly far, so two of them are equal. */
+const compare = (a: number, b: number) => (a === b ? 0 : a - b)
+
 export function createReadQueue({
   wants,
+  first,
   ask,
 }: {
   /** Whether a file needs an answer now. */
   wants: (path: string) => boolean
+  /** The files that ask before the others, also far from the view. */
+  first: () => ReadonlySet<string>
   /** Asks for a diff. It ends with the answer, a failure or the signal. */
   ask: (path: string, signal: AbortSignal) => Promise<void>
 }): ReadQueue {
@@ -54,7 +61,8 @@ export function createReadQueue({
 
   const pump = () => {
     if (scroller === null || settle !== undefined) return
-    const waiting = [...near].filter(
+    const ahead = first()
+    const waiting = [...new Set([...ahead, ...near])].filter(
       (path) => !running.has(path) && wants(path),
     )
     if (waiting.length === 0) return
@@ -62,14 +70,19 @@ export function createReadQueue({
     const order = waiting
       .map((path) => ({
         path,
+        late: ahead.has(path) ? 0 : 1,
         far: distance(path, view),
         top: boxes.get(path)?.offsetTop ?? 0,
       }))
-      .toSorted((a, b) => a.far - b.far || a.top - b.top)
+      .toSorted(
+        (a, b) => a.late - b.late || compare(a.far, b.far) || a.top - b.top,
+      )
     for (const { path } of order) {
       if (running.size >= MOST) {
         // A file that left the range gives its place away.
-        const past = [...running.keys()].find((other) => !near.has(other))
+        const past = [...running.keys()].find(
+          (other) => !near.has(other) && !ahead.has(other),
+        )
         if (past === undefined) return
         running.get(past)?.abort()
         running.delete(past)

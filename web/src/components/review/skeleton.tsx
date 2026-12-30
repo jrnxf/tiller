@@ -62,7 +62,7 @@ const ROWS = [
 
 export function RailSkeleton() {
   return (
-    <div aria-hidden className="px-2 pt-2.5">
+    <div aria-hidden className="px-2">
       {ROWS.map(([depth, width], at) => (
         <div
           key={at}

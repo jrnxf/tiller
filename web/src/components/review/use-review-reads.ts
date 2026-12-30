@@ -52,6 +52,8 @@ type Render = Source & {
   reads: FileReads
   /** Whether the box of a file shows no diff, so it needs none. */
   closed: (path: string) => boolean
+  /** The files with a viewed mark: they ask first, also a closed one. */
+  marked: ReadonlySet<string>
   onRead: (scope: string, path: string, read: FileRead) => void
 }
 
@@ -98,11 +100,15 @@ function createReads(first: Render) {
     now.onRead(scope, path, kept)
   }
 
+  /** The review needs the answer: it shows the diff, or checks a mark. */
+  const needs = (path: string) => now.marked.has(path) || !now.closed(path)
+
   const queue = createReadQueue({
     ask,
+    first: () => now.marked,
     wants: (path) =>
       now.client !== null &&
-      !now.closed(path) &&
+      needs(path) &&
       (now.reads.get(path) === undefined || again.has(path)),
   })
 
@@ -132,7 +138,7 @@ function createReads(first: Render) {
      * read too: before that one, nothing is known to be up to date.
      */
     async refresh(): Promise<Refreshed> {
-      const near = queue.near().filter((path) => !now.closed(path))
+      const near = queue.near().filter(needs)
       const answers = near.map(
         (path) =>
           new Promise<Refreshed>((resolve) => {
@@ -191,7 +197,14 @@ export function useReviewReads({
   )
 
   const [store] = React.useState(() =>
-    createReads({ ...source, scope, reads, onRead, closed: () => false }),
+    createReads({
+      ...source,
+      scope,
+      reads,
+      onRead,
+      closed: () => false,
+      marked: new Set(),
+    }),
   )
   React.useEffect(
     () => (scroller === null ? undefined : store.start(scroller)),
@@ -201,8 +214,10 @@ export function useReviewReads({
    * Call it in an effect after each render, with the files that show no
    * diff: a file that opens, or a new one of the list, asks for its own.
    */
-  const update = (closed: (path: string) => boolean) =>
-    store.update({ ...source, scope, reads, onRead, closed })
+  const update = (
+    closed: (path: string) => boolean,
+    marked: ReadonlySet<string>,
+  ) => store.update({ ...source, scope, reads, onRead, closed, marked })
   return {
     reads,
     update,

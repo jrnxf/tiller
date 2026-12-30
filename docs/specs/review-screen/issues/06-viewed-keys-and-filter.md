@@ -1,6 +1,6 @@
 # The viewed mark, the keys and the filter
 
-Status: not built.
+Status: built on 2026-12-30 in PR NNNN.
 
 Wave 3. Spec: [the review screen](../spec.md), sections 3.7 and 3.8. Depends on: issue 04.
 
@@ -8,7 +8,7 @@ Wave 3. Spec: [the review screen](../spec.md), sections 3.7 and 3.8. Depends on:
 
 1. "Viewed" on a file header, the mark in the rail, and "n of m viewed" in the header, on the view model of issue 02.
 2. The marks live in the browser, for each thread and view. A read that throws (a private window) leaves the marks in memory only.
-3. The rows of spec section 3.8 in `web/src/lib/keys.ts`, with the new place `review`. The key list and the palette show them. `s` and `e` work as in the thread. `v` does nothing in the review. Escape closes the archived list or the "Needs you" filter first, then follows spec section 3.8.
+3. The rows of spec section 3.8 in `web/src/lib/keys.ts`, with the new place `review`. The key list and the palette show them. `s` and `e` work as in the thread. `v` marks the file in the review. Escape closes the archived list or the "Needs you" filter first, then follows spec section 3.8.
 4. The filter field of the rail and "Hide viewed".
 5. A key press never animates: a jump to a file is an instant scroll (spec section 3.10).
 
@@ -28,6 +28,16 @@ A mark kept by the runner would follow the owner to the phone, as Linear does. I
 
 The view model tests of issue 02 carry the rules. This issue adds none, unless a bug with a name shows up.
 
+## What the build settled
+
+- `v` marks a file, not `m` as the first text of spec section 3.8 said. In the thread, `v` still goes to the next view.
+- `use-viewed.ts` holds the marks, `viewed-control.tsx` is the control, and `rail-filter.tsx` is the row over the tree.
+- The marked files ask for their diffs first. The marks lose a file only on a list that the runner read.
+- A mark or a fold holds the place: a header that sticks at the top stays there. Only a press of the pointer moves something.
+- A viewed file that the owner opens again stays viewed. When its mark goes, it is as it was before, and a file that was folded by hand opens.
+- The filter and "Hide viewed" hold for a change of view. A reload or another thread starts without them.
+- A filter opens each folder of the tree, so no hit hides in a shut one.
+
 ## Files
 
-Changed: `web/src/lib/keys.ts`, `web/src/components/shell.tsx`, `web/src/components/review/`, `web/src/components/key-list.tsx` if a new place needs a group.
+Changed: `web/src/lib/keys.ts`, `web/src/components/shell.tsx`, `web/src/components/review/`, `web/src/components/key-list.tsx`, `web/src/components/palette-view.ts`, `web/src/components/ui/input-group.tsx` (a small size), `web/src/index.css`, `web/src/routes/review.tsx`.

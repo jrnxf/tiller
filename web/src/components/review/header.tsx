@@ -1,7 +1,5 @@
 // The header of the review (review screen spec 3.2). Its width decides what
 // it shows: under 780px the counts go, under 640px the words get short.
-//
-// "n of m viewed" (issue 06) goes at the start of the group at the right.
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -17,12 +15,14 @@ import { DiffLayoutToggle } from "@/components/notes/diff-card"
 import { SidebarButton } from "@/components/page"
 import { ChoiceControl } from "@/components/settings-row"
 import { Button } from "@/components/ui/button"
+import { Kbd } from "@/components/ui/kbd"
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useIsPhone } from "@/hooks/use-media-query"
+import { keyAria, type KeyId, keyLabel, keyRow } from "@/lib/keys"
 
 import type { ChangesView } from "@jrnxf/tiller/chat/client"
 
@@ -32,14 +32,19 @@ import type { Refreshed } from "./use-review-reads"
 const CHECK_MS = 1200
 
 /** The color of the icon of a button: quiet until a hover or a press. */
-const ICON =
+export const ICON =
   "text-muted-foreground group-hover/button:text-foreground group-aria-pressed/button:text-foreground"
 
-function IconButton({
+export function IconButton({
   label,
+  shortcut,
   children,
   ...props
-}: { label: string } & React.ComponentProps<typeof Button>) {
+}: {
+  label: string
+  /** The key that does the same. */
+  shortcut?: KeyId
+} & React.ComponentProps<typeof Button>) {
   return (
     <Tooltip>
       <TooltipTrigger
@@ -48,13 +53,23 @@ function IconButton({
             variant={props["aria-pressed"] === true ? "secondary" : "ghost"}
             size="icon-sm"
             aria-label={label}
+            aria-keyshortcuts={
+              shortcut === undefined
+                ? undefined
+                : keyAria(keyRow(shortcut).chord)
+            }
             {...props}
           />
         }
       >
         {children}
       </TooltipTrigger>
-      <TooltipContent side="bottom">{label}</TooltipContent>
+      <TooltipContent side="bottom">
+        {label}
+        {shortcut !== undefined && (
+          <Kbd>{keyLabel(keyRow(shortcut).chord)}</Kbd>
+        )}
+      </TooltipContent>
     </Tooltip>
   )
 }
@@ -78,6 +93,8 @@ export type ReviewHeaderProps = {
     removed: number
     title: string
   } | null
+  /** The viewed files, or null with no file to view. */
+  seen: { viewed: number; files: number } | null
   noSplit: string | undefined
   wrap: boolean
   onWrap: (wrap: boolean) => void
@@ -92,6 +109,7 @@ export function ReviewHeader({
   rail,
   views,
   sum,
+  seen,
   noSplit,
   wrap,
   onWrap,
@@ -105,7 +123,11 @@ export function ReviewHeader({
         {/* The window bar while the sidebar is hidden. The phone has the
             back button below. */}
         {!phone && <SidebarButton />}
-        <IconButton label="Back to the thread" onClick={onClose}>
+        <IconButton
+          label="Back to the thread"
+          shortcut="escape"
+          onClick={onClose}
+        >
           <ArrowLeftIcon className={ICON} />
         </IconButton>
         <h1 className="flex min-w-0 items-baseline gap-2 text-sm @max-[460px]/review:sr-only">
@@ -124,6 +146,7 @@ export function ReviewHeader({
         {rail !== null && (
           <IconButton
             label={rail.open ? "Hide the files" : "Show the files"}
+            shortcut="review-rail"
             aria-pressed={rail.open}
             onClick={(event) => rail.onToggle(event.detail > 0)}
           >
@@ -167,6 +190,17 @@ export function ReviewHeader({
           </span>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-1.5 @max-[460px]/review:gap-0.5">
+          {seen !== null && (
+            <span
+              data-slot="review-seen"
+              title={`${seen.viewed} of ${seen.files} files viewed`}
+              className="mr-1 text-xs whitespace-nowrap text-muted-foreground num"
+            >
+              <span className="text-foreground">{seen.viewed}</span> of{" "}
+              {seen.files}
+              <span className="@max-[780px]/review:sr-only"> viewed</span>
+            </span>
+          )}
           {/* A split needs 700px, so a narrow review has one layout. */}
           <span className="contents @max-[640px]/review:hidden">
             <DiffLayoutToggle noSplit={noSplit} />

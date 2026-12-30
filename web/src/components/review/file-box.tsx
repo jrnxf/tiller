@@ -1,17 +1,17 @@
 // One file of the review (review screen spec 3.2): a header that sticks, and
 // the rows of its diff or the state that stands for them.
 //
-// The "Viewed" control (issue 06) goes at the end of the header, after "Open
-// in editor". The notes (issue 05) give `DiffRows` a `place`. The "Updated"
+// The notes (issue 05) give `DiffRows` a `place`. The "Updated"
 // mark (issue 07) goes after the counts.
 import { ChevronDownIcon, CodeXmlIcon } from "lucide-react"
 import * as React from "react"
-import { flushSync } from "react-dom"
 
 import { CutNote, FileFailure, FileNote, ShowDiff } from "./file-states"
 import { FileFacts, HEAD, ICON_BUTTON } from "./parts"
 import { LineBars } from "./skeleton"
-import { moveTo } from "./use-review-scroll"
+import { isStuck, type Press } from "./use-folds"
+import { takesMark } from "./use-viewed"
+import { ViewedControl } from "./viewed-control"
 import { fileContent, isGenerated } from "@/api/review"
 import { DiffRows } from "@/components/notes/diff-gutter"
 import { cn } from "@/lib/utils"
@@ -30,12 +30,16 @@ export type FileBoxProps = {
   open: boolean
   /** The file starts folded, so its closed box offers the diff. */
   offers: boolean
+  viewed: boolean
+  /** The last press of the pointer in this file. Null: nothing moves. */
+  press: Press
   layout: DiffLayout
   wrap: boolean
   scroller: HTMLElement | null
   /** Takes the box of the file, to watch its place. */
   onBox: (path: string, box: HTMLElement | null) => void
-  onFold: (path: string, open: boolean) => void
+  onFold: (path: string, open: boolean, press: Press) => void
+  onMark: (path: string, viewed: boolean, press: Press) => void
   onAgain: (path: string) => void
   /** The last file takes the height of the view, so it reaches the top. */
   last: boolean
@@ -71,12 +75,15 @@ export const FileBox = React.memo(function FileBox({
   read,
   open,
   offers,
+  viewed,
+  press,
   last,
   layout,
   wrap,
   scroller,
   onBox,
   onFold,
+  onMark,
   onAgain,
   onOpen,
 }: FileBoxProps) {
@@ -92,9 +99,14 @@ export const FileBox = React.memo(function FileBox({
   }, [path, onBox])
 
   const content = React.useMemo(() => fileContent(file, read), [file, read])
-  // A file with no diff has nothing to offer: its sentence shows.
+  // A file with no diff has nothing to offer: its sentence shows. So does
+  // the reason of a first read that failed.
   const offer =
-    offers && ["waiting", "text", "failed"].includes(content.kind) && !open
+    offers &&
+    !open &&
+    (content.kind === "waiting" ||
+      content.kind === "text" ||
+      (content.kind === "failed" && content.last !== null))
   const shown = open || offer || offers
   const isOpen = offer ? false : shown
   // The rows of a waiting box come with a short fade. Rows that were here
@@ -102,7 +114,6 @@ export const FileBox = React.memo(function FileBox({
   const [waited, setWaited] = React.useState(false)
   if (content.kind === "waiting" && isOpen && !waited) setWaited(true)
 
-  const [slides, setSlides] = React.useState(false)
   const name = path.slice(path.lastIndexOf("/") + 1)
   const reader =
     onOpen === null ||
@@ -113,22 +124,11 @@ export const FileBox = React.memo(function FileBox({
       ? null
       : () => onOpen(path)
 
-  const fold = (event: React.MouseEvent) => {
-    const section = box.current
-    const stuck =
-      section !== null &&
-      scroller !== null &&
-      scroller.scrollTop > section.offsetTop + 1
+  // Enter and Space give a click with no count: a key never animates.
+  const pressOf = (pointer: boolean): Press => {
+    if (!pointer || box.current === null) return null
     const tall = (body.current?.offsetHeight ?? 0) > SLIDE_MOST
-    // Enter and Space give a click with no count: a key never animates.
-    setSlides(event.detail > 0 && !stuck && !tall && !offers)
-    if (!stuck) {
-      onFold(path, !isOpen)
-      return
-    }
-    // The header holds its place at the top, and the next file comes up.
-    flushSync(() => onFold(path, !isOpen))
-    moveTo(scroller, section.offsetTop)
+    return { slides: !tall && !offers && !isStuck(scroller, box.current) }
   }
 
   return (
@@ -137,7 +137,8 @@ export const FileBox = React.memo(function FileBox({
       data-slot="review-file"
       data-file={path}
       data-last={last || undefined}
-      data-slides={slides ? "" : undefined}
+      data-pressed={press === null ? undefined : ""}
+      data-slides={press?.slides === true ? "" : undefined}
       aria-label={path}
       className="relative"
     >
@@ -148,7 +149,7 @@ export const FileBox = React.memo(function FileBox({
           aria-expanded={isOpen}
           aria-label={`${isOpen ? "Fold" : "Open"} ${name}`}
           title={isOpen ? "Fold" : "Open"}
-          onClick={fold}
+          onClick={(event) => onFold(path, !isOpen, pressOf(event.detail > 0))}
           className={cn(ICON_BUTTON, "-ml-1.5")}
         >
           <ChevronDownIcon
@@ -172,6 +173,12 @@ export const FileBox = React.memo(function FileBox({
               <CodeXmlIcon className="size-3.5" />
             </button>
           )}
+          <ViewedControl
+            name={name}
+            viewed={viewed}
+            disabled={!viewed && !takesMark(path, read)}
+            onMark={(on, pointer) => onMark(path, on, pressOf(pointer))}
+          />
         </span>
       </div>
       <div
@@ -187,9 +194,8 @@ export const FileBox = React.memo(function FileBox({
               <ShowDiff
                 why={foldedWord(file)}
                 onShow={() => {
-                  setSlides(false)
                   keepFocus()
-                  onFold(path, true)
+                  onFold(path, true, null)
                 }}
               />
             ) : (
