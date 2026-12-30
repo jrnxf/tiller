@@ -2,7 +2,8 @@
 // at the top, and the place that stays when the page changes round it.
 //
 // - After a jump the file stays at the top until the owner scrolls, so a
-//   diff above it that comes later does not move it.
+//   diff above it that comes later does not move it. An edit that puts lines
+//   above the line at the top ends this too.
 // - After that, the line at the top of the view stays. When the files
 //   change, `hold` finds the line in the new rows (`keep-line.tsx`). When a
 //   box only takes another height, the browser keeps it (scroll anchoring).
@@ -247,10 +248,8 @@ export function useReviewScroll({
 
   const hold = React.useCallback(
     (before: Shown, after: Shown) => {
-      // After a jump the header of the file holds its place (`sizes`). At
-      // the start of the page there is no line above the view.
-      if (scroller === null || pin.current !== null || scroller.scrollTop <= 0)
-        return null
+      // At the start of the page there is no line above the view.
+      if (scroller === null || scroller.scrollTop <= 0) return null
       // The owner filters or marks: the effect on `order` finds the place.
       if (
         before.order !== after.order &&
@@ -278,6 +277,14 @@ export function useReviewScroll({
       const from = to === null ? null : lineTop(box, to.from)
       const start = box.getBoundingClientRect().top
       const next = nearestFile(before.order, after.order, path)
+      // How far the view is from the file of the last jump. Null with none.
+      const past = () => {
+        const pinned = boxes.current.get(pin.current ?? "")
+        return pinned === undefined
+          ? null
+          : scroller.scrollTop - pinned.offsetTop
+      }
+      const was = past()
       return () => {
         if (next === null) return
         const now = boxes.current.get(next)
@@ -290,6 +297,11 @@ export function useReviewScroll({
               ? line - from
               : now.getBoundingClientRect().top - start
         if (Math.abs(moved) >= 0.5) moveTo(scroller, scroller.scrollTop + moved)
+        // The line went away from the header that the jump holds, or that file
+        // left. The line is what the owner reads, so the jump ends here.
+        const is = past()
+        if (is === null || was === null || Math.abs(is - was) > SAME_PX)
+          pin.current = null
         // The effect on `order` runs after this, and finds the page in place.
         look(after.order)
       }
