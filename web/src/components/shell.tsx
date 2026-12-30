@@ -146,6 +146,7 @@ function useSidebarWidth(
       side="left"
       width={hidden ? 0 : width}
       min={SIDEBAR.min}
+      max={clampWidth(SIDEBAR, SIDEBAR.max, sidebarRoom(window.innerWidth))}
       measure={() => clampWidth(SIDEBAR, width, sidebarRoom(window.innerWidth))}
       onDrag={(next) => {
         const close = closesAt(SIDEBAR, next)

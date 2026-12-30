@@ -14,6 +14,7 @@ export function WidthEdge({
   side,
   width,
   min,
+  max = window.innerWidth,
   measure,
   onDrag,
   onDone,
@@ -28,6 +29,8 @@ export function WidthEdge({
   /** The width of the side, or 0 while it is closed. */
   width: number
   min: number
+  /** The largest width that the side can take now. Left out, the window. */
+  max?: number
   /** The width that shows now: a small window can show less than `width`. */
   measure: () => number
   /** Each move of a drag, with the width that the pointer asks for. */
@@ -56,6 +59,7 @@ export function WidthEdge({
       aria-orientation="vertical"
       aria-label={label}
       aria-valuemin={Math.min(min, width)}
+      aria-valuemax={Math.max(max, width)}
       aria-valuenow={width}
       // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a focusable separator with a value is the ARIA window splitter, and the arrow keys move it
       tabIndex={0}
