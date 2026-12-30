@@ -250,15 +250,9 @@ function safeStart(call: Call, from: number): number | null {
       ? line + 1
       : wordEnd(call, from + Math.max(BLIND_CHARS, secrets[0]?.length ?? 0))
   // A secret can go over the start: then the text starts after it.
-  for (let moved = true; moved && start !== null;) {
-    moved = false
-    for (const secret of secrets) {
-      const at = text.indexOf(secret, Math.max(0, start - secret.length + 1))
-      if (at < 0 || at >= start) continue
-      start = wordEnd(call, at + secret.length)
-      moved = true
-      break
-    }
+  for (const span of secretSpans(text, secrets)) {
+    if (start === null || span.start >= start) break
+    if (start < span.end) start = wordEnd(call, span.end)
   }
   // Nor inside a secret whose rest did not come yet.
   return start !== null && start > pieceAt(text, secrets, 1) ? null : start
