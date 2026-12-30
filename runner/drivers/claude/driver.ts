@@ -92,6 +92,7 @@ import { claudeCard } from "./asks"
 import { claudeModelOptions, claudeModes, isClaudeMode } from "./choices"
 import { makeCommandList } from "./commands"
 import {
+  claudeDefault,
   claudeModelChoices,
   defaultModelName,
   modelRowOf,
@@ -329,6 +330,8 @@ type Live = {
   options: ClaudeThreadOptions
   /** The query started in the mode bypassPermissions, with its flag. */
   bypass: boolean
+  /** The next init frame names the model of the default of the folder. */
+  asksDefault: boolean
   /**
    * The permission mode that Claude Code reported last, in the init of a
    * turn or in a status message, or null before the first. It can differ
@@ -814,6 +817,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   let steerable: Turn | null = null
   // The last query that started. A next message goes into it while its
   // input is open.
+  let models = claudeModelChoices(claudeDefault(settingsFolder()))
   let current: Live | null = null
   // The end of the last query. A new query waits for it, so two Claude Code
   // processes never write one session.
@@ -868,6 +872,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           : (modelRowOf(input.to_model) ?? input.to_model)
       q.options = { ...q.options, model }
       keepOwnModel()
+      if (model === undefined) toFolderDefault(q, input.to_model)
       sink.modelChanged(model ?? "")
       return {}
     }
@@ -1035,6 +1040,44 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       session = { ...session, nextStep: turn.mapper.state().nextStep }
       sink.saved({ ...session })
     }
+  }
+
+  /**
+   * The folder whose settings the next session loads, or null when it loads
+   * the user settings only.
+   */
+  function settingsFolder(): string | null {
+    if (!config.projectSettings()) return null
+    return config.projectConfigRoot ?? config.cwd
+  }
+
+  /** Names the default row for the model that the settings of now give. */
+  function readModels() {
+    models = claudeModelChoices(claudeDefault(settingsFolder()))
+  }
+
+  /**
+   * The model of a session that follows the default. The default that the
+   * settings name goes to each resume, as they can name a new one since the
+   * last turn. With no name, only a session that left the default needs one.
+   */
+  function resumedDefault(resume: string | null): { model?: string } {
+    if (resume === null) return {}
+    const name = defaultModelName(settingsFolder())
+    if (name !== undefined) return { model: name }
+    return session?.ownModel === true ? { model: "default" } : {}
+  }
+
+  /**
+   * `/model default` takes the default of the account, also where the
+   * settings of the folder name another model (measured on claude 2.1.332).
+   * The thread follows the default of its folder, so the process goes there.
+   */
+  function toFolderDefault(q: Live, model: string) {
+    const name = defaultModelName(settingsFolder())
+    if (name === undefined || modelRowOf(name) === modelRowOf(model)) return
+    const link = q.changes.then(() => q.query?.setModel(name))
+    q.changes = link.catch(() => undefined)
   }
 
   /** Marks that the session ran a model of the owner (`ownModel`). */
@@ -1834,11 +1877,9 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       ...(thread.effort === undefined ? {} : { effort: thread.effort }),
       // With no model, Claude Code picks its default for a new session, and
       // goes on with the last model of a session that it resumes (measured on
-      // claude 2.1.332).
+      // claude 2.1.332), so `resumedDefault` names the default then.
       ...(thread.model === undefined
-        ? resume !== null && session?.ownModel === true
-          ? { model: defaultModelName() }
-          : {}
+        ? resumedDefault(resume)
         : { model: thread.model }),
       ...(resume === null ? {} : { resume }),
       ...(config.pathToClaudeCodeExecutable === undefined
@@ -1938,10 +1979,15 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       q.options = options
       q.bypass = options.mode === "bypassPermissions"
       quietExpectedShadow()
-      const running = query({
-        prompt: q.input.iterable,
-        options: queryOptions(q, session?.sessionId || null, files, deny),
-      })
+      const resume = session?.sessionId || null
+      const started = queryOptions(q, resume, files, deny)
+      // A resumed session with no name goes on with its last model, which
+      // can be an older default.
+      q.asksDefault =
+        options.model === undefined &&
+        (resume === null || started.model !== undefined)
+      readModels()
+      const running = query({ prompt: q.input.iterable, options: started })
       q.query = running
       // The rows of the slash menu come from the start of the query, and
       // their tags from its `init` message (commands.ts).
@@ -2026,7 +2072,10 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         }
         if (message.type === "system" && message.subtype === "init") {
           // A turn that names no model runs the default of Claude Code.
-          if (q.options.model === undefined) reportDefaultModel(message.model)
+          if (q.asksDefault) reportDefaultModel(settingsFolder(), message.model)
+          // Only the first turn: Claude Code can fall back to another model.
+          q.asksDefault = false
+          readModels()
           commandList.tags({
             skills: message.skills,
             terminal: message.terminal_slash_commands ?? [],
@@ -2279,6 +2328,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       first: id,
       options,
       bypass: options.mode === "bypassPermissions",
+      asksDefault: false,
       mode: null,
       files: null,
       run: null,
@@ -2323,7 +2373,9 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   return {
     modes: claudeModes,
     // The default row names the model that Claude Code runs, as "Opus 5.5".
-    models: claudeModelChoices(),
+    get models() {
+      return models
+    },
     attachments: true,
     steers: true,
     async start(turn, message: DriverDraft, setup) {

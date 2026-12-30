@@ -3,6 +3,8 @@ import { z } from "zod"
 import { claudeModeNames, codexModeNames } from "../protocol/modes"
 import { providerInfoSchema, type ProviderInfo } from "../protocol/providers"
 
+import type { Repository, ThreadPlace } from "../protocol"
+
 const listSchema = z.looseObject({ providers: z.array(providerInfoSchema) })
 
 /** A runner predating this path serves Claude with the previous app defaults. */
@@ -71,6 +73,40 @@ export function modelLabelOf(id: string): string {
   return (
     CLAUDE_PROVIDER.models.find((m) => m.value === id)?.label ?? modelLabel(id)
   )
+}
+
+/**
+ * The provider as it is in a folder. The settings of the folder can name
+ * another default model than `GET /v1/providers`, which knows no folder. So
+ * the default row takes the model that the runner names for the folder, and
+ * is only "Default" when the runner names none.
+ */
+export function providerIn(
+  provider: ProviderInfo,
+  place: ThreadPlace | null,
+  rows: readonly Repository[] | null | undefined,
+): ProviderInfo {
+  const folder = place?.worktree?.main ?? place?.folder
+  // Only the settings of Claude Code differ by folder.
+  if (provider.kind !== "claude" || !folder) return provider
+  const known = rows?.find((row) => row.folder === folder)?.defaults?.[
+    provider.id
+  ]
+  const named = provider.models.find(({ value }) => value === known?.model)
+  return {
+    ...provider,
+    models: provider.models.map(({ defaultEffort, ...row }) =>
+      row.value === ""
+        ? {
+            ...row,
+            label: named?.label ?? modelLabelOf(""),
+            ...(known?.effort === undefined
+              ? {}
+              : { defaultEffort: known.effort }),
+          }
+        : { ...row, ...(defaultEffort === undefined ? {} : { defaultEffort }) },
+    ),
+  }
 }
 
 type ModelRow = { value: string; label: string }

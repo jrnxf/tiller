@@ -18,6 +18,7 @@ import {
   newThreadModePick,
   lastModel,
   placeOf,
+  providerIn,
   newThreadProviderPick,
   repositoryItems,
   repositoryMode,
@@ -900,7 +901,7 @@ function NewThreadPage({
   const { missing, providersFailed, rows } = facts
   const machine = useMachineKey()
   const queries = useQueryClient()
-  const providers = facts.providers ?? NO_PROVIDERS
+  const listedProviders = facts.providers ?? NO_PROVIDERS
   // The loader does not wait for the providers, so the page can show first.
   // A read again after a failure resets the query to pending, so this keys on
   // a past error, as `repositoriesFailed` does: no bars while the reads fail.
@@ -982,6 +983,11 @@ function NewThreadPage({
       ? picked
       : (listed.find((i) => i.folder === picked.folder) ?? picked)
   const [providerId, setProviderId] = React.useState(draft?.provider ?? null)
+  // The settings of the folder can name another default model.
+  const providers = React.useMemo(() => {
+    const place = item === null ? null : placeOf(item)
+    return listedProviders.map((one) => providerIn(one, place, rows))
+  }, [listedProviders, item, rows])
   const provider = providers.find((p) => p.id === providerId) ?? providers[0]
   const [wantedMode, setPickedMode] = React.useState(draft?.mode ?? null)
   // A draft can name a mode or a provider that is no longer in the list. An

@@ -2032,7 +2032,9 @@ describe("the Claude driver", () => {
     await make(saved).start("turn-2", { id: "d2", text: "Say hi." })
     for (let i = 0; i < 200 && fake.calls.length < 2; i += 1) await tick()
     expect(fake.calls[1]?.options.resume).toBeDefined()
-    expect(fake.calls[1]?.options.model).toBe(defaultModelName())
+    expect(fake.calls[1]?.options.model).toBe(
+      defaultModelName(join(FAKE_HOME, "project")) ?? "default",
+    )
   })
 
   // Bug: a task turn ended the live query, with the tasks of the owner, for

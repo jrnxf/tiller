@@ -12,6 +12,7 @@ import { formatRepository } from "@jrnxf/tiller/chat/protocol"
 import { existsSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 
+import { claudeDefault } from "../drivers/claude/default-model"
 import { originOf } from "../github/git"
 import { readSetup, type SetupFile } from "../worktrees/setup"
 import {
@@ -170,6 +171,7 @@ async function repositoryOf(folder: string): Promise<string | null> {
 }
 
 function view(row: StoredRepository): Repository {
+  const claude = claudeDefault(row.folder)
   return {
     id: row.id,
     folder: row.folder,
@@ -179,6 +181,7 @@ function view(row: StoredRepository): Repository {
     trustedAt: row.trustedAt,
     exists: exists(row.folder),
     setup: setupView(row),
+    defaults: claude === null ? {} : { claude },
   }
 }
 

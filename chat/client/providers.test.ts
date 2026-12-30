@@ -1,12 +1,16 @@
 import { describe, expect, test } from "bun:test"
 
 import {
+  CLAUDE_PROVIDER,
   modelIdOf,
   modelLabel,
   modelLabelOf,
   modelRows,
+  providerIn,
   readProviders,
 } from "./providers"
+
+import type { Repository } from "../protocol"
 
 describe("modelLabel", () => {
   // The bug: a dated id shows its date as the version, "Opus 5.20260101".
@@ -65,4 +69,44 @@ test("the default model has one row, which keeps what the thread does", () => {
   ])
   expect(modelIdOf(rows, "")).toBe("claude-opus-5-5")
   expect(modelRows([{ value: "", label: "Default" }], "")).toHaveLength(1)
+})
+
+// Bug: in a folder whose settings name Sonnet, the menu had one row for the
+// default, "Opus 5.5", and it ran Sonnet.
+test("the default row has the model of the folder, or no model", () => {
+  const provider = {
+    ...CLAUDE_PROVIDER,
+    defaultModel: "",
+    models: [
+      { value: "", label: "Opus 5.5", efforts: [], defaultEffort: "high" },
+      ...CLAUDE_PROVIDER.models,
+    ],
+  }
+  const row = (folder: string, model?: string): Repository => ({
+    id: folder,
+    folder,
+    repository: null,
+    trusted: true,
+    addedAt: 0,
+    trustedAt: 0,
+    exists: true,
+    defaults: model === undefined ? {} : { claude: { model } },
+  })
+  const rows = [row("/a", "claude-sonnet-5-5"), row("/b")]
+  const menu = (folder: string) =>
+    modelRows(providerIn(provider, { folder }, rows).models, "").map(
+      ({ value, label }) => [value, label],
+    )
+  expect(menu("/a")).toEqual([
+    ["", "Sonnet 5.5"],
+    ["claude-opus-5-5", "Opus 5.5"],
+    ["claude-fable-5-2", "Fable 5.2"],
+    ["claude-haiku-5-5", "Haiku 5.5"],
+  ])
+  for (const folder of ["/b", "/unknown"]) {
+    expect(menu(folder)[0]).toEqual(["", "Default"])
+    expect(menu(folder)).toHaveLength(5)
+  }
+  // A thread with no folder loads the settings of the user only.
+  expect(providerIn(provider, {}, rows)).toBe(provider)
 })

@@ -1,12 +1,14 @@
 // The model and effort that Claude Code picks for a thread that names none.
 // The SDK reports neither before a turn, and never the default effort of a
-// model, so the runner reads what Claude Code reads: ANTHROPIC_MODEL, then
-// `model` of the user settings, and else the model that the init frame of
-// the last turn with no model reported. The effort comes only from what the
-// owner set: CLAUDE_CODE_EFFORT_LEVEL, then the effort of the model in the
-// user settings, then their `effortLevel`. With none, no effort shows, as
-// the default effort of a model is not known here. Project settings, which
-// can name another model in one folder, are not read.
+// model, so the runner reads what Claude Code reads (measured on claude
+// 2.1.332). The settings of the user, then of the project, then the local
+// ones, where the later file wins. ANTHROPIC_MODEL goes before `model`, and
+// the `env` of the settings before the env of the process. With no name
+// there, only the init frame of a turn in the same folder tells the model.
+// The effort comes only from what the owner set: CLAUDE_CODE_EFFORT_LEVEL,
+// then the effort of the model in the settings, then their `effortLevel`.
+// With none, no effort shows, as the default effort of a model is not known
+// here.
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -22,13 +24,17 @@ export type ClaudeDefault = { model: string; effort?: EffortLevel }
 const SETTINGS_LEVELS: readonly string[] = ["low", "medium", "high", "xhigh"]
 const ENV_LEVELS: readonly string[] = [...SETTINGS_LEVELS, "max"]
 
-/** The model that the last turn with no model ran, from its init frame. */
-let reported: string | null = null
+type Env = Record<string, string | undefined>
 
-/** Keeps the model of an init frame of a turn that named no model. */
-export function reportDefaultModel(model: string) {
-  reported = model
-}
+/**
+ * The model that the default ran, from an init frame, by the folder and the
+ * name that the settings gave then. A frame tells nothing of another folder,
+ * and nothing once the settings name another model.
+ */
+const reported = new Map<string, string>()
+
+const reportKey = (folder: string | null, name: string | undefined) =>
+  JSON.stringify([folder, name ?? null])
 
 /**
  * The row of the model list for a model name of a setting or a frame:
@@ -48,11 +54,11 @@ export function modelRowOf(name: string): string | null {
   return row?.value ?? null
 }
 
-function record(value: unknown): Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {}
-}
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+const record = (value: unknown): Record<string, unknown> =>
+  isRecord(value) ? value : {}
 
 function levelOf(
   value: unknown,
@@ -63,29 +69,42 @@ function levelOf(
     : undefined
 }
 
-/** The model that ANTHROPIC_MODEL or the user settings name. */
-function namedModel(
-  env: Record<string, string | undefined>,
-  settings: unknown,
-): string | undefined {
-  const { model } = record(settings)
-  return env.ANTHROPIC_MODEL ?? (typeof model === "string" ? model : undefined)
+/** The settings of `over` on top of those of `under`, key by key. */
+function merged(under: unknown, over: unknown): Record<string, unknown> {
+  const result = { ...record(under) }
+  for (const [key, value] of Object.entries(record(over))) {
+    result[key] = isRecord(value) ? merged(result[key], value) : value
+  }
+  return result
+}
+
+/** The env of a session: Claude Code puts the `env` of its settings on top. */
+const envOf = (env: Env, settings: unknown): Record<string, unknown> => ({
+  ...env,
+  ...record(record(settings).env),
+})
+
+/** The model that ANTHROPIC_MODEL or the settings name. */
+function namedModel(env: Env, settings: unknown): string | undefined {
+  const names = [envOf(env, settings).ANTHROPIC_MODEL, record(settings).model]
+  return names.find(
+    (name): name is string => typeof name === "string" && name.trim() !== "",
+  )
 }
 
 /** The default of Claude Code from its inputs, or null when unknown. */
 export function claudeDefaultOf(input: {
-  env: Record<string, string | undefined>
+  env: Env
   settings: unknown
+  /** The model that this default ran, which wins over its name. */
   reported: string | null
 }): ClaudeDefault | null {
   const settings = record(input.settings)
-  const named = namedModel(input.env, settings)
-  const model =
-    (named === undefined ? null : modelRowOf(named)) ??
-    (input.reported === null ? null : modelRowOf(input.reported))
+  const name = input.reported ?? namedModel(input.env, settings)
+  const model = name === undefined ? null : modelRowOf(name)
   if (model === null) return null
   const effort =
-    levelOf(input.env.CLAUDE_CODE_EFFORT_LEVEL, ENV_LEVELS) ??
+    levelOf(envOf(input.env, settings).CLAUDE_CODE_EFFORT_LEVEL, ENV_LEVELS) ??
     levelOf(
       record(record(settings.modelSettings)[model]).effortLevel,
       SETTINGS_LEVELS,
@@ -94,32 +113,67 @@ export function claudeDefaultOf(input: {
   return effort === undefined ? { model } : { model, effort }
 }
 
-/** The user settings of Claude Code, or null when they do not read. */
-function userSettings(env: Record<string, string | undefined>): unknown {
-  const folder = env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude")
+function readSettings(path: string): unknown {
   try {
-    return JSON.parse(readFileSync(join(folder, "settings.json"), "utf8"))
+    return JSON.parse(readFileSync(path, "utf8"))
   } catch {
+    // No file, or Claude Code cannot read it either.
     return null
   }
 }
 
-/** The default of Claude Code now, read anew on each call. */
-export function claudeDefault(
-  env: Record<string, string | undefined> = process.env,
-): ClaudeDefault | null {
-  return claudeDefaultOf({ env, settings: userSettings(env), reported })
+/**
+ * The settings that a session in `folder` loads. Null: a session that loads
+ * the user settings only. Claude Code reads the files of the folder itself,
+ * not of a folder above it.
+ */
+function settingsOf(folder: string | null, env: Env): unknown {
+  const home = env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude")
+  const user = readSettings(join(home, "settings.json"))
+  if (folder === null) return user
+  return ["settings.json", "settings.local.json"].reduce<unknown>(
+    (under, file) => merged(under, readSettings(join(folder, ".claude", file))),
+    user,
+  )
+}
+
+/** Keeps the model that the default of a folder ran, from an init frame. */
+export function reportDefaultModel(
+  folder: string | null,
+  model: string,
+  env: Env = process.env,
+) {
+  const name = namedModel(env, settingsOf(folder, env))
+  reported.set(reportKey(folder, name), model)
 }
 
 /**
- * The name to give Claude Code for its own default. Its alias `default` is
- * the default of the account and reads no settings, so a model of the
- * settings goes first.
+ * The default of Claude Code now in a folder, read anew on each call. Null
+ * for `folder`: a session that loads the user settings only.
+ */
+export function claudeDefault(
+  folder: string | null,
+  env: Env = process.env,
+): ClaudeDefault | null {
+  const settings = settingsOf(folder, env)
+  const key = reportKey(folder, namedModel(env, settings))
+  return claudeDefaultOf({
+    env,
+    settings,
+    reported: reported.get(key) ?? null,
+  })
+}
+
+/**
+ * The name to give Claude Code for its own default in a folder, or undefined
+ * when no setting names a model. Its alias `default` is the default of the
+ * account and reads no settings.
  */
 export function defaultModelName(
-  env: Record<string, string | undefined> = process.env,
-): string {
-  return namedModel(env, userSettings(env)) ?? "default"
+  folder: string | null,
+  env: Env = process.env,
+): string | undefined {
+  return namedModel(env, settingsOf(folder, env))
 }
 
 /**
@@ -130,7 +184,7 @@ export function defaultModelName(
  * `/model` menu of Claude Code lists "Default" and the models.
  */
 export function claudeModelChoices(
-  resolved: ClaudeDefault | null = claudeDefault(),
+  resolved: ClaudeDefault | null,
 ): ProviderInfo["models"] {
   if (resolved === null) return claudeModelOptions
   const row = claudeModelOptions.find((one) => one.value === resolved.model)
