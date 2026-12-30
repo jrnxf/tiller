@@ -27,6 +27,7 @@ export function ThreadTitle({
           (row) => row.summary.id === threadId,
         )
   const actions = useRowActions()
+  const helpId = React.useId()
   const button = React.useRef<HTMLButtonElement>(null)
   // The thread of the click. A rename goes to it, also when the page shows
   // another thread by then. `refused` is the name that the runner did not
@@ -76,19 +77,26 @@ export function ThreadTitle({
     return <h1 className="min-w-0 truncate text-sm font-semibold">{title}</h1>
   }
   return (
-    // The padding of the button is outside the line, so the title stands
-    // where the plain one of the skeleton stood.
-    <h1 className="-mx-2 flex min-w-0 text-sm font-semibold">
-      <button
-        ref={button}
-        type="button"
-        data-slot="thread-title"
-        className="min-w-0 cursor-text truncate rounded-md px-2 py-1 outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
-        onClick={() => setEditing({ thread })}
-      >
-        {sent ?? title}
-      </button>
-    </h1>
+    <>
+      {/* The padding of the button is outside the line, so the title stands
+          where the plain one of the skeleton stood. */}
+      <h1 className="-mx-2 flex min-w-0 text-sm font-semibold">
+        <button
+          ref={button}
+          type="button"
+          data-slot="thread-title"
+          aria-describedby={helpId}
+          className="min-w-0 cursor-text truncate rounded-md px-2 py-1 outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+          onClick={() => setEditing({ thread })}
+        >
+          {sent ?? title}
+        </button>
+      </h1>
+      {/* Outside the heading, so its text is the title alone. */}
+      <span id={helpId} hidden>
+        Rename
+      </span>
+    </>
   )
 }
 
