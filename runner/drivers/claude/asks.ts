@@ -221,17 +221,19 @@ function whyField(reason = ""): Field[] {
 
 /**
  * True when the text above the fields only repeats one of them. Claude Code
- * describes a file tool by its path in the folder, and a web tool by its URL
- * or its query.
+ * describes a file tool by its path in the folder, or from the home folder
+ * (`~/notes.md`) for a file outside it, and a web tool by its URL or query.
  */
 function repeats(said: string, input: Input): boolean {
+  // The end of the full path, which the field shows.
+  const end = `/${said.replace(/^(?:~\/|(?:\.\.\/)+)/, "")}`
   return Object.entries(input).some(
     ([key, value]) =>
       key !== "description" &&
       isText(value) &&
       (value === said ||
         ((key === "file_path" || key === "notebook_path") &&
-          value.endsWith(`/${said}`))),
+          value.endsWith(end))),
   )
 }
 

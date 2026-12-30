@@ -36,6 +36,16 @@ test.each([
       ["Content", "one\ntwo\n"],
     ],
   ],
+  // A file outside the project: its path must not show two times.
+  [
+    "Write",
+    { file_path: "/home/user/notes.md", content: "one" },
+    "~/notes.md",
+    [
+      ["File", "/home/user/notes.md"],
+      ["Content", "one"],
+    ],
+  ],
   [
     "Edit",
     {
