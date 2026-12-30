@@ -7,6 +7,7 @@
 // The code shows until the drawing is there. Then the box changes one time.
 
 import * as React from "react"
+import { flushSync } from "react-dom"
 
 import { useDiagramColors } from "./diagram-colors"
 import {
@@ -49,22 +50,27 @@ function scrollerOf(element: HTMLElement): HTMLElement | null {
   return null
 }
 
-type Place = { scroller: HTMLElement; bottom: number; anchor: string } | null
-
 /**
- * The place of a diagram above the view, just before its box changes, so the
- * text in the view can stay where it is. Chromium does that by itself only
- * some of the time (4 of 7 moved the text by 248px), so its own way is off
- * for this one layout.
+ * Runs `change`, which changes the box of `figure` in the same step. For a box
+ * above the view, the text in the view stays where it is. Chromium does that by
+ * itself only some of the time (4 of 7 moved the text by 248px), so its own way
+ * is off for this one layout.
  */
-function holdPlace(figure: HTMLElement | null): Place {
+function keepPlace(figure: HTMLElement | null, change: () => void) {
   const scroller = figure === null ? null : scrollerOf(figure)
-  if (figure === null || scroller === null) return null
+  if (figure === null || scroller === null) return change()
   const { top, bottom } = figure.getBoundingClientRect()
-  if (top >= scroller.getBoundingClientRect().top) return null
+  if (top >= scroller.getBoundingClientRect().top) return change()
   const anchor = scroller.style.overflowAnchor
-  scroller.style.overflowAnchor = "none"
-  return { scroller, bottom, anchor }
+  // Off already: another diagram of this frame puts it back.
+  if (anchor !== "none") {
+    scroller.style.overflowAnchor = "none"
+    requestAnimationFrame(() => {
+      scroller.style.overflowAnchor = anchor
+    })
+  }
+  change()
+  scroller.scrollTop += figure.getBoundingClientRect().bottom - bottom
 }
 
 function useNear(ref: React.RefObject<HTMLElement | null>): boolean {
@@ -106,8 +112,6 @@ export function Diagram({
   // Only the first drawing of this code fades in. A known one is there.
   const [fadeIn, setFadeIn] = React.useState(known.size === null)
 
-  const above = React.useRef<Place>(null)
-
   // A new theme takes its drawing at once when it is there. Until then the box
   // keeps its size, and the drawing of the other theme does not show.
   const current = drawn?.key === keyOf(code, colors)
@@ -126,24 +130,14 @@ export function Diagram({
       if (stop.signal.aborted) return
       if ("fault" in result) setFault(result.fault)
       else {
-        above.current = holdPlace(ref.current)
-        setDrawn(result.drawn)
+        // At once, so no scroll comes between the measure and the change.
+        keepPlace(ref.current, () => {
+          flushSync(() => setDrawn(result.drawn))
+        })
       }
     })
     return () => stop.abort()
   }, [near, code, colors, fault, current])
-
-  // The other half of `holdPlace`.
-  React.useLayoutEffect(() => {
-    const before = above.current
-    above.current = null
-    if (before === null || ref.current === null) return
-    const { scroller, bottom, anchor } = before
-    scroller.scrollTop += ref.current.getBoundingClientRect().bottom - bottom
-    requestAnimationFrame(() => {
-      scroller.style.overflowAnchor = anchor
-    })
-  })
 
   // The size of the box. With none, the code shows.
   const size = fault === null ? (drawn ?? known.size) : null
