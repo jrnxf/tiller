@@ -12,7 +12,14 @@ import {
 } from "../protocol"
 import { cutTurnLine } from "./owner-label"
 import { commandLine } from "./steps"
-import { callVerb, kindVerb, toolNameOf } from "./thread-turns"
+import {
+  afterVerb,
+  answerHead,
+  askedCall,
+  callVerb,
+  kindVerb,
+  toolNameOf,
+} from "./thread-turns"
 
 /** The verbs that a sentence of an ask can say: "Asks to edit src/app.ts". */
 const ASK_VERBS = new Set(["Read", "Search", "List", "Edit", "Start", "Wait"])
@@ -54,6 +61,14 @@ function askLine(call: Call): string {
     : `Asks to run ${toolNameOf(tool) ?? tool} ${words}`.trim()
 }
 
+/** The line of an answered card, as the thread says it: "Denied: run bun test". */
+function answerLine(call: Call, state: string, asked: string | null): string {
+  const head = answerHead(state)
+  if (head === null) return callLine(call)
+  const { verb, words } = callWords(call)
+  return `${head}: ${asked === null ? askedCall(verb, words) : afterVerb(asked)}`
+}
+
 /** The line of a `result`, as the end of a turn reads in the thread. */
 function resultLine(status: string, subtype: string): string {
   const cut = cutTurnLine(subtype)
@@ -81,6 +96,8 @@ export function latestLineOf(
       return callLine(latest)
     case "approval":
       return askLine(latest)
+    case "answer":
+      return answerLine(latest, latest.state, latest.asked)
     case "result":
       return resultLine(latest.status, latest.subtype)
   }

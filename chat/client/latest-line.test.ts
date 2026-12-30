@@ -6,6 +6,8 @@ import {
   summaryFactsOf,
   threadSummarySchema,
   toolArgument,
+  type ApprovalEvent,
+  type ApprovalUpdateEvent,
   type Entry,
   type JsonObject,
 } from "../protocol"
@@ -136,11 +138,15 @@ test("a row still asks for a call that has its answer", () => {
       input: { command },
     },
   })
-  const answer = (seq: number, id: string): Entry => ({
+  const answer = (
+    seq: number,
+    id: string,
+    state: ApprovalUpdateEvent["state"] = "approved",
+  ): Entry => ({
     seq,
     at: seq * 1_000,
     turn: "turn-1",
-    event: { type: "approval.update", id, state: "approved", note: null },
+    event: { type: "approval.update", id, state, note: null },
   })
   const line = (...entries: Entry[]) =>
     latestLineOf(summaryFactsOf(entries).latestEvent)
@@ -151,6 +157,27 @@ test("a row still asks for a call that has its answer", () => {
   // Two cards: the row asks for the one that still waits.
   expect(line(deploy, push, answer(3, "b"))).toBe("Asks to run bun run deploy")
   expect(line(deploy, push, answer(3, "a"))).toBe("Asks to run git push")
+
+  // Bug: a denied call read as one that runs: "Delete rm -rf build".
+  const remove = ask(1, "a", "rm -rf build")
+  expect(line(remove, answer(2, "a"))).toBe("Delete rm -rf build")
+  expect(line(remove, answer(2, "a", "denied"))).toBe(
+    "Denied: delete rm -rf build",
+  )
+  expect(line(remove, answer(2, "a", "cancelled"))).toBe(
+    "Closed before you answered: delete rm -rf build",
+  )
+  expect(line(deploy, push, answer(3, "b", "denied"))).toBe(
+    "Asks to run bun run deploy",
+  )
+  // The thread names an answer by the words of the agent, so the row does too.
+  const described = ask(1, "a", "rm -rf build")
+  Object.assign((described.event as ApprovalEvent).input, {
+    description: "Remove the old build",
+  })
+  expect(line(described, answer(2, "a", "denied"))).toBe(
+    "Denied: remove the old build",
+  )
 })
 
 // Bug: the runner put the whole first line on the summary, so one message

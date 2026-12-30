@@ -120,6 +120,9 @@ type TurnMore = {
 /** The events since the last `result`, for a `result` outside a turn. */
 type Segment = { fold: TurnFold; more: TurnMore }
 
+/** The latest event of an approval card, and its words for its answer. */
+type Ask = { latest: LatestEvent; asked: string | null }
+
 /** The state of the fold of one log. `summaryFacts` changes it in place. */
 export type SummaryFold = {
   facts: SummaryFacts
@@ -129,8 +132,8 @@ export type SummaryFold = {
   more: Map<string, TurnMore>
   /** The tool of each card of the log, by the id of the card. */
   tools: Map<string, string>
-  /** The latest event of each approval card with no answer yet, by its id. */
-  asks: Map<string, LatestEvent>
+  /** Each approval card with no answer yet, by its id. */
+  asks: Map<string, Ask>
   /** The events after the last `result`, in any turn or none. */
   segment: Segment
   /**
@@ -385,6 +388,40 @@ function callOf(
   }
 }
 
+/** The tools whose `description` is the label that the agent gave the call. */
+const LABELLED_TOOLS: ReadonlySet<string> = new Set(["Bash", "Agent", "Task"])
+
+/** The words that the agent gave a call, on one line: "Run the full import". */
+export function descriptionOf(input: unknown): string | null {
+  if (typeof input !== "object" || input === null) return null
+  const words = (input as { description?: unknown }).description
+  return typeof words === "string" ? spaced(words) || null : null
+}
+
+/** A text on one line. */
+function spaced(text: string): string {
+  return text.replace(/\s+/g, " ").trim()
+}
+
+/**
+ * What an approval card asked, for the line of its answer: the words of the
+ * agent, else the question of the card with no mark. Null: neither is there,
+ * and the line names the call. The line of the thread and `latestEvent` both
+ * read it.
+ */
+export function askedWords(
+  event: Pick<ApprovalEvent, "toolName" | "input" | "question">,
+): string | null {
+  // Another tool can take a long text as its `description`, such as the body
+  // of an issue.
+  const words = LABELLED_TOOLS.has(event.toolName)
+    ? descriptionOf(event.input)
+    : null
+  if (words !== null) return words
+  const question = spaced(event.question ?? "")
+  return question.endsWith("?") ? question.slice(0, -1) : null
+}
+
 // --- The fold ----------------------------------------------------------------
 
 /** The latest event that one event gives, or null for a type with none. */
@@ -460,6 +497,8 @@ function replyOf(
  * The latest event after an entry of an approval card, or null when the entry
  * changes none. A card that got its answer asks for nothing: a row that shows
  * it goes to the newest card that still waits, else to the call of the card.
+ * A call that the owner denied, or whose card closed, never runs, so the row
+ * says the answer and not the call.
  */
 function askOf(
   fold: SummaryFold,
@@ -467,14 +506,22 @@ function askOf(
   latest: LatestEvent | null,
 ): LatestEvent | null {
   if (event.type === "approval" && latest !== null) {
-    fold.asks.set((event as ApprovalEvent).id, latest)
+    const card = event as ApprovalEvent
+    const words = askedWords(card)
+    const asked = words === null ? null : oneLine(words)
+    fold.asks.set(card.id, { latest, asked })
   }
   if (event.type !== "approval.update") return null
-  const { id } = event as ApprovalUpdateEvent
+  const { id, state } = event as ApprovalUpdateEvent
   const ask = fold.asks.get(id)
   fold.asks.delete(id)
-  if (ask?.kind !== "approval" || fold.facts.latestEvent !== ask) return null
-  return [...fold.asks.values()].at(-1) ?? { ...ask, kind: "tool" }
+  if (ask === undefined || fold.facts.latestEvent !== ask.latest) return null
+  const waits = [...fold.asks.values()].at(-1)
+  if (waits !== undefined) return waits.latest
+  if (ask.latest.kind !== "approval") return null
+  return state === "approved"
+    ? { ...ask.latest, kind: "tool" }
+    : { ...ask.latest, kind: "answer", state, asked: ask.asked }
 }
 
 function noteMore(more: TurnMore, entry: Entry) {

@@ -6,7 +6,9 @@
 // stopped turn writes its end after the message of the next turn. No React
 // and no DOM, so `bun test` covers it.
 import {
+  askedWords,
   causeOf,
+  descriptionOf,
   foldTurn,
   fromSdkName,
   prLinkEventSchema,
@@ -815,9 +817,6 @@ function lastingLabel(
   return option.kind === kind ? option.label : null
 }
 
-/** The tools whose `description` is the label that the agent gave the call. */
-const labelledTools: ReadonlySet<string> = new Set(["Bash", "Agent", "Task"])
-
 /**
  * What the owner answered: "run the database migration". The words of the
  * agent come first, then the question of the card, then the row of the call.
@@ -827,17 +826,34 @@ function askedStep(
   step: StreamStep | undefined,
   folder: string | null,
 ): string {
-  // Another tool can take a long text as its `description`, such as the body
-  // of an issue.
-  const words = labelledTools.has(event.toolName)
-    ? descriptionOf(event.input)
-    : null
+  const words = askedWords(event)
   if (words !== null) return afterVerb(words)
-  const question = (event.question ?? "").trim()
-  if (question.endsWith("?")) return afterVerb(question.slice(0, -1))
   if (step === undefined) return toolNameOf(event.toolName) ?? "a call"
   const { verb, argument } = stepLabel(step, folder)
+  return askedCall(verb, argument)
+}
+
+/** A call in the line of its answer: "delete rm -rf build". */
+export function askedCall(verb: string, argument: string): string {
   return argument === "" ? verb : `${afterVerb(verb)} ${argument}`
+}
+
+/**
+ * The start of the line of an answered approval. The row of a thread reads it
+ * too (./latest-line). Null for a state that this app does not know.
+ */
+export function answerHead(state: string): string | null {
+  switch (state) {
+    case "approved":
+    case "not_used":
+      return "Approved"
+    case "denied":
+      return "Denied"
+    case "cancelled":
+      return "Closed before you answered"
+    default:
+      return null
+  }
 }
 
 /** The line of each answered approval and closed question of a turn. */
@@ -872,9 +888,10 @@ function answerLines(
     // after its session grant.
     const label = lastingLabel(event, answer)
     const lasting = label === null ? "" : ` with “${label}”`
+    const head = answerHead(answer.state)
+    if (head === null) return []
     const line = (
       kind: ThreadLine["kind"],
-      head: string,
       ...facts: (string | null)[]
     ): ThreadLine[] => {
       const foot = [
@@ -901,13 +918,13 @@ function answerLines(
     }
     switch (answer.state) {
       case "approved":
-        return line("approved", "Approved")
+        return line("approved")
       case "not_used":
-        return line("approved", "Approved", "The agent did not use it")
+        return line("approved", "The agent did not use it")
       case "denied":
-        return line("denied", "Denied", "Never ran")
+        return line("denied", "Never ran")
       case "cancelled":
-        return line("unanswered", "Closed before you answered", "Never ran")
+        return line("unanswered", "Never ran")
       default:
         return []
     }
@@ -1074,25 +1091,18 @@ function isTaskStart(event: { type: string }): boolean {
   return event.type === "run.start" && field(event, "origin") === "task"
 }
 
+export { descriptionOf }
+
 /** A name of a task or a step as one line. */
 function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim()
-}
-
-/** The words that the agent gave a call: "Run the full import". */
-export function descriptionOf(input: unknown): string | null {
-  if (typeof input !== "object" || input === null) return null
-  const words = (input as { description?: unknown }).description
-  return typeof words === "string" && words.trim() !== ""
-    ? oneLine(words)
-    : null
 }
 
 /**
  * The text after "Finished: ": a sentence starts with a small letter there.
  * A first word with another capital or a digit (`API`, `README.md`) stays.
  */
-function afterVerb(text: string): string {
+export function afterVerb(text: string): string {
   const line = oneLine(text)
   return /^[A-Z][a-z]+(?:\s|$)/.test(line)
     ? line.slice(0, 1).toLowerCase() + line.slice(1)
