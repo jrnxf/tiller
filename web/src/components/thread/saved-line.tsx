@@ -43,13 +43,11 @@ function BehindLine({ inStepAt }: { inStepAt: number }) {
       // Above the queue of the composer, as the plan line sits.
       className="relative shrink-0 -translate-y-[var(--conversation-overlay,0px)] px-4 md:px-5"
     >
-      <p
-        role="status"
-        className="mx-auto flex w-full max-w-(--chat-width) items-start gap-2 pb-2 text-ui leading-5 text-muted-foreground"
-      >
+      <p className="mx-auto flex w-full max-w-(--chat-width) items-start gap-2 pb-2 text-ui leading-5 text-muted-foreground">
         <WifiOffIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
         <span>
-          <span className="font-medium text-foreground">
+          {/* The age moves, so it stays out of the live words. */}
+          <span role="status" className="font-medium text-foreground">
             {label} does not answer.
           </span>{" "}
           This is the copy on this device, last in step {age} ago.

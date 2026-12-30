@@ -87,7 +87,7 @@ export function AutomationsScreen() {
           className="px-6 py-5 text-ui leading-5 text-pretty text-destructive max-md:px-4"
         >
           {parts.map((part) => (
-            <p key={part.machine.key}>{awayWords(part, 0)}</p>
+            <p key={part.machine.key}>{awayWords(part, 0).news}</p>
           ))}
         </div>
       </AutomationsFrame>
@@ -165,6 +165,10 @@ function Body({
   return (
     <div ref={scroll} className={PAGE_SCROLL}>
       <div className={PAGE_COLUMN}>
+        {/* Always here, as a screen reader says only what changes in it. */}
+        <p role="status" className="sr-only">
+          {shown !== undefined && `Created: ${shown.name}`}
+        </p>
         {made.reads || holds || shown !== undefined ? (
           <SentenceField
             ref={field}

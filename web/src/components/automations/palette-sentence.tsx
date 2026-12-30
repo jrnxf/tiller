@@ -22,6 +22,7 @@ import {
   loadNewAutomationDefaults,
   useNewAutomationDefaults,
 } from "@/api/automation-defaults"
+import { saidOf } from "@/api/automation-draft-view"
 import { useAutomationMachines } from "@/api/automation-machines"
 import { macInSentence } from "@/api/automation-summary"
 import { automationSettingsQuery } from "@/api/automations"
@@ -47,12 +48,6 @@ export type PaletteSentenceHandle = {
   /** ⌘Enter: opens the form with what was read. */
   customize: () => void
 }
-
-/** What was read, or the reason that no schedule is there. */
-const saidOf = ({ summary, notes, event }: DraftPreview): string =>
-  summary ??
-  notes.find(({ key }) => key === "missing-trigger")?.text ??
-  (event === null ? "No time or event was read." : "No repository was read.")
 
 /** The Mac and the settings, once they are known. No read starts before. */
 function useReady(): boolean {

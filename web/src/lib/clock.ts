@@ -61,3 +61,26 @@ export function useClockValue<T extends string | number | boolean | null>(
   const get = () => read(clock.now())
   return React.useSyncExternalStore(ticks ? clock.subscribe : still, get, get)
 }
+
+const MINUTE = 60_000
+const STEP = 10_000
+
+/**
+ * The time now for a view that writes how far away `times` are. Under a
+ * minute the words count seconds ("in 9s", "9s ago"), so it moves each second
+ * then. Else it moves each 10s, and the view does not draw again for nothing.
+ */
+export function useNearClock(
+  times: readonly (number | null | undefined)[],
+): number {
+  return useClockValue((now) => {
+    const near = times.some(
+      (at) =>
+        typeof at === "number" &&
+        now >= at - MINUTE &&
+        // One step longer, or the slower clock goes back to the seconds.
+        now < at + MINUTE + STEP,
+    )
+    return near ? now : Math.floor(now / STEP) * STEP
+  })
+}

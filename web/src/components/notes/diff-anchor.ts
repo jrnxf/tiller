@@ -219,15 +219,22 @@ export function movedRows(
   return first === undefined || last === undefined ? null : [first, last]
 }
 
-/** The row nearest to where the end of an anchor was, or -1 with no line. */
+/**
+ * The row nearest to where the end of an anchor was. A diff with no line on
+ * that side (the file is a new one now) gives the row by the numbers of the
+ * other side. -1 with no line at all.
+ */
 export function nearestRow(lines: readonly DiffLine[], on: DiffAnchor): number {
   let best = -1
-  let least = Infinity
-  for (const [index, line] of lines.entries()) {
-    const number = numberOn(line, on.side)
-    if (number === null || Math.abs(number - on.end) >= least) continue
-    best = index
-    least = Math.abs(number - on.end)
+  for (const side of [on.side, on.side === "old" ? "new" : "old"] as const) {
+    let least = Infinity
+    for (const [index, line] of lines.entries()) {
+      const number = numberOn(line, side)
+      if (number === null || Math.abs(number - on.end) >= least) continue
+      best = index
+      least = Math.abs(number - on.end)
+    }
+    if (best !== -1) return best
   }
   return best
 }

@@ -42,7 +42,7 @@ export const LIMIT = 8 * 1024 * 1024
 const BUDGET = 32 * 1024 * 1024
 const UNCOUNTED = { added: 0, removed: 0, uncounted: true } as const
 export const EMPTY = Buffer.alloc(0)
-const LINK = "120000"
+export const LINK = "120000"
 export const GITLINK = "160000"
 
 // The old side of each change. An absent value is a new path. With
@@ -104,17 +104,22 @@ function flag(value: string | undefined, fallback: boolean) {
   return value === undefined ? fallback : !/^(?:false|off|no|0|)$/i.test(value)
 }
 
+/** The index of a work tree. */
+export function indexPath(top: string, gitDir: string) {
+  return resolve(top, process.env.GIT_INDEX_FILE ?? join(gitDir, "index"))
+}
+
 async function readIndex(
   top: string,
   gitDir: string,
   git: Git,
   memo: FileMemo,
   signal: AbortSignal,
-  only: string[],
+  only: readonly string[],
 ) {
   // A concurrent replacement must never give an old listing a newer
   // cutoff. Only reuse a snapshot outside the timestamp grain of a write.
-  const path = resolve(top, process.env.GIT_INDEX_FILE ?? join(gitDir, "index"))
+  const path = indexPath(top, gitDir)
   const info = await stat(path, { bigint: true }).catch(() => null)
   const indexTime = info
     ? Number(info.mtimeNs / 1_000_000n) +
@@ -990,7 +995,7 @@ async function filteredPaths(
 
 /**
  * Each path that can have a change, and the settings that a comparison
- * needs. With `only`, git lists that path alone. The caller then runs git
+ * needs. With `only`, git lists those paths alone. The caller then runs git
  * with literal pathspecs.
  */
 export async function listCandidates(
@@ -1001,13 +1006,19 @@ export async function listCandidates(
   git: Git,
   memo: FileMemo,
   signal: AbortSignal,
-  only?: string,
+  only: readonly string[] = [],
 ) {
-  const at = only === undefined ? [] : [only]
   const [{ indexTime, entries }, staged, committed, other, config] =
     await Promise.all([
-      readIndex(top, gitDir, git, memo, signal, only ? ["--", only] : []),
-      git(["diff-index", "--cached", ...RAW, from, "--", ...at]),
+      readIndex(
+        top,
+        gitDir,
+        git,
+        memo,
+        signal,
+        only.length > 0 ? ["--", ...only] : [],
+      ),
+      git(["diff-index", "--cached", ...RAW, from, "--", ...only]),
       base && base !== from
         ? git([
             "diff-tree",
@@ -1017,10 +1028,10 @@ export async function listCandidates(
             base,
             from,
             "--",
-            ...at,
+            ...only,
           ])
         : "",
-      git(["ls-files", "--others", "--exclude-standard", "-z", "--", ...at]),
+      git(["ls-files", "--others", "--exclude-standard", "-z", "--", ...only]),
       git([
         "config",
         "--null",

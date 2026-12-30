@@ -6,6 +6,7 @@ import type { FileContent } from "@/api/review"
 
 const WORDS = {
   no_lines: "No line changed in this file.",
+  moved: "Renamed. The content is the same.",
   binary: "Binary file. No text diff.",
   too_large: "Too large to show here.",
   gone: "This file has no change now.",
