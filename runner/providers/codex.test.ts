@@ -1,9 +1,9 @@
-import { afterEach, expect, test } from "bun:test"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { afterEach, expect, setSystemTime, test } from "bun:test"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { codexForSettings, codexUpdate } from "./codex"
+import { codexForSettings, codexUpdate, waitForCodexModels } from "./codex"
 
 const folders: string[] = []
 
@@ -45,6 +45,29 @@ test("only a Codex that ends by itself has a command that shows why", async () =
     command: `${broken.path} app-server`,
     toSee: true,
   })
+})
+
+// The bug: a new Codex thread during the check of Settings starts a second
+// Codex, about 100 MB each, while the first one can answer both.
+test("a new thread and Settings share the check of Codex that runs", async () => {
+  const { folder, path } = script("")
+  const starts = join(folder, "starts")
+  writeFileSync(
+    path,
+    `#!/bin/sh\necho start >> '${starts}'\nsleep 0.3\nexit 3\n`,
+  )
+  const count = () => readFileSync(starts, "utf8").trim().split("\n").length
+  try {
+    await statusOf(path)
+    expect(count()).toBe(1)
+    // The next check of Settings is due.
+    setSystemTime(new Date(Date.now() + 60_000))
+    codexForSettings(path)
+    await waitForCodexModels(path)
+    expect(count()).toBe(2)
+  } finally {
+    setSystemTime()
+  }
 })
 
 // The bug: Settings gives the npm command to an owner who installed Codex with

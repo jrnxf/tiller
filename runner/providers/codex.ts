@@ -287,22 +287,21 @@ export function codexPath() {
   return findOwnerTool("codex")
 }
 
-let cached:
-  | {
-      path: string
-      until: number
-      /** True or false once the probe answered. */
-      ready?: boolean
-      answer: Promise<Probe>
-    }
-  | undefined
+type Entry = {
+  path: string
+  until: number
+  /** True or false once the probe answered. */
+  ready?: boolean
+  answer: Promise<Probe>
+}
+let cached: Entry | undefined
 // The answer of the last probe that answered, for the limits read. It stays
 // when the cache ends and while a new probe runs.
 let lastAnswer: { path: string; ready: boolean } | undefined
-// The last ended probe, for the row in Settings, and the path of the one that
-// runs. Settings asks for a new probe sooner than the cache ends.
+// The last ended probe, for the row in Settings, and the one that runs, which
+// every reader shares. Settings asks for a new probe sooner than the cache ends.
 let ended: (Ended & { path: string; probe: Probe }) | undefined
-let probing: string | undefined
+let running: Entry | undefined
 // The models of the last probe that answered ready. The thread host reads
 // the models of a new driver at once, to check the effort of the create.
 let lastModels: ProviderInfo["models"] = []
@@ -324,16 +323,16 @@ export function smallCodexModel(): string | null {
 /**
  * Waits until `codexModels` holds the models, for the create of a Codex
  * thread. With no ready probe yet, it waits for the probe that runs (at the
- * start of the runner), or starts one in place of a probe that failed. The
+ * start of the runner, or for Settings), or starts one in place of a probe that failed. The
  * probe ends within its timeout, and the wait does too: then the create
  * goes on, and the host refuses an effort that it cannot check.
  */
-export async function waitForCodexModels(): Promise<void> {
-  if (lastModels.length > 0 || !codexPath()) return
+export async function waitForCodexModels(path = codexPath()): Promise<void> {
+  if (lastModels.length > 0 || !path) return
   if (cached?.ready === false) cached = undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   await Promise.race([
-    codexProvider(),
+    codexProvider(path),
     new Promise((resolve) => {
       timer = setTimeout(resolve, PROBE_TIMEOUT_MS)
     }),
@@ -352,24 +351,16 @@ export function codexAnsweredNotReady(): boolean {
   return path !== null && lastAnswer?.path === path && !lastAnswer.ready
 }
 
-export function codexProvider(path = codexPath()) {
-  if (!path) {
-    cached = undefined
-    return unavailable({ notReady: "not_installed", reason: installCodex })
-  }
-  const stale = cached?.path === path ? cached : undefined
-  if (stale && Date.now() < stale.until) return stale.answer
+/** The probe of this Codex that runs, or a new one. */
+function runProbe(path: string): Entry {
+  if (running?.path === path) return running
   const startedAt = Date.now()
-  probing = path
-  const entry: NonNullable<typeof cached> = {
-    path,
-    until: Infinity,
-    answer: probeCodex(path),
-  }
+  const entry: Entry = { path, until: Infinity, answer: probeCodex(path) }
+  running = entry
   void entry.answer.then((probe) => {
     const { provider } = probe
     const endedAt = Date.now()
-    if (probing === path) probing = undefined
+    if (running === entry) running = undefined
     ended = {
       path,
       probe,
@@ -379,10 +370,22 @@ export function codexProvider(path = codexPath()) {
     }
     entry.ready = provider.ready
     lastAnswer = { path, ready: provider.ready }
-    entry.until = Date.now() + (provider.ready ? 600_000 : 15_000)
+    entry.until = endedAt + (provider.ready ? 600_000 : 15_000)
     if (provider.ready) lastModels = provider.models
-    if (stale && cached === stale) cached = entry
+    // It takes the place of the last answer, which showed while it ran.
+    if (cached?.path === path) cached = entry
   })
+  return entry
+}
+
+export function codexProvider(path = codexPath()) {
+  if (!path) {
+    cached = undefined
+    return unavailable({ notReady: "not_installed", reason: installCodex })
+  }
+  const stale = cached?.path === path ? cached : undefined
+  if (stale && Date.now() < stale.until) return stale.answer
+  const entry = runProbe(path)
   if (!stale) {
     cached = entry
     return entry.answer
@@ -473,14 +476,14 @@ export function codexForSettings(path = codexPath()): ProviderInfo {
     return { ...provider, status: { checked: true, checking: false, problem } }
   }
   const last = ended?.path === path ? ended : undefined
-  if (probing !== path && isDue(last ?? null, Date.now())) {
+  if (running?.path !== path && isDue(last ?? null, Date.now())) {
     if (cached?.path === path) cached.until = 0
     void codexProvider(path)
   }
   const status: AgentStatus = statusOf(
     last ?? null,
     last ? factsOf(path, last.probe) : {},
-    probing === path,
+    running?.path === path,
     Date.now(),
   )
   const provider: ProviderInfo = last?.probe.provider ?? {
