@@ -69,7 +69,7 @@ No page read gives the size of Mermaid in a bundle. The diagram issue measures i
 - **Allowed places.** The folder of the thread, its folder of copies, and the temp folders. Agents save screenshots in a temp folder: Claude Code gives its agent one, and [Codex](https://developers.openai.com/codex/agent-approvals-security.md) counts `/tmp` as part of the workspace.
 - **Entry.** `chat.show` gets an optional `width` and `height`. An older app ignores them. An entry with no size gets a place of a fixed size.
 - **Door.** No change. `GET /v1/attachments/:id` needs a paired device, and sends the type of the content, `nosniff` and a policy with no script.
-- **View.** The image stands after the last text before the call, outside the fold. Its place comes from its size, at most 224px tall, so nothing moves when the bytes come. Under it is the caption or the file name. A press opens the full view of the attachments. There, a quiet checkerboard is behind an image with no background. A file that is gone shows "Image not available".
+- **View.** The image stands after the last text before the call, outside the fold. Its place comes from its size, at most 224px tall, so nothing moves when the bytes come. Under it is the caption or the file name. A press opens the full view of the attachments, with the caption as its title. There, a quiet checkerboard is behind an image with no background. A file that is gone shows "Image not available".
 
 **The threats.**
 

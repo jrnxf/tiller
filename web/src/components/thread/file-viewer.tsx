@@ -148,7 +148,7 @@ function Lightbox({
       >
         <div className="flex h-13 shrink-0 items-center gap-2.5 pr-3 pl-4.5">
           <DialogPrimitive.Title className="truncate text-sm font-medium">
-            {file.name}
+            {file.caption ?? file.name}
           </DialogPrimitive.Title>
           <span className="shrink-0 text-xs text-white/60 num">
             {many && `${index + 1} of ${files.length} · `}
@@ -227,7 +227,7 @@ function Stage({ file, close }: { file: ViewFile; close: () => void }) {
         // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- the full size is a zoom for a pointer: the keyboard has the zoom of the browser and Download
         <img
           src={url}
-          alt={file.name}
+          alt={file.caption ?? file.name}
           onError={() => setBroken(true)}
           onLoad={({ currentTarget: img }) =>
             setLarger(
