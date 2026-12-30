@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import { expect, test } from "bun:test"
 
 import { type Command, type Draft, type SendHow } from "../../protocol"
+import { memoryStorage } from "../threads"
 import { openOutbox, type OutboxBody, type OutboxRow } from "./outbox"
 
 const until = async (what: () => boolean) => {
@@ -242,4 +243,29 @@ test("four dropped connections and one error gave up my message", async () => {
   await until(() => mac.turns.length > 0)
   expect(mac.turns).toEqual(["keep on"])
   page.close()
+})
+
+test("I reloaded right after Send, and my message was gone", async () => {
+  const mac = machineOf("reload")
+  const storage = memoryStorage()
+  // The page ends before its database opens, and it reaches no machine.
+  const { open } = indexedDB
+  indexedDB.open = () => new EventTarget() as IDBOpenDBRequest
+  const never = () => new Promise<Response>(() => {})
+  const page = openOutbox({ ...mac, fetch: never, storage })
+  void page.send(message("keep me", "one"), "reload")
+  indexedDB.open = open
+
+  const next = openOutbox({ ...mac, fetch: mac.fetch, storage })
+  next.wake()
+  await until(() => mac.turns.length > 0)
+  await until(() => next.snapshot().rows.length === 0)
+  next.close()
+
+  // The page after it finds nothing to send again.
+  const last = openOutbox({ ...mac, fetch: mac.fetch, storage })
+  await last.ready
+  expect(last.snapshot().rows).toEqual([])
+  expect(mac.turns).toEqual(["keep me"])
+  last.close()
 })

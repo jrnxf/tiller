@@ -11,6 +11,9 @@
 // - A take back is true: it works only for a command that never left. A probe
 //   goes before each send, so a machine that is off costs no command that.
 // - A command that is not in the store never "waits": `send` rejects.
+// - The write to the store takes some milliseconds, and the field is empty by
+//   then. So a message is first in `HANDOVER_KEY`, which a page writes at once,
+//   and the next page takes what is still there.
 // - Only the code `signin_required` says that the machine removed this device,
 //   and ends the outbox. A proxy at the address can answer a plain 401: the
 //   machine is then away, and each command waits.
@@ -30,12 +33,15 @@ import {
   type Command,
   type Refusal,
 } from "../../protocol"
-import { readInfo, SourceError, type Fetch } from "../threads"
+import { readInfo, SourceError, type Fetch, type StoragePort } from "../threads"
 
 const NAME = "tiller-outbox"
 
 /** A change of the shape only adds: these records exist nowhere else. */
 const VERSION = 1
+
+/** The messages that the store does not have yet, by the id of the command. */
+const HANDOVER_KEY = "tiller.outbox.handover.v1"
 
 /** The header with the id of a change that is no command of a thread. */
 export const CHANGE_KEY_HEADER = "Idempotency-Key"
@@ -196,7 +202,12 @@ export type OutboxOptions = {
   now?: () => number
   /** The locks of the browser, or null for none. */
   locks?: Pick<LockManager, "request"> | null
+  /** The storage of the browser that writes at once, or null for none. */
+  storage?: StoragePort | null
 }
+
+/** A command before the database gives it its place. */
+type NewRow = Omit<OutboxRow, "order">
 
 type OutboxSchema = DBSchema & {
   commands: { key: number; value: OutboxRow; indexes: { base: string } }
@@ -233,12 +244,62 @@ const wait = (ms: number) =>
 const laneOf = (id: string, body: OutboxBody) =>
   body.kind === "command" ? body.command.thread : (body.change.automation ?? id)
 
+const isMessage = (body: OutboxBody) =>
+  body.kind === "command" && body.command.type === "message.send"
+
+/** The storage of the window. A browser can refuse each access. */
+const windowStorage: StoragePort = {
+  get: (key) => globalThis.localStorage?.getItem(key) ?? null,
+  set: (key, value) => globalThis.localStorage?.setItem(key, value),
+}
+
+/** The messages between the field and the store, of all machines. */
+function handoverOf(storage: StoragePort | null) {
+  const read = (): Record<string, NewRow> => {
+    try {
+      const held: unknown = JSON.parse(storage?.get(HANDOVER_KEY) ?? "{}")
+      return held !== null && typeof held === "object"
+        ? (held as Record<string, NewRow>)
+        : {}
+    } catch {
+      return {}
+    }
+  }
+  const write = (rows: Record<string, NewRow>) => {
+    try {
+      storage?.set(HANDOVER_KEY, JSON.stringify(rows))
+    } catch {
+      // A private window or a full storage: only the store keeps it.
+    }
+  }
+  return {
+    of: (base: string) =>
+      Object.values(read()).filter((row) => row.base === base),
+    put: (row: NewRow) => write({ ...read(), [row.id]: row }),
+    drop(gone: (row: NewRow) => boolean) {
+      const rows = Object.entries(read())
+      const left = rows.filter(([, row]) => !gone(row))
+      if (left.length < rows.length) write(Object.fromEntries(left))
+    },
+  }
+}
+
+/** Adds a command, once: another page can have added it. */
+async function addOnce(store: Commands, row: NewRow) {
+  const rows = await store.index("base").getAll(row.base)
+  // The database gives the order.
+  if (!rows.some(({ id }) => id === row.id)) await store.add(row as OutboxRow)
+}
+
 export function openOutbox(options: OutboxOptions): Outbox {
   const { base, fetch, now = Date.now } = options
   const locks =
     options.locks === undefined
       ? ((globalThis.navigator as Navigator | undefined)?.locks ?? null)
       : options.locks
+  const handover = handoverOf(
+    options.storage === undefined ? windowStorage : options.storage,
+  )
 
   let opening: Promise<Db> | null = null
   let snapshot: OutboxSnapshot = { rows: [], ended: new Map() }
@@ -587,9 +648,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
    * none, because it is the answer to each send of the id.
    */
   async function refuse(row: OutboxRow, reason: Refusal, starts = 0) {
-    const isMessage =
-      row.body.kind === "command" && row.body.command.type === "message.send"
-    const drop = callers.has(row.id) && !isMessage
+    const drop = callers.has(row.id) && !isMessage(row.body)
     tell(row.id, { state: "refused", reason })
     await change(row.id, (one) =>
       drop ? "drop" : { ...one, state: "refused", reason, starts },
@@ -725,6 +784,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
   async function empty() {
     // No send of this page follows, also when the device refuses the write.
     stop()
+    handover.drop((row) => row.base === base)
     show([])
     for (;;) {
       try {
@@ -743,7 +803,26 @@ export function openOutbox(options: OutboxOptions): Outbox {
     announce({ base, cleared: true })
   }
 
-  const ready = reload().catch(() => undefined)
+  /** Takes the messages of a page that ended before its write did. */
+  async function takeOver() {
+    const rows = handover.of(base)
+    if (rows.length === 0) return
+    await write(async (store) => {
+      // A clear came first, and its delete does not see a later row.
+      if (closed) return
+      for (const row of rows) await addOnce(store, row)
+    })
+    handover.drop(({ id }) => rows.some((row) => row.id === id))
+    announce({ base })
+    // The look of a wake can be over already.
+    if (started) drain()
+  }
+
+  const ready = takeOver()
+    // The device refused it. They stay for the next page.
+    .catch(() => undefined)
+    .then(() => reload())
+    .catch(() => undefined)
 
   return {
     snapshot: () => snapshot,
@@ -755,7 +834,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
     async send(body, machine) {
       const id = body.kind === "command" ? body.command.id : crypto.randomUUID()
       if (closed) throw new CannotWait()
-      const row: Omit<OutboxRow, "order"> = {
+      const row: NewRow = {
         base,
         machine,
         id,
@@ -767,13 +846,17 @@ export function openOutbox(options: OutboxOptions): Outbox {
         state: "waiting",
         reason: null,
       }
+      // Before the first wait: the caller empties the field now. The draft of a
+      // new thread stays in a store of its own until the thread is there.
+      if (isMessage(body)) handover.put(row)
+      const held = () => handover.drop((one) => one.id === id)
       try {
-        // The database gives the order.
-        return await follow(id, () =>
-          write((store) => store.add(row as OutboxRow)),
-        )
+        return await follow(id, async () => {
+          await write((store) => addOnce(store, row))
+          held()
+        })
       } catch {
-        return direct(id, body, machine)
+        return await direct(id, body, machine).finally(held)
       }
     },
     async takeBack(id) {
@@ -816,7 +899,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
                 ? { ...body, command: { ...body.command, id: next } }
                 : body,
             ...(unsure && was !== undefined && { first: was }),
-          } as Omit<OutboxRow, "order"> as OutboxRow)
+          } as NewRow as OutboxRow)
         }),
       )
     },
