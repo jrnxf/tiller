@@ -99,6 +99,7 @@ import {
 import { useIsPhone } from "@/hooks/use-media-query"
 import { useClockValue } from "@/lib/clock"
 import { OpenPathContext, type OpenTarget, useOpenInEditor } from "@/lib/editor"
+import { setThreadChanged } from "@/lib/review-entry"
 import { shell } from "@/lib/shell"
 import { setThreadAtEnd } from "@/lib/thread-at-end"
 import { cn } from "@/lib/utils"
@@ -141,6 +142,12 @@ export type ThreadSlots = {
    * (thread family spec 5.2). The panel at the right stays.
    */
   family?: React.ReactNode
+  /**
+   * The review of the changes, over the whole view (review screen spec
+   * 3.1). The view under it stays mounted and keeps its place, its draft and
+   * its terminal, but it takes no press and no key.
+   */
+  review?: React.ReactNode
 }
 
 /** What a slot reads of the thread: its log, its turns and the end scroll. */
@@ -781,7 +788,7 @@ export function ThreadViewSkeleton({
   slots = {},
 }: {
   threadId?: string
-  slots?: Pick<ThreadSlots, "views" | "family">
+  slots?: Pick<ThreadSlots, "views" | "family" | "review">
 }) {
   const phone = useIsPhone()
   const head = useSummaryHead(threadId)
@@ -794,6 +801,7 @@ export function ThreadViewSkeleton({
       <ThreadComposerSkeleton />
     </>
   )
+  if (slots.review !== undefined) return slots.review
   if (phone) {
     return (
       <div
@@ -1637,6 +1645,30 @@ function Turns({
 }
 
 /**
+ * The focus goes back to the part that had it when the review closes
+ * (review screen spec 3.1): the row or the button that opened it. Gives the
+ * ref for the last part of the view that took the focus. `fallback` takes
+ * it when that part is gone, as a row of the phone sheet is.
+ */
+function useFocusBack(
+  covered: boolean,
+  fallback: React.RefObject<HTMLElement | null>,
+) {
+  const last = React.useRef<HTMLElement | null>(null)
+  const wasCovered = React.useRef(covered)
+  React.useLayoutEffect(() => {
+    const opens = wasCovered.current && !covered
+    wasCovered.current = covered
+    if (!opens) return
+    const target = last.current?.checkVisibility()
+      ? last.current
+      : fallback.current
+    target?.focus({ preventScroll: true })
+  }, [covered, fallback])
+  return last
+}
+
+/**
  * The contexts of the view, with the file opener of "Open in" (desktop
  * shell issue 17): a Changes row and a link of a message read it. The
  * stored entries have a context of their own, so a delta keeps its value.
@@ -1759,6 +1791,10 @@ export function ThreadView({
   const phone = useIsPhone()
   const [moreOpen, setMoreOpen] = React.useState(false)
   const moreButton = React.useRef<HTMLButtonElement>(null)
+  const reviewing = slots.review !== undefined
+  // The review opens from the sheet too, and covers it.
+  if (reviewing && moreOpen) setMoreOpen(false)
+  const lastFocusRef = useFocusBack(reviewing, moreButton)
   const sendScrollRef = React.useRef<(() => () => void) | null>(null)
   const toEnd = React.useCallback(
     () => sendScrollRef.current?.() ?? (() => {}),
@@ -1838,6 +1874,17 @@ export function ThreadView({
     [openIn, openLast],
   )
 
+  const hasChanges =
+    log.state !== null &&
+    typeof log.state.changes === "object" &&
+    (log.state.changes.uncommitted.files.length > 0 ||
+      Boolean(log.state.changes.branch?.files.length))
+  React.useEffect(() => {
+    if (threadId === undefined) return
+    setThreadChanged(threadId, hasChanges)
+    return () => setThreadChanged(threadId, false)
+  }, [threadId, hasChanges])
+
   if (connection === "not_found") return <ThreadGone />
   if (!log.live && log.entries.length === 0) {
     return slots.down === undefined ? (
@@ -1862,7 +1909,19 @@ export function ThreadView({
     <ViewContexts view={context} entries={log.entries} openPath={openPath}>
       <ThreadViewContext value={slotState}>
         <ThreadLogContext value={log}>
-          <div data-slot="thread-view" className="flex h-full min-h-0 flex-col">
+          <div
+            data-slot="thread-view"
+            // The review covers the view. It keeps its size, so its scroll
+            // place, its terminal and its composer stay as they are.
+            inert={reviewing}
+            onFocus={(event) => {
+              lastFocusRef.current = event.target
+            }}
+            className={cn(
+              "flex h-full min-h-0 flex-col",
+              reviewing && "invisible",
+            )}
+          >
             {phone ? (
               <PhoneHeader
                 title={title}
@@ -1978,6 +2037,7 @@ export function ThreadView({
               </PhoneSheet>
             )}
           </div>
+          {slots.review}
         </ThreadLogContext>
       </ThreadViewContext>
     </ViewContexts>

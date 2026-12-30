@@ -1,0 +1,249 @@
+// The header of the review (review screen spec 3.2). Its width decides what
+// it shows: under 780px the counts go, under 640px the words get short.
+//
+// "n of m viewed" (issue 06) goes at the start of the group at the right.
+import {
+  ArrowLeftIcon,
+  CheckIcon,
+  ExternalLinkIcon,
+  ListTreeIcon,
+  RefreshCwIcon,
+} from "lucide-react"
+import * as React from "react"
+
+import { Counts } from "./parts"
+import { WrapToggle } from "@/components/chat/wrap-toggle"
+import { DiffLayoutToggle } from "@/components/notes/diff-card"
+import { SidebarButton } from "@/components/page"
+import { ChoiceControl } from "@/components/settings-row"
+import { Button } from "@/components/ui/button"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import { useIsPhone } from "@/hooks/use-media-query"
+
+import type { ChangesView } from "@jrnxf/tiller/chat/client"
+
+import type { Refreshed } from "./use-review-reads"
+
+/** The time that the result of a refresh shows. */
+const CHECK_MS = 1200
+
+/** The color of the icon of a button: quiet until a hover or a press. */
+const ICON =
+  "text-muted-foreground group-hover/button:text-foreground group-aria-pressed/button:text-foreground"
+
+function IconButton({
+  label,
+  children,
+  ...props
+}: { label: string } & React.ComponentProps<typeof Button>) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant={props["aria-pressed"] === true ? "secondary" : "ghost"}
+            size="icon-sm"
+            aria-label={label}
+            {...props}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+export type ReviewHeaderProps = {
+  title: string
+  onClose: () => void
+  /** The rail, or null when there is no file to list. */
+  rail: { open: boolean; onToggle: (pointer: boolean) => void } | null
+  /** The switch of the views, or null for a thread with one view. */
+  views: {
+    view: ChangesView
+    base: string
+    onPick: (view: ChangesView) => void
+  } | null
+  /** The count of the files and their lines, or null with no list. */
+  sum: {
+    files: number
+    more: number
+    added: number
+    removed: number
+    title: string
+  } | null
+  noSplit: string | undefined
+  wrap: boolean
+  onWrap: (wrap: boolean) => void
+  /** Reads the diffs again, and says what it found. */
+  onRefresh: () => Promise<Refreshed>
+  pullRequest: string | null
+}
+
+export function ReviewHeader({
+  title,
+  onClose,
+  rail,
+  views,
+  sum,
+  noSplit,
+  wrap,
+  onWrap,
+  onRefresh,
+  pullRequest,
+}: ReviewHeaderProps) {
+  const phone = useIsPhone()
+  return (
+    <header className="@container/review flex h-13 shrink-0 items-center border-b">
+      <div className="flex h-full w-full min-w-0 items-center gap-2 px-3.5 @max-[640px]/review:px-3 @max-[460px]/review:gap-1">
+        {/* The window bar while the sidebar is hidden. The phone has the
+            back button below. */}
+        {!phone && <SidebarButton />}
+        <IconButton label="Back to the thread" onClick={onClose}>
+          <ArrowLeftIcon className={ICON} />
+        </IconButton>
+        <h1 className="flex min-w-0 items-baseline gap-2 text-sm @max-[460px]/review:sr-only">
+          <span className="font-semibold">Changes</span>
+          <span
+            className="min-w-0 truncate font-normal text-muted-foreground"
+            title={title}
+          >
+            {title}
+          </span>
+        </h1>
+        <span
+          aria-hidden
+          className="mx-0.5 h-4 w-px shrink-0 bg-border @max-[640px]/review:hidden"
+        />
+        {rail !== null && (
+          <IconButton
+            label={rail.open ? "Hide the files" : "Show the files"}
+            aria-pressed={rail.open}
+            onClick={(event) => rail.onToggle(event.detail > 0)}
+          >
+            <ListTreeIcon className={ICON} />
+          </IconButton>
+        )}
+        {views !== null && (
+          <div className="shrink-0">
+            <ChoiceControl
+              label="Changes to show"
+              value={views.view}
+              choices={[
+                {
+                  value: "branch",
+                  label: "Branch",
+                  title: `Each change since the branch left ${views.base}`,
+                },
+                {
+                  value: "uncommitted",
+                  label: "Uncommitted",
+                  title: "The changes that are not committed",
+                },
+              ]}
+              onChange={views.onPick}
+            />
+          </div>
+        )}
+        {sum !== null && (
+          <span className="flex shrink-0 items-center gap-2 text-xs whitespace-nowrap text-muted-foreground num @max-[780px]/review:hidden">
+            <span title={sum.title}>
+              {sum.files + sum.more}{" "}
+              {sum.files + sum.more === 1 ? "file" : "files"}
+            </span>
+            {sum.more === 0 && (
+              <Counts
+                added={sum.added}
+                removed={sum.removed}
+                className="gap-1.25 font-sans meta-size"
+              />
+            )}
+          </span>
+        )}
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 @max-[460px]/review:gap-0.5">
+          {/* A split needs 700px, so a narrow review has one layout. */}
+          <span className="contents @max-[640px]/review:hidden">
+            <DiffLayoutToggle noSplit={noSplit} />
+          </span>
+          <WrapToggle wrap={wrap} onChange={onWrap} />
+          <Refresh onRefresh={onRefresh} />
+          {pullRequest !== null && (
+            <Button
+              variant="ghost"
+              size="sm"
+              nativeButton={false}
+              render={
+                <a
+                  href={pullRequest}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label="Open PR"
+                />
+              }
+            >
+              <span>
+                <span className="@max-[780px]/review:hidden">Open </span>PR
+              </span>
+              <ExternalLinkIcon className="size-3 text-muted-foreground @max-[460px]/review:hidden" />
+            </Button>
+          )}
+        </div>
+      </div>
+    </header>
+  )
+}
+
+/** What a screen reader hears. A change shows in the diffs. */
+const FOUND = {
+  same: "The changes are up to date",
+  changed: "",
+  failed: "Some changes could not be read",
+  left: "",
+} as const
+
+/**
+ * A refresh that finds no change says so with a check mark. After a failed
+ * read the box of the file has the reason, so the button shows nothing.
+ */
+function Refresh({ onRefresh }: { onRefresh: () => Promise<Refreshed> }) {
+  const [found, setFound] = React.useState<Refreshed | null>(null)
+  const timer = React.useRef<ReturnType<typeof setTimeout>>(undefined)
+  const turn = React.useRef(0)
+  React.useEffect(
+    () => () => {
+      turn.current = -1
+      clearTimeout(timer.current)
+    },
+    [],
+  )
+  const press = async () => {
+    turn.current += 1
+    const own = turn.current
+    clearTimeout(timer.current)
+    setFound(null)
+    const next = await onRefresh()
+    if (turn.current !== own) return
+    setFound(next)
+    timer.current = setTimeout(() => setFound(null), CHECK_MS)
+  }
+  return (
+    <>
+      <IconButton label="Read the changes again" onClick={() => void press()}>
+        {found === "same" ? (
+          <CheckIcon className="size-3.5 text-pass" />
+        ) : (
+          <RefreshCwIcon className={`size-3.5 ${ICON}`} />
+        )}
+      </IconButton>
+      <span role="status" className="sr-only">
+        {found === null ? "" : FOUND[found]}
+      </span>
+    </>
+  )
+}

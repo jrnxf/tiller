@@ -436,6 +436,9 @@ export function QuestionCardView({
   const keys = React.useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing) return
     if (event.metaKey || event.ctrlKey || event.altKey) return
+    // The review covers the thread: the card is out of sight, and a key of
+    // the review must not answer or skip the question.
+    if (cardRef.current?.closest("[inert]")) return
     const target = event.target
     const own = target === inputRef.current
     if (!own && isTextTarget(target)) return
