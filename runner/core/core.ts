@@ -1001,7 +1001,13 @@ export function startRunner(options: RunnerOptions): Runner {
         if (stopped || hosts.get(thread) !== host) return
         children.turnEnded(thread, turn, result)
       },
-      onUntitled: (turn) => void writeTitle(thread, turn),
+      // A title is never worth the runner: a failed read or write of the
+      // store keeps the first message.
+      onUntitled: (turn) => {
+        writeTitle(thread, turn).catch(() =>
+          console.error("runner: no thread title: the store failed"),
+        )
+      },
       working: (folder) => workingIn(checkoutOf(folder), workNow()),
       // "" for a thread with no title, undefined for no thread: a link to
       // a thread that is gone gets its own reference block.
