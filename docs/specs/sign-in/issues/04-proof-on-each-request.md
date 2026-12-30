@@ -12,7 +12,7 @@ Wave 2. Spec: [sign-in and pairing](../spec.md), sections 5.1, 5.9 and 5.13, rul
    3. The proof: a public path, a token of today on a route that takes it, a device credential, or a runner credential on the line path. Else 401 with `signin_required`. A credential of the wrong kind gets 403 with `credential_kind`.
    4. The `Origin` check on a request that changes state and carries a cookie. A request with a bearer skips it.
    5. The size cap and the JSON check, unchanged.
-2. The proof reads the cookie `__Host-agents_session` or `Authorization: Bearer agd_…` or `agr_…`, and checks it with the code of issue 01. It runs on each peer, loopback too.
+2. The proof reads the cookie `__Host-tiller_session` or `Authorization: Bearer agd_…` or `agr_…`, and checks it with the code of issue 01. It runs on each peer, loopback too.
 3. A route mark for the public paths, in `platform/http/router.ts`. The public paths, and no others: the files of the web build and the sign-in page, `GET /v1/info`, `POST /v1/pair/redeem`, the webhook routes (`exemptOrigin` today), and the health check of the host if one exists.
 4. A route mark for the paths that a runner credential reaches. Today that is `DELETE /v1/runners/current` and the line path. The hub copy spec adds its two file paths (hub copy issue 10) through this mark.
 5. `GET /v1/info` on the hub: the kind `hub`, its id, its name and its versions. The hub id is the UUID of the `hub_identity` table of issue 01.
@@ -59,4 +59,4 @@ Changed: `platform/http/guards.ts`, `platform/http/router.ts` (the two marks), `
 
 ## Dependencies
 
-Issue 01 (the check of a credential). Issue 03 (the error codes). Issue 06 must land first or in the same release: after this issue, the command line of the host needs the runs token on loopback. The release notes say that the owner runs `agents pair` on the host right after the deploy.
+Issue 01 (the check of a credential). Issue 03 (the error codes). Issue 06 must land first or in the same release: after this issue, the command line of the host needs the runs token on loopback. The release notes say that the owner runs `tiller pair` on the host right after the deploy.

@@ -4,13 +4,12 @@
 // delta has no cursor and the store does not hold it, so the host keeps
 // this in memory, from the frames that it shows to its readers. After a
 // restart it is empty: the resumed turn writes its text again, and the
-// result of a call holds its output. It follows `platform/runs/live-buffer.ts`
-// of the service, which gives the same frame.
+// result of a call holds its output.
 import type {
   OpenBlock,
   OpenState,
   OpenToolOutput,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 import type { HostFrame } from "./host"
 
@@ -116,7 +115,7 @@ export function trackOpen(): OpenTracker {
           return
         }
         // The `tool.input` entry holds the whole command, so no snapshot
-        // holds it (as in the service).
+        // holds it.
         case "command.delta":
           return
       }

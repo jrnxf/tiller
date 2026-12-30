@@ -9,8 +9,8 @@ import {
   noteGist,
   noteKind,
   type NoteKind,
-} from "@jrnxf/agents/chat/client"
-import { knownAnchor } from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/client"
+import { knownAnchor } from "@jrnxf/tiller/chat/protocol"
 import {
   FileDiffIcon,
   MousePointerClickIcon,
@@ -26,7 +26,7 @@ import { appDrafts } from "@/api/thread-drafts"
 import { useThreadActions } from "@/components/thread/thread-actions"
 import { cn } from "@/lib/utils"
 
-import type { Note } from "@jrnxf/agents/chat/protocol"
+import type { Note } from "@jrnxf/tiller/chat/protocol"
 
 const NO_NOTES: readonly Note[] = []
 

@@ -1,6 +1,6 @@
 # The composer may jump on a return to a thread with an open drawer
 
-Status: open. Found in the review of PR 789. Measure first. Not built.
+Status: built in PR 966. Measured: the composer jumped 280px for one frame in 4 of 20 returns. The drawer host now opens in a layout effect, as step 2 said: 0 of 20.
 
 Spec: [the screens of a thread](../spec.md), section 5.16, the terminal drawer, and section 4, rule 3 (no layout shift).
 

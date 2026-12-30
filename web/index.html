@@ -14,18 +14,316 @@
     />
     <meta
       name="theme-color"
-      content="#0a0a0a"
+      content="#181818"
       media="(prefers-color-scheme: dark)"
     />
     <!-- Sets the theme class before the first paint. -->
     <script src="/theme.js"></script>
+    <!-- The switches of the boot frame in the body, which theme.js sets. -->
+    <style>
+      :root[data-boot="off"] [data-slot="boot-frame"],
+      :root[data-keys="mac"] [data-boot-keys="other"],
+      :root:not([data-keys="mac"]) [data-boot-keys="mac"] {
+        display: none;
+      }
+    </style>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="tiller" />
     <title>tiller</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!--
+        The boot frame: the first frame of the app shell (components/shell.tsx,
+        thin-sidebar.tsx and window-bar.tsx), as plain markup, so the sidebar
+        paints with the HTML and the stylesheet, before the script loads. React
+        replaces it at its first render (main.tsx). public/theme.js turns it off
+        where the first frame has no thin sidebar. Keep it in step with those
+        components: a change there shows as a jump at load.
+      -->
+      <div
+        data-slot="boot-frame"
+        class="h-dvh text-sm"
+        inert
+        aria-hidden="true"
+      >
+        <div class="relative flex h-full min-w-0">
+          <div
+            class="fixed top-0 left-0 z-30 hidden h-13 items-center pl-4 md:flex"
+          >
+            <svg
+              class="-ml-0.5 h-3.5 w-auto shrink-0 text-foreground"
+              viewBox="0 0 829 256"
+              fill="currentColor"
+            >
+              <g class="text-brand">
+                <path
+                  d="M32 224V128A96 96 0 0 1 128 32H224A116.063291139 116.063291139 0 0 1 144.08 114.56A114 114 0 0 0 62 224Z"
+                ></path>
+                <path
+                  d="M90 224A86 86 0 0 1 151.92 141.44A144.063291139 144.063291139 0 0 0 224 93.23079251V128A96 96 0 0 1 128 224Z"
+                ></path>
+              </g>
+              <g transform="translate(280 0)">
+                <g transform="translate(16 40)">
+                  <path
+                    d="M28 16H56V60H84V88H56V130A18 18 0 0 0 74 148H86V176H74A46 46 0 0 1 28 130V88H0V60H28Z"
+                  ></path>
+                </g>
+                <g transform="translate(108 40)">
+                  <path d="M8 60H36V176H8ZM8 12H36V40H8Z"></path>
+                </g>
+                <g transform="translate(160 40)">
+                  <path
+                    d="M8 0H36V134A14 14 0 0 0 50 148H56V176H50A42 42 0 0 1 8 134Z"
+                  ></path>
+                </g>
+                <g transform="translate(226 40)">
+                  <path
+                    d="M8 0H36V134A14 14 0 0 0 50 148H56V176H50A42 42 0 0 1 8 134Z"
+                  ></path>
+                </g>
+                <g transform="translate(294 40)">
+                  <path
+                    fill-rule="evenodd"
+                    d="M108.896551724 160.75862069A62 62 0 0 1 2 118A62 62 0 0 1 64 56A62 62 0 0 1 124.398675482 132H33.01613323A34 34 0 0 0 88.620689655 141.448275862ZM33.01613323 104A34 34 0 0 1 94.98386677 104Z"
+                  ></path>
+                </g>
+                <g transform="translate(430 40)">
+                  <path
+                    d="M8 60H36V72.553443215A75 75 0 0 1 83 56H87V84H83A47 47 0 0 0 36 131V176H8Z"
+                  ></path>
+                </g>
+              </g>
+            </svg>
+            <span
+              class="ml-1.5 inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground"
+              ><svg
+                class="size-4"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <rect width="18" height="18" x="3" y="3" rx="2"></rect>
+                <path d="M9 3v18"></path>
+                <path d="m16 15-3-3 3-3"></path></svg
+            ></span>
+          </div>
+          <aside class="hidden w-64 shrink-0 border-r md:flex">
+            <div
+              class="flex min-h-0 w-full flex-col bg-sidebar text-sm leading-5"
+            >
+              <div class="flex h-13 shrink-0 items-center pr-3 pl-4">
+                <span class="invisible flex shrink-0 items-center"
+                  ><svg
+                    class="-ml-0.5 h-3.5 w-auto shrink-0"
+                    viewBox="0 0 829 256"
+                  ></svg
+                  ><span class="ml-1.5 size-6"></span
+                ></span>
+                <span class="ml-auto hidden items-center pl-2 md:flex"
+                  ><span
+                    class="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-45"
+                    ><svg
+                      class="size-4"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="m12 19-7-7 7-7"></path>
+                      <path d="M19 12H5"></path></svg></span
+                  ><span
+                    class="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-45"
+                    ><svg
+                      class="size-4"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path d="M5 12h14"></path>
+                      <path d="m12 5 7 7-7 7"></path></svg></span
+                ></span>
+              </div>
+              <div class="flex h-8 shrink-0 items-center gap-1 px-2">
+                <span
+                  class="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md bg-foreground/5 pr-1.5 pl-2.25 text-ui text-muted-foreground"
+                  ><svg
+                    class="size-3.5 shrink-0"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="m21 21-4.34-4.34"></path>
+                    <circle cx="11" cy="11" r="8"></circle></svg
+                  >Search<kbd
+                    class="ml-auto inline-flex h-5 w-fit min-w-5 items-center justify-center gap-1 rounded-[4px] bg-muted px-[5px] font-sans text-[11px] font-medium text-muted-foreground"
+                    ><span data-boot-keys="mac">⌘K</span
+                    ><span data-boot-keys="other">Ctrl K</span></kbd
+                  ></span
+                >
+                <span
+                  class="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground"
+                  ><svg
+                    class="size-4"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path
+                      d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"
+                    ></path>
+                    <path
+                      d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"
+                    ></path></svg
+                ></span>
+              </div>
+              <div
+                class="mt-3 flex min-h-0 flex-1 flex-col gap-2 overflow-hidden px-2 pb-3"
+              >
+                <div
+                  class="flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2 text-ui text-foreground [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground"
+                >
+                  <svg
+                    class="size-4"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <polyline
+                      points="22 12 16 12 14 15 10 15 8 12 2 12"
+                    ></polyline>
+                    <path
+                      d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"
+                    ></path></svg
+                  >Needs you
+                </div>
+                <div class="flex flex-col gap-0.5">
+                  <div class="flex h-7 items-center gap-1.5 px-2">
+                    <div
+                      class="size-4 animate-pulse rounded-[4px] bg-muted motion-reduce:animate-none"
+                    ></div>
+                    <div
+                      class="h-3 w-24 animate-pulse rounded-md bg-muted motion-reduce:animate-none"
+                    ></div>
+                  </div>
+                  <div class="flex flex-col gap-0.5 px-2 py-1.5">
+                    <div class="flex h-4 items-center gap-2">
+                      <div
+                        class="h-4 w-10 animate-pulse rounded-[2px] bg-muted motion-reduce:animate-none"
+                      ></div>
+                      <div
+                        class="h-3 w-20 animate-pulse rounded-md bg-muted motion-reduce:animate-none"
+                      ></div>
+                      <div
+                        class="ml-auto h-3 w-6 animate-pulse rounded-md bg-muted motion-reduce:animate-none"
+                      ></div>
+                    </div>
+                    <div class="flex h-5 items-center">
+                      <div
+                        class="h-3.5 w-40 animate-pulse rounded-md bg-muted motion-reduce:animate-none"
+                      ></div>
+                    </div>
+                  </div>
+                  <div class="flex flex-col gap-0.5 px-2 py-1.5">
+                    <div class="flex h-4 items-center gap-2">
+                      <div
+                        class="h-4 w-10 animate-pulse rounded-[2px] bg-muted motion-reduce:animate-none"
+                      ></div>
+                      <div
+                        class="h-3 w-20 animate-pulse rounded-md bg-muted motion-reduce:animate-none"
+                      ></div>
+                      <div
+                        class="ml-auto h-3 w-6 animate-pulse rounded-md bg-muted motion-reduce:animate-none"
+                      ></div>
+                    </div>
+                    <div class="flex h-5 items-center">
+                      <div
+                        class="h-3.5 w-32 animate-pulse rounded-md bg-muted motion-reduce:animate-none"
+                      ></div>
+                    </div>
+                  </div>
+                  <div class="flex flex-col gap-0.5 px-2 py-1.5">
+                    <div class="flex h-4 items-center gap-2">
+                      <div
+                        class="h-4 w-10 animate-pulse rounded-[2px] bg-muted motion-reduce:animate-none"
+                      ></div>
+                      <div
+                        class="h-3 w-20 animate-pulse rounded-md bg-muted motion-reduce:animate-none"
+                      ></div>
+                      <div
+                        class="ml-auto h-3 w-6 animate-pulse rounded-md bg-muted motion-reduce:animate-none"
+                      ></div>
+                    </div>
+                    <div class="flex h-5 items-center">
+                      <div
+                        class="h-3.5 w-40 animate-pulse rounded-md bg-muted motion-reduce:animate-none"
+                      ></div>
+                    </div>
+                  </div>
+                  <div class="flex flex-col gap-0.5 px-2 py-1.5">
+                    <div class="flex h-4 items-center gap-2">
+                      <div
+                        class="h-4 w-10 animate-pulse rounded-[2px] bg-muted motion-reduce:animate-none"
+                      ></div>
+                      <div
+                        class="h-3 w-20 animate-pulse rounded-md bg-muted motion-reduce:animate-none"
+                      ></div>
+                      <div
+                        class="ml-auto h-3 w-6 animate-pulse rounded-md bg-muted motion-reduce:animate-none"
+                      ></div>
+                    </div>
+                    <div class="flex h-5 items-center">
+                      <div
+                        class="h-3.5 w-32 animate-pulse rounded-md bg-muted motion-reduce:animate-none"
+                      ></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="flex shrink-0 flex-col gap-0.5 border-t p-2">
+                <div
+                  class="flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2 text-ui text-foreground [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground"
+                >
+                  <svg
+                    class="size-4"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M14 17H5"></path>
+                    <path d="M19 7h-9"></path>
+                    <circle cx="17" cy="17" r="3"></circle>
+                    <circle cx="7" cy="7" r="3"></circle></svg
+                  >Workspace
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

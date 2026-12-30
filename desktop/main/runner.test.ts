@@ -4,13 +4,13 @@
 // the launch agent, so a test gives a fake of it, or the real one with a
 // fake `launchctl`. The fake runner of issue 02 plays the socket.
 
-import { PROTOCOL_VERSION } from "@jrnxf/agents/chat/protocol"
+import { PROTOCOL_VERSION } from "@jrnxf/tiller/chat/protocol"
 import {
   FilesLeftError,
   makeLaunchAgent,
   type LaunchAgent,
   type RemovedFlag,
-} from "@jrnxf/agents/runner/launchd"
+} from "@jrnxf/tiller/runner/launchd"
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"

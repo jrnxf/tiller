@@ -13,7 +13,7 @@ const root = join(dir, "dist")
 await mkdir(join(root, "assets"), { recursive: true })
 await writeFile(
   join(root, "index.html"),
-  "<!doctype html><title>agents</title>",
+  "<!doctype html><title>tiller</title>",
 )
 await writeFile(join(root, "assets", "app.js"), "export {}")
 // A file beside the build folder that no path may reach.
@@ -43,7 +43,7 @@ test("the scheme serves a file, the page for a route, and 404 for the rest", asy
 
   const page = await get("/settings")
   expect(page.status).toBe(200)
-  expect(await page.text()).toContain("<title>agents</title>")
+  expect(await page.text()).toContain("<title>tiller</title>")
   expect(page.headers.get("Content-Security-Policy")).toContain(
     "script-src 'self'",
   )
@@ -54,13 +54,6 @@ test("the scheme serves a file, the page for a route, and 404 for the rest", asy
 
   expect((await get("/missing.js")).status).toBe(404)
   expect((await get("/runner/threads")).status).toBe(404)
-
-  const api = await get("/api/x")
-  expect(api.status).toBe(404)
-  expect(api.headers.get("Content-Type")).toBe("application/json")
-  expect(await api.json()).toEqual({
-    error: { code: "not_found", message: "No such path." },
-  })
 
   const other = await handle(new Request("app://other/index.html"))
   expect(other.status).toBe(404)

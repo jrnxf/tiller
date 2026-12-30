@@ -1,15 +1,15 @@
-import type { ApiError, ApiErrorCode } from "@platform/http/api-types"
-
-// The service codes, plus two that only the browser can see: the request did
-// not reach the service, or the answer was not the shape of the API.
-export type ApiRequestErrorCode = ApiErrorCode | "network"
-
+/**
+ * An error of a request to a machine. The code is the one of the runner, or one
+ * that only the app can see: `network` (no answer), `not_connected` (the app
+ * follows no machine that can answer) or `internal` (an answer that is no
+ * JSON).
+ */
 export class ApiRequestError extends Error {
-  readonly code: ApiRequestErrorCode
+  readonly code: string
   /** The HTTP status. 0 when the request never got an answer. */
   readonly status: number
 
-  constructor(code: ApiRequestErrorCode, message: string, status: number) {
+  constructor(code: string, message: string, status: number) {
     super(message)
     this.name = "ApiRequestError"
     this.code = code
@@ -17,18 +17,14 @@ export class ApiRequestError extends Error {
   }
 }
 
-function isApiError(body: unknown): body is ApiError {
-  if (typeof body !== "object" || body === null || !("error" in body)) {
-    return false
-  }
-  const { error } = body
+function isProblem(body: unknown): body is { code: string; message: string } {
   return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    "message" in error &&
-    typeof error.message === "string"
+    typeof body === "object" &&
+    body !== null &&
+    "code" in body &&
+    typeof body.code === "string" &&
+    "message" in body &&
+    typeof body.message === "string"
   )
 }
 
@@ -42,22 +38,18 @@ async function readJson(response: Response): Promise<unknown> {
 
 export async function toError(response: Response): Promise<ApiRequestError> {
   const body = await readJson(response)
-  if (isApiError(body)) {
-    return new ApiRequestError(
-      body.error.code,
-      body.error.message,
-      response.status,
-    )
+  if (isProblem(body)) {
+    return new ApiRequestError(body.code, body.message, response.status)
   }
   return new ApiRequestError(
     "internal",
-    `The service answered ${response.status} with an unexpected body.`,
+    `The machine answered ${response.status} with an unexpected body.`,
     response.status,
   )
 }
 
-// The device holds no valid credential: no cookie, or one that the hub
-// removed or that ended (sign-in spec 5.5). The first 401 `signin_required`
+// The device holds no valid credential: no cookie, or one that the
+// owner removed or that ended (sign-in spec 5.5). The first 401 `signin_required`
 // turns the gate on, and the app then shows the sign-in page in place of the
 // screen. A sign-in loads the page again, which turns it off.
 let signinRequired = false
@@ -74,7 +66,8 @@ export const signinGate = {
   },
 }
 
-function requireSignin(): void {
+/** Turns the gate on. The door calls it for a 401 of any read. */
+export function requireSignin(): void {
   if (signinRequired) return
   signinRequired = true
   for (const listener of signinListeners) listener()
@@ -90,7 +83,11 @@ export type ApiClient = {
 
 type Fetcher = (path: string, init: RequestInit) => Promise<Response>
 
-export function createClient(fetcher: Fetcher = fetch): ApiClient {
+export function createClient(
+  fetcher: Fetcher = fetch,
+  /** Another machine of this device ends its own pairing, not this page. */
+  onSignedOut: () => void = requireSignin,
+): ApiClient {
   async function request<T>(
     method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     path: string,
@@ -102,8 +99,8 @@ export function createClient(fetcher: Fetcher = fetch): ApiClient {
       credentials: "same-origin",
       signal,
     }
-    // A state change always says it carries JSON. The service rejects any
-    // other type (spec 5.13), and the check also holds for a call with no body.
+    // A state change always says it carries JSON. The runner rejects any
+    // other type, and the check also holds for a call with no body.
     if (method !== "GET") {
       init.headers = { "Content-Type": "application/json" }
       if (body !== undefined) init.body = JSON.stringify(body)
@@ -116,14 +113,14 @@ export function createClient(fetcher: Fetcher = fetch): ApiClient {
       if (signal?.aborted) throw error
       throw new ApiRequestError(
         "network",
-        "The service did not answer. Check the connection.",
+        "The machine did not answer. Check the connection.",
         0,
       )
     }
     if (!response.ok) {
       const error = await toError(response)
       if (error.status === 401 && error.code === "signin_required") {
-        requireSignin()
+        onSignedOut()
       }
       throw error
     }
@@ -133,12 +130,11 @@ export function createClient(fetcher: Fetcher = fetch): ApiClient {
     if (parsed === undefined) {
       throw new ApiRequestError(
         "internal",
-        "The service answered with a body that is not JSON.",
+        "The machine answered with a body that is not JSON.",
         response.status,
       )
     }
-    // The route types in api-types.ts say what each path returns. The caller
-    // names it, as a fetch wrapper cannot know it.
+    // The caller names the type, as a fetch wrapper cannot know it.
     return parsed as T
   }
 

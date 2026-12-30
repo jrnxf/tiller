@@ -1,6 +1,10 @@
 # Three follow-ups of the tests gate of preflight
 
-Status: open. Found in the review of PR 848. Not built.
+Status: done in PR 963. Measured with Bun 1.4.5 on a Mac, preflight run on a test project:
+
+- Item 1: the gate asks bun for a JUnit report in a new temp folder. Bun writes it only at the end of the run. The fake test (summary lines, then `process.exit(0)`) passed before and fails now. A test with only `process.exit(0)` fails, before and after. A run of good tests passes. The report path is not in the `process.argv` of a test. With `--parallel=4` and two or more files, a `process.exit` in a worker already fails the run ("worker crashed"). With one file, it did not.
+- Item 2: `run` calls `bunCounts` once.
+- Item 3: the field `summary: "bun" | "playwright"` of `Check` keys the report check and the counter, not the label.
 
 Spec: none. No spec owns `scripts/preflight.ts`. This folder holds the other repository tooling issues, [the release assets](35-release-assets.md) and [the darwin-arm64 asset](36-darwin-arm64-asset.md).
 

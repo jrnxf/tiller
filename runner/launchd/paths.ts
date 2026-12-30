@@ -1,7 +1,7 @@
 import {
   RUNNER_DATA_FOLDER,
   RUNNER_SOCKET_FILE,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 // The folders of the runner. On a Mac, the data folder and the socket name
 // come from the chat protocol, which the shell reads too. On Linux they
 // follow the XDG base directory spec (runner spec 5.18).

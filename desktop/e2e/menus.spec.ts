@@ -7,7 +7,7 @@
 //
 // The fake runner proves only the commands, through its log (spec 5.23).
 
-import { type ThreadSummary } from "@jrnxf/agents/chat/protocol"
+import { type ThreadSummary } from "@jrnxf/tiller/chat/protocol"
 import {
   expect,
   test,
@@ -75,7 +75,7 @@ async function pick(title: string, item: string): Promise<void> {
 test.beforeAll(async () => {
   runner = await startFakeRunner({ script: true, threads: [idle, waits] })
   hidden = await startHiddenApp({
-    env: { AGENTS_DESKTOP_RUNNER_SOCKET: runner.path },
+    env: { TILLER_DESKTOP_RUNNER_SOCKET: runner.path },
   })
   ;({ app, page } = hidden)
   await page.setViewportSize({ width: 1512, height: 945 })
@@ -111,7 +111,7 @@ test("each menu item shows the key of the key list, and a click does its action"
         aria: item.getAttribute("aria-keyshortcuts") ?? "",
       })),
     )
-  expect(rows.length).toBe(11)
+  expect(rows.length).toBe(13)
   for (const { id, aria } of rows) {
     // ⌘⇧L is "Meta+Shift+L" in the list on a Mac ("Control+Shift+L" on
     // Linux, where CI runs) and "CmdOrCtrl+Shift+L" in the menu. The
@@ -132,20 +132,25 @@ test("each menu item shows the key of the key list, and a click does its action"
     Menu.getApplicationMenu()?.getMenuItemById("key-list")?.click()
   })
   await expect(list).toBeVisible()
+  // Wait for the list to go. A press on a row menu while the list fades out
+  // leaves the menu shut, and the next test waits for it until its timeout.
   await page.keyboard.press("Escape")
+  await expect(list).toBeHidden()
 })
 
-test("Snooze sends nothing, and the thread leaves the Needs you count", async () => {
+test("Snooze sends one thread.snooze, and the thread leaves the Needs you count", async () => {
   const count = page.locator('[data-slot="needs-you-row"]')
   await expect(count).toContainText("1")
   await pick("Thread waits", "Snooze until tomorrow")
   await expect(count).not.toContainText("1")
-  expect(commands()).toEqual([])
+  await expect.poll(commands).toEqual(["thread.snooze"])
 })
 
 test("Archive, then Unarchive in the Archived view, sends two thread.update", async () => {
+  const before = commands().length
+  const sent = () => commands().slice(before)
   await pick("Thread idle", "Archive")
-  await expect.poll(commands).toEqual(["thread.update true"])
+  await expect.poll(sent).toEqual(["thread.update true"])
   await expect(
     page.locator('[data-slot="thin-row"]', { hasText: "Thread idle" }),
   ).toHaveCount(0)
@@ -160,9 +165,7 @@ test("Archive, then Unarchive in the Archived view, sends two thread.update", as
   await expect(page.locator('[data-slot="thread-view"]')).toBeVisible()
   await expect(page.getByText("No such thread")).toHaveCount(0)
   await pick("Thread idle", "Unarchive")
-  await expect
-    .poll(commands)
-    .toEqual(["thread.update true", "thread.update false"])
+  await expect.poll(sent).toEqual(["thread.update true", "thread.update false"])
   await expect(view.getByText("No archived threads.")).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(
@@ -170,12 +173,15 @@ test("Archive, then Unarchive in the Archived view, sends two thread.update", as
   ).toBeVisible()
 })
 
-test("Dismiss sends one thread.update with archived", async () => {
+test("Settle sends one thread.settle, and the row leaves the active list", async () => {
   const before = commands().length
-  await pick("Thread waits", "Dismiss")
+  await pick("Thread idle", "Settle")
   await expect
     .poll(async () => commands().slice(before))
-    .toEqual(["thread.update true"])
+    .toEqual(["thread.settle"])
+  await expect(
+    page.locator('[data-slot="thin-row"]', { hasText: "Thread idle" }),
+  ).toHaveCount(0)
 })
 
 test("Delete asks first, then sends one thread.delete", async () => {

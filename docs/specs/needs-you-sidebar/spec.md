@@ -100,7 +100,7 @@ Settled is derived. It has no stored flag (decision 1).
 
 #### The new host need
 
-Added on 2026-12-17, after the build. A coding run at `limited` reaches only the hosts on its list. A refused host went only into the blocked attempts record, and only `agents blocked` read it. The new host need tells the owner, through the same rule and the same rows.
+Added on 2026-12-17, after the build. A coding run at `limited` reaches only the hosts on its list. A refused host went only into the blocked attempts record, and only `tiller blocked` read it. The new host need tells the owner, through the same rule and the same rows.
 
 - The need is a query over `blocked_attempts`, in `needKindOf` (`platform/db/threads.ts`). It adds no table and no migration.
 - A refusal is new when no other run was refused the same `host:port` before it. Equal times order by the run id, so two runs at one instant give one item.
@@ -150,7 +150,7 @@ One function writes all three. It follows `platform/model-pick/sdk-call.ts`: one
 The mark is a fixed 16px box. Its source, in order:
 
 1. An upload: a PNG, JPEG or WebP of at most 256KB. It wins.
-2. A file in the repository, on the default branch. The lookup reads the file tree once. It ranks each SVG by its name (`favicon.svg`, then `icon.svg` or `app-icon.svg`, then `logo.svg`), then by the fewest folders. It skips test, fixture and vendor folders.
+2. A file in the repository, read by a runner in the checkout of a thread ([thread protocol](../thread-protocol/spec.md) 5.29). It ranks each image by its name (`favicon.svg`, then `icon.svg` or `app-icon.svg`, then `logo.svg`, then a PNG or an ICO), then by the fewest folders. It skips test, fixture and vendor folders.
 3. Two letters on a color from a hash of the name. The browser draws them, with no request.
 
 The letters show until the image has loaded, so the row does not shift.

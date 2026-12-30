@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["import", "typescript", "unicorn", "react", "jsx-a11y"],
-  "jsPlugins": ["@shadcn/lint", "./scripts/lint/agents-plugin.ts"],
+  "jsPlugins": ["@shadcn/lint", "./scripts/lint/tiller-plugin.ts"],
   "categories": {
     "correctness": "error",
     "suspicious": "warn",
@@ -19,7 +19,8 @@
     "web/dist/",
     "playwright-report/",
     "test-results/",
-    ".claude/"
+    ".claude/",
+    "evals/agent/cases/*/fixture/"
   ],
   "rules": {
     "no-unused-vars": [
@@ -122,10 +123,8 @@
       }
     ],
 
-    "agents/chat-wall": "error",
-    "agents/desktop-wall": "error",
-    "agents/drizzle-run": "error",
-    "agents/podman-boundary": "error"
+    "tiller/chat-wall": "error",
+    "tiller/desktop-wall": "error"
   },
   "overrides": [
     {
@@ -149,16 +148,69 @@
       }
     },
     {
-      "files": ["platform/sandbox/podman*", "platform/sandbox/egress.ts"],
-      "rules": { "agents/podman-boundary": "off" }
+      "files": ["runner/**/*.ts", "scripts/**/*.ts"],
+      "rules": { "tiller/no-raw-sql": "error" }
     },
     {
-      "files": ["platform/**/*.ts", "runner/**/*.ts", "scripts/**/*.ts"],
-      "rules": { "agents/no-raw-sql": "error" }
+      "files": ["runner/**/*.ts"],
+      "rules": { "tiller/drizzle-run": "error" }
     },
     {
-      "files": ["**/*.test.ts", "**/*.sandbox.ts", "platform/testing/**"],
-      "rules": { "agents/no-raw-sql": "off" }
+      "files": ["**/*.test.ts"],
+      "rules": { "tiller/no-raw-sql": "off" }
+    },
+    {
+      "files": ["web/src/api/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "cn",
+                "message": "Import cn from @/lib/utils. Its tables know the tokens of the theme."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "@/components",
+                  "@/components/**",
+                  "**/components",
+                  "**/components/**"
+                ],
+                "message": "The API layer reads data. It does not import the screens: move the helper to @/lib, or do the screen work in the caller."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["shared/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@/**",
+                  "@shared/**",
+                  "**/runner/**",
+                  "**/web/**",
+                  "**/evals/**",
+                  "**/desktop/**",
+                  "**/scripts/**",
+                  "**/tests/**",
+                  "**/e2e/**"
+                ],
+                "message": "The runner and the web app both read shared/. It imports only shared/ by a relative path, npm packages and the chat doors. Pass what it needs in from the caller."
+              }
+            ]
+          }
+        ]
+      }
     },
     {
       "files": ["chat/client/threads/**"],

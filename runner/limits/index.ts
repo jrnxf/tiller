@@ -2,14 +2,14 @@
 // keeps the latest windows of each provider in memory. `GET /v1/limits`
 // serves them (`./read.ts`). Never log the windows: they describe the
 // account of the owner.
-import { planLimitStatusSchema } from "@jrnxf/agents/chat/protocol"
+import { planLimitStatusSchema } from "@jrnxf/tiller/chat/protocol"
 
 import type {
   PlanLimitStatus,
   PlanLimitWindow,
   PlanLimits,
   RateLimitSampleEvent,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 const labels: Partial<Record<string, string>> = {
   five_hour: "5h",

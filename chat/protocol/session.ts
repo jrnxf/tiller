@@ -184,6 +184,15 @@ export const NOTE_LIMITS = {
  */
 export const ENTRY_MAX_BYTES = 65_536
 
+/**
+ * The request header by which a reader of `GET /v1/threads/:thread/events`
+ * asks a runner for the slash command list only when it changes,
+ * with the value `COMMANDS_ON_CHANGE`. A reader that does not send it gets
+ * the list in each session frame (runner issue 55, protocol issue 18).
+ */
+export const COMMANDS_HEADER = "Session-Commands"
+export const COMMANDS_ON_CHANGE = "changes"
+
 /** The room for the fields that the runner adds to a `user.message`. */
 const MESSAGE_MARGIN_BYTES = 1_024
 
@@ -200,6 +209,7 @@ export function messageFits(draft: Draft): boolean {
     draftId: draft.id,
     ...(draft.attachments ? { attachments: draft.attachments } : {}),
     ...(draft.notes ? { notes: draft.notes } : {}),
+    ...(draft.timeZone ? { timeZone: draft.timeZone } : {}),
   }
   const bytes = new TextEncoder().encode(JSON.stringify(message)).length
   return bytes + MESSAGE_MARGIN_BYTES <= ENTRY_MAX_BYTES
@@ -327,6 +337,37 @@ export type Draft = {
   attachments?: AttachmentRef[]
   /** The owner's notes on parts of the output (notes spec 5.2). */
   notes?: Note[]
+  /**
+   * The IANA time zone of the device that sent the message (automations spec
+   * 5.12). "Every weekday at 9" in a message means 9 in this zone. An older
+   * app leaves it out, and so does each sender that is no device.
+   */
+  timeZone?: string
+}
+
+/**
+ * The options that one message gives to its turn, in place of those of the
+ * thread. The thread keeps its own for the next turn. A model with no
+ * effort runs at the default effort of the model.
+ */
+export type TurnOptions = {
+  model?: string
+  effort?: string
+  permissionMode?: string
+}
+
+/**
+ * How the turn of a message starts, when it does not start as the turns of
+ * its thread do (thread protocol spec 5.2). A run of an automation sets it.
+ */
+export type TurnSetup = {
+  /**
+   * `fresh`: the turn starts a new session of the provider, so the agent
+   * sees no turn before it. The log of the thread goes on, and a later
+   * message goes on in the new session.
+   */
+  session?: "fresh"
+  options?: TurnOptions
 }
 
 /**
@@ -358,7 +399,8 @@ export type QueuedDraft = {
   draftId?: string
   attachments?: AttachmentRef[]
   notes?: Note[]
-}
+  timeZone?: string
+} & TurnSetup
 
 /**
  * A message of the user in the transcript. `draftId` is the id of the draft
@@ -373,12 +415,15 @@ export type QueuedDraft = {
  * `command` is the id of the command that sent the message (thread protocol
  * spec 5.2). A host run has none.
  *
- * `from` says who sent a message that is not the owner's words: another
- * thread or the watch of a pull request (tools for threads spec 5.8). A
- * message with `from` shows as a notice, never as a message of the owner.
- * One kind is the owner's words: `device`, a message that the owner sent
- * through the hub from one of their devices (hub copy spec 6.1.4). A screen
- * shows it as the owner's message, with the device ("From your phone").
+ * `from` says who sent a message that is not the owner's words: another thread
+ * or the watch of a pull request (tools for threads spec 5.8), or an automation
+ * (automations spec 5.4). A message with `from` shows as a notice, never as a
+ * message of the owner. One kind is the owner's words: `device`, a message that
+ * the owner sent through the door from one of their devices. A screen shows it
+ * as the owner's message, with the device ("From your phone").
+ *
+ * `session` and `options` are those of the command, so a retry and a restart
+ * start the turn the same way.
  */
 export type UserMessageEvent = {
   type: "user.message"
@@ -387,9 +432,10 @@ export type UserMessageEvent = {
   queuedId?: string
   attachments?: AttachmentRef[]
   notes?: Note[]
+  timeZone?: string
   command?: string
   from?: MessageFrom
-}
+} & TurnSetup
 
 /** A message that a tool of another thread sent. */
 export type ThreadFrom = {
@@ -409,14 +455,14 @@ export type WatchFrom = {
 }
 
 /**
- * A message of the owner that came through the hub from one of their
- * devices (hub copy spec 6.1.4). The hub writes it from the credential of
+ * A message of the owner that came through the door from one of their
+ * devices. The door writes it from the credential of
  * the command, so a client cannot claim another device. A command that
  * comes to the runner on its own socket has none: it came from the Mac.
  */
 export type DeviceFrom = {
   kind: "device"
-  /** The id of the credential of the device on the hub. */
+  /** The id of the credential of the device. */
   device: string
   /** The name of the device, such as "Safari on iPhone". */
   name: string
@@ -425,6 +471,25 @@ export type DeviceFrom = {
    * spec). Any text passes, so a newer client breaks no reader.
    */
   client: string
+}
+
+/**
+ * A message that the runner sent for a run of an automation (automations
+ * spec 5.4). No person sent it, so it is not the owner's words.
+ */
+export type AutomationFrom = {
+  kind: "automation"
+  /** The id of the automation. */
+  automation: string
+  /** The name of the automation when the run started. */
+  name: string
+  /** The id of the run. */
+  run: string
+  /**
+   * The run may end with no word to the owner (automations spec 5.7). The
+   * runner then serves the agent the tool that says so.
+   */
+  quiet?: boolean
 }
 
 /**
@@ -437,9 +502,14 @@ export type OtherFrom = { kind: string }
 
 /**
  * Who sent a message that is not the owner's words. The one exception is
- * `DeviceFrom`: the owner's words, sent from a device through the hub.
+ * `DeviceFrom`: the owner's words, sent from a device through the door.
  */
-export type MessageFrom = ThreadFrom | WatchFrom | DeviceFrom | OtherFrom
+export type MessageFrom =
+  | ThreadFrom
+  | WatchFrom
+  | DeviceFrom
+  | AutomationFrom
+  | OtherFrom
 
 export function isThreadFrom(from: MessageFrom): from is ThreadFrom {
   return from.kind === "thread" && "thread" in from && "toolUseId" in from
@@ -447,6 +517,15 @@ export function isThreadFrom(from: MessageFrom): from is ThreadFrom {
 
 export function isWatchFrom(from: MessageFrom): from is WatchFrom {
   return from.kind === "watch" && "repository" in from && "number" in from
+}
+
+export function isAutomationFrom(from: MessageFrom): from is AutomationFrom {
+  return (
+    from.kind === "automation" &&
+    "automation" in from &&
+    "name" in from &&
+    "run" in from
+  )
 }
 
 /** A device message is the owner's message. Show it so, with the device. */
@@ -477,8 +556,12 @@ export type PlaceFile = {
   /** A binary file: git counts no lines in it. */
   binary?: true
   /**
-   * A new text file that the runner did not count: over 8MB, or past the
-   * byte budget of one read. A later read may count it.
+   * A file whose lines the runner did not count, new or not. For example: it
+   * or its old copy is over 8MB, it is past the byte budget of one read, the
+   * runner cannot read it or search its folder, the runner cannot pass its
+   * name to git, the read names too many files for one git call, or the file
+   * has a committed change that the work tree diff does not show. A later
+   * read counts a file that was past the budget.
    */
   uncounted?: true
   /**
@@ -492,6 +575,22 @@ export type PlaceFile = {
    * `core.quotePath=true` prints it).
    */
   unreadable?: true
+  /**
+   * The runner cannot search the folder of the file (mode 000 or 644), so
+   * it cannot compare the file or open it, and the work tree state is
+   * unknown. With `uncounted`. When the index holds the file as in HEAD,
+   * the branch row gets no `uncommitted` mark for it. When the index lacks
+   * it (a staged removal) or holds a staged edit, the branch row keeps
+   * that mark.
+   */
+  unsearchable?: true
+  /**
+   * With `unsearchable`: `HEAD` holds the file and the index lacks it (a
+   * staged removal, such as the source of a `git mv` out of the folder).
+   * The next commit removes the file, whatever the work tree holds, as
+   * `git commit` does. An owner commit can take it.
+   */
+  stagedRemoval?: true
 }
 
 /**
@@ -529,6 +628,18 @@ export type PlaceChanges = {
   head?: string
   current?: string
 }
+
+/**
+ * Why the last read of the changes failed, while no read since has
+ * succeeded (thread protocol spec 5.3). With a list in `changes`, the list
+ * is the last good read and may be old. With `"reading"`, no read has
+ * succeeded yet.
+ * - reason: one plain sentence on what git refused, such as "A filter driver
+ *   name in the git config is not UTF-8." Never a stack.
+ * - retryAt: when the runner reads again at the latest, in ms since the
+ *   epoch. A change of the work tree can read sooner.
+ */
+export type ChangesError = { reason: string; retryAt: number }
 
 /** The most files of one view of `PlaceChanges`. */
 export const PLACE_FILES_CAP = 200
@@ -578,9 +689,9 @@ export type GitDraft = {
 export type SessionInfo = {
   state: SessionState
   /**
-   * Why the session failed or ended, or why a control is off now. A thread
-   * with a queued message, no turn and "Pause new runs" on gets
-   * `PAUSED_REASON` of the runner ("New runs are paused on this Mac.").
+   * Why the session failed or ended, or why a control is off now. A thread with
+   * a queued message, no turn and "Pause new runs" on gets `PAUSED_REASON` of
+   * the runner ("New runs are paused on the machine that runs the agents.").
    */
   reason?: string
   can: Capabilities
@@ -594,10 +705,22 @@ export type SessionInfo = {
    */
   changes?: PlaceChanges | "reading"
   /**
+   * Why the last read of the changes failed. Only next to `changes`, and
+   * left out once a read succeeds. A runner from before this field leaves it
+   * out, and an app from before it ignores it.
+   */
+  changesError?: ChangesError
+  /**
    * The commands and skills of the agent, from the driver, for the slash
    * menu. Not in the log. Left out when the driver gave none yet.
    */
   commands?: SlashCommand[]
+  /**
+   * Set, with no `commands`, for a reader that asked for the list only when it
+   * changes (`COMMANDS_HEADER`): the list is the one of the last frame, so the
+   * reader keeps it.
+   */
+  commandsKept?: true
   /**
    * The last draft that a `git.draft` of the thread asked for (owner git
    * spec 5.4). Not in the log. Left out when the thread has no draft.
@@ -717,10 +840,15 @@ export type SessionSource<E extends { type: string } = SessionEvent> = {
    * or null. The frames end when the connection ends: the page subscribes
    * again from its last cursor. Throw a `SessionGoneError` when the session
    * does not exist, so the page stops.
+   *
+   * A source whose quiet stream has keepalives calls `heard` for each part of
+   * the stream, so the page knows when it last heard the machine. A source
+   * with none never calls it.
    */
   subscribe(
     from: Cursor | null,
     signal: AbortSignal,
+    heard?: () => void,
   ): AsyncIterable<SessionFrame<E>>
   send?(draft: Draft, how: "auto" | "steer" | "interrupt"): Promise<void>
   cancel?(): Promise<void>

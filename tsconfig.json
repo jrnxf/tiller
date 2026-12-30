@@ -14,7 +14,7 @@
     "noImplicitReturns": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "customConditions": ["agents-source"],
+    "customConditions": ["tiller-source"],
     "paths": { "@/*": ["./*"] }
   },
   "files": []

@@ -3,6 +3,7 @@ import { XIcon } from "lucide-react"
 import * as React from "react"
 
 import { Button } from "@/components/ui/button"
+import { NestedBackdropContext } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 
 function Sheet({ ...props }: SheetPrimitive.Root.Props) {
@@ -56,7 +57,7 @@ function SheetContent({
         )}
         {...props}
       >
-        {children}
+        <NestedBackdropContext value>{children}</NestedBackdropContext>
         {showCloseButton && (
           <SheetPrimitive.Close
             data-slot="sheet-close"

@@ -8,6 +8,37 @@ import {
   text,
 } from "drizzle-orm/sqlite-core"
 
+import type {
+  AutomationMaker,
+  AutomationResult,
+  AutomationTrigger,
+  Command,
+  GitHubEvent,
+  GitHubReadState,
+  GitHubRepositoryState,
+  ReminderPost,
+  ThreadPlace,
+} from "@jrnxf/tiller/chat/protocol"
+
+import type {
+  AutomationKind,
+  AutomationState,
+} from "../../shared/automations/record"
+import type {
+  AutomationOutcome,
+  AutomationRunBy,
+} from "../../shared/automations/run"
+import type { PushNotice } from "../../shared/notify/web-push"
+
+/** The command that starts a run: a new thread, or a message in one. */
+export type RunCommand = Extract<
+  Command,
+  { type: "thread.create" | "message.send" }
+>
+
+/** The words of a push that waits, as its due time fixed them. */
+export type ReminderTells = { name: string; prompt: string }
+
 /** One row for each thread that the runner owns. */
 export const threads = sqliteTable("threads", {
   id: text("id").primaryKey(),
@@ -34,6 +65,18 @@ export const threads = sqliteTable("threads", {
   stateName: text("state_name"),
   /** The time in ms that the state got `state_name`, by the runner clock. */
   stateSince: integer("state_since"),
+  /** When the owner or the runner settled the thread, in ms, or null. */
+  settledAt: integer("settled_at"),
+  /** The `newsSeq` of the thread when it was settled. */
+  settledSeq: integer("settled_seq"),
+  /** When the owner took the thread back into the active list, or null. */
+  returnedAt: integer("returned_at"),
+  /** The `newsSeq` of the thread at that return. */
+  keptSeq: integer("kept_seq"),
+  /** When the snooze of the thread ends, in ms, or null for no snooze. */
+  snoozedUntil: integer("snoozed_until"),
+  /** When the owner set the snooze. */
+  snoozedAt: integer("snoozed_at"),
 })
 
 /** Each entry of each log. */
@@ -179,13 +222,13 @@ export const attachments = sqliteTable("attachments", {
 })
 
 /**
- * Who holds a file: a thread that sent it, or `hub` while the line to the
- * hub owes the hub the file. The sweep keeps each file that a row names.
+ * Which thread holds a file: it sent the file or shows it. The sweep keeps
+ * each file that a row names.
  */
 export const attachmentRefs = sqliteTable(
   "attachment_refs",
   {
-    /** The thread, or `hub`. */
+    /** The id of the thread. */
     owner: text("owner").notNull(),
     hash: text("hash").notNull(),
   },
@@ -213,6 +256,18 @@ export const settings = sqliteTable("settings", {
     .default(true),
   /** "Pause new runs": no new turn starts (runner spec 5.14). */
   paused: integer("paused", { mode: "boolean" }).notNull().default(false),
+  /** "Settle after no activity", in days, or null for off. */
+  settleAfterDays: integer("settle_after_days").default(7),
+  /** "Settle when the pull request ends". */
+  settleOnPullRequestEnd: integer("settle_on_pull_request_end", {
+    mode: "boolean",
+  })
+    .notNull()
+    .default(true),
+  /** "Keep threads with an open pull request". */
+  keepOpenPullRequests: integer("keep_open_pull_requests", { mode: "boolean" })
+    .notNull()
+    .default(false),
 })
 
 /**
@@ -243,6 +298,11 @@ export const repositories = sqliteTable("repositories", {
    * first read. The read at each start skips a row with a time.
    */
   readAt: integer("read_at"),
+  /**
+   * The SHA-256 of the setup steps of `.tiller/worktree.jsonc` that the
+   * owner approved on the Mac, or null (runner issue 30).
+   */
+  setupHash: text("setup_hash"),
 })
 
 /**
@@ -318,4 +378,305 @@ export const runnerReceipts = sqliteTable("runner_receipts", {
   digest: text("digest").notNull(),
   /** The receipt, as JSON text. */
   receipt: text("receipt").notNull(),
+})
+
+/**
+ * The worktree of a thread that the runner made (runner spec 5.12 and
+ * 5.16). The row keeps the folder, so a later change of the root for new
+ * worktrees moves no worktree that exists. A `thread.delete` removes it in
+ * the same transaction.
+ */
+export const worktrees = sqliteTable("worktrees", {
+  thread: text("thread").primaryKey(),
+  /** The main checkout, at its real path. */
+  main: text("main").notNull(),
+  /** The top folder of the worktree. */
+  folder: text("folder").notNull(),
+  branch: text("branch").notNull(),
+  /** The commit that the branch started from. */
+  base: text("base").notNull(),
+  /** The ref of the snapshot of an archive, or null (issue 14). */
+  snapshot: text("snapshot"),
+  /** When the runner found the folder gone, in ms, or null (issue 14). */
+  removedAt: integer("removed_at"),
+})
+
+/**
+ * The approval of a git shell setting of a repository (runner spec 5.11):
+ * one exact text of one key in one config file. The socket alone writes it
+ * (rule 9).
+ */
+export const approvedCommands = sqliteTable("approved_commands", {
+  id: text("id").primaryKey(),
+  /** The real absolute path of the config file. */
+  file: text("file").notNull(),
+  /** The key as git spells it. */
+  key: text("key").notNull(),
+  /** The command as the config file holds it. */
+  value: text("value").notNull(),
+  /** When the owner approved it, in ms. */
+  approvedAt: integer("approved_at").notNull(),
+  /**
+   * The pins of the paths that a thread can write (`CommandPin[]` of
+   * `approved-commands.ts`), as JSON text.
+   */
+  files: text("files").notNull(),
+})
+
+/**
+ * What the runner reads on GitHub for the automations (event triggers spec
+ * 5.6): one row for each repository, event and place, from its first read
+ * on. A row that goes and comes back starts with a first read again.
+ */
+export const eventWatches = sqliteTable(
+  "event_watches",
+  {
+    /** `owner/name` in lowercase. */
+    repository: text("repository").notNull(),
+    event: text("event").notNull(),
+    /**
+     * Where a `check.failed` is looked for: `default`, `pull_requests` or
+     * `branch:<name>`. Empty for each other event.
+     */
+    place: text("place").notNull(),
+    /** The time of the first read, in ms. */
+    firstReadAt: integer("first_read_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.repository, t.event, t.place] })],
+)
+
+/**
+ * The key of each GitHub event that starts nothing more: the clock took it,
+ * or it was there before the first read (event triggers spec 5.6).
+ */
+export const eventSeen = sqliteTable("event_seen", {
+  key: text("key").primaryKey(),
+  /** The repository of the event, `owner/name` in lowercase. */
+  repository: text("repository").notNull(),
+  /** When the runner wrote the key, in ms. */
+  seenAt: integer("seen_at").notNull(),
+})
+
+/**
+ * The open pairings, and the used ones until they end (no server spec 5.2).
+ * A row holds the digest of the code, never the code.
+ */
+export const pairings = sqliteTable("pairings", {
+  /** The SHA-256 digest of the code, in hex. */
+  digest: text("digest").primaryKey(),
+  /** When the pairing ends, in ms. */
+  expiresAt: integer("expires_at").notNull(),
+  /** When a device used it, in ms, or null. */
+  usedAt: integer("used_at"),
+})
+
+/**
+ * The paired devices (no server spec 5.2). A row holds the digest of the
+ * credential, never the credential. A removal deletes the row.
+ */
+export const devices = sqliteTable("devices", {
+  id: text("id").primaryKey(),
+  /** Such as "Safari on iPhone". The device gives it. */
+  name: text("name").notNull(),
+  /** One of `DEVICE_CLIENTS` of chat/protocol. */
+  client: text("client").notNull(),
+  /** The SHA-256 digest of the credential, in hex. */
+  digest: text("digest").notNull().unique(),
+  /** When the device paired, in ms. */
+  madeAt: integer("made_at").notNull(),
+  /** The last use, in ms, or null before one. At most one write a minute. */
+  lastUsedAt: integer("last_used_at"),
+})
+
+/**
+ * The push subscription of a device (no server spec 5.6), at most one. The
+ * removal of the device deletes it.
+ */
+export const pushSubscriptions = sqliteTable("push_subscriptions", {
+  device: text("device").primaryKey(),
+  /** The URL that takes a push for the device. It is a secret. */
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  /** The origin of the page that subscribed. A tap opens a page on it. */
+  origin: text("origin").notNull(),
+  madeAt: integer("made_at").notNull(),
+  /** When the device last said that a push came, in ms, or null. */
+  reportedAt: integer("reported_at"),
+  /** Since when a thread that ends sends a push, in ms, or null for never. */
+  threadEndsSince: integer("thread_ends_since"),
+})
+
+/**
+ * The facts that a push told, by their key. A claim comes before the send, so
+ * a second check or a restart sends nothing.
+ */
+export const pushClaims = sqliteTable("push_claims", {
+  key: text("key").primaryKey(),
+  at: integer("at").notNull(),
+  /**
+   * How the push of a reminder to one device ended: true when the push service
+   * took it, false when it never will. Null for the fact of a thread, which is
+   * claimed before its sends.
+   */
+  sent: integer("sent", { mode: "boolean" }),
+})
+
+/** The pushes to one device that wait for their next try. */
+export const pushRetries = sqliteTable("push_retries", {
+  id: text("id").primaryKey(),
+  device: text("device").notNull(),
+  notice: text("notice", { mode: "json" }).$type<PushNotice>().notNull(),
+  /** The thread and the key of the fact that the push tells, or null. */
+  fact: text("fact", { mode: "json" }).$type<{ thread: string; key: string }>(),
+  /** How many tries failed. */
+  tries: integer("tries").notNull(),
+  /** The time of the first try, in ms. */
+  at: integer("at").notNull(),
+})
+
+const time = (name: string) => integer(name, { mode: "timestamp_ms" })
+const flag = (name: string) => integer(name, { mode: "boolean" })
+
+/**
+ * The automations of this runner (no server spec 5.8). `nextAt` is the next
+ * due time, and null while none is to come. A deleted one keeps its row.
+ */
+export const automations = sqliteTable("automations", {
+  id: text("id").primaryKey(),
+  kind: text("kind").$type<AutomationKind>().notNull(),
+  name: text("name").notNull(),
+  prompt: text("prompt").notNull(),
+  trigger: text("trigger", { mode: "json" })
+    .$type<AutomationTrigger>()
+    .notNull(),
+  state: text("state").$type<AutomationState>().notNull(),
+  nextAt: time("next_at"),
+  place: text("place", { mode: "json" }).$type<ThreadPlace>(),
+  result: text("result").$type<AutomationResult>(),
+  thread: text("thread"),
+  provider: text("provider"),
+  model: text("model"),
+  effort: text("effort"),
+  permissionMode: text("permission_mode"),
+  quiet: flag("quiet"),
+  dailyCap: integer("daily_cap"),
+  note: text("note"),
+  noteAt: time("note_at"),
+  /** When the owner last cleared the note. No older note comes back. */
+  noteClearedAt: time("note_cleared_at"),
+  madeBy: text("made_by", { mode: "json" }).$type<AutomationMaker>().notNull(),
+  createdAt: time("created_at").notNull(),
+  updatedAt: time("updated_at").notNull(),
+  deletedAt: time("deleted_at"),
+  /** The last resume or change of the trigger. No older event starts it. */
+  eventsSince: time("events_since"),
+})
+
+/** The history of the automations, by due time (automations spec 5.11). */
+export const automationRuns = sqliteTable("automation_runs", {
+  /** Also the id of the command that starts the run. */
+  id: text("id").primaryKey(),
+  automationId: text("automation_id").notNull(),
+  /** The key of the due time, or of the first event. Null for a "Run now". */
+  slotKey: text("slot_key"),
+  dueAt: time("due_at").notNull(),
+  /** The last due time of a row that holds more than one. */
+  dueTo: time("due_to"),
+  count: integer("count").notNull(),
+  /** Null while the run works. */
+  outcome: text("outcome").$type<AutomationOutcome>(),
+  reason: text("reason"),
+  detail: text("detail"),
+  startedAt: time("started_at"),
+  endedAt: time("ended_at"),
+  lateMs: integer("late_ms"),
+  waitedMs: integer("waited_ms"),
+  waitsSince: time("waits_since"),
+  /** The last news to the owner about the ask that the run waits on. */
+  toldAt: time("told_at"),
+  /** The thread that the run was sent to. */
+  thread: text("thread"),
+  /** The first turn of the run, once its message is in the log. */
+  turn: text("turn"),
+  /**
+   * The command of the run, or the line of a reminder, until the core of the
+   * runner took it.
+   */
+  sends: text("sends", { mode: "json" }).$type<RunCommand | ReminderPost>(),
+  /** The push of a reminder, until a listener of the clock took it. */
+  tells: text("tells", { mode: "json" }).$type<ReminderTells>(),
+  by: text("by").$type<AutomationRunBy>().notNull(),
+  /** How many events the row holds. Null for a due time and a "Run now". */
+  events: integer("events"),
+  eventWords: text("event_words"),
+  catchUp: flag("catch_up").notNull(),
+})
+
+/** Each GitHub event that an automation took (event triggers spec 5.7). */
+export const automationEvents = sqliteTable(
+  "automation_events",
+  {
+    automationId: text("automation_id").notNull(),
+    key: text("key").notNull(),
+    event: text("event", { mode: "json" }).$type<GitHubEvent>().notNull(),
+    at: time("at").notNull(),
+    reportedAt: time("reported_at").notNull(),
+    /** The row of the history that holds it. Null while it waits. */
+    run: text("run"),
+    state: text("state")
+      .$type<"waits" | "sent" | "missed" | "skipped">()
+      .notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.automationId, t.key] })],
+)
+
+/** What the owner changed of the settings of automations. One row. */
+export const automationSettings = sqliteTable("automation_settings", {
+  id: integer("id").primaryKey(),
+  minGapMs: integer("min_gap_ms"),
+  runsPerDay: integer("runs_per_day"),
+  active: integer("active"),
+  result: text("result").$type<AutomationResult>(),
+  quiet: flag("quiet"),
+  modes: text("modes", { mode: "json" })
+    .$type<Record<string, string>>()
+    .notNull(),
+})
+
+/**
+ * The writes of a device that a repeat must not do again, by their key.
+ * Nothing prunes them: a person makes each change, so the table grows by one
+ * small row at a time, and a change can wait on a device for any time. With
+ * its key pruned, a late repeat would have a second effect.
+ */
+export const automationReceipts = sqliteTable("automation_receipts", {
+  key: text("key").primaryKey(),
+  /** The automation that the write made or changed. */
+  automation: text("automation").notNull(),
+  at: time("at").notNull(),
+})
+
+/** The last tick of the clock of the automations. One row. */
+export const automationClock = sqliteTable("automation_clock", {
+  id: integer("id").primaryKey(),
+  lastTickAt: time("last_tick_at").notNull(),
+})
+
+/** How the last read of each repository went (event triggers spec 5.11). */
+export const eventReads = sqliteTable("event_reads", {
+  /** `owner/name` in lowercase. */
+  repository: text("repository").primaryKey(),
+  state: text("state").$type<GitHubRepositoryState>().notNull(),
+  readAt: time("read_at").notNull(),
+  /** The last news to the owner that the sign-in cannot read it. */
+  toldAt: time("told_at"),
+})
+
+/** The GitHub sign-in, as the reads of the events found it. One row. */
+export const eventSignIn = sqliteTable("event_sign_in", {
+  id: integer("id").primaryKey(),
+  state: text("state").$type<GitHubReadState>().notNull(),
+  /** The last news to the owner that there is none. */
+  toldAt: time("told_at"),
 })

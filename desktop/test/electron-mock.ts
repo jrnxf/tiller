@@ -40,6 +40,7 @@ export class FakeWindow extends Emitter {
   webContents = new FakeWebContents()
   loaded: string[] = []
   visible = false
+  maximized = false
   background: string | null = null
   constructor(options: Record<string, unknown>) {
     super()
@@ -56,6 +57,13 @@ export class FakeWindow extends Emitter {
     this.visible = false
   }
   focus() {}
+  maximize() {
+    this.maximized = true
+    this.visible = true
+  }
+  isMaximized() {
+    return this.maximized
+  }
   isVisible() {
     return this.visible
   }
@@ -234,7 +242,7 @@ export const electron = {
 
 const app = Object.assign(new Emitter(), {
   isPackaged: false,
-  name: "Agents",
+  name: "tiller",
   whenReady: async () => undefined,
   getAppPath: () => electron.appPath,
   getPath: () => "/data",
@@ -324,6 +332,7 @@ const fake = {
       },
     },
   },
+  powerMonitor: new Emitter(),
   screen: {
     getAllDisplays: () => [
       { workArea: { x: 0, y: 0, width: 1512, height: 945 } },
@@ -332,18 +341,6 @@ const fake = {
   globalShortcut: {
     register: () => true,
     unregister: () => undefined,
-  },
-  // The hub feature (hub.ts) imports it. No unit test pairs a hub, and each
-  // use fails, so no test can reach the Keychain.
-  safeStorage: {
-    getSelectedStorageBackend: () => "unknown",
-    isAsyncEncryptionAvailable: async () => false,
-    encryptStringAsync: async () => {
-      throw new Error("The unit tests keep no secret.")
-    },
-    decryptStringAsync: async () => {
-      throw new Error("The unit tests keep no secret.")
-    },
   },
   contextBridge: { exposeInMainWorld: () => undefined },
   ipcRenderer: { invoke: async () => undefined, on: () => undefined },

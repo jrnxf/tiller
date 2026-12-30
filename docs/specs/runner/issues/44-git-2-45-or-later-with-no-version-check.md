@@ -1,6 +1,6 @@
 # The runner needs git 2.45 or later, but checks no version
 
-Status: open. Found in a review of `runner/github/commit.ts` after PR 850.
+Status: done in PR 940. Measured before the fix with a fake git that reports 2.39.5 and exits 129 on `--no-lazy-fetch`: the owner commit gave "The owner commit failed. Look at the changes again."
 
 Spec: [the runner](../spec.md). No section names a lowest git version.
 

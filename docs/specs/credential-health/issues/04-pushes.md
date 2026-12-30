@@ -33,4 +33,4 @@ On Dec 4 and 5 the owner got 10 failure pushes and none said "the token is dead"
 
 - The pull request shows the exact title and body of each push in place of a phone screenshot. A real push needs the live push keys and a dead token on the live host, and this build touches neither. The test "a dead token sends one push for each run" asserts the same texts.
 - The notifier reads the open pauses through `credentialHealth.paused`, as the executor does. It skips the "Run failed" push when `isCredentialRefusal(run.failureCause)` holds and the pool of the run is paused.
-- The resume push says "1 run of 1 agent goes on." for one run. The stop time uses the short form of the UI (`14h`, `2d`), from a shared `shortDuration` that `agents blocked` uses too.
+- The resume push says "1 run of 1 agent goes on." for one run. The stop time uses the short form of the UI (`14h`, `2d`), from a shared `shortDuration` that `tiller blocked` uses too.

@@ -1,16 +1,21 @@
 // The row menu (desktop shell spec 5.17, issue 11): on ⋯ and on a right-click
-// of a thin row or a band. Open, Rename, Copy link, Snooze, Dismiss, Archive
-// and Delete. The menu is the same on both kinds of thread: what the host
-// API cannot do shows, off. The Archived view gives Unarchive in place of
-// Archive. The thin sidebar shows it in its `rowActions` slot.
+// of a thin row or a band. Open, Rename, Copy link, Show folder (a thread with
+// no folder), Settle, Snooze, Archive and Delete. The menu is the same on both
+// kinds of thread: what the host API cannot do shows, off. The Archived view
+// gives Unarchive in place of Archive. The thin sidebar shows it in its
+// `rowActions` slot.
 import {
   isSnoozed,
-  NO_HOST_PATH,
   SourceError,
   titleOf,
   type ListThread,
-} from "@jrnxf/agents/chat/client"
-import { RENAME_MAX } from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/client"
+import {
+  isSettled,
+  isSnoozeHeld,
+  RENAME_MAX,
+  type ThreadSummary,
+} from "@jrnxf/tiller/chat/protocol"
 import { useNavigate } from "@tanstack/react-router"
 import {
   AlarmClockIcon,
@@ -19,15 +24,29 @@ import {
   ArchiveRestoreIcon,
   CheckCheckIcon,
   EllipsisIcon,
+  FolderOpenIcon,
   LinkIcon,
   PencilIcon,
+  PinIcon,
+  PinOffIcon,
   SquareArrowOutUpRightIcon,
   Trash2Icon,
+  Undo2Icon,
 } from "lucide-react"
 import * as React from "react"
+import { flushSync } from "react-dom"
 
 import { LINK_SCHEME } from "../../../desktop/contract"
+import { HOME } from "@/api/other-machines"
+import { useOwnMachine } from "@/api/own-machine"
+import { sourceClient } from "@/api/protocol-source"
 import { useThreadList, useThreadListValue } from "@/app/thread-list"
+import {
+  filesText,
+  SHOW_FOLDER,
+  useShowFolder,
+  useThreadHome,
+} from "@/components/thread-home"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -59,6 +78,7 @@ import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/toast"
 import { keyLabel, keyRow } from "@/lib/keys"
 import { shell } from "@/lib/shell"
+import { togglePin, usePins } from "@/lib/sidebar-rows"
 
 /** 09:00 of the next day, in the time of this device (spec 5.17). */
 export function tomorrowAt9(now: number): number {
@@ -75,12 +95,16 @@ export function threadLink(thread: string): string {
 }
 
 function failed(what: string, error: unknown) {
-  const message =
-    error instanceof SourceError && error.code === NO_HOST_PATH
-      ? error.message
-      : error instanceof Error
-        ? error.message
-        : String(error)
+  // A runner of an older version does not know the command.
+  if (error instanceof SourceError && error.code === "command_unknown") {
+    toast.add({
+      title: "Update tiller on this machine",
+      description: `It runs an older version that cannot ${what}.`,
+      timeout: 8_000,
+    })
+    return
+  }
+  const message = error instanceof Error ? error.message : String(error)
   toast.add({
     title: `Could not ${what}`,
     description: message,
@@ -88,18 +112,46 @@ function failed(what: string, error: unknown) {
   })
 }
 
-/** The actions of a row, each with its toast. The S key uses `snooze`. */
+/** A toast of 5 seconds with Undo, for an act that takes the row away. */
+function undoToast(title: string, thread: ListThread, undo: () => void) {
+  const id = toast.add({
+    title,
+    description: titleOf(thread.summary),
+    timeout: 5_000,
+    actionProps: {
+      children: "Undo",
+      onClick: () => {
+        toast.close(id)
+        undo()
+      },
+    },
+  })
+}
+
+/**
+ * Whether a turn runs or waits for the owner. A settle would not hold: the
+ * next entry of the turn would bring the thread back.
+ */
+function inTurn({ state }: ThreadSummary): boolean {
+  return state === "running" || state === "waiting"
+}
+
+/**
+ * The actions of a row, each with its toast. The S key uses
+ * `toggleSnoozed`, and the E key uses `toggleSettled`.
+ */
 export function useRowActions() {
   const list = useThreadList()
-  return React.useMemo(
-    () => ({
+  return React.useMemo(() => {
+    const actions = {
       async snooze(thread: ListThread) {
         try {
           await list.snooze(thread.summary.id, tomorrowAt9(Date.now()))
-          toast.add({
-            title: "Snoozed until tomorrow",
-            description: titleOf(thread.summary),
-            timeout: 4_000,
+          // The snooze ended a settle, so its undo settles again.
+          undoToast("Snoozed until tomorrow", thread, () => {
+            void (isSettled(thread.summary)
+              ? actions.resettle(thread)
+              : actions.wake(thread))
           })
         } catch (error) {
           failed("snooze the thread", error)
@@ -112,16 +164,66 @@ export function useRowActions() {
           failed("wake the thread", error)
         }
       },
-      async dismiss(thread: ListThread) {
+      toggleSnoozed(thread: ListThread) {
+        return isSnoozeHeld(thread.summary, Date.now())
+          ? actions.wake(thread)
+          : actions.snooze(thread)
+      },
+      async settle(thread: ListThread) {
         try {
-          await list.dismiss(thread.summary.id)
+          await list.settle(thread.summary.id)
+          // The settle ended a snooze, so its undo snoozes again.
+          const { snooze } = thread.summary
+          undoToast("Settled", thread, () => {
+            void (snooze !== undefined &&
+            isSnoozeHeld(thread.summary, Date.now())
+              ? actions.resnooze(thread, snooze.until)
+              : actions.unsettle(thread))
+          })
         } catch (error) {
-          failed("dismiss the thread", error)
+          failed("settle the thread", error)
         }
+      },
+      async resettle(thread: ListThread) {
+        try {
+          await list.settle(thread.summary.id)
+        } catch (error) {
+          failed("settle the thread", error)
+        }
+      },
+      async resnooze(thread: ListThread, until: number) {
+        try {
+          await list.snooze(thread.summary.id, until)
+        } catch (error) {
+          failed("snooze the thread", error)
+        }
+      },
+      async unsettle(thread: ListThread) {
+        try {
+          await list.unsettle(thread.summary.id)
+        } catch (error) {
+          failed("un-settle the thread", error)
+        }
+      },
+      async toggleSettled(thread: ListThread) {
+        const { summary } = thread
+        if (isSettled(summary)) return actions.unsettle(thread)
+        if (summary.archived) return
+        if (!inTurn(summary)) return actions.settle(thread)
+        toast.add({
+          title: "The thread cannot settle yet",
+          description: "Its turn did not end.",
+          timeout: 4_000,
+        })
       },
       async archive(thread: ListThread, archived: boolean) {
         try {
           await list.archive(thread.summary.id, archived)
+          if (archived) {
+            undoToast("Archived", thread, () => {
+              void actions.archive(thread, false)
+            })
+          }
         } catch (error) {
           failed(
             archived ? "archive the thread" : "unarchive the thread",
@@ -143,8 +245,22 @@ export function useRowActions() {
           failed("rename the thread", error)
         }
       },
-    }),
-    [list],
+    }
+    return actions
+  }, [list])
+}
+
+/** The press of a finger that opens the menu, as long as on Android. */
+const LONG_PRESS_MS = 500
+
+/** "Pin" or "Unpin": the pins are on this device. */
+function PinItem({ thread }: { thread: string }) {
+  const pinned = usePins().includes(thread)
+  return (
+    <DropdownMenuItem data-command="pin" onClick={() => togglePin(thread)}>
+      {pinned ? <PinOffIcon aria-hidden /> : <PinIcon aria-hidden />}
+      {pinned ? "Unpin" : "Pin"}
+    </DropdownMenuItem>
   )
 }
 
@@ -163,6 +279,9 @@ function pointAnchor(x: number, y: number) {
   }
 }
 
+/** The longest wait of the menu for the folder of a thread, in ms. */
+const HOME_WAIT_MS = 150
+
 type PointAnchor = ReturnType<typeof pointAnchor>
 
 /**
@@ -171,7 +290,14 @@ type PointAnchor = ReturnType<typeof pointAnchor>
  * The menu mounts when the pointer enters the row, the focus enters it or
  * a right-click lands on it, and then stays.
  */
-export function RowMenu({ thread }: { thread: ListThread }) {
+export function RowMenu({
+  thread,
+  pins = true,
+}: {
+  thread: ListThread
+  /** False in a list that shows no pins. */
+  pins?: boolean
+}) {
   const [armed, setArmed] = React.useState(false)
   const [open, setOpen] = React.useState(false)
   const [point, setPoint] = React.useState<PointAnchor | null>(null)
@@ -180,12 +306,18 @@ export function RowMenu({ thread }: { thread: ListThread }) {
   const refocus = React.useRef(false)
 
   React.useEffect(() => {
-    const row = trigger.current?.closest('[data-slot="thread-row"]')
+    const row = trigger.current?.closest(
+      '[data-slot="thread-row"], [data-slot="phone-row"]',
+    )
     if (!(row instanceof HTMLElement)) return
     // A touch has no hover: its tap on the plain button mounts the menu
     // open, so the button does not change under the finger.
+    // A pointer enter is a continuous event, so React draws the swap in a
+    // later task. A press that lands before that task goes to the plain
+    // button, and its release goes to the new one: the click is lost.
+    // flushSync draws the swap before the press can come.
     const onEnter = (event: PointerEvent) => {
-      if (event.pointerType !== "touch") setArmed(true)
+      if (event.pointerType !== "touch") flushSync(() => setArmed(true))
     }
     const onFocus = (event: FocusEvent) => {
       const button = trigger.current
@@ -197,20 +329,55 @@ export function RowMenu({ thread }: { thread: ListThread }) {
       }
       setArmed(true)
     }
+    const openAt = (x: number, y: number) => {
+      setPoint(pointAnchor(x, y))
+      setArmed(true)
+      setOpen(true)
+    }
     // A right-click on the row opens the menu at the pointer.
     const onContext = (event: MouseEvent) => {
       event.preventDefault()
-      setPoint(pointAnchor(event.clientX, event.clientY))
-      setArmed(true)
-      setOpen(true)
+      stopPress()
+      openAt(event.clientX, event.clientY)
+    }
+    // A long press does too. Safari on a phone sends no contextmenu, so a
+    // timer finds the press. A finger that moves scrolls the list, and the
+    // browser then cancels its pointer.
+    let press: ReturnType<typeof setTimeout> | undefined
+    let held = false
+    const stopPress = () => clearTimeout(press)
+    // The release of a long press gives no click: a click would open the
+    // thread and close the menu.
+    const onRelease = (event: TouchEvent) => {
+      if (held) event.preventDefault()
+      held = false
+    }
+    const onPress = (event: PointerEvent) => {
+      if (event.pointerType !== "touch" || !event.isPrimary) return
+      const { clientX, clientY } = event
+      held = false
+      stopPress()
+      press = setTimeout(() => {
+        held = true
+        openAt(clientX, clientY)
+      }, LONG_PRESS_MS)
     }
     row.addEventListener("pointerenter", onEnter)
     row.addEventListener("focusin", onFocus)
     row.addEventListener("contextmenu", onContext)
+    row.addEventListener("pointerdown", onPress)
+    row.addEventListener("pointerup", stopPress)
+    row.addEventListener("pointercancel", stopPress)
+    row.addEventListener("touchend", onRelease, { passive: false })
     return () => {
       row.removeEventListener("pointerenter", onEnter)
       row.removeEventListener("focusin", onFocus)
       row.removeEventListener("contextmenu", onContext)
+      row.removeEventListener("pointerdown", onPress)
+      row.removeEventListener("pointerup", stopPress)
+      row.removeEventListener("pointercancel", stopPress)
+      row.removeEventListener("touchend", onRelease)
+      stopPress()
     }
   }, [])
 
@@ -243,6 +410,7 @@ export function RowMenu({ thread }: { thread: ListThread }) {
   return (
     <ArmedRowMenu
       thread={thread}
+      pins={pins}
       trigger={trigger}
       open={open}
       setOpen={setOpen}
@@ -254,6 +422,7 @@ export function RowMenu({ thread }: { thread: ListThread }) {
 
 function ArmedRowMenu({
   thread,
+  pins,
   trigger,
   open,
   setOpen,
@@ -261,6 +430,7 @@ function ArmedRowMenu({
   setPoint,
 }: {
   thread: ListThread
+  pins: boolean
   trigger: React.RefObject<HTMLButtonElement | null>
   open: boolean
   setOpen: (open: boolean) => void
@@ -271,21 +441,48 @@ function ArmedRowMenu({
   const actions = useRowActions()
   const [renaming, setRenaming] = React.useState(false)
   const [deleting, setDeleting] = React.useState(false)
+  // The dialog opened before the count of files: its line keeps its height,
+  // so the buttons do not move when the count comes, or comes as none.
+  const [countRoom, setCountRoom] = React.useState(false)
   const { summary } = thread
-  const host = thread.place === "host"
   const snoozed = useThreadListValue((snapshot) =>
-    isSnoozed(thread, snapshot.marks, snapshot.now),
+    isSnoozed(thread, snapshot.now),
   )
   const archived = summary.archived
+  const machine = useOwnMachine(thread.source)
+  const { home, settled, refresh } = useThreadHome({
+    thread: summary.id,
+    place: summary.place,
+    client: () => sourceClient(thread),
+    part: "menu",
+  })
+  const folder = useShowFolder({
+    thread: summary.id,
+    home,
+    thisMac: thread.source === HOME,
+  })
+  // An item that comes into an open menu moves Delete under the pointer. So
+  // the menu waits a moment for the folder, and past that opens without it.
+  const [late, setLate] = React.useState(false)
+  React.useEffect(() => {
+    if (!open || settled) return
+    const timer = setTimeout(() => setLate(true), HOME_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [open, settled])
 
+  const settleKey = keyLabel(keyRow("settle").chord)
   const snoozeKey = keyLabel(keyRow("snooze").chord)
   return (
     <>
       <DropdownMenu
-        open={open}
+        open={open && (settled || late)}
         onOpenChange={(next) => {
           setOpen(next)
-          if (!next) setPoint(null)
+          if (next) refresh()
+          else {
+            setPoint(null)
+            setLate(false)
+          }
         }}
       >
         <DropdownMenuTrigger
@@ -333,11 +530,40 @@ function ArmedRowMenu({
             <LinkIcon aria-hidden />
             Copy link
           </DropdownMenuItem>
+          {pins && summary.parent === undefined && !archived && (
+            <PinItem thread={summary.id} />
+          )}
+          {home !== null && !late && (
+            <DropdownMenuItem data-slot={SHOW_FOLDER} onClick={folder.show}>
+              <FolderOpenIcon aria-hidden />
+              Show folder
+              <span className="ml-auto pl-4 text-xs text-muted-foreground num">
+                {filesText(home)}
+              </span>
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
+          {isSettled(summary) ? (
+            <DropdownMenuItem onClick={() => void actions.unsettle(thread)}>
+              <Undo2Icon aria-hidden />
+              Un-settle
+              <DropdownMenuShortcut>{settleKey}</DropdownMenuShortcut>
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem
+              disabled={archived || inTurn(summary)}
+              onClick={() => void actions.settle(thread)}
+            >
+              <CheckCheckIcon aria-hidden />
+              Settle
+              <DropdownMenuShortcut>{settleKey}</DropdownMenuShortcut>
+            </DropdownMenuItem>
+          )}
           {snoozed ? (
             <DropdownMenuItem onClick={() => void actions.wake(thread)}>
               <AlarmClockOffIcon aria-hidden />
               Wake now
+              <DropdownMenuShortcut>{snoozeKey}</DropdownMenuShortcut>
             </DropdownMenuItem>
           ) : (
             <DropdownMenuItem onClick={() => void actions.snooze(thread)}>
@@ -347,14 +573,6 @@ function ArmedRowMenu({
             </DropdownMenuItem>
           )}
           <DropdownMenuItem
-            disabled={archived}
-            onClick={() => void actions.dismiss(thread)}
-          >
-            <CheckCheckIcon aria-hidden />
-            Dismiss
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={host}
             onClick={() => void actions.archive(thread, !archived)}
           >
             {archived ? (
@@ -367,14 +585,18 @@ function ArmedRowMenu({
           <DropdownMenuSeparator />
           <DropdownMenuItem
             variant="destructive"
-            disabled={host}
-            onClick={() => setDeleting(true)}
+            onClick={() => {
+              setCountRoom(!settled)
+              refresh()
+              setDeleting(true)
+            }}
           >
             <Trash2Icon aria-hidden />
             Delete…
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {folder.dialog}
       <RenameDialog
         open={renaming}
         onOpenChange={setRenaming}
@@ -386,8 +608,21 @@ function ArmedRowMenu({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this thread?</AlertDialogTitle>
             <AlertDialogDescription>
-              “{titleOf(summary)}” and its log leave this Mac. You cannot undo
-              this.
+              “{titleOf(summary)}” and its log leave {machine.inline}. You
+              cannot undo this.
+              {/* The runner deletes the folder with the thread. */}
+              {home !== null && home.files > 0 ? (
+                <span data-slot="delete-files" className="mt-2 block">
+                  This also deletes {filesText(home)} in the folder of this
+                  chat.
+                </span>
+              ) : (
+                countRoom && (
+                  <span aria-hidden className="mt-2 block">
+                    &nbsp;
+                  </span>
+                )
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

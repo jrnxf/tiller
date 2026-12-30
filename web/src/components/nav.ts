@@ -1,25 +1,25 @@
 import {
+  BellIcon,
   BlocksIcon,
   BotIcon,
-  CalendarIcon,
+  CalendarClockIcon,
   ChartNoAxesColumnIcon,
-  CircleAlertIcon,
-  ListIcon,
+  CommandIcon,
+  KanbanIcon,
   ServerIcon,
   Settings2Icon,
+  SmartphoneIcon,
   SquarePenIcon,
-  TicketIcon,
   type LucideIcon,
 } from "lucide-react"
 
 /**
  * The screens that the "Go to" group of the palette lists (spec 5.11), by
  * id. The palette reads them from here, so the app keeps one list of
- * screens (app shape spec, row 24). Runs, Tickets, Known issues and Schedule
- * left the sidebar: the palette and an agent page reach them (spec 5.15).
+ * screens (app shape spec, row 24).
  */
 export const screens = {
-  agents: { id: "agents", to: "/agents", label: "Agents", icon: BotIcon },
+  board: { id: "board", to: "/board", label: "Board", icon: KanbanIcon },
   machines: {
     id: "machines",
     to: "/machines",
@@ -38,24 +38,11 @@ export const screens = {
     label: "Repositories",
     icon: BlocksIcon,
   },
-  runs: { id: "runs", to: "/runs", label: "Runs", icon: ListIcon },
-  tickets: {
-    id: "tickets",
-    to: "/tickets",
-    label: "Tickets",
-    icon: TicketIcon,
-  },
-  "known-issues": {
-    id: "known-issues",
-    to: "/known-issues",
-    label: "Known issues",
-    icon: CircleAlertIcon,
-  },
-  schedule: {
-    id: "schedule",
-    to: "/schedule",
-    label: "Schedule",
-    icon: CalendarIcon,
+  automations: {
+    id: "automations",
+    to: "/automations",
+    label: "Automations",
+    icon: CalendarClockIcon,
   },
 } as const satisfies Record<
   string,
@@ -89,22 +76,60 @@ export const settingsScreen = {
 } as const
 
 /**
- * The Workspace screens (spec 5.12), in their order. The Workspace row of
- * the sidebar opens the last one the owner used, or Agents the first time.
+ * The sections of the settings dialog (settings dialog spec, section 4), in
+ * their groups and their order. `id` is the stable logical id: the dialog is
+ * `settings`, a section `settings/<id>`, a detail `settings/<id>/<detail>`.
+ * The address names a section by its id (`?settings=machines/this-mac`).
  */
-export const workspacePaths = [
-  "/agents",
-  "/machines",
-  "/usage",
-  "/repositories",
-  "/settings",
-] as const
+export const settingsSections = [
+  { id: "general", group: "App", label: "General", icon: Settings2Icon },
+  { id: "notifications", group: "App", label: "Notifications", icon: BellIcon },
+  { id: "shortcut", group: "App", label: "Shortcut", icon: CommandIcon },
+  {
+    id: "machines",
+    group: "Where work runs",
+    label: "Machines",
+    icon: ServerIcon,
+  },
+  // The paired phones of the runner of this Mac (no server spec 5.3).
+  {
+    id: "phone",
+    group: "Where work runs",
+    label: "Phone",
+    icon: SmartphoneIcon,
+  },
+  {
+    id: "repositories",
+    group: "Where work runs",
+    label: "Repositories",
+    icon: BlocksIcon,
+  },
+  {
+    id: "providers",
+    group: "Where work runs",
+    label: "Providers",
+    icon: BotIcon,
+  },
+  {
+    id: "automations",
+    group: "Where work runs",
+    label: "Automations",
+    icon: CalendarClockIcon,
+  },
+  {
+    id: "usage",
+    group: "Account",
+    label: "Usage",
+    icon: ChartNoAxesColumnIcon,
+  },
+] as const satisfies readonly {
+  id: string
+  group: "App" | "Where work runs" | "Account"
+  label: string
+  icon: LucideIcon
+}[]
 
-export type WorkspacePath = (typeof workspacePaths)[number]
+export type SettingsSectionId = (typeof settingsSections)[number]["id"]
 
-/** The Workspace screen of a path: its own, or the one of an agent page. */
-export function workspaceOf(pathname: string): WorkspacePath | null {
-  if (pathname.startsWith("/agents/")) return "/agents"
-  if (pathname.startsWith("/repositories/")) return "/repositories"
-  return workspacePaths.find((path) => path === pathname) ?? null
-}
+/** The id of the settings dialog: the id of its key row (⌘,). */
+export const SETTINGS_DIALOG_ID = "settings"

@@ -230,6 +230,39 @@ describe("threadTurns", () => {
     })
   })
 
+  test("a turn of text alone says Working from the send, and has no fold once its text comes", () => {
+    // Bugs: a reply to "hi" showed "Worked for 3s" with nothing under it,
+    // and a turn showed no live mark at all until its first step.
+    const lines: Line[] = [
+      { turn: "a", at: 0, body: message("hi") },
+      { turn: "a", at: 0, body: runStart() },
+      ...say("a", 1, "Hi! What can I help you with?", 2 * s),
+    ]
+    const [starts] = threadTurns({
+      log: play(lines.slice(0, 2)),
+      now: s,
+      clock,
+    })
+    expect(starts?.running).toBe(true)
+    expect(starts?.fold).toMatchObject({ live: true, steps: 0 })
+    // The text step starts before its first word comes: the line stays.
+    const opens = play([...lines.slice(0, 2), ...lines.slice(2, 3)])
+    expect(
+      threadTurns({ log: opens, now: 2 * s, clock })[0]?.fold,
+    ).toMatchObject({ live: true })
+    const [runs] = threadTurns({ log: play(lines), now: 3 * s, clock })
+    expect(runs?.running).toBe(true)
+    expect(runs?.fold).toBeNull()
+    const ended = play([
+      ...lines,
+      { turn: "a", at: 3 * s, body: result("success") },
+    ])
+    const [done] = threadTurns({ log: ended, now: 4 * s, clock })
+    expect(done?.running).toBe(false)
+    expect(done?.answer?.lead).toBe("Hi! What can I help you with?")
+    expect(done?.fold).toBeNull()
+  })
+
   test("a running turn streams its reply with no live row", () => {
     const lines: Line[] = [
       { turn: "a", at: 0, body: message("Which is least loved?") },
@@ -898,6 +931,53 @@ describe("threadTurns", () => {
     expect(turn?.lines).toHaveLength(1)
   })
 
+  const reminder = (dueAt: number): Body => ({
+    type: "reminder",
+    text: "Check the deploy",
+    dueAt,
+    automation: "11111111-1111-4111-8111-111111111111",
+    name: "Deploy",
+  })
+
+  test("a reminder line 8h after a turn makes the turn count 8h", () => {
+    const due = 8 * 3600 * s
+    const log = play([
+      { turn: "a", at: 0, body: message("Run the tests") },
+      { turn: "a", at: 0, body: runStart() },
+      ...bash("a", 1, "bun test", 4 * s),
+      { turn: "a", at: 5 * s, body: result("error") },
+      { turn: null, at: due, body: reminder(due) },
+    ])
+    const turns = threadTurns({ log, now: 9 * 3600 * s, clock })
+    expect(turns).toHaveLength(1)
+    expect(turns[0]?.steps.map((step) => step.ms)).toEqual([s])
+    expect(turns[0]?.workMs).toBe(5 * s)
+    expect(turns[0]?.reminders).toEqual([
+      { seq: 6, text: "Check the deploy", dueAt: due, shownAt: null },
+    ])
+  })
+
+  // The state is `running` while the first message starts its turn: the
+  // lines before it are no turn that works.
+  test("a reminder line in a thread with no turn does not show", () => {
+    const late = 37 * 60 * s
+    const log = play([
+      { turn: null, at: late, body: reminder(0) },
+      { turn: null, at: late, body: reminder(late) },
+    ])
+    const running = {
+      ...log,
+      state: { state: "running", queued: [] },
+    } as unknown as ThreadLog
+    const turns = threadTurns({ log: running, now: 9 * 3600 * s, clock })
+    expect(turns).toHaveLength(1)
+    expect(turns[0]?.running).toBe(false)
+    expect(turns[0]?.reminders.map((line) => line.shownAt)).toEqual([
+      late,
+      null,
+    ])
+  })
+
   test("the limit line names the window and the reset time in seconds", () => {
     // 2026-12-20 18:00 UTC, in Unix seconds as the event holds it.
     const resetsAt = Date.UTC(2026, 11, 20, 18, 0) / 1000
@@ -1159,6 +1239,7 @@ describe("threadTurns", () => {
     ).toEqual({
       text: "Steer d2 got no answer from Claude Code.",
       retry: true,
+      unapproved: false,
     })
     // An API error of Claude Code comes as the text of the result.
     expect(
@@ -1228,7 +1309,7 @@ describe("threadTurns", () => {
       clock,
     })
     expect(two.map((t) => t.failed)).toEqual([
-      { text: "No result.", retry: false },
+      { text: "No result.", retry: false, unapproved: false },
       null,
     ])
   })
@@ -1366,7 +1447,8 @@ describe("threadStatus", () => {
     }
     // No turn is live, so the pill shows no time, not a false "0s".
     expect(status("running")).toEqual({ kind: "working", ms: null })
-    expect(status("waiting")).toEqual({ kind: "working", ms: null })
+    // A wait with no card in the log says "Waiting", as its thin row does.
+    expect(status("waiting")).toEqual({ kind: "waiting" })
     expect(status("idle")).toEqual({ kind: "done" })
     // The top bar of the skeleton says the same word from the summary, so
     // no pill moves when the log loads. A wait with no known card claims no
@@ -1563,7 +1645,169 @@ describe("the child steps", () => {
       {
         from: { kind: "thread", thread: child },
         text: "Child thread Find the bug finished: it is fixed.",
+        at: 9 * s,
       },
     ])
+  })
+
+  // Bug: a message from the phone shows as a notice on the Mac.
+  test("a message from another device of the owner shows as the owner's", () => {
+    const log = play([
+      {
+        turn: "a",
+        at: 0,
+        body: message("Fix the login bug", {
+          from: {
+            kind: "device",
+            device: "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c",
+            name: "Pixel",
+            client: "web",
+          },
+        }),
+      },
+      { turn: "a", at: 0, body: runStart() },
+      ...say("a", 1, "Fixed.", 1 * s),
+      { turn: "a", at: 2 * s, body: result("success") },
+    ])
+    const [turn] = threadTurns({ log, now: 5 * s, clock })
+    expect(turn?.notices).toEqual([])
+    expect(turn?.messages.map((one) => one.text)).toEqual(["Fix the login bug"])
+  })
+})
+
+describe("the batched load", () => {
+  // A long thread loads its replay in batches (one dispatch of many frames).
+  test("a thread that loads in batches shows the same log as one frame at a time", () => {
+    const lines: Line[] = [
+      { turn: "a", at: 0, body: message("Fix the build") },
+      { turn: "a", at: 0, body: runStart() },
+      ...bash("a", 1, "bun test", 1 * s, 2 * s),
+      ...say("a", 2, "The build passes.", 3 * s),
+      { turn: "a", at: 5 * s, body: result("success") },
+      { turn: "b", at: 6 * s, body: message("Now the lint") },
+      { turn: "b", at: 6 * s, body: runStart() },
+      ...bash("b", 3, "bun lint", 7 * s),
+    ]
+    const events = lines.map(({ turn, at, body }, index) => ({
+      type: "event" as const,
+      cursor: `log:${index + 1}`,
+      event: entry(body, index + 1, at, turn),
+    }))
+    // A frame sent again, a delta and a live frame between the events.
+    const frames = [
+      { type: "gap" as const, before: "log:0", turns: 2 },
+      ...events.slice(0, 6),
+      events[4],
+      ...events.slice(6, 11),
+      { type: "delta" as const, kind: "text" as const, step: 2, text: "The" },
+      { type: "live" as const },
+      ...events.slice(11),
+    ].filter((frame) => frame !== undefined)
+    const one = frames.reduce(
+      (log, frame) => reduceThreadLog(log, { type: "frame", frame, at: 9 * s }),
+      initialThreadLog(),
+    )
+    for (const size of [1, 3, frames.length]) {
+      let log = initialThreadLog()
+      for (let i = 0; i < frames.length; i += size) {
+        log = reduceThreadLog(log, {
+          type: "frames",
+          frames: frames
+            .slice(i, i + size)
+            .map((frame) => ({ frame, at: 9 * s })),
+        })
+      }
+      expect(log).toEqual(one)
+    }
+  })
+})
+
+// The background tasks of the agent (thread screens issue 13).
+describe("the task turns", () => {
+  test("a turn that a task started shows no bubble of the owner, and says why it ran", () => {
+    const log = play([
+      { turn: "a", at: 0, body: message("Run the import") },
+      { turn: "a", at: 0, body: runStart() },
+      { turn: "a", at: 2 * s, body: result("success") },
+      { turn: "b", at: 60 * s, body: { ...runStart(true), origin: "task" } },
+      { turn: "b", at: 62 * s, body: result("success") },
+    ])
+    const turns = threadTurns({ log, now: 63 * s, clock })
+    expect(turns.map((turn) => turn.origin)).toEqual([null, "task"])
+    expect(turns[1]?.messages).toEqual([])
+  })
+
+  test("a stop of a task, written with no turn, shows on the last turn and names the task", () => {
+    const log = play([
+      { turn: "a", at: 0, body: message("Start the dev server") },
+      { turn: "a", at: 0, body: runStart() },
+      { turn: "a", at: 2 * s, body: result("success") },
+      {
+        turn: null,
+        at: 30 * s,
+        body: {
+          type: "task.stopped",
+          task: "t1",
+          description: "bun run dev",
+        },
+      },
+    ])
+    const lines = threadTurns({ log, now: 31 * s, clock })[0]?.lines ?? []
+    expect(lines).toContainEqual(
+      expect.objectContaining({
+        kind: "taskStop",
+        text: expect.stringContaining("bun run dev"),
+      }),
+    )
+  })
+
+  test("the card of an automation hides the step of a call that failed", () => {
+    const fields = {
+      kind: "reminder",
+      name: "Check the deploy",
+      prompt: "Check the deploy",
+      trigger: { kind: "time" },
+      words: "Every hour, UTC",
+      state: "active",
+      next: [],
+      ...Object.fromEntries(
+        [
+          "runner",
+          "place",
+          "result",
+          "thread",
+          "provider",
+          "model",
+          "effort",
+          "permissionMode",
+          "quiet",
+          "dailyCap",
+        ].map((key) => [key, null]),
+      ),
+    }
+    const log = play([
+      { turn: "a", at: 0, body: message("Remind me each hour") },
+      { turn: "a", at: 0, body: runStart() },
+      // The first call failed, so the runner wrote no entry for it.
+      ...bash("a", 1, "first", s, 2 * s),
+      ...bash("a", 2, "second", 2 * s, 3 * s),
+      { turn: "a", at: 6 * s, body: result("success") },
+      // The entry can come after the end of its turn.
+      {
+        turn: "a",
+        at: 60 * s,
+        body: {
+          type: "automation.link",
+          automation: "one",
+          act: "made",
+          after: fields,
+          toolUseId: "tool-2",
+        },
+      },
+    ])
+    const [turn] = threadTurns({ log, now: 90 * s, clock })
+    expect(turn?.steps.map((step) => step.argument)).toEqual(["first"])
+    expect(turn?.receipts).toMatchObject([{ automation: "one", act: "made" }])
+    expect(turn?.fold?.workMs).toBe(6 * s)
   })
 })

@@ -68,6 +68,15 @@ export const keyTable = [
     places: ["anywhere"],
     browserOnly: true,
   },
+  // A thread with no folder (no-folder threads spec 4.1). Codex and T3
+  // Code have a chat with no project too, and T3 Code puts it on ⌥⌘N.
+  {
+    id: "new-thread-no-folder",
+    chord: { key: "n", mod: true, alt: true },
+    action: "New thread with no project",
+    places: ["anywhere"],
+    menu: "new-thread-no-folder",
+  },
   {
     id: "settings",
     chord: { key: ",", mod: true },
@@ -127,6 +136,14 @@ export const keyTable = [
     places: ["anywhere"],
     menu: "needs-you",
   },
+  // Beside ⌘⌥A, as its row is beside Needs you (automations spec 5.15).
+  {
+    id: "automations",
+    chord: { key: "s", mod: true, alt: true },
+    action: "Open Automations",
+    places: ["anywhere"],
+    menu: "automations",
+  },
   {
     id: "key-list",
     chord: { key: "/", mod: true },
@@ -140,11 +157,39 @@ export const keyTable = [
     action: "Close the top layer",
     places: ["anywhere"],
   },
+  // Only a thread with child threads has more than one view (thread family
+  // spec 5.7).
+  {
+    id: "thread-view-next",
+    chord: { key: "v" },
+    action: "Next view of the thread",
+    places: ["thread"],
+  },
   // The full list (desktop shell issue 06): `useFullListKeys` binds them.
   {
     id: "snooze",
     chord: { key: "s" },
     action: "Snooze until tomorrow",
+    places: ["thread", "full-list"],
+  },
+  // One key for both ways: S wakes a snoozed thread.
+  {
+    id: "wake",
+    chord: { key: "s" },
+    action: "Wake a snoozed thread",
+    places: ["thread", "full-list"],
+  },
+  // One key for both ways: E settles a thread, and takes a settled one back.
+  {
+    id: "settle",
+    chord: { key: "e" },
+    action: "Settle the thread",
+    places: ["thread", "full-list"],
+  },
+  {
+    id: "unsettle",
+    chord: { key: "e" },
+    action: "Un-settle a settled thread",
     places: ["thread", "full-list"],
   },
   // "Open in" of the thread view (desktop shell issue 17): the split button

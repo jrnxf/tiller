@@ -51,9 +51,9 @@ Issues 03 and 14. Runner issue 07 (the functions of `runner/launchd/`), and for 
 
 Built on 2026-12-21. The main process is in `desktop/main/runner.ts`: `runnerControl()` calls the functions of `runner/launchd/` and sets the reason of the bridge on the shared runner watch (`desktop/main/runner-watch.ts`). The preload calls are in `desktop/preload/runner.ts`. The tests are in `desktop/main/runner.test.ts`.
 
-- The door. `desktop/` reaches `runner/launchd/` only through `@jrnxf/agents/runner/launchd` (`runner/launchd/index.ts`), a path of `desktop/tsconfig.json`. The desktop wall of the lint plugin lets this one door of `runner/` through. It is not a door of the npm package.
+- The door. `desktop/` reaches `runner/launchd/` only through `@jrnxf/tiller/runner/launchd` (`runner/launchd/index.ts`), a path of `desktop/tsconfig.json`. The desktop wall of the lint plugin lets this one door of `runner/` through. It is not a door of the npm package.
 - The phase of the update. `update()` of runner issue 07 takes `onPhase`, which reports `waiting` and `updating`. The shell maps them to `waiting-for-turns` and `updating`, and to the reason `updating`.
-- Only a package with a runner binary drives the launch agent. A dev build, and any run with `AGENTS_DESKTOP_RUNNER_SOCKET` set (each hidden check), calls none of these functions. So `bun run test:desktop` with `AGENTS_DESKTOP_APP` never loads the agent of the Mac.
+- Only a package with a runner binary drives the launch agent. A dev build, and any run with `TILLER_DESKTOP_RUNNER_SOCKET` set (each hidden check), calls none of these functions. So `bun run test:desktop` with `TILLER_DESKTOP_APP` never loads the agent of the Mac.
 - "The owner removed the runner" lives in `runner.json` in the data folder of the shell.
 - `showRunnerLog()` shows the log folder when the log file does not exist yet.
 

@@ -1,6 +1,8 @@
 # The ahead count is wrong after a runner push until the next fetch
 
-Status: open. Found in the review of PR 796 and PR 797. Not built.
+Status: done. Fixed in the PR of branch `fix/ahead-after-push`. Measured before the fix: two commits pushed by `pr.open`, then a read gave `ahead: 2`, with no fetch.
+
+The first option is not safe: a hook-off `update-ref` still fires `reference-transaction`, and a config hook that an agent adds between the list call and the real call runs (a review won that race 40 of 40 times, see `hooksOff` in `runner/github/git.ts`). A fetch of the one branch writes a ref too. So the runner writes no ref. It keeps the pushed commit of each branch in memory (`pushedHead`), with the remote ref at the time of the push. The read counts from the pushed commit while the remote ref has not moved. The limit: a runner restart forgets the push, and the count is wrong again until the next fetch.
 
 Spec: [the owner's git buttons](../spec.md), section 5.3, the push and the pull request.
 

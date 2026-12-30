@@ -1,6 +1,6 @@
 // The tests of the changes of a place (thread protocol spec 5.3): each one
 // reads a git repository of its own in a temp folder.
-import { afterEach, describe, expect, jest, test } from "bun:test"
+import { afterEach, describe, expect, jest, mock, test } from "bun:test"
 import {
   appendFileSync,
   chmodSync,
@@ -18,19 +18,25 @@ import {
   writeFileSync,
   type FSWatcher,
 } from "node:fs"
-import { tmpdir } from "node:os"
+import * as fsPromises from "node:fs/promises"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { scheduler } from "node:timers/promises"
 
 import {
   ChangesTimeout,
+  GitFailed,
+  gitSaid,
   makeChangesWatch,
   newChangesMemo,
   readChanges,
+  readFailure,
+  runnerRoots,
   type ChangesWatch,
+  type HiddenRoots,
 } from "./changes"
 
-import type { PlaceChanges } from "@jrnxf/agents/chat/protocol"
+import type { PlaceChanges } from "@jrnxf/tiller/chat/protocol"
 
 /** The work tree, the git folder and its refs. */
 const WATCHERS = 3
@@ -120,6 +126,29 @@ async function waitFor(
 }
 
 describe("readChanges", () => {
+  test("a full rewrite still counts lines that cannot match", async () => {
+    const folder = repository()
+    const path = join(folder, "a.txt")
+    writeFileSync(path, "old\n".repeat(3000) + "same\n")
+    git(folder, "commit", "-qam", "many lines")
+    writeFileSync(path, "new\n".repeat(3000) + "same\n")
+    expect((await readChanges(folder))?.uncommitted.files).toEqual([
+      { path: "a.txt", added: 3000, removed: 3000 },
+    ])
+  })
+
+  test("an unborn submodule does not hide a change beside it", async () => {
+    const folder = repository()
+    const id = git(folder, "rev-parse", "HEAD")
+    git(folder, "update-index", "--add", "--cacheinfo", `160000,${id},sub`)
+    git(folder, "commit", "-qm", "add submodule")
+    git(folder, "init", "-q", "-b", "main", "sub")
+    writeFileSync(join(folder, "a.txt"), "one\n")
+    expect((await readChanges(folder))?.uncommitted.files).toEqual([
+      { path: "a.txt", added: 0, removed: 1 },
+    ])
+  })
+
   test("lists an edit, a new file and a delete against HEAD", async () => {
     const folder = repository()
     writeFileSync(join(folder, "a.txt"), "one\nTWO\nthree\n")
@@ -141,10 +170,98 @@ describe("readChanges", () => {
     })
   })
 
+  // Bug: an agent that put a link or a FIFO in place of a new file, or a
+  // link in place of its folder, between the lstat and the open of the
+  // count got the line count of a file outside the work tree, or a read
+  // that never ended.
+  test.each(["link", "fifo", "folder link"] as const)(
+    "a %s put in place after the lstat of a new file is uncounted, and the read ends",
+    async (kind) => {
+      const folder = repository()
+      const outside = mkdtempSync(join(tmpdir(), "runner-changes-outside-"))
+      folders.push(outside)
+      mkdirSync(join(outside, "in"))
+      writeFileSync(join(outside, "in", "swap.txt"), "y\n".repeat(1000))
+      mkdirSync(join(folder, "sub"))
+      const file = join(folder, "sub", "swap.txt")
+      writeFileSync(file, "aaaaaaaaa\n".repeat(10))
+      const swap = join(outside, "swap")
+      if (kind === "link") symlinkSync(join(outside, "in", "swap.txt"), swap)
+      if (kind === "fifo") Bun.spawnSync(["mkfifo", swap])
+      if (kind === "folder link") symlinkSync(join(outside, "in"), swap)
+      const real = { ...fsPromises }
+      let swapped = false
+      let opened = false
+      // The lstat sees the file, then the path or its folder turns into
+      // the link or the FIFO.
+      void mock.module("node:fs/promises", () => ({
+        ...real,
+        lstat: async (...args: Parameters<typeof real.lstat>) => {
+          const info = await real.lstat(...args)
+          if (!swapped && String(args[0]).endsWith("/sub/swap.txt")) {
+            swapped = true
+            if (kind === "folder link") {
+              renameSync(join(folder, "sub"), join(outside, "old"))
+              renameSync(swap, join(folder, "sub"))
+            } else renameSync(swap, file)
+          }
+          return info
+        },
+        open: (...args: Parameters<typeof real.open>) => {
+          if (String(args[0]).endsWith("/sub/swap.txt")) opened = true
+          return real.open(...args)
+        },
+      }))
+      try {
+        const changes = await readChanges(folder)
+        expect({ swapped, opened }).toEqual({ swapped: true, opened: true })
+        expect(
+          changes?.uncommitted.files.find((row) => row.path === "sub/swap.txt"),
+        ).toMatchObject({ uncounted: true })
+      } finally {
+        void mock.module("node:fs/promises", () => real)
+      }
+    },
+  )
+
+  // A tracked folder replaced by a link must never reveal the line counts
+  // of files at its target. The link itself is a new path.
+  test("a link in place of a tracked folder deletes its old children", async () => {
+    const folder = repository()
+    const outside = mkdtempSync(join(tmpdir(), "runner-outside-"))
+    folders.push(outside)
+    mkdirSync(join(folder, "sub"))
+    writeFileSync(join(folder, "sub", "f"), "one\n")
+    git(folder, "add", "sub")
+    git(folder, "commit", "-qm", "sub")
+    renameSync(join(folder, "sub"), join(outside, "old"))
+    writeFileSync(join(outside, "f"), "hidden\n".repeat(10))
+    symlinkSync(outside, join(folder, "sub"))
+    expect((await readChanges(folder))?.uncommitted.files).toEqual([
+      { path: "sub", new: true, added: 1, removed: 0 },
+      { path: "sub/f", deleted: true, added: 0, removed: 1 },
+    ])
+  })
+
+  // A raw byte comparison would report an edit on every CRLF checkout,
+  // and trimming the last line would hide a missing final newline.
+  test("text=auto ignores checkout CRLF but counts a lost final newline", async () => {
+    const folder = repository()
+    writeFileSync(join(folder, ".gitattributes"), "*.txt text=auto\n")
+    git(folder, "add", ".gitattributes")
+    git(folder, "commit", "-qm", "text")
+    writeFileSync(join(folder, "a.txt"), "one\r\ntwo\r\n")
+    writeFileSync(join(folder, "b.txt"), "gone")
+    expect((await readChanges(folder))?.uncommitted.files).toEqual([
+      { path: "b.txt", added: 1, removed: 1 },
+    ])
+  })
+
   // Bug: git diff --numstat stops at a tracked file that it cannot read
   // (mode 000), so the read threw and the view showed nothing, while git
   // status warns and goes on. And a folder that the runner cannot search
-  // listed its files as deleted.
+  // listed its files as deleted: an unchanged file there is no change, so
+  // the commit dialog counted it as a file to commit from a terminal.
   test.skipIf(process.getuid?.() === 0)(
     "lists the changes with no counts when git cannot read a file or a folder",
     async () => {
@@ -164,7 +281,6 @@ describe("readChanges", () => {
         expect(changes?.uncommitted.files).toEqual([
           { path: ".gitattributes", added: 0, removed: 0, uncounted: true },
           { path: "a.txt", added: 2, removed: 1 },
-          { path: "sub/f.txt", added: 0, removed: 0, uncounted: true },
         ])
       } finally {
         chmodSync(join(folder, ".gitattributes"), 0o644)
@@ -198,9 +314,35 @@ describe("readChanges", () => {
               added: 0,
               removed: 0,
               uncounted: true,
-              uncommitted: true,
+              unsearchable: true,
             },
           ])
+        } finally {
+          chmodSync(join(folder, "sub"), 0o755)
+        }
+      },
+    )
+  }
+
+  // Bug: a branch with no commit ahead and a closed folder of unchanged
+  // files listed those files in the branch view, so the panel offered
+  // "Create PR" for a branch with nothing to send.
+  for (const mode of [0o644, 0o000]) {
+    test.skipIf(process.getuid?.() === 0)(
+      `the branch view leaves out unchanged files of a folder at mode ${mode.toString(8).padStart(3, "0")}`,
+      async () => {
+        const folder = repository()
+        mkdirSync(join(folder, "sub"))
+        writeFileSync(join(folder, "sub", "f.txt"), "f\n")
+        git(folder, "add", "-A")
+        git(folder, "commit", "-q", "-m", "sub")
+        git(folder, "switch", "-q", "-c", "feature")
+        chmodSync(join(folder, "sub"), mode)
+        try {
+          const changes = await readChanges(folder)
+
+          expect(changes?.uncommitted.files).toEqual([])
+          expect(changes?.branch?.files).toEqual([])
         } finally {
           chmodSync(join(folder, "sub"), 0o755)
         }
@@ -225,10 +367,12 @@ describe("readChanges", () => {
 
   // Bug: git lists no row for a file that is new in a commit in a folder
   // that it cannot search. So an agent could commit a new file, close the
-  // folder, and the branch view hid the file that a push sends.
+  // folder, and the branch view hid the file that a push sends. And git
+  // lists the file as deleted against HEAD, so the branch row got the not
+  // committed dot for a file that a push sends.
   for (const mode of [0o644, 0o000]) {
     test.skipIf(process.getuid?.() === 0)(
-      `the branch view lists a committed new file in a folder at mode ${mode.toString(8).padStart(3, "0")}`,
+      `a committed new file in a folder at mode ${mode.toString(8).padStart(3, "0")} has a branch row and no not committed mark`,
       async () => {
         const folder = repository()
         git(folder, "switch", "-q", "-c", "feature")
@@ -240,20 +384,71 @@ describe("readChanges", () => {
         try {
           const changes = await readChanges(folder)
 
-          expect(changes?.branch?.files.map((file) => file.path)).toEqual([
-            "sub/evil.sh",
-          ])
-          expect(changes?.branch?.files[0]).toMatchObject({
+          const row = {
+            path: "sub/evil.sh",
             added: 0,
             removed: 0,
-            uncounted: true,
-          })
+            uncounted: true as const,
+            unsearchable: true as const,
+          }
+          expect(changes?.uncommitted.files).toEqual([])
+          expect(changes?.branch?.files).toEqual([row])
         } finally {
           chmodSync(join(folder, "sub"), 0o755)
         }
       },
     )
   }
+
+  // Bug: a file in a closed folder with a staged change lost the not
+  // committed dot: a removal that `git rm --cached` staged (the index has
+  // no entry), or an edit that `git add` staged (the entry differs from
+  // HEAD). The next commit changes the file on the branch, and the owner
+  // did not see it. The uncommitted row of a removal showed `deleted`, and
+  // the shell offered to open a file that the runner cannot reach.
+  const staged = {
+    removal: (folder: string) =>
+      git(folder, "rm", "-q", "--cached", "sub/x.sh"),
+    edit: (folder: string) => {
+      writeFileSync(join(folder, "sub", "x.sh"), "echo more\n")
+      git(folder, "add", "sub/x.sh")
+    },
+  }
+  for (const [kind, stage] of Object.entries(staged))
+    for (const mode of [0o644, 0o000]) {
+      test.skipIf(process.getuid?.() === 0)(
+        `a staged ${kind} in a folder at mode ${mode.toString(8).padStart(3, "0")} keeps the not committed mark, as folder not readable`,
+        async () => {
+          const folder = repository()
+          git(folder, "switch", "-q", "-c", "feature")
+          mkdirSync(join(folder, "sub"))
+          writeFileSync(join(folder, "sub", "x.sh"), "echo\n")
+          git(folder, "add", "-A")
+          git(folder, "commit", "-q", "-m", "x")
+          stage(folder)
+          chmodSync(join(folder, "sub"), mode)
+          try {
+            const changes = await readChanges(folder)
+
+            const row = {
+              path: "sub/x.sh",
+              added: 0,
+              removed: 0,
+              uncounted: true as const,
+              unsearchable: true as const,
+              // The index lacks the file, so a commit can take its removal.
+              ...(kind === "removal" ? { stagedRemoval: true as const } : {}),
+            }
+            expect(changes?.uncommitted.files).toEqual([row])
+            expect(changes?.branch?.files).toEqual([
+              { ...row, uncommitted: true },
+            ])
+          } finally {
+            chmodSync(join(folder, "sub"), 0o755)
+          }
+        },
+      )
+    }
 
   // Bug: a FIFO in place of a tracked file made git stop the whole diff
   // (cannot hash), and the runner could open it, so each read threw.
@@ -291,6 +486,46 @@ describe("readChanges", () => {
       { path: "c.bin", added: 0, removed: 0, binary: true },
     ])
     expect(readFileSync(join(folder, ".git", "index")).equals(index)).toBe(true)
+  })
+
+  test("a read with a memo sees a file staged since the last read, and writes no index", async () => {
+    const folder = repository()
+    const memo = newChangesMemo()
+    const past = new Date(1_000_000_000_000)
+    utimesSync(join(folder, "a.txt"), past, past)
+    const first = await readChanges(folder, { memo })
+    expect(first?.uncommitted.files).toEqual([])
+    writeFileSync(join(folder, "n.txt"), "new\n")
+    git(folder, "add", "n.txt")
+    const index = readFileSync(join(folder, ".git", "index"))
+
+    const second = await readChanges(folder, { memo })
+
+    expect(second?.uncommitted.files).toEqual([
+      { path: "n.txt", added: 1, removed: 0, new: true },
+    ])
+    expect(readFileSync(join(folder, ".git", "index")).equals(index)).toBe(true)
+  })
+
+  // A same-size edit in the second of the index write can keep the stat
+  // of its entry. Only the racy rule makes the runner compare it.
+  test("a read with a memo lists a file edited in the second that git wrote the index", async () => {
+    const folder = repository()
+    // Git cannot set the change time of a file back.
+    git(folder, "config", "core.trustctime", "false")
+    const at = 1_000_000_000
+    utimesSync(join(folder, "a.txt"), at, at)
+    git(folder, "update-index", "-q", "--refresh")
+    utimesSync(join(folder, ".git", "index"), at + 0.5, at + 0.5)
+    writeFileSync(join(folder, "a.txt"), "one\nTWO\n")
+    utimesSync(join(folder, "a.txt"), at, at)
+    const memo = newChangesMemo()
+    for (let read = 0; read < 2; read++) {
+      const changes = await readChanges(folder, { memo })
+      expect(changes?.uncommitted.files).toEqual([
+        { path: "a.txt", added: 1, removed: 1 },
+      ])
+    }
   })
 
   test("keeps a touched binary file whose eol conversion changes it, and runs no clean filter", async () => {
@@ -808,10 +1043,10 @@ describe("readChanges", () => {
     const clean = join(marks, "clean.sh")
     writeFileSync(clean, `#!/bin/sh\ntouch '${join(marks, "clean")}'\ncat\n`)
     chmodSync(clean, 0o755)
-    git(folder, "config", "filter.x.clean", clean)
+    git(folder, "config", "filter.x+y.clean", clean)
     writeFileSync(
       join(folder, ".git", "info", "attributes"),
-      "*.bin filter=x\n",
+      "*.bin filter=x+y\n",
     )
     // 5 more files than the cap of the view (`PLACE_FILES_CAP`, 200).
     for (let i = 0; i < 205; i++) {
@@ -826,6 +1061,129 @@ describe("readChanges", () => {
     expect(changes?.filtered?.[0]).toBe("f000.bin")
     expect(readdirSync(marks)).toEqual(["clean.sh"])
   })
+})
+
+// The bug: the panel and the phone showed the owner's home
+// folder ("line 3 of the git config file /home/<name>/.gitconfig"). Rounds
+// of rules that guessed where a path starts and ends each broke real git
+// lines, and one ended the runner. Exact spellings guess nothing, and every
+// other character of git's line stays.
+test("the cause of a failed read hides the folder and the home folder", () => {
+  const roots = {
+    folders: ["/home/alice/r", "/srv/alice/r"],
+    homes: ["/home/alice", "/Users/Alice Doe"],
+  }
+  const cause = (err: string) =>
+    readFailure(new GitFailed("diff", 128, gitSaid(err)), roots)
+  // Real git 2.54 lines: a path in the folder reads as git printed it.
+  expect(cause('error: open("app/[id]/page.tsx"): Permission denied')).toBe(
+    'Git may not open a file it needs: open("app/[id]/page.tsx"): Permission denied',
+  )
+  expect(cause("fatal: cannot hash docs/文档/a.md")).toBe(
+    "git diff failed: cannot hash docs/文档/a.md",
+  )
+  // The index of a linked worktree, a path with spaces in the home folder,
+  // the folder by its real path, a quoted path, and the bare folder.
+  expect(
+    cause(
+      "fatal: /home/alice/repo/.git/worktrees/w/index: index file open failed: Input/output error",
+    ),
+  ).toBe(
+    "git diff failed: ~/repo/.git/worktrees/w/index: index file open failed: Input/output error",
+  )
+  expect(
+    cause(
+      "error: unable to normalize alternate object path: /home/alice/My Old Repo/.git/objects",
+    ),
+  ).toBe(
+    "git diff failed: unable to normalize alternate object path: ~/My Old Repo/.git/objects",
+  )
+  expect(
+    cause("fatal: not a git repository: /Users/Alice Doe/work/repo/.git"),
+  ).toBe("git diff failed: not a git repository: ~/work/repo/.git")
+  expect(
+    cause("fatal: unable to open /srv/alice/r/.git/x: Is a directory"),
+  ).toBe("git diff failed: unable to open .git/x: Is a directory")
+  expect(
+    cause(
+      "fatal: Unable to create '/home/alice/r/.git/index.lock': File exists.",
+    ),
+  ).toBe("git diff failed: Unable to create '.git/index.lock': File exists.")
+  expect(cause("fatal: unable to read tree in /home/alice/r.")).toBe(
+    "git diff failed: unable to read tree in this folder.",
+  )
+  // A path outside both shows as git printed it.
+  expect(cause("fatal: bad value in=/mnt/alice/x")).toBe(
+    "git diff failed: bad value in=/mnt/alice/x",
+  )
+  expect(cause("fatal: bad config line 3 in file /home/alice/.gitconfig")).toBe(
+    "Git cannot read line 3 of the global git config.",
+  )
+  // The plain words go first, so a long path cannot cut them off.
+  const deep = `src/${"deep/".repeat(40)}a.txt`
+  expect(
+    cause(`error: could not open '${deep}': Permission denied`),
+  ).toStartWith("Git may not open a file it needs: could not open 'src/deep/")
+})
+
+// The bug: a user named "john-doe" made a bad pattern, so the first failed
+// read threw in the watch and ended the runner, with all its threads.
+test("a home or a folder with pattern characters gives its cause", () => {
+  const cause = (roots: HiddenRoots, err: string) =>
+    readFailure(new GitFailed("diff", 128, gitSaid(err)), roots)
+  for (const user of ["john-doe", "a.b", "a+b", "a(b"]) {
+    expect(
+      cause(
+        { folders: [`/home/${user}/r`], homes: [`/home/${user}`] },
+        `fatal: unable to read /home/${user}/r/a.ts and /home/${user}/x and /tmp/${user}-old/y`,
+      ),
+    ).toBe(
+      `git diff failed: unable to read a.ts and ~/x and /tmp/${user}-old/y`,
+    )
+  }
+  expect(
+    cause(
+      { folders: ["/srv/app/[id]/(group)/$w"], homes: ["/home/app"] },
+      "fatal: unable to read /srv/app/[id]/(group)/$w/page.tsx: Input/output error",
+    ),
+  ).toBe("git diff failed: unable to read page.tsx: Input/output error")
+  // Both spellings of the folder on one line: the text between them stays.
+  expect(
+    cause(
+      { folders: ["/home/alice/w", "/data/w"], homes: ["/home/alice"] },
+      "fatal: cannot link /data/w/a to /mnt/alice/b via /home/alice/w/c",
+    ),
+  ).toBe("git diff failed: cannot link a to /mnt/alice/b via c")
+})
+
+// The runner's own home folder, by its real path.
+test("the cause of a failed read never shows the runner's own home folder", () => {
+  const home = homedir()
+  const folder = join(home, "work", "My Repo")
+  const roots = runnerRoots([folder])
+  for (const line of [
+    `fatal: not a git repository: ${home}/Old Repo/.git`,
+    `fatal: unable to read ${folder}/.git/HEAD: Input/output error`,
+    `fatal: bad value in=${home}/x`,
+  ]) {
+    const cause = readFailure(new GitFailed("diff", 128, gitSaid(line)), roots)
+    expect(cause).not.toContain(home)
+    expect(cause.startsWith("git diff failed: ")).toBe(true)
+  }
+})
+
+// The bug: a 40,000-character git line held the runner for 857ms on each
+// failed read, and every thread on that runner waited.
+test("a long git line gives its cause at once", () => {
+  const said = gitSaid(
+    `fatal: bad numeric config value '${"x".repeat(40_000)}'`,
+  )
+  const start = performance.now()
+  const reason = readFailure(new GitFailed("diff", 128, said))
+  expect(performance.now() - start).toBeLessThan(50)
+  expect(reason.startsWith("git diff failed: bad numeric config value")).toBe(
+    true,
+  )
 })
 
 describe("the watch", () => {
@@ -1115,6 +1473,46 @@ describe("the watch", () => {
     })
   })
 
+  // The bug: a read that throws keeps the old list with no sign of the
+  // error, so the owner sees an old list as current before a push.
+  test("a read that throws keeps the old list and says why until a read succeeds", async () => {
+    const folder = repository()
+    writeFileSync(join(folder, "a.txt"), "edited\n")
+    let changed = 0
+    const watch = makeChangesWatch({
+      folder: () => folder,
+      changed: () => changed++,
+    })
+    watches.push(watch)
+    watch.open()
+    await watch.idle()
+    const good = watch.current()
+    expect(good).toMatchObject({ uncommitted: { files: [{ path: "a.txt" }] } })
+    expect(watch.failure()).toBeNull()
+
+    // A broken config makes each read throw.
+    const config = join(folder, ".git", "config")
+    const before = readFileSync(config)
+    appendFileSync(config, "[bad\n")
+    writeFileSync(join(folder, "b.txt"), "edited too\n")
+    const seen = changed
+    watch.turnEnded()
+    await watch.idle()
+    expect(watch.current()).toEqual(good)
+    expect(watch.failure()).toMatchObject({
+      reason: expect.stringContaining("Git cannot read line"),
+    })
+    expect(changed).toBeGreaterThan(seen)
+
+    writeFileSync(config, before)
+    watch.turnEnded()
+    await watch.idle()
+    expect(watch.failure()).toBeNull()
+    expect(watch.current()).toMatchObject({
+      uncommitted: { files: [{ path: "a.txt" }, { path: "b.txt" }] },
+    })
+  })
+
   test("a safety read that times out doubles the very next wait", async () => {
     const folder = repository()
     const before = { uncommitted: { files: [], more: 0 } }
@@ -1159,6 +1557,124 @@ describe("the watch", () => {
     }
   })
 
+  // The bug: a repo that git refuses for good sent a frame
+  // every 5s: 24 a minute for each open thread. An agent at work
+  // sent one for each turn end too: 60 in two minutes at one every 2s.
+  // And a turn end during a failed read doubled the wait once more, so the
+  // first frame said 20s to 60s, not 10s.
+  test.each([
+    ["quiet", false, 0],
+    ["busy", true, 0],
+    ["stirred during the read", false, 3],
+  ] as const)(
+    "a read that fails for good sends a frame at most once a minute after the backoff (%s tree)",
+    async (_tree, busy, stirs) => {
+      const folder = repository()
+      let reads = 0
+      const waits: number[] = []
+      let watch: ReturnType<typeof makeChangesWatch> | null = null
+      watch = makeChangesWatch({
+        folder: () => folder,
+        changed: () => {
+          const failure = watch?.failure()
+          if (failure) waits.push(failure.retryAt - Date.now())
+        },
+        read: async () => {
+          reads++
+          if (reads <= stirs) watch?.turnEnded()
+          throw new GitFailed(
+            "diff",
+            128,
+            "bad config line 1 in file .git/config",
+          )
+        },
+      })
+      watches.push(watch)
+      jest.useFakeTimers()
+      try {
+        watch.open()
+        const deadline = performance.now() + 3_000
+        while (watch.watching !== WATCHERS) {
+          if (performance.now() > deadline) throw new Error("No watchers")
+          await scheduler.yield()
+        }
+        await watch.idle()
+        // Two minutes, a second at a time, with a turn end each 2s when busy.
+        for (let second = 0; second < 120; second++) {
+          jest.advanceTimersByTime(1_000)
+          if (busy && second % 2 === 1) watch.turnEnded()
+          await watch.idle()
+        }
+        // Frames at 0, 10, 30 and 70s, and the next at 130s: 4 in two minutes.
+        expect(waits).toEqual([10_000, 20_000, 40_000, 60_000])
+        if (!busy && stirs === 0) expect(reads).toBe(4)
+      } finally {
+        watch.stop()
+        jest.useRealTimers()
+      }
+    },
+  )
+
+  // The bug: an edit that the file watcher missed (on macOS a watcher open
+  // or close elsewhere in the process loses an FSEvents event in flight)
+  // never shows, or shows minutes late, once the safety read backs off.
+  test("an edit that no watcher saw shows within 60s of quiet, and 5s after a tool result", async () => {
+    const folder = repository()
+    const before = { uncommitted: { files: [], more: 0 } }
+    const edited = (path: string) => ({
+      uncommitted: { files: [{ path, added: 1, removed: 0 }], more: 0 },
+    })
+    // The work tree as the read sees it. No watcher sees it change.
+    let tree: PlaceChanges = before
+    const watch = makeChangesWatch({
+      folder: () => folder,
+      changed: () => {},
+      read: async () => tree,
+    })
+    watches.push(watch)
+    jest.useFakeTimers()
+    try {
+      watch.open()
+      // Let the real git lookup finish without advancing the safety clock.
+      const deadline = performance.now() + 3_000
+      while (watch.watching !== WATCHERS) {
+        if (performance.now() > deadline) throw new Error("No watchers")
+        await scheduler.yield()
+      }
+      await watch.idle()
+      // Reads that find no change wait 5s, 10s, 20s and 40s, then 60s.
+      for (const ms of [5_000, 10_000, 20_000, 40_000, 60_000]) {
+        jest.advanceTimersByTime(ms)
+        await watch.idle()
+      }
+      tree = edited("a.txt")
+      jest.advanceTimersByTime(59_999)
+      await watch.idle()
+      expect(watch.current()).toEqual(before)
+      jest.advanceTimersByTime(1)
+      await watch.idle()
+      expect(watch.current()).toEqual(tree)
+
+      // A tool result starts the waits at 5s again.
+      for (const ms of [5_000, 10_000, 20_000]) {
+        jest.advanceTimersByTime(ms)
+        await watch.idle()
+      }
+      watch.toolResult()
+      await watch.idle()
+      tree = edited("b.txt")
+      jest.advanceTimersByTime(4_999)
+      await watch.idle()
+      expect(watch.current()).toEqual(edited("a.txt"))
+      jest.advanceTimersByTime(1)
+      await watch.idle()
+      expect(watch.current()).toEqual(tree)
+    } finally {
+      watch.stop()
+      jest.useRealTimers()
+    }
+  })
+
   test("reads never overlap, and an unchanged list calls nothing", async () => {
     let running = 0
     let most = 0
@@ -1194,7 +1710,7 @@ describe("the watch", () => {
 describe("the commands of the place", () => {
   // The bug: a read of the changes runs a command that an agent wrote into
   // the git config of the place, outside the sandbox of the agent.
-  test("a read runs no filter, monitor or submodule command of the place", async () => {
+  test("a read runs no filter, monitor or submodule command while the config changes", async () => {
     const folder = repository()
     const marks = mkdtempSync(join(tmpdir(), "runner-marks-"))
     folders.push(marks)
@@ -1222,17 +1738,27 @@ describe("the commands of the place", () => {
       "inner",
     )
     writeFileSync(join(folder, "req.txt"), "one\n")
-    git(folder, "add", "req.txt")
+    const racy = join(folder, "racy.txt")
+    const at = 1_000_000_000
+    writeFileSync(racy, "one\n")
+    utimesSync(racy, at, at)
+    git(folder, "config", "core.trustctime", "false")
+    git(folder, "add", "req.txt", "racy.txt")
     git(folder, "commit", "-q", "-m", "submodule")
     // Out of the index, so its count is against the old blob.
     git(folder, "rm", "-q", "--cached", "b.txt")
     writeFileSync(join(folder, "b.txt"), "gone\nback\n")
     writeFileSync(join(folder, "a.txt"), "one\ntwo\nthree\n")
     const sub = join(folder, "inner")
+    writeFileSync(racy, "two\n")
+    utimesSync(racy, at, at)
+    utimesSync(join(folder, ".git", "index"), at + 0.5, at + 0.5)
     git(sub, "config", "filter.inner.clean", script("inner", "cat\n"))
     writeFileSync(join(sub, ".gitattributes"), "f.txt filter=inner\n")
     writeFileSync(join(sub, "f.txt"), "two\n")
     // Git splits a `-c` option at the first `=`, so this name escapes one.
+    const config = join(folder, ".git", "config")
+    const original = readFileSync(config)
     git(folder, "config", "filter.x=y.clean", script("clean", "cat\n"))
     git(folder, "config", "filter.x=y.required", "true")
     // A driver with no command that must run: git fails the diff.
@@ -1262,10 +1788,24 @@ describe("the commands of the place", () => {
 
     const global = process.env.GIT_CONFIG_GLOBAL
     process.env.GIT_CONFIG_GLOBAL = join(home, "gitconfig")
-    let changes: PlaceChanges | null
+    // Each replacement is a complete, valid config. No assertion depends
+    // on which one Git saw, or how often a replacement won the race.
+    const configured = readFileSync(config)
+    let writing = true
+    const writer = (async () => {
+      while (writing) {
+        for (const bytes of [original, configured]) {
+          await fsPromises.writeFile(config + ".next", bytes)
+          await fsPromises.rename(config + ".next", config)
+        }
+      }
+    })()
+    let changes: PlaceChanges | null = null
     try {
-      changes = await readChanges(folder)
+      for (let i = 0; i < 4; i++) changes = await readChanges(folder)
     } finally {
+      writing = false
+      await writer
       if (global === undefined) delete process.env.GIT_CONFIG_GLOBAL
       else process.env.GIT_CONFIG_GLOBAL = global
     }
@@ -1279,12 +1819,13 @@ describe("the commands of the place", () => {
       { path: ".gitignore", added: 1, removed: 0 },
       { path: "a.txt", added: 1, removed: 0 },
       { path: "b.txt", added: 1, removed: 0 },
+      { path: "racy.txt", added: 1, removed: 1 },
       { path: "req.txt", added: 1, removed: 0 },
     ])
   })
 
   // The bug: a filter driver name that is not valid UTF-8 skipped the filter guard.
-  test("a read refuses a filter driver name that is not UTF-8, and runs no filter", async () => {
+  test("a read handles a filter driver name that is not UTF-8, and runs no filter", async () => {
     const folder = repository()
     const marks = mkdtempSync(join(tmpdir(), "runner-marks-"))
     folders.push(marks)
@@ -1307,11 +1848,34 @@ describe("the commands of the place", () => {
     )
     writeFileSync(join(folder, "a.txt"), "one\ntwo\nthree\n")
 
-    await expect(readChanges(folder)).rejects.toThrow("not UTF-8")
+    expect((await readChanges(folder))?.filtered).toEqual(["a.txt"])
     expect(existsSync(marker)).toBe(false)
     // The driver works: a plain git call runs it.
     git(folder, "hash-object", "a.txt")
     expect(existsSync(marker)).toBe(true)
+  })
+
+  // A read once put every driver name in the environment. With enough
+  // drivers, the OS refused the next call and the list never loaded.
+  test("long filter driver names cannot exhaust the environment of a read", async () => {
+    const folder = repository()
+    // Each driver of 1000 bytes adds four off keys of about 1 KiB. The room
+    // of an exec is 1 MiB on macOS. On Linux it is a quarter of the stack
+    // limit, and never more than 6 MiB, though `getconf` can say more for
+    // an unlimited stack. Fill it twice over, so the exec fails on each host.
+    const said = Number(Bun.spawnSync(["getconf", "ARG_MAX"]).stdout.toString())
+    expect(said).toBeGreaterThan(0)
+    const room = Math.min(said, 6 * 1024 * 1024)
+    let drivers = ""
+    for (let i = 0; i < Math.ceil((2 * room) / 4096); i += 1) {
+      drivers += `[filter "${String(i).padStart(1000, "f")}"]\n\tclean = cat\n`
+    }
+    appendFileSync(join(folder, ".git/config"), drivers)
+    writeFileSync(join(folder, "a.txt"), "one\n")
+
+    expect((await readChanges(folder))?.uncommitted.files).toEqual([
+      { path: "a.txt", added: 0, removed: 1 },
+    ])
   })
 
   // The bug: a read of a partial clone fetches a missing object, and the

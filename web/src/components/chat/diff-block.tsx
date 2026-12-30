@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/code-block"
 import { cn } from "@/lib/utils"
 
-import type { DiffLine, DiffView } from "@jrnxf/agents/chat/client"
+import type { DiffLine, DiffView } from "@jrnxf/tiller/chat/client"
 
 /** "+5 −2": the lines that the write added and removed. */
 export function DiffCounts({

@@ -15,6 +15,7 @@ import {
   type ApiRunDelta,
   type ApiToolOutput,
   type Cursor,
+  type Entry,
   type HistoryPage,
   type SessionEvent,
   type SessionFrame,
@@ -53,9 +54,14 @@ export type ThreadLog = {
   /** The turn of each step, from its `step.start`. */
   stepTurn: ReadonlyMap<number, string>
   /**
-   * The state of the thread from its last `session` frame. The runner adds
-   * the owner, the copy mark and the mailbox, which stay on the object.
-   * Null until the first one.
+   * The live frames of the steps with no `step.start` yet, in order. A live
+   * frame goes out at once, and an entry only after the store holds it, so the
+   * first words of a step can come before its start.
+   */
+  early: readonly EarlyFrame[]
+  /**
+   * The state of the thread from its last `session` frame. Null until the first
+   * one.
    */
   state: SessionInfo | null
   /** True once the replay is complete. */
@@ -70,7 +76,22 @@ export type ThreadLog = {
   before: Cursor | null
   /** The count of turns before the first entry, from the gap or a page. */
   earlier: number
+  /**
+   * The log started from the saved copy of the device (`savedLog`). The view
+   * then draws its turns before the stream is live. A reset ends it.
+   */
+  copied: boolean
 }
+
+/** A live frame of a step whose `step.start` has not come. */
+type EarlyFrame = { step: number; frame: RunStreamFrame }
+
+/**
+ * The most frames that wait for the start of their step. The start comes
+ * within a round trip of the line of the runner, so only a step whose start
+ * is before the tail of the log fills this. The oldest frame goes first.
+ */
+const EARLY_FRAMES = 1000
 
 export function initialThreadLog(): ThreadLog {
   return {
@@ -78,11 +99,56 @@ export function initialThreadLog(): ThreadLog {
     entries: [],
     turns: new Map(),
     stepTurn: new Map(),
+    early: [],
     state: null,
     live: false,
     clockOffsetMs: 0,
     before: null,
     earlier: 0,
+    copied: false,
+  }
+}
+
+/** A log of the saved copy: what a page needs to draw it and to go on. */
+export type SavedLog = {
+  /** The log as the page held it. It is not live. */
+  log: ThreadLog
+  /** When the copy was last in step with its source, in ms of this device. */
+  inStepAt: number
+}
+
+/**
+ * The log of a page from entries that the device kept: a tail after the
+ * entry `before`, or the whole log with `before` null.
+ */
+export function savedLog(kept: {
+  cursor: Cursor
+  before: Cursor | null
+  earlier: number
+  entries: readonly Entry[]
+  state: SessionInfo | null
+}): ThreadLog {
+  const page = { entries: [...kept.entries], before: kept.before }
+  const log = onPage({ ...initialThreadLog(), copied: true }, null, {
+    ...page,
+    turns: kept.earlier,
+  })
+  return { ...log, cursor: kept.cursor, state: kept.state }
+}
+
+/** The entry of the log of the runner that an entry frame came from. */
+export function entryOf(entry: ThreadEntry): Entry {
+  const {
+    seq: _seq,
+    loggedAt: _at,
+    turnId: _turn,
+    ...event
+  } = entry.event as SessionEvent & Record<string, unknown>
+  return {
+    seq: entry.seq,
+    at: entry.at ?? 0,
+    ...(entry.turn === null ? {} : { turn: entry.turn }),
+    event: event as Entry["event"],
   }
 }
 
@@ -92,6 +158,15 @@ export type ThreadLogAction =
       frame: SessionFrame
       /** The browser clock when the frame came. */
       at?: number
+    }
+  | {
+      /**
+       * Frames that came one after the other, in order. The reducer gives
+       * the same log as one `frame` action for each, but copies the entries
+       * once for the batch, not once for each frame.
+       */
+      type: "frames"
+      frames: readonly { frame: SessionFrame; at?: number }[]
     }
   | {
       /**
@@ -130,7 +205,129 @@ function onStep(
   frame: RunStreamFrame,
 ): ThreadLog {
   const turn = log.stepTurn.get(step)
-  return turn === undefined ? log : onTurn(log, turn, frame)
+  if (turn !== undefined) return onTurn(log, turn, frame)
+  const early = [...log.early, { step, frame }].slice(-EARLY_FRAMES)
+  return { ...log, early }
+}
+
+/**
+ * A log that a run of entries changes in place. It copies the entries, the
+ * step turns and the run views at their first change, and `endFold` gives
+ * the new log. So a replay of n entries copies each part once per batch,
+ * not once per entry: a copy per entry made a long replay quadratic.
+ */
+type Fold = {
+  readonly base: ThreadLog
+  cursor: Cursor | null
+  entries: ThreadEntry[] | null
+  stepTurn: Map<number, string> | null
+  early: readonly EarlyFrame[]
+  turns: Map<string, RunView> | null
+}
+
+function foldOf(log: ThreadLog): Fold {
+  return {
+    base: log,
+    cursor: log.cursor,
+    entries: null,
+    stepTurn: null,
+    early: log.early,
+    turns: null,
+  }
+}
+
+function endFold(fold: Fold): ThreadLog {
+  const { base } = fold
+  return {
+    ...base,
+    cursor: fold.cursor,
+    entries: fold.entries ?? base.entries,
+    stepTurn: fold.stepTurn ?? base.stepTurn,
+    early: fold.early,
+    turns: fold.turns ?? base.turns,
+  }
+}
+
+/** Adds the entry of an event frame. A repeat only moves the cursor. */
+function addEvent(
+  fold: Fold,
+  frame: Extract<SessionFrame, { type: "event" }>,
+): void {
+  fold.cursor = frame.cursor
+  const raw = frame.event as SessionEvent & Record<string, unknown>
+  const seq = seqOf(raw, frame.cursor)
+  const last = (fold.entries ?? fold.base.entries).at(-1)
+  // A replay from a cursor gives each entry once. A repeat changes nothing.
+  if (seq === null || (last !== undefined && seq <= last.seq)) return
+  const turn = turnOf(raw)
+  const at = num(raw.loggedAt) ?? num(raw.at)
+  const entry: ThreadEntry = { seq, at, turn, event: raw }
+  fold.entries ??= fold.base.entries.slice()
+  fold.entries.push(entry)
+  addRun(fold, entry)
+}
+
+function onEvent(
+  log: ThreadLog,
+  frame: Extract<SessionFrame, { type: "event" }>,
+): ThreadLog {
+  const fold = foldOf(log)
+  addEvent(fold, frame)
+  return endFold(fold)
+}
+
+/** Gives a run event of an entry to the run view of its turn. */
+function addRun(fold: Fold, entry: ThreadEntry): void {
+  const { seq, at, turn, event } = entry
+  if (turn === null || !isRunEvent(event)) return
+  let early: readonly EarlyFrame[] = []
+  if (event.type === "step.start") {
+    const step = num((event as Record<string, unknown>).step)
+    if (step !== null) {
+      fold.stepTurn ??= new Map(fold.base.stepTurn)
+      fold.stepTurn.set(step, turn)
+      early = fold.early.filter((one) => one.step === step)
+      if (early.length > 0) {
+        fold.early = fold.early.filter((one) => one.step !== step)
+      }
+    }
+  }
+  const turns = fold.turns ?? fold.base.turns
+  const current = turns.get(turn) ?? {
+    ...initialRunView(),
+    clockOffsetMs: fold.base.clockOffsetMs,
+  }
+  const data = { ...event, seq, loggedAt: at ?? undefined } as StoredFrame
+  let view = reduceRunView(current, { event: event.type, id: seq, data })
+  for (const { frame } of early) view = reduceRunView(view, frame)
+  if (view === current && turns.has(turn)) return
+  fold.turns ??= new Map(fold.base.turns)
+  fold.turns.set(turn, view)
+}
+
+/**
+ * Folds frames in order. A run of event frames shares one fold, and each
+ * other frame takes the reducer of one frame.
+ */
+function onFrames(
+  log: ThreadLog,
+  frames: readonly { frame: SessionFrame; at?: number }[],
+): ThreadLog {
+  let next = log
+  let fold: Fold | null = null
+  for (const { frame, at } of frames) {
+    if (frame.type === "event") {
+      fold ??= foldOf(next)
+      addEvent(fold, frame)
+      continue
+    }
+    if (fold !== null) {
+      next = endFold(fold)
+      fold = null
+    }
+    next = reduceThreadLog(next, { type: "frame", frame, at })
+  }
+  return fold === null ? next : endFold(fold)
 }
 
 function deltaFrame(
@@ -162,43 +359,6 @@ function deltaFrame(
   return { event: data.type, data, at }
 }
 
-function onEvent(
-  log: ThreadLog,
-  frame: Extract<SessionFrame, { type: "event" }>,
-): ThreadLog {
-  const raw = frame.event as SessionEvent & Record<string, unknown>
-  const seq = seqOf(raw, frame.cursor)
-  const last = log.entries.at(-1)
-  // A replay from a cursor gives each entry once. A repeat changes nothing.
-  if (seq === null || (last !== undefined && seq <= last.seq)) {
-    return { ...log, cursor: frame.cursor }
-  }
-  const turn = turnOf(raw)
-  const at = num(raw.loggedAt) ?? num(raw.at)
-  const entry: ThreadEntry = { seq, at, turn, event: raw }
-  return withRun(
-    { ...log, cursor: frame.cursor, entries: [...log.entries, entry] },
-    entry,
-  )
-}
-
-/** Gives a run event of an entry to the run view of its turn. */
-function withRun(log: ThreadLog, entry: ThreadEntry): ThreadLog {
-  const { seq, at, turn, event } = entry
-  if (turn === null || !isRunEvent(event)) return log
-  let next = log
-  if (event.type === "step.start") {
-    const step = num((event as Record<string, unknown>).step)
-    if (step !== null) {
-      const stepTurn = new Map(next.stepTurn)
-      stepTurn.set(step, turn)
-      next = { ...next, stepTurn }
-    }
-  }
-  const data = { ...event, seq, loggedAt: at ?? undefined } as StoredFrame
-  return onTurn(next, turn, { event: event.type, id: seq, data })
-}
-
 /**
  * Puts a history page before the entries. Each entry gets the shape of an
  * entry frame, so a page and the stream give the same entry. A turn that
@@ -206,7 +366,11 @@ function withRun(log: ThreadLog, entry: ThreadEntry): ThreadLog {
  * order: a stopped turn can write its `result` after the start of the next
  * turn, so the stream can hold the end of a turn whose start the page holds.
  */
-function onPage(log: ThreadLog, from: Cursor, page: HistoryPage): ThreadLog {
+function onPage(
+  log: ThreadLog,
+  from: Cursor | null,
+  page: HistoryPage,
+): ThreadLog {
   if (log.before !== from) return log
   const first = log.entries[0]?.seq ?? Number.POSITIVE_INFINITY
   const added: ThreadEntry[] = page.entries
@@ -221,19 +385,17 @@ function onPage(log: ThreadLog, from: Cursor, page: HistoryPage): ThreadLog {
     added.flatMap((entry) => (entry.turn === null ? [] : [entry.turn])),
   )
   const entries = [...added, ...log.entries]
-  let next: ThreadLog = {
+  const fold = foldOf({
     ...log,
     entries,
     turns: new Map([...log.turns].filter(([turn]) => !touched.has(turn))),
     before: page.before,
     earlier: page.turns,
-  }
+  })
   for (const entry of entries) {
-    if (entry.turn !== null && touched.has(entry.turn)) {
-      next = withRun(next, entry)
-    }
+    if (entry.turn !== null && touched.has(entry.turn)) addRun(fold, entry)
   }
-  return next
+  return endFold(fold)
 }
 
 export function reduceThreadLog(
@@ -241,6 +403,7 @@ export function reduceThreadLog(
   action: ThreadLogAction,
 ): ThreadLog {
   if (action.type === "page") return onPage(log, action.from, action.page)
+  if (action.type === "frames") return onFrames(log, action.frames)
   const { frame, at } = action
   switch (frame.type) {
     case "event":
@@ -273,8 +436,15 @@ export function reduceThreadLog(
       return next
     }
     case "session": {
-      const { type: _, ...state } = frame
-      return { ...log, state }
+      const { type: _, commandsKept, ...state } = frame
+      // A runner that sends the slash command list only when it changes
+      // marks a frame with no list, which keeps the last one.
+      const commands =
+        state.commands ?? (commandsKept ? log.state?.commands : undefined)
+      return {
+        ...log,
+        state: commands === undefined ? state : { ...state, commands },
+      }
     }
     case "live":
       return log.live ? log : { ...log, live: true }
@@ -289,7 +459,10 @@ export function reduceThreadLog(
       const turns = new Map(
         [...log.turns].map(([id, view]) => [id, reduceRunView(view, clock)]),
       )
-      return { ...log, clockOffsetMs, turns }
+      // The clock is the first frame of each stream. The stream before it
+      // lost what came between the two, and the snapshot of this one holds
+      // the whole text, so the frames that wait go.
+      return { ...log, clockOffsetMs, turns, early: [] }
     }
     case "reset":
       return initialThreadLog()
@@ -304,6 +477,48 @@ export function reduceThreadLog(
     case "end":
       return log
   }
+}
+
+/**
+ * The time that the frames of a replay gather before one dispatch. A long
+ * thread replays in about a second, so the view draws a few times while it
+ * loads and not once for each network read.
+ */
+const replayBatchMs = 100
+
+/**
+ * Reads the stream of a thread until it is live, and gives its log, or null
+ * when it is not live within `timeoutMs`. The new thread page waits for it
+ * before it opens the thread, so the view has the thread in its first frame
+ * and draws no skeleton, no empty composer and no "Reconnecting".
+ */
+export async function primeThreadLog(
+  source: SessionSource,
+  timeoutMs: number,
+  /** The log that the device holds: the read goes on from its cursor. */
+  from: ThreadLog = initialThreadLog(),
+): Promise<ThreadLog | null> {
+  const controller = new AbortController()
+  let log = from
+  const live = new Promise<void>((resolve) => {
+    void follow(
+      source,
+      controller.signal,
+      {
+        frame: (frame) => {
+          log = reduceThreadLog(log, { type: "frame", frame, at: Date.now() })
+          if (log.live) resolve()
+        },
+        connection: () => {},
+      },
+      undefined,
+      from.cursor,
+    ).finally(resolve)
+    setTimeout(resolve, timeoutMs)
+  })
+  await live
+  controller.abort()
+  return log.live ? log : null
 }
 
 /** Loads a history page of the thread (thread protocol 5.14). */
@@ -334,25 +549,128 @@ export type EarlierTurns = {
 export function useThreadLog(
   source: SessionSource,
   history?: LoadHistory,
+  /**
+   * A log that `primeThreadLog` read up to `live`, so the view draws the
+   * whole thread in its first frame. The stream then replays from the
+   * start, and the reducer drops each entry that the log holds.
+   */
+  primed: ThreadLog | null = null,
+  /**
+   * The copy of the thread on this device. The view draws it in its first
+   * frame, and the stream goes on from its cursor.
+   */
+  saved: SavedLog | null = null,
 ): {
   log: ThreadLog
   connection: Connection
   earlier: EarlierTurns | null
+  /**
+   * When the log was last in step with its source, in ms of this device.
+   * Null while it is in step, and before it ever was.
+   */
+  inStepAt: number | null
+  /** The same time, also while the log is in step: the last sign of it. */
+  sureAt: () => number | null
 } {
   const [log, dispatch] = React.useReducer(
     reduceThreadLog,
-    undefined,
-    initialThreadLog,
+    primed ?? saved?.log ?? null,
+    (first) => first ?? initialThreadLog(),
   )
-  const [connection, setConnection] = React.useState<Connection>("connecting")
+  // A log that the view can draw says "Reconnecting" only after a try that
+  // failed.
+  const [connection, setConnection] = React.useState<Connection>(
+    primed === null && saved === null ? "connecting" : "open",
+  )
+  // The stream reached `live` and did not end since. `log.live` stays true
+  // while a new stream still catches up.
+  const [inStep, setInStep] = React.useState(false)
+  const [lastInStep, setLastInStep] = React.useState(() =>
+    primed === null ? (saved?.inStepAt ?? null) : Date.now(),
+  )
+  const sure = React.useRef(lastInStep)
+  const sureAt = React.useCallback(() => sure.current, [])
+  // The cursor of the copy, for the first try of each stream.
+  const [start] = React.useState(() =>
+    primed === null ? (saved?.log.cursor ?? null) : null,
+  )
   React.useEffect(() => {
     const controller = new AbortController()
-    void follow(source, controller.signal, {
-      frame: (frame) => dispatch({ type: "frame", frame, at: Date.now() }),
-      connection: setConnection,
-    })
-    return () => controller.abort()
-  }, [source])
+    // A replay sends thousands of frames in a burst, and each dispatch
+    // folds and draws the view. So frames go in batches: one dispatch for
+    // the frames of one task once the stream is live, and one for each
+    // `replayBatchMs` while it replays. A message port, as the scheduler of
+    // React uses: a timer waits up to 1s in a hidden tab.
+    let pending: { frame: SessionFrame; at: number }[] = []
+    let live = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let posted = false
+    const flush = () => {
+      if (timer !== null) clearTimeout(timer)
+      timer = null
+      posted = false
+      const frames = pending
+      pending = []
+      if (frames.length > 0 && !controller.signal.aborted) {
+        dispatch({ type: "frames", frames })
+      }
+    }
+    const channel = new MessageChannel()
+    channel.port1.addEventListener("message", flush)
+    channel.port1.start()
+    // This stream reached `live`.
+    let current = false
+    // The source tells of each part of its stream. The page can see the end
+    // of a stream long after the machine went away (a phone that slept, a
+    // machine with no power), so only the last part gives a sure time.
+    let hears = false
+    const heard = () => {
+      hears = true
+      if (current) sure.current = Date.now()
+    }
+    const behind = () => {
+      if (!current) return
+      current = false
+      if (!hears) sure.current = Date.now()
+      setLastInStep(sure.current)
+      setInStep(false)
+    }
+    const onFrame = (frame: SessionFrame) => {
+      pending.push({ frame, at: Date.now() })
+      if (frame.type === "live") {
+        live = true
+        current = true
+        sure.current = Date.now()
+        setInStep(true)
+      } else if (frame.type === "reset") {
+        live = false
+        behind()
+      }
+      if (live) {
+        if (!posted) channel.port2.postMessage(null)
+        posted = true
+      } else {
+        timer ??= setTimeout(flush, replayBatchMs)
+      }
+    }
+    const onConnection = (next: Connection) => {
+      if (next !== "open") behind()
+      setConnection(next)
+    }
+    void follow(
+      source,
+      controller.signal,
+      { frame: onFrame, connection: onConnection, start: behind, heard },
+      undefined,
+      start,
+    )
+    return () => {
+      controller.abort()
+      behind()
+      if (timer !== null) clearTimeout(timer)
+      channel.port1.close()
+    }
+  }, [source, start])
   // The cursor of the page that loads, and of the page whose load failed.
   // A page that lands moves `before`, so the load of that cursor ends.
   const [asked, setAsked] = React.useState<Cursor | null>(null)
@@ -388,5 +706,6 @@ export function useThreadLog(
           },
     [history, before, log.earlier, asked, failed, load],
   )
-  return { log, connection, earlier }
+  const inStepAt = log.live && inStep ? null : lastInStep
+  return { log, connection, earlier, inStepAt, sureAt }
 }

@@ -7,7 +7,7 @@ import { stoppedResult } from "../queue/types"
 import { redactedSink } from "./redact"
 import { makeTokenRegistry } from "./registry"
 
-import type { DeltaEvent, ResultEvent } from "@jrnxf/agents/chat/protocol"
+import type { DeltaEvent, ResultEvent } from "@jrnxf/tiller/chat/protocol"
 
 const success: ResultEvent = {
   type: "result",
@@ -37,7 +37,7 @@ test.each([
     const token = registry.issue("thread-a")
     const record = recordingSink()
     const sink = redactedSink(record.sink, {
-      urls: { thread: "", pr: "", chat: "" },
+      urls: { thread: "", pr: "", chat: "", automations: "" },
       token,
       redact: registry.redact,
     })
@@ -85,7 +85,7 @@ test("the held tail of a cut tool output adds to it", () => {
   const registry = makeTokenRegistry()
   const record = recordingSink()
   const sink = redactedSink(record.sink, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token: registry.issue("thread-a"),
     redact: registry.redact,
   })
@@ -118,7 +118,7 @@ test("a piece of the token at an edge or a cut of a stored event is marked", () 
   const token = registry.issue("thread-a")
   const record = recordingSink()
   const sink = redactedSink(record.sink, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token,
     redact: registry.redact,
   })
@@ -161,7 +161,7 @@ test("a token wrapped after its first character does not break an event", () => 
   const token = `n${"Q7x".repeat(14)}`
   const record = recordingSink()
   const sink = redactedSink(record.sink, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token,
   })
   const output = `token: ${token.slice(0, 1)}\n${token.slice(1)}\nnext ${token}`
@@ -191,7 +191,7 @@ test("a token cut by a gap in a command reaches no client in either part", () =>
   const token = registry.issue("thread-a")
   const record = recordingSink()
   const sink = redactedSink(record.sink, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token,
     redact: registry.redact,
   })
@@ -222,7 +222,7 @@ test("a command gap after a mark sends no empty frame", () => {
   const token = registry.issue("thread-a")
   const record = recordingSink()
   const sink = redactedSink(record.sink, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token,
     redact: registry.redact,
   })
@@ -256,7 +256,7 @@ test("a token split by a break every few characters shows 5 raw characters at mo
     const token = registry.issue("thread-a")
     const record = recordingSink()
     const sink = redactedSink(record.sink, {
-      urls: { thread: "", pr: "", chat: "" },
+      urls: { thread: "", pr: "", chat: "", automations: "" },
       token,
       redact: registry.redact,
     })
@@ -298,7 +298,7 @@ test("plain text after a mark that the agent wrote stays", () => {
   const registry = makeTokenRegistry()
   const record = recordingSink()
   const sink = redactedSink(record.sink, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token: registry.issue("thread-a"),
     redact: registry.redact,
   })
@@ -333,7 +333,7 @@ test("a token after a break with token characters glued to its end is marked", (
   const token = registry.issue("thread-a")
   const record = recordingSink()
   const sink = redactedSink(record.sink, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token,
     redact: registry.redact,
   })
@@ -369,7 +369,7 @@ test("a task description that holds the token reaches no client", () => {
   const record = recordingSink()
   const token = registry.issue("thread-a")
   const sink = redactedSink(record.sink, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token,
     redact: registry.redact,
   })
@@ -387,7 +387,7 @@ test("a token cut by an approval cap leaves no raw piece", () => {
   const record = recordingSink()
   const token = registry.issue("thread-a")
   const sink = redactedSink(record.sink, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token,
     redact: registry.redact,
   })
@@ -412,7 +412,7 @@ test("a token cut by a question label cap leaves no raw piece", () => {
   const record = recordingSink()
   const token = registry.issue("thread-a")
   const sink = redactedSink(record.sink, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token,
     redact: registry.redact,
   })
@@ -537,7 +537,7 @@ type GridStep = string | { end: Exclude<GridEnd, "next delta"> }
 function play(token: string, steps: readonly GridStep[], type: GridType) {
   const record = recordingSink()
   const sink = redactedSink(record.sink, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token,
   })
   let at = 0
@@ -822,7 +822,7 @@ const storedRows: readonly { name: string; token: string; text: string }[] = [
 function storeWhole(token: string, text: string): string {
   const record = recordingSink()
   const sink = redactedSink(record.sink, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token,
   })
   sink.event("turn-1", {
@@ -988,7 +988,7 @@ test("the saved state and a command name mark a whole token and keep a piece", (
   const record = recordingSink()
   const token = registry.issue("thread-a")
   const sink = redactedSink(record.sink, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token,
     redact: registry.redact,
   })
@@ -1020,7 +1020,7 @@ test("a word with no ~ in a stored key or text stays, against a minted token", (
   const record = recordingSink()
   const token = registry.issue("thread-a")
   const sink = redactedSink(record.sink, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token,
     redact: registry.redact,
   })
@@ -1061,7 +1061,7 @@ test("the token carried out in keys of 6 characters is marked in each key", () =
   const record = recordingSink()
   const token = registry.issue("thread-a")
   const sink = redactedSink(record.sink, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token,
     redact: registry.redact,
   })
@@ -1096,7 +1096,7 @@ test("another thread's token in two live deltas never reaches a client", () => {
   const token = registry.issue("thread-a")
   const other = registry.issue("thread-b")
   const sink = redactedSink(record.sink, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token,
     redact: registry.redact,
   })

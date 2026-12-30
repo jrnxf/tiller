@@ -22,20 +22,23 @@ import { cn } from "@/lib/utils"
 export type ConversationFollow = "end" | "owner" | "jump"
 
 /**
- * What moves the view: a wheel, a touch or a scroll key of the owner, or a
- * scroll up while the owner holds a press on the view, as on its scrollbar,
- * overlay or not ("owner"), a jump to a message ("jump"), a scroll to the end
+ * What moves the view: a wheel up of the owner on a view that overflows, a
+ * touch or a scroll key of the owner that can move the view up, or a scroll
+ * up while the owner holds a press on the view, as on its scrollbar, overlay
+ * or not ("owner"), a jump to a message ("jump"), a scroll to the end
  * ("end"), and a scroll down that lands at the end ("at-end").
  */
 export type FollowEvent = "owner" | "jump" | "end" | "at-end"
 
 /**
  * The next mode, as the scroller sets it (with the patch of the scroller in
- * `patches/`). The owner stops the follow at once, before the view moves. A
- * scroll down that lands at the end starts it again, but not after a jump:
- * the jump holds its message until the owner scrolls or something scrolls
- * to the end. Only a scroll down counts, so the late scroll event of a
- * follow scroll does not start the follow again after the owner scrolled up.
+ * `patches/`). An owner input that can move the view up stops the follow at
+ * once, before the view moves. One that moves down, or that cannot move the
+ * view, keeps it (`ownerInput`). A scroll down that lands at the end starts
+ * it again, but not after a jump: the jump holds its message until the
+ * owner scrolls or something scrolls to the end. Only a scroll down counts,
+ * so the late scroll event of a follow scroll does not start the follow
+ * again after the owner scrolled up.
  */
 export function nextFollow(
   mode: ConversationFollow,
@@ -72,6 +75,45 @@ const SCROLL_KEYS = new Set([
 
 // The scroll keys that move the view down. Space moves it up with Shift.
 const DOWN_KEYS = new Set(["ArrowDown", "End", "PageDown"])
+
+/** Whether the view can move up: it overflows and is not at its start. */
+export function canMoveUp(view: {
+  scrollTop: number
+  scrollHeight: number
+  clientHeight: number
+}): boolean {
+  return view.scrollTop > 0.5 && overflows(view)
+}
+
+/**
+ * Whether the view overflows. A wheel up stops the follow on any view that
+ * overflows, also at its start, as in the `use-stick-to-bottom` library.
+ */
+export function overflows(view: {
+  scrollHeight: number
+  clientHeight: number
+}): boolean {
+  return view.scrollHeight - view.clientHeight > 0.5
+}
+
+/**
+ * What an input of the owner does to the follow: "owner" when it can move
+ * the view up, "keep" when it cannot change the place (a wheel down, End or
+ * Space at the end, or any input on a thread that does not overflow). A
+ * move down while the view follows keeps the follow, as in the
+ * `use-stick-to-bottom` library: there only a wheel up on a view that
+ * overflows, or a scroll event that moved up, stops it. A move down after
+ * a jump to a message ends the jump ("owner"), so a scroll that lands at
+ * the end starts the follow again.
+ */
+export function ownerInput(
+  mode: ConversationFollow,
+  down: boolean,
+  up: boolean,
+): "owner" | "keep" {
+  if (down) return mode === "end" ? "keep" : "owner"
+  return up ? "owner" : "keep"
+}
 
 const FollowContext =
   React.createContext<React.RefObject<ConversationFollow> | null>(null)
@@ -120,6 +162,13 @@ export function useConversationScroller(): ReturnType<
         const moved = scroller.scrollToMessage(id, options)
         if (moved) note("jump")
         return moved
+      },
+      // The scroller's own mode too: it decides the follow. A scroll up
+      // alone does not leave the follow while a follow scroll of the last
+      // 180ms runs, so the next entry would scroll back to the end.
+      stopFollow: () => {
+        note("owner")
+        scroller.stopFollow()
       },
     }
   }, [scroller, followRef])
@@ -213,6 +262,7 @@ export function ConversationContent({
   label = "Conversation",
   ref,
   viewportRef,
+  roomRef,
   before,
 }: {
   className?: string
@@ -229,6 +279,15 @@ export function ConversationContent({
   ref?: React.Ref<HTMLDivElement>
   /** The element that scrolls. */
   viewportRef?: React.Ref<HTMLDivElement>
+  /**
+   * An empty part at the end of the messages, which a view shows to keep the
+   * messages in place while the space under the view grows (the room of a
+   * card that leaves, thread screens issue 33). It is hidden until then.
+   * With a room, the free space of a short thread sits above the messages,
+   * as with something above them, so the room can take what the messages
+   * draw next.
+   */
+  roomRef?: React.Ref<HTMLDivElement>
 }) {
   const followRef = React.use(FollowContext)
   const note = (event: FollowEvent) => {
@@ -240,7 +299,9 @@ export function ConversationContent({
   // the view, as the messages alone do: the free space of a short thread
   // goes above that part, not between it and the messages. An auto margin,
   // not justify-end, so the start of a tall thread stays in reach.
-  const above = before !== undefined && before !== null && before !== false
+  const above =
+    (before !== undefined && before !== null && before !== false) ||
+    roomRef !== undefined
   // The scroll position of the last scroll event, or of the moment of an
   // input of the owner that does not move down, so a scroll event can tell a
   // move up or down.
@@ -249,10 +310,15 @@ export function ConversationContent({
   // its release. Its signal removes the window listeners of the release.
   const held = React.useRef<AbortController | null>(null)
   React.useEffect(() => () => held.current?.abort(), [])
+  // The finger of a touch at the last touch event, for its direction.
+  const touchY = React.useRef<number | null>(null)
   // A wheel can move the view before its event comes, and the scroll event
   // comes after it. So an input that moves down keeps the last position, and
   // its scroll event still reads as a move down, which can land at the end.
-  const owner = (view: HTMLElement, down = false) => {
+  // An input with no direction (a sideways wheel) moves neither way.
+  const owner = (view: HTMLElement, down: boolean, up: boolean) => {
+    const mode = followRef?.current ?? "end"
+    if (ownerInput(mode, down, up) === "keep") return
     if (!down) lastTop.current = view.scrollTop
     note("owner")
   }
@@ -260,13 +326,34 @@ export function ConversationContent({
     <MessageScrollerViewport
       ref={viewportRef}
       aria-label={label}
-      onWheel={(event) => owner(event.currentTarget, event.deltaY > 0)}
-      onTouchMove={(event) => owner(event.currentTarget)}
+      onWheel={(event) =>
+        owner(
+          event.currentTarget,
+          event.deltaY > 0,
+          event.deltaY < 0 && overflows(event.currentTarget),
+        )
+      }
+      onTouchStart={(event) => {
+        touchY.current = event.touches[0]?.clientY ?? null
+      }}
+      onTouchMove={(event) => {
+        // A finger that moves down moves the view up.
+        const y = event.touches[0]?.clientY ?? null
+        const last = touchY.current
+        touchY.current = y
+        if (y === null || last === null) return
+        const view = event.currentTarget
+        owner(view, y < last - 0.5, y > last + 0.5 && canMoveUp(view))
+      }}
       onKeyDown={(event) => {
         if (!SCROLL_KEYS.has(event.key)) return
         const down =
           DOWN_KEYS.has(event.key) || (event.key === " " && !event.shiftKey)
-        owner(event.currentTarget, down)
+        owner(
+          event.currentTarget,
+          down,
+          !down && canMoveUp(event.currentTarget),
+        )
       }}
       onPointerDown={(event) => {
         // An overlay scrollbar takes no width, so a press on the view itself
@@ -315,7 +402,11 @@ export function ConversationContent({
             )
             const scroll = () => {
               const end = view.scrollHeight - view.clientHeight - view.scrollTop
-              if (moved && view.scrollTop < top - 0.5 && end > 0.5) owner(view)
+              // The view already moved up, so it counts at its start too.
+              if (moved && view.scrollTop < top - 0.5 && end > 0.5) {
+                lastTop.current = view.scrollTop
+                note("owner")
+              }
               moved = false
               top = view.scrollTop
             }
@@ -336,7 +427,9 @@ export function ConversationContent({
         if (gap <= END_SLACK_PX && down) note("at-end")
       }}
       className={cn(
-        "px-4 [--scroll-fade-b-size:min(4rem,15%)] md:px-5",
+        // `peer`: the Latest button after it hides with its parts while it is
+        // covered (`coverConversation`).
+        "peer px-4 [--scroll-fade-b-size:min(4rem,15%)] md:px-5 data-covered:[&>*]:invisible",
         above && "flex flex-col [&>:first-child]:mt-auto",
       )}
     >
@@ -359,6 +452,7 @@ export function ConversationContent({
           aria-hidden
           className="-mt-5 h-[calc(var(--conversation-overlay,0px)+var(--conversation-bar,0px))] shrink-0"
         />
+        {roomRef !== undefined && <div ref={roomRef} aria-hidden hidden />}
       </MessageScrollerContent>
     </MessageScrollerViewport>
   )
@@ -389,6 +483,17 @@ export function ConversationItem({
  * over the end of the transcript. Under reduced motion it jumps to the end
  * at once, as the scroller scrolls smooth by default.
  */
+/**
+ * Hides the messages of a view and its Latest button, or shows them again,
+ * such as while a view opens at an older message. They keep their layout, so
+ * the view still scrolls and takes the wheel, touch and keys of the owner.
+ * An attribute, not a render, so a caller can show them in the same task as
+ * a scroll.
+ */
+export function coverConversation(view: HTMLElement, covered: boolean) {
+  view.toggleAttribute("data-covered", covered)
+}
+
 export function ConversationScrollButton({
   className,
   ...props
@@ -403,7 +508,7 @@ export function ConversationScrollButton({
         // A pill with a solid face and a word, as it sits over the fade.
         // oxlint-disable-next-line shadcn/no-restyle -- the stock button has no pill, and this part runs on the stock ui
         "h-8 gap-1.5 rounded-full px-3 text-xs shadow-sm data-[direction=end]:bottom-[calc(0.75rem+var(--conversation-overlay,0px))] dark:bg-background dark:hover:bg-muted",
-        "in-[[data-slot=run-view]:has([data-slot=pinned-bar])]:invisible in-[[data-slot=run-view][data-pill-over-buttons]]:invisible",
+        "peer-data-covered:invisible in-[[data-slot=run-view]:has([data-slot=pinned-bar])]:invisible in-[[data-slot=run-view][data-pill-over-buttons]]:invisible",
         className,
       )}
       {...props}

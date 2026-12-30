@@ -1,5 +1,5 @@
 // The thread host (runner issue 06, runner spec 5.4): it holds one thread,
-// with no socket. The line to the app and the line to the hub call it.
+// with no socket. The server of the runner calls it.
 //
 // One lane for each thread (rule 3). Each command and each call of the
 // driver sink is one job of the lane, in the order in which they came. A
@@ -14,13 +14,18 @@
 import {
   decide,
   effortOption,
-  HIDDEN_CHAR,
+  quotedName,
   REFUSAL,
-  type AttachmentCapability,
+  sameCommands,
   type AttachmentRef,
   type ApprovalEvent,
   type ApprovalUpdateEvent,
+  type AutomationFrom,
+  type AutomationLinkEvent,
+  type AutomationNoteEvent,
+  type AutomationQuietEvent,
   type ChatShowEvent,
+  type GitDraft,
   type Command,
   type Cut,
   type DeltaEvent,
@@ -43,26 +48,49 @@ import {
   type ThreadPlace,
   type ThreadStartEvent,
   type ThreadState,
+  type TaskStoppedEvent,
+  type TasksEndedEvent,
   type ThreadTask,
+  type ReminderEvent,
   type ThreadUpdateEvent,
+  type ThreadSetup,
+  type ThreadWorktree,
+  type TurnOptions,
+  type TurnSetup,
   type UserMessageEvent,
+  WORKTREE_FAILED,
   emptySummaryFold,
   firstLine,
+  foldQuiet,
+  isAutomationFrom,
   isDeviceFrom,
   lastTurnFailed,
+  foldPlace,
+  placeOf,
+  EMPTY_PLACE_FOLD,
+  type PlaceFold,
   notesProblem,
   questionItemsSchema,
   raiseSeen,
+  seenOfQuiet,
   summaryFacts,
   type SummaryFacts,
   type SummaryFold,
-} from "@jrnxf/agents/chat/protocol"
+  TASK_STOP_RESEND_MS,
+} from "@jrnxf/tiller/chat/protocol"
+import { existsSync } from "node:fs"
 
-import { attachmentLimits, MIB, nameIsValid } from "../attachments/limits"
+import {
+  attachmentLimits,
+  attachmentsCan,
+  MIB,
+  nameIsValid,
+} from "../attachments/limits"
 import { notePlaces, withNotes } from "../notes/prompt"
 import { providerModes } from "../providers"
-import { makeQueue } from "../queue/queue"
+import { makeQueue, setupOf } from "../queue/queue"
 import { AskRefused, StartRefused, stoppedResult } from "../queue/types"
+import { failureText } from "../repositories/path"
 import { readLog } from "../restart/read-log"
 import {
   RESTART_NOTE,
@@ -70,9 +98,31 @@ import {
   RESTART_SUBTYPE,
   restartResult,
   restartRule,
+  type LogFacts,
   type TurnEnd,
 } from "../restart/rule"
-import { LinkHeld } from "../store/store"
+import { LinkHeld, NO_SECTION_MARKS } from "../store/store"
+import { copyIncluded, INCLUDE_FILE } from "../worktrees/include"
+import { lockWorktree, readLock, unlockWorktree } from "../worktrees/lock"
+import {
+  defaultWorktreeRoot,
+  makeWorktree,
+  planWorktree,
+  readWorktree,
+} from "../worktrees/place"
+import { logSetupLine, runSetup } from "../worktrees/setup"
+import {
+  cannotKeep,
+  crashSnapshot,
+  deleteSnapshot,
+  onBranch,
+  forgetWorktree,
+  putBack,
+  removeWorktree,
+  restoreSnapshot,
+  snapshotParent,
+  takeSnapshot,
+} from "../worktrees/snapshot"
 import { makeChangesWatch, type ChangesTiming } from "./changes"
 import { CHOICE_VALUE_MAX, cleanChoices, valueFits } from "./choices"
 import {
@@ -86,7 +136,7 @@ import {
   type CutPart,
 } from "./cut"
 import { endIfSame, type ProcessTable } from "./process"
-import { cleanCommands, sameCommands } from "./slash-commands"
+import { cleanCommands } from "./slash-commands"
 import { trackOpen } from "./snapshot"
 
 import type { AttachmentCopies } from "../attachments/copies"
@@ -108,7 +158,16 @@ import type {
 } from "../queue/types"
 import type { Setting } from "../repositories/git-config"
 import type { Repositories, Trust } from "../repositories/list"
-import type { AgentProcess, StateMark, StepWrite, Store } from "../store/store"
+import type {
+  AgentProcess,
+  NewWorktree,
+  SectionMarks,
+  StateMark,
+  StepWrite,
+  Store,
+  StoredWorktree,
+} from "../store/store"
+import type { OwnerWords } from "../tools/tool"
 
 type ThreadCreate = Extract<Command, { type: "thread.create" }>
 
@@ -140,6 +199,11 @@ export type MakeDriver = (input: {
    * folder only while the folder has a mark.
    */
   trusted: () => boolean
+  /**
+   * The automation whose message started the turn that runs or starts now,
+   * or null (automations spec 5.7). The tools of the turn depend on it.
+   */
+  automation: () => AutomationFrom | null
 }) => Driver
 
 /** What a reader of the thread gets, in the order of the changes. */
@@ -179,7 +243,8 @@ export const HOST_REFUSAL = {
  * new runs" (runner spec 5.14). It is text for the owner, as the reason of a
  * thread that cannot run is.
  */
-export const PAUSED_REASON = "New runs are paused on this Mac."
+export const PAUSED_REASON =
+  "New runs are paused on the machine that runs the agents."
 
 export type ThreadHost = {
   readonly thread: string
@@ -233,6 +298,17 @@ export type ThreadHost = {
    */
   tasks(): readonly ThreadTask[]
   /**
+   * The changes of the worktree of the place (runner spec 5.12), from the
+   * read at the end of the last turn, or null for a place in no worktree
+   * or before the first read.
+   */
+  worktree(): ThreadWorktree | null
+  /**
+   * The options whose change waits for a new agent process, from the last
+   * list of the driver (runner spec 5.13). Empty after the host stopped.
+   */
+  pending(): readonly string[]
+  /**
    * The mode that the agent of `turn` reported last (`DriverSink.mode`), or
    * null when it reported none in that turn.
    */
@@ -255,6 +331,16 @@ export type ThreadHost = {
    */
   seen(seq: number): number | null
   /**
+   * Ends the snooze of the thread for good, with no command: it raised its
+   * hand, or its tree came back. The end calls `onChange`.
+   */
+  endSnooze(): void
+  /**
+   * Fills the repository of the place of a thread that was made with none,
+   * as `owner/name`. A name that the place holds stays.
+   */
+  nameRepository(repository: string): void
+  /**
    * Links a pull request to the thread in one step: the `pr.link` entry and
    * the pull request row (tools for threads spec 5.9). `read` is the first
    * read of the row. A pull request that the thread has gets no second
@@ -267,6 +353,36 @@ export type ThreadHost = {
    * turn no longer runs: the host then writes nothing.
    */
   show(turn: string, event: ChatShowEvent): Promise<boolean>
+  /**
+   * Writes the `automation.link` entry of a tool call in its turn
+   * (automations spec 5.12). The clock took the change already, so the
+   * entry comes also when that turn ended before.
+   */
+  automation(turn: string, event: AutomationLinkEvent): Promise<boolean>
+  /**
+   * Writes the `automation.note` entry of a tool call in its turn
+   * (automations spec 5.8). False when that turn no longer runs, or when it
+   * is no part of the run (`runTurn`): the clock reads the note at the end of
+   * the run, so a later one would be lost.
+   */
+  note(turn: string, event: AutomationNoteEvent): Promise<boolean>
+  /**
+   * Writes the `automation.quiet` entry of a tool call in its turn
+   * (automations spec 5.7). False when that turn no longer runs.
+   */
+  quiet(turn: string, event: AutomationQuietEvent): Promise<boolean>
+  /**
+   * The words of the owner that the newest turn works on, or null when
+   * something else started it. A turn with no message of its own, such as a
+   * resumed turn or the turn of a task that ended, goes on with the message
+   * before it.
+   */
+  asked(): OwnerWords | null
+  /**
+   * The automation whose message started the newest turn, or null. A turn
+   * with no message of its own keeps the one before it, as `asked` does.
+   */
+  startedBy(): AutomationFrom | null
   mergeCancelled(number: number): Promise<void>
   /**
    * Stops the host and the turn of its driver, then waits for the jobs of
@@ -289,6 +405,14 @@ export type ThreadHost = {
   readonly deleting: boolean
 }
 
+/** What the owner can do when the turn ends, for a `turn_running` refusal. */
+const TURN_ENDS = {
+  "git.draft": "Draft when it ends.",
+  "git.commit": "Commit when it ends.",
+  "git.push": "Push when it ends.",
+  "pr.create": "Create the pull request when it ends.",
+} as const
+
 export type HostOptions = {
   pullRequest?: (
     command: Extract<Command, { type: "pr.ready" | "pr.merge" | "pr.fix" }>,
@@ -299,15 +423,29 @@ export type HostOptions = {
    * `command_unknown`.
    */
   git?: (
-    command: Extract<Command, { type: "git.commit" }>,
+    command: Extract<
+      Command,
+      { type: "git.commit" | "git.push" | "pr.create" }
+    >,
     place: ThreadPlace,
   ) => Promise<Refusal | null>
+  /**
+   * Drafts the commit message or the pull request text of a `git.draft`
+   * (owner git spec 5.4). It never throws. Left out, `git.draft` is refused
+   * with `command_unknown`.
+   */
+  draft?: (
+    command: Extract<Command, { type: "git.draft" }>,
+    place: ThreadPlace,
+    /** Aborts the draft: a newer one replaced it, or the host closed. */
+    stop: AbortSignal,
+  ) => Promise<GitDraft>
   store: Store
   /**
    * The trust rule (runner spec 5.11). `thread.create` in a folder that it
    * does not trust is refused before any write.
    */
-  repositories: Pick<Repositories, "trusted" | "note">
+  repositories: Pick<Repositories, "trusted" | "note" | "setup" | "nameOf">
   thread: string
   makeDriver: MakeDriver
   processes: ProcessTable
@@ -361,6 +499,17 @@ export type HostOptions = {
   /** The times of the reads of the changes of the place. A test makes them short. */
   changesTiming?: Partial<ChangesTiming>
   /**
+   * The root of new worktrees (runner spec 5.12). With none,
+   * `~/.tiller/worktrees`. A test passes a temp folder.
+   */
+  worktreeRoot?: string
+  /**
+   * The folder of the logs of the setup steps of new worktrees, one file
+   * for each thread, in the data folder (runner issue 30). With none, the
+   * output of the steps goes nowhere.
+   */
+  setupLogs?: string
+  /**
    * The copies of the files of a draft, which the driver gets (runner spec
    * 5.9). With none, a driver gets no copy, and the Claude driver refuses a
    * draft with files.
@@ -387,12 +536,18 @@ export type ThreadFacts = {
   parent?: string
   /** The `at` of the first entry, or null for a log with no entry. */
   firstAt: number | null
-  /** The `at` of the last entry, or null for a log with no entry. */
-  lastAt: number | null
+  /** The automation that sent the first message. */
+  startedBy?: { id: string; name: string }
+  /** The place in the list, for `placeOf`. */
+  listPlace: PlaceFold
   /** The last `seq` of the log, or 0. */
   seq: number
+  /** The last `seq` that is not the line of a reminder, or 0. */
+  workSeq: number
   /** The seen mark (protocol 5.16): the last `seq` that the owner saw. */
   seenSeq: number
+  /** The section marks (thread sections spec 4.1). */
+  section: SectionMarks
   /**
    * The time in ms that the state got its name, by the runner clock
    * (protocol 5.17). A restart that keeps the name keeps the time.
@@ -400,24 +555,32 @@ export type ThreadFacts = {
   stateSince: number
 } & SummaryFacts
 
+/** The entry is a message of the owner: no `from`, or that of a device. */
+function isOwnerMessage(entry: Entry): boolean {
+  const event = entry.event as { type: string; from?: MessageFrom }
+  if (event.type !== "user.message") return false
+  return event.from === undefined || isDeviceFrom(event.from)
+}
+
 /**
- * The `seq` of the last message of the owner in a step: no `from`, or the
- * `from` of a device (protocol 5.16). The owner wrote it, so it is not new.
- * 0 when the step holds none.
+ * The seen mark after the entries of a step (protocol 5.16). The owner wrote
+ * their own message, so it is not new. The end of a quiet run is no news
+ * (automations spec 5.7).
  */
-function ownerSeen(staged: readonly Entry[]): number {
-  let seen = 0
+function seenAfter(facts: Facts, staged: readonly Entry[]): number {
+  let seen = facts.seenSeq
+  let quiet = facts.summary.quiet
   for (const entry of staged) {
-    const event = entry.event as { type: string; from?: MessageFrom }
-    if (event.type !== "user.message") continue
-    if (event.from === undefined || isDeviceFrom(event.from)) seen = entry.seq
+    quiet = foldQuiet(quiet, entry)
+    if (isOwnerMessage(entry)) seen = Math.max(seen, entry.seq)
+    seen = seenOfQuiet(quiet, seen, entry.seq)
   }
   return seen
 }
 
 /**
- * The clean choices of an option (`cleanChoices`: the state goes to the hub,
- * which closes a frame over 4 MB), with the value of the thread first when
+ * The clean choices of an option (`cleanChoices`: the state goes whole
+ * to each view), with the value of the thread first when
  * the driver does not list it (a model that the owner named, or a mode of an
  * older driver), so the choices always hold the value. Its name is the
  * value, as nothing else names it. A value over the cap stays out.
@@ -481,11 +644,16 @@ type Facts = {
   firstLine?: string
   archived: boolean
   parent?: string
+  /** The automation that sent the first message. Null: another sender. */
+  origin?: AutomationFrom | null
   firstAt: number | null
-  lastAt: number | null
+  listPlace: PlaceFold
   seq: number
+  workSeq: number
   /** The seen mark that the store holds. */
   seenSeq: number
+  /** The section marks that the store holds. */
+  section: SectionMarks
   settings: ThreadSettings
   /**
    * The mode that the owner set last: the one of `thread.start`, or of a
@@ -516,6 +684,68 @@ type Facts = {
    * again with the same mark, so a notice never reads as the owner's words.
    */
   lastFrom?: MessageFrom
+  /** How the turn of the last message started. A retry starts the same way. */
+  lastSetup: TurnSetup
+  /**
+   * The last message asked for a fresh session, and its turn has no
+   * `run.start` yet. The saved driver data can still name the old session,
+   * so a restart must not resume it.
+   */
+  freshWaits: boolean
+  /**
+   * The options that the message of the turn that runs gave to it
+   * (`TurnOptions`), over those of the thread. Null for any other turn.
+   */
+  turnOptions: OwnOptions | null
+  /**
+   * The turn of the last message, and the newest words of the owner in it.
+   * No words when each message of that turn came from another sender.
+   */
+  asked: { turn: string | undefined; words: OwnerWords | null }
+  /** The automation that sent the last message, or null. */
+  startedBy: AutomationFrom | null
+  /**
+   * The turn of the run of an automation that the clock still follows, or null.
+   * A resume goes on with it. A retry of the owner and a turn that a
+   * background task starts are no part of the run.
+   */
+  runTurn: string | null
+}
+
+/** `mode` is the widest mode of the turn, as `ownerMode` is of the thread. */
+type OwnOptions = { turn: string; options: TurnOptions; mode?: string }
+
+function ownOptions(
+  turn: string | undefined,
+  options: TurnOptions | undefined,
+): OwnOptions | null {
+  if (turn === undefined || options === undefined) return null
+  const mode = options.permissionMode
+  return {
+    turn,
+    options: { ...options },
+    ...(mode === undefined ? {} : { mode }),
+  }
+}
+
+/**
+ * Whether a receipt is of an accepted command of the owner that starts or
+ * continues a turn. An automation, a watch and another agent say who sent
+ * their message, and a device speaks for the owner.
+ */
+function isOwnerTurn(kept: StepWrite["receipt"]): boolean {
+  if (kept?.receipt.state !== "accepted") return false
+  const { command } = kept
+  switch (command.type) {
+    case "message.send":
+      return command.from === undefined || isDeviceFrom(command.from)
+    case "approval.answer":
+    case "question.answer":
+    case "turn.retry":
+      return true
+    default:
+      return false
+  }
 }
 
 function emptyFacts(): Facts {
@@ -524,15 +754,23 @@ function emptyFacts(): Facts {
     place: {},
     archived: false,
     firstAt: null,
-    lastAt: null,
+    listPlace: EMPTY_PLACE_FOLD,
     seq: 0,
+    workSeq: 0,
     seenSeq: 0,
+    section: NO_SECTION_MARKS,
     settings: { model: "", permissionMode: "" },
     ownerMode: "",
     summary: emptySummaryFold(),
     approvals: new Map(),
     questions: new Map(),
     ownerWaitSeq: null,
+    lastSetup: {},
+    freshWaits: false,
+    turnOptions: null,
+    asked: { turn: undefined, words: null },
+    startedBy: null,
+    runTurn: null,
   }
 }
 
@@ -554,6 +792,37 @@ function savedValue(value: string, thread: string): string {
   return ""
 }
 
+/**
+ * Keeps the words of the owner. A notice that joins a turn of the owner
+ * leaves them, and a turn that a notice starts has none.
+ */
+function keepAsked(
+  facts: Facts,
+  turn: string | undefined,
+  { from, timeZone }: { from?: MessageFrom; timeZone?: string },
+) {
+  if (from === undefined || isDeviceFrom(from)) {
+    facts.asked = { turn, words: { timeZone: timeZone ?? null } }
+  } else if (facts.asked.turn !== turn) {
+    facts.asked = { turn, words: null }
+  }
+}
+
+/**
+ * The sender of a retry. The owner asks for it, so the owner hears how it
+ * ends: the run may not be quiet any more (automations spec 5.7).
+ */
+function retriedFrom(from: MessageFrom): MessageFrom {
+  if (!isAutomationFrom(from)) return from
+  const { quiet: _quiet, ...rest } = from
+  return rest
+}
+
+/** The automation of a message, or null for each other sender. */
+function automationOf(from: MessageFrom | undefined): AutomationFrom | null {
+  return from !== undefined && isAutomationFrom(from) ? from : null
+}
+
 function observe(facts: Facts, entry: Entry, thread: string) {
   const event = entry.event as
     | StoredEventBody
@@ -564,16 +833,11 @@ function observe(facts: Facts, entry: Entry, thread: string) {
   const { turn } = entry
   summaryFacts(facts.summary, entry)
   facts.firstAt ??= entry.at
-  // A link by branch and a failed restart are the runner's own facts, not
-  // work of the thread, so an idle thread keeps its place in the sidebar
-  // and its age.
-  if (
-    (event.type !== "pr.link" || event.by !== "branch") &&
-    entry.event.type !== "restart.failed"
-  ) {
-    facts.lastAt = entry.at
-  }
+  // The runner's own facts keep an idle thread in its place in the sidebar
+  // and keep its age, and so does a quiet run.
+  facts.listPlace = foldPlace(facts.listPlace, facts.summary.quiet, entry)
   facts.seq = entry.seq
+  if (entry.event.type !== "reminder") facts.workSeq = entry.seq
   switch (event.type) {
     case "thread.start":
       facts.provider = event.provider
@@ -601,16 +865,36 @@ function observe(facts: Facts, entry: Entry, thread: string) {
         if (event.by !== "agent")
           facts.ownerMode = facts.settings.permissionMode
       }
+      if (event.by !== "agent") ownerPicks(facts, event)
       return
     case "run.start":
-      facts.lastRunStart = event
+      // A resume copies the model to its own `run.start`.
+      facts.lastRunStart = { ...event, model: savedValue(event.model, thread) }
       facts.ownerWaitSeq = null
+      facts.freshWaits = false
+      // A resume goes on with the cut turn, in the options of that turn.
+      if (event.resumed && facts.turnOptions !== null && turn !== undefined) {
+        facts.turnOptions.turn = turn
+      }
+      if (event.resumed && facts.runTurn !== null && turn !== undefined) {
+        facts.runTurn = turn
+      }
       return
     case "result":
+      if (
+        facts.turnOptions?.turn === turn &&
+        event.subtype !== RESTART_SUBTYPE.resume
+      ) {
+        facts.turnOptions = null
+      }
+      if (facts.runTurn === turn && event.subtype !== RESTART_SUBTYPE.resume) {
+        facts.runTurn = null
+      }
       if (OWNER_WAITS.has(event.subtype)) facts.ownerWaitSeq = entry.seq
       return
     case "user.message":
       facts.firstLine ??= firstLine(event.text)
+      if (facts.origin === undefined) facts.origin = automationOf(event.from)
       facts.lastMessage = {
         id: event.draftId ?? crypto.randomUUID(),
         text: event.text,
@@ -618,8 +902,23 @@ function observe(facts: Facts, entry: Entry, thread: string) {
         ...(event.notes && event.notes.length > 0
           ? { notes: event.notes }
           : {}),
+        ...(event.timeZone ? { timeZone: event.timeZone } : {}),
       }
+      keepAsked(facts, turn, event)
       facts.lastFrom = event.from
+      facts.startedBy = automationOf(event.from)
+      // The id of the run is the id of its command. A retry has another one.
+      facts.runTurn =
+        facts.startedBy !== null && event.command === facts.startedBy.run
+          ? (turn ?? null)
+          : null
+      facts.lastSetup = setupOf(event)
+      facts.freshWaits = event.session === "fresh"
+      facts.turnOptions = ownOptions(turn, event.options)
+      return
+    case "steer":
+      // Only the owner steers (`message.send` of the queue).
+      keepAsked(facts, turn, event)
       return
     case "approval":
       if (turn !== undefined) {
@@ -642,6 +941,29 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       return
     }
   }
+}
+
+/**
+ * A pick of the owner wins over the options of the last message: at once in
+ * the turn that runs, and in a retry of the message.
+ */
+function ownerPicks(facts: Facts, event: TurnOptions) {
+  const { model, permissionMode } = event
+  const picked: TurnOptions = {
+    ...(model === undefined ? {} : { model }),
+    ...(model === undefined && event.effort === undefined
+      ? {}
+      : { effort: event.effort ?? "" }),
+    ...(permissionMode === undefined ? {} : { permissionMode }),
+  }
+  const { lastSetup, turnOptions: own } = facts
+  if (lastSetup.options !== undefined) {
+    const options = { ...lastSetup.options, ...picked }
+    facts.lastSetup = { ...lastSetup, options }
+  }
+  if (own === null) return
+  Object.assign(own.options, picked)
+  if (permissionMode !== undefined) own.mode = permissionMode
 }
 
 /**
@@ -684,12 +1006,13 @@ const optionRefusal: Refusal = {
 const untrustedRefusal: Refusal = {
   code: REFUSAL.folderUntrusted,
   message:
-    "This folder is not trusted, or it failed the trust check. Trust it again on the Mac.",
+    "This folder is not trusted. Trust it on the machine that runs the agents.",
 }
 
 const missingRefusal: Refusal = {
   code: REFUSAL.folderMissing,
-  message: "The folder of this thread is not on this Mac.",
+  message:
+    "The folder of this thread is not on the machine that runs the agents.",
 }
 
 /** The words joined as a list: "a", "a and b", "a, b and c". */
@@ -698,24 +1021,6 @@ function listed(words: readonly string[]): string {
   return words.length < 2
     ? last
     : `${words.slice(0, -1).join(", ")} and ${last}`
-}
-
-/**
- * The name as it is, or in double quotes with each hidden character as
- * `\uXXXX`, as git quotes a path (`core.quotePath`): a key or a file name
- * can hold a line break, a terminal escape or a bidi control.
- */
-function quoted(name: string): string {
-  if (!HIDDEN_CHAR.test(name)) return name
-  const body = name
-    .replaceAll(/["\\]/g, "\\$&")
-    .replaceAll(new RegExp(HIDDEN_CHAR.source, "gu"), (char) =>
-      // Each UTF-16 unit, as JSON writes it.
-      [...Array(char.length).keys()]
-        .map((at) => `\\u${char.charCodeAt(at).toString(16).padStart(4, "0")}`)
-        .join(""),
-    )
-  return `"${body}"`
 }
 
 /**
@@ -740,13 +1045,13 @@ function lineParts(settings: readonly Setting[]): string[] {
   }
   return [...files].map(
     ([file, keys]) =>
-      `each ${listed(keys.map(quoted))} line from ${quoted(file)}`,
+      `each ${listed(keys.map(quotedName))} line from ${quotedName(file)}`,
   )
 }
 
 /** The unique keys of the settings, quoted, in config order. */
 function keysOf(settings: readonly Setting[]): string[] {
-  return [...new Set(settings.map((setting) => setting.key))].map(quoted)
+  return [...new Set(settings.map((setting) => setting.key))].map(quotedName)
 }
 
 /**
@@ -768,18 +1073,37 @@ function fitting(settings: readonly Setting[]): Setting[] {
 /** The refusal of a folder that the trust rule does not trust. */
 function trustRefusal(trust: Exclude<Trust, { kind: "trusted" }>): Refusal {
   if (trust.kind === "missing") return missingRefusal
-  if (trust.kind === "untrusted") return untrustedRefusal
+  if (trust.kind === "untrusted") {
+    // A mark covers the folder, and the check names its cause: asking the
+    // owner to trust it again would ask for a mark that is there already.
+    if (trust.failed === undefined) return untrustedRefusal
+    return {
+      code: REFUSAL.folderCheckFailed,
+      message: `This folder failed the trust check: ${failureText(trust.failed)}`,
+    }
+  }
   if (trust.kind === "commands") {
-    // The text names each key and its file, never the command.
-    const shown = fitting(trust.settings)
-    const left = trust.settings.length - shown.length
+    // The text names each key and its file, never the command or the file it
+    // runs. A setting that git can run from a file of the work tree cannot be
+    // approved, so those come first.
+    const open = trust.settings.filter((one) => one.state !== "approved")
+    const blocked = open.filter((one) => one.state === "blocked")
+    const changed = open.filter((one) => one.state === "changed")
+    const state =
+      blocked.length > 0
+        ? "blocked"
+        : changed.length === open.length
+          ? "changed"
+          : "new"
+    const settings = blocked.length > 0 ? blocked : open
+    const shown = fitting(settings)
+    const left = settings.length - shown.length
     const keys = keysOf(shown)
     const one = keys.length + left === 1
-    const what =
+    const named =
       shown.length === 0
         ? `${left} git ${one ? "setting" : "settings"}`
-        : `The git ${one ? "setting" : "settings"} ${listed(left === 0 ? keys : [...keys, `${left} more`])}`
-    const runs = one ? "runs a shell command" : "run shell commands"
+        : `git ${one ? "setting" : "settings"} ${listed(left === 0 ? keys : [...keys, `${left} more`])}`
     const remove =
       shown.length === 0
         ? `the lines of ${one ? "that setting" : `those ${left} settings`}`
@@ -795,13 +1119,16 @@ function trustRefusal(trust: Exclude<Trust, { kind: "trusted" }>): Refusal {
       left === 0
         ? ""
         : " Run git config --show-origin --list to see each line with its file."
-    return {
-      code: REFUSAL.gitCommandUnapproved,
-      message: `${what} of this repository ${runs} that the runner does not read. Remove ${remove}.${more}`,
-    }
+    const what =
+      state === "blocked"
+        ? `The ${named} of this repository cannot be approved. Remove ${remove}.`
+        : state === "changed"
+          ? `A file that the ${named} of this repository ${one ? "runs" : "run"} changed after your approval. Approve it again on the machine that runs the agents, or remove ${remove}.`
+          : `The ${named} of this repository ${one ? "runs a shell command that needs" : "run shell commands that need"} your approval. Approve ${one ? "it" : "them"} on the machine that runs the agents, or remove ${remove}.`
+    return { code: REFUSAL.gitCommandUnapproved, message: `${what}${more}` }
   }
   const { settings, file } = trust
-  const writer = quoted(trust.writer)
+  const writer = quotedName(trust.writer)
   const shown = fitting(settings)
   const left = settings.length - shown.length
   const keys = keysOf(shown)
@@ -829,7 +1156,7 @@ function trustRefusal(trust: Exclude<Trust, { kind: "trusted" }>): Refusal {
   if (file !== undefined) {
     return {
       code: REFUSAL.gitFolderExposed,
-      message: `A thread in ${writer} can write the repository that ${quoted(file)} names as a remote. Archive or delete that thread, or remove that file.`,
+      message: `A thread in ${writer} can write the repository that ${quotedName(file)} names as a remote. Archive or delete that thread, or remove that file.`,
     }
   }
   if (trust.writer === trust.folder) {
@@ -884,13 +1211,23 @@ function trustResult(reason: Refusal): ResultEvent {
   }
 }
 
-/** The files that a thread takes when its driver takes files (spec 5.9). */
-const attachmentsCan: AttachmentCapability = {
-  kinds: ["image", "file"],
-  maxBytes: attachmentLimits.fileBytes,
-  maxImageBytes: attachmentLimits.imageBytes,
-  maxMessageBytes: attachmentLimits.messageBytes,
-  maxFiles: attachmentLimits.messageFiles,
+/**
+ * The `result` of a first turn whose worktree the runner could not make
+ * (runner spec 5.12), with the last line of git.
+ */
+function worktreeResult(line: string): ResultEvent {
+  return {
+    ...RESTART_RESULT,
+    terminalReason: null,
+    usage: { ...RESTART_RESULT.usage },
+    subtype: WORKTREE_FAILED,
+    errors: [`The worktree of this thread could not be made: ${line}`],
+  }
+}
+
+/** The cause of a start whose worktree folder was removed after a run. */
+function worktreeGone(row: Pick<NewWorktree, "folder">): string {
+  return `the folder ${row.folder} is gone. Unarchive the thread to make it again on its branch.`
 }
 
 const attachmentsRefusal: Refusal = {
@@ -984,6 +1321,12 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   const readers = new Set<HostReader>()
   const opened = trackOpen()
   const changes = watchChanges()
+  /** The owner pushes and pull requests that run, by command id. */
+  const remoteGit = new Map<string, Promise<Receipt>>()
+  /** The last draft of the owner, in memory only (owner git spec 6.2.3). */
+  let gitDraft: GitDraft | null = null
+  // Stops the model call of the draft that runs, when a new one replaces it.
+  let draftStop: AbortController | null = null
   let closed = false
   let deleting = false
   let last: Promise<unknown> = Promise.resolve()
@@ -1013,14 +1356,89 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   let recovering = false
   /** The last list of tasks of the driver. Not in the store. */
   let tasks: readonly ThreadTask[] = []
+  /**
+   * The tasks whose stop is out at the driver, by id, with the time it
+   * went, until the driver answers or the task leaves the list. Not in the
+   * store.
+   */
+  const stopping = new Map<string, number>()
+  /** The options that wait for a new agent process. Not in the store. */
+  let pending: readonly string[] = []
   /** The last slash commands of the driver. Not in the store. */
   let commands: readonly SlashCommand[] | null = null
   /** The mode that the agent reported last, and the turn it ran in. */
   let agentMode: { turn: string; mode: string } | null = null
+  /**
+   * The worktree that the runner made, or makes, for this thread (runner
+   * spec 5.12): from the store, or from the plan of the create before its
+   * step commits the row.
+   */
+  let ownWorktree: StoredWorktree | null = store.worktree(thread)
+  /**
+   * The folder of the worktree existed once: a later missing folder was
+   * removed (issue 14), not yet made.
+   */
+  let worktreeMade = ownWorktree !== null && existsSync(ownWorktree.folder)
+  /** An archive or an unarchive runs its git steps. */
+  let worktreeBusy = false
+  /**
+   * The lock steps that run beside the lane. A step that removes or makes
+   * the worktree waits for them, so a late one cannot lock a folder that
+   * goes, or unlock one that came again.
+   */
+  let lockSteps: Promise<void> = Promise.resolve()
+  /** Each wait of an archive for the end of the turn that runs. */
+  let turnWaits: (() => void)[] = []
+  /** The changes of the worktree of the place, from the last read. */
+  let worktreeView: ThreadWorktree | null = null
+  /** A read of the changes of the worktree runs. */
+  let readingWorktree = false
+  /** A read was asked for while one ran. */
+  let worktreeAgain = false
+  /**
+   * The state of the setup steps of the worktree (runner issue 30), or
+   * null when the runner ran none since it started.
+   */
+  let setupState: ThreadSetup | null = null
+  /** The setup steps that run, with the stop of their process group. */
+  let setupRun: { stop: AbortController; done: Promise<void> } | null = null
 
   const log = store.log(thread)
   for (const entry of log?.entries ?? []) observe(facts, entry, thread)
+  // `thread.start` never changes, so a name that the runner filled later is
+  // in the row of the thread only.
+  const filled = store.thread(thread)?.place.repository
+  if (filled && !facts.place.repository) {
+    facts.place = { ...facts.place, repository: filled }
+  }
+  // A turn that got past the make of the worktree: only a failed make ends
+  // a turn with that subtype.
+  // A run that started may have made it before a crash: a missing folder
+  // then counts as removed, and an unarchive makes it.
+  worktreeMade ||=
+    ownWorktree !== null &&
+    (facts.lastRunStart !== undefined ||
+      (log?.entries ?? []).some(
+        (entry) =>
+          entry.event.type === "result" &&
+          (entry.event as ResultEvent).subtype !== WORKTREE_FAILED,
+      ))
+  /**
+   * What the restart rule needs of the log that the host read as it
+   * opened, and the last seq that it covers. The rule runs first in the
+   * lane, so a start with many threads reads each log once. The rule reads
+   * the log again when it has a newer entry.
+   */
+  let openedLog: { id: string; seq: number; facts: LogFacts } | null =
+    log === null
+      ? null
+      : {
+          id: log.id,
+          seq: log.entries.at(-1)?.seq ?? 0,
+          facts: readLog(log.entries),
+        }
   facts.seenSeq = store.seenSeq(thread) ?? 0
+  facts.section = store.sectionMarks(thread)
   /** The state name and the time it began (protocol 5.17). */
   let stateMark: StateMark | null = store.stateMark(thread)
   /** The store holds `stateMark`: a new thread has no row until its create. */
@@ -1092,6 +1510,38 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     tasks(list) {
       if (closed) return
       tasks = [...list]
+      // A task that left the list can take no second stop.
+      for (const id of stopping.keys()) {
+        if (!tasks.some((task) => task.id === id)) stopping.delete(id)
+      }
+      options.onChange?.()
+    },
+    taskStopped(stopped) {
+      if (closed) return
+      void serial(async () => {
+        if (facts.seq === 0) return
+        const event: TaskStoppedEvent = { type: "task.stopped", ...stopped }
+        commit({}, [append(undefined, event)])
+      }).catch(() => undefined)
+    },
+    tasksEnded(ended) {
+      if (closed || ended.tasks.length === 0) return
+      void serial(async () => {
+        if (facts.seq === 0) return
+        const event: TasksEndedEvent = { type: "tasks.ended", ...ended }
+        commit({}, [append(undefined, event)])
+      }).catch(() => undefined)
+    },
+    pending(list) {
+      if (closed) return
+      const next = [...new Set(list)]
+      if (
+        next.length === pending.length &&
+        next.every((option, i) => option === pending[i])
+      ) {
+        return
+      }
+      pending = next
       options.onChange?.()
     },
     mode(turn, mode) {
@@ -1126,8 +1576,9 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         place: facts.place,
         sink,
         data: (saved?.data as DriverData | null | undefined) ?? null,
-        settings: () => ({ ...facts.settings, ownerMode: facts.ownerMode }),
+        settings: settingsNow,
         trusted: folderTrusted,
+        automation: () => facts.startedBy,
       })
       unavailable = undefined
     } catch (error) {
@@ -1136,12 +1587,72 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     }
   }
   if (log !== null) loadDriver()
+  // The list shows the changes of a worktree from the start of the runner.
+  if (log !== null) {
+    // A folder that the owner removed while the runner was off.
+    findGone()
+    keepLocked()
+    readWorktreeChanges()
+  }
+
+  /** The agent in a log line of `cleanChoices`: the driver logs its name. */
+  function agentLabel(): string {
+    return driver?.agent ?? facts.provider
+  }
 
   function effortFor(model: string, effort = facts.settings.effort) {
+    const found = driver?.models.find((m) => m.value === model)
+    if (found?.efforts === undefined) return undefined
+    // The levels go into each state, as the models and the modes do.
+    const levels = cleanChoices(
+      found.efforts.map((value) => ({ value, label: value })),
+      { agent: agentLabel(), list: "effort" },
+    )
     return effortOption(
-      driver?.models.find((m) => m.value === model),
+      { ...found, efforts: levels.map((level) => level.value) },
       effort,
     )
+  }
+
+  /**
+   * The options that a turn runs in now: those of the thread, under the
+   * ones that the message of the turn gave to it.
+   */
+  function settingsNow(): ThreadSettings & { ownerMode: string } {
+    const own = facts.turnOptions
+    if (own === null) {
+      return { ...facts.settings, ownerMode: facts.ownerMode }
+    }
+    const { options, mode } = own
+    const model = options.model ?? facts.settings.model
+    // A model with no effort takes its default, not the pick of the thread
+    // for another model.
+    const effort =
+      options.model === undefined && options.effort === undefined
+        ? facts.settings.effort
+        : effortFor(model, options.effort ?? "")?.value
+    return {
+      model,
+      ...(effort ? { effort } : {}),
+      permissionMode: options.permissionMode ?? facts.settings.permissionMode,
+      ownerMode: mode ?? facts.ownerMode,
+    }
+  }
+
+  /** Why the thread cannot run a turn in these options, or undefined. */
+  function optionsProblem(options: TurnOptions): Refusal | undefined {
+    if (driver === null) return undefined
+    const { model, effort, permissionMode } = options
+    if (![model, permissionMode].every((one) => valueFits(one ?? ""))) {
+      return tooLongRefusal
+    }
+    const offered =
+      !effort ||
+      effortFor(model ?? facts.settings.model, effort)?.value === effort
+    const known =
+      permissionMode === undefined ||
+      driver.modes.modes.some((one) => one.value === permissionMode)
+    return offered && known ? undefined : optionRefusal
   }
 
   /**
@@ -1152,8 +1663,538 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   function untrusted(): Refusal | null {
     const folder = facts.place.folder
     if (folder === undefined) return null
-    const trust = options.repositories.trusted(folder)
+    const trust = options.repositories.trusted(folder, ownWorktree)
     return trust.kind === "trusted" ? null : trustRefusal(trust)
+  }
+
+  /**
+   * Makes the worktree of the thread before the driver starts a turn, when
+   * its folder does not exist yet (runner spec 5.12, step 4). Null when the
+   * folder is there, else the last line of git.
+   */
+  async function placeWorktree(): Promise<string | null> {
+    const folder = facts.place.folder
+    if (ownWorktree === null || folder === undefined) return null
+    if (ownWorktree.removedAt !== null) return worktreeGone(ownWorktree)
+    // Only the first run makes the worktree. Later, a missing folder was
+    // removed, and a new branch from the old base would hide that.
+    if (facts.lastRunStart !== undefined) {
+      return existsSync(ownWorktree.folder) ? null : worktreeGone(ownWorktree)
+    }
+    let failure: string | null
+    try {
+      failure = await makeWorktree(ownWorktree, folder)
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+    if (failure !== null) return failure
+    // A retry of a first turn after a crash finds the worktree made: the
+    // copy writes over no file, and the setup runs again.
+    worktreeMade = true
+    await setUpWorktree(ownWorktree)
+    return null
+  }
+
+  /**
+   * Finds a worktree folder that the owner removed by hand (runner issue
+   * 14): the row gets the time, git forgets the worktree, and the summary
+   * shows `removed`. A new message then gets `worktree_gone`, and an
+   * unarchive makes the folder again.
+   */
+  function findGone() {
+    const row = ownWorktree
+    if (row === null || row.removedAt !== null || !worktreeMade) return
+    // An archive removes the folder itself, and writes the row after git.
+    if (worktreeBusy) return
+    if (existsSync(row.folder)) return
+    const removedAt = Date.now()
+    store.changeWorktree(thread, { removedAt })
+    ownWorktree = { ...row, removedAt }
+    lockSteps = lockSteps.then(() =>
+      forgetWorktree(row.main, row.folder, thread).catch(() => undefined),
+    )
+    options.onChange?.()
+  }
+
+  /**
+   * Locks the worktree at the start of the runner: one from before the lock,
+   * and one whose lock did not come. A lock that is there stays, with its
+   * reason. A failure is only logged, as the lock guards the folder and the
+   * thread works with none.
+   */
+  function keepLocked() {
+    const row = ownWorktree
+    if (row === null || row.removedAt !== null) return
+    if (!existsSync(row.folder)) return
+    lockSteps = lockWorktree(row.main, row.folder, thread)
+      .catch((error: unknown) =>
+        error instanceof Error ? error.message : String(error),
+      )
+      .then((failure) => {
+        if (failure === null || closed || ownWorktree?.removedAt != null) return
+        console.log(
+          `The worktree ${row.folder} of the thread ${thread} has no lock: ${failure}`,
+        )
+      })
+  }
+
+  /**
+   * The changes of the worktree for the summary, with `removed` and the
+   * state of the setup. A new worktree shows its setup before the first
+   * read of its changes, with no change.
+   */
+  function worktreeSummary(): ThreadWorktree | null {
+    if (ownWorktree === null) return null
+    const setup = setupState === null ? {} : { setup: setupState }
+    if (ownWorktree.removedAt === null) {
+      if (worktreeView === null) {
+        return setupState === null
+          ? null
+          : { changed: 0, ahead: null, removed: false, ...setup }
+      }
+      return { ...worktreeView, ...setup }
+    }
+    return {
+      changed: worktreeView?.changed ?? 0,
+      ahead: worktreeView?.ahead ?? null,
+      removed: true,
+      ...setup,
+    }
+  }
+
+  function setSetup(state: ThreadSetup) {
+    if (setupState === state) return
+    setupState = state
+    options.onChange?.()
+  }
+
+  /**
+   * The setup of a worktree that the runner just made (runner issue 30,
+   * items 1 to 4): the copy of the ignored files that `.worktreeinclude`
+   * names, which the caller awaits, then the setup steps in the background,
+   * when the owner approved their hash. A failed copy or step does not stop
+   * the thread.
+   */
+  async function setUpWorktree(row: StoredWorktree): Promise<void> {
+    const copy = await copyIncluded(row.main, row.folder).catch(
+      (error: unknown) => ({
+        kind: "refused" as const,
+        reason: error instanceof Error ? error.message : String(error),
+      }),
+    )
+    if (copy.kind === "refused") {
+      console.log(
+        `The worktree of the thread ${thread} got no copy of the files of ${INCLUDE_FILE}: ${copy.reason}`,
+      )
+    } else if (copy.kind === "copied" && copy.skipped.length > 0) {
+      console.log(
+        `The worktree of the thread ${thread} skipped ${copy.skipped.length} files of ${INCLUDE_FILE}: ${copy.skipped.slice(0, 5).join("; ")}`,
+      )
+    }
+    if (closed) return
+    startSetup(row)
+  }
+
+  /** Starts the setup steps of the worktree, when the owner approved them. */
+  function startSetup(row: StoredWorktree) {
+    const approval = options.repositories.setup(row.main)
+    if (approval.kind !== "approved") {
+      const why =
+        approval.kind === "none"
+          ? null
+          : approval.kind === "invalid"
+            ? approval.error
+            : "The owner has not approved this setup script on the machine that runs the agents."
+      if (why !== null)
+        logSetupLine(options.setupLogs, thread, `# skipped: ${why}`)
+      setSetup("skipped")
+      return
+    }
+    const stop = new AbortController()
+    setSetup("running")
+    const done = runSetup({
+      setup: approval.setup,
+      main: row.main,
+      worktree: row.folder,
+      branch: row.branch,
+      thread,
+      logs: options.setupLogs,
+      signal: stop.signal,
+    })
+      .catch((error: unknown) => {
+        console.error(`The setup of the thread ${thread} failed.`, error)
+        return "failed" as const
+      })
+      .then((end) => {
+        if (setupRun?.stop === stop) setupRun = null
+        if (closed && end === "stopped") return
+        setSetup(end === "done" ? "done" : "failed")
+      })
+    setupRun = { stop, done }
+  }
+
+  /**
+   * Stops the setup steps that run, with their process group (runner issue
+   * 30, item 4): at an archive, a delete and the stop of the host.
+   */
+  async function stopSetup(): Promise<void> {
+    const running = setupRun
+    if (running === null) return
+    running.stop.abort()
+    await running.done
+  }
+
+  /** Resolves when no turn runs, or when the host stops. */
+  function noTurn(): Promise<void> {
+    if (closed || queueState.turn === null) return Promise.resolve()
+    return new Promise((resolve) => turnWaits.push(resolve))
+  }
+
+  function endTurnWaits() {
+    const waits = turnWaits
+    turnWaits = []
+    for (const wait of waits) wait()
+  }
+
+  /**
+   * An archive of a worktree thread (runner issue 14). It waits for the end
+   * of the turn that runs outside the lane, as the end of the turn is a job
+   * of the lane. Then its job runs when no turn runs: a queued message that
+   * started a turn at the end of the last one runs first.
+   */
+  async function archiveCommand(command: Command): Promise<Receipt> {
+    for (;;) {
+      // A turn that waits for an answer of the owner would hold the archive
+      // with no end, so the owner answers or stops it first.
+      if (queueState.turn !== null && asksOwner()) {
+        return refused(command, {
+          code: REFUSAL.turnRunning,
+          message:
+            "A turn waits for your answer. Answer it or stop the turn, then archive the thread.",
+        })
+      }
+      await noTurn()
+      if (queueState.turn !== null && asksOwner()) continue
+      const receipt = await serial(async () =>
+        queueState.turn === null ? run(command) : null,
+      )
+      if (receipt !== null) return receipt
+    }
+  }
+
+  /** An approval or a question of the thread waits for the owner. */
+  function asksOwner(): boolean {
+    for (const approval of facts.approvals.values()) {
+      if (approval.reply !== undefined) return true
+    }
+    for (const question of facts.questions.values()) {
+      if (question.reply !== undefined) return true
+    }
+    return false
+  }
+
+  /** Runs the git steps of an archive or an unarchive. */
+  async function busy<T>(work: () => Promise<T>): Promise<T> {
+    worktreeBusy = true
+    try {
+      return await work()
+    } finally {
+      worktreeBusy = false
+    }
+  }
+
+  /**
+   * The archive of the worktree (spec 5.12, "The lifetime"): the background
+   * tasks end, the changes go into a snapshot, and the folder goes. The
+   * branch stays. A worktree with too much untracked data keeps its folder,
+   * and the thread is archived. A snapshot that fails keeps the folder and
+   * refuses the archive, so the thread stays as it was (spec rule 10).
+   */
+  function archiveWorktree(
+    command: Command,
+    event: ThreadUpdateEvent,
+    row: StoredWorktree,
+  ): Promise<Receipt> {
+    return busy(() => archiveSteps(command, event, row))
+  }
+
+  async function archiveSteps(
+    command: Command,
+    event: ThreadUpdateEvent,
+    row: StoredWorktree,
+  ): Promise<Receipt> {
+    // The setup steps end first, so no process writes the folder.
+    await stopSetup()
+    // A dev server never ends by itself.
+    await driver?.endTasks().catch(() => undefined)
+    // The checks below run git, and the snapshot runs `git add` and so the
+    // filters of the config: a folder that the trust rule refuses keeps its
+    // files, with no git run.
+    const trust = options.repositories.trusted(row.folder, ownWorktree)
+    if (trust.kind !== "trusted") {
+      console.log(
+        `The worktree ${row.folder} of the thread ${thread} stays: ${trustRefusal(trust).message}`,
+      )
+      return writeEntry(command, event, { archived: true })
+    }
+    const tooMuch = await cannotKeep(row.folder).catch((error: unknown) =>
+      error instanceof Error ? error.message : String(error),
+    )
+    if (tooMuch !== null) {
+      console.log(
+        `The worktree ${row.folder} of the thread ${thread} stays: ${tooMuch}`,
+      )
+      return writeEntry(command, event, { archived: true })
+    }
+    await lockSteps
+    // The owner locked the folder for a reason of their own: it stays, as at
+    // the size limit.
+    const lock = await readLock(row.main, row.folder, thread).catch(() => null)
+    if (lock?.kind === "other") {
+      console.log(
+        `The worktree ${row.folder} of the thread ${thread} stays: another lock holds it (${lock.reason || "no reason"}).`,
+      )
+      return writeEntry(command, event, { archived: true })
+    }
+    const snapshot = await takeSnapshot(row.folder, thread).catch(
+      (error: unknown) => ({
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    )
+    if ("error" in snapshot) {
+      const receipt = refused(command, {
+        code: REFUSAL.worktreeFailed,
+        message: `The changes of the worktree could not be kept, so the folder stays. Its background tasks ended. ${snapshot.error}`,
+      })
+      keepReceipt(command, receipt)
+      return receipt
+    }
+    const removal = await removeWorktree(row.main, row.folder, thread).catch(
+      (error: unknown) =>
+        error instanceof Error ? error.message : String(error),
+    )
+    if (removal !== null) {
+      console.log(
+        `The worktree ${row.folder} of the thread ${thread} stays: ${removal}`,
+      )
+      return keepFolder(command, event, row, snapshot.commit)
+    }
+    const change = { snapshot: snapshot.commit, removedAt: Date.now() }
+    const receipt = writeEntry(command, event, {
+      archived: true,
+      worktree: change,
+    })
+    ownWorktree = { ...row, ...change }
+    options.onChange?.()
+    return receipt
+  }
+
+  /**
+   * An archive whose removal failed. A removal that failed half way removed
+   * some files, so the snapshot goes back over the whole folder, and the
+   * thread is archived with its folder, as at the size limit. A folder that
+   * git can no longer read counts as removed: the ref stays, and an
+   * unarchive makes the folder again from it. Its lock goes, so nothing but
+   * the files stays.
+   */
+  async function keepFolder(
+    command: Command,
+    event: ThreadUpdateEvent,
+    row: StoredWorktree,
+    commit: string | null,
+  ): Promise<Receipt> {
+    const back =
+      commit === null
+        ? null
+        : await putBack(row.folder, commit).catch((error: unknown) =>
+            error instanceof Error ? error.message : String(error),
+          )
+    if (back === null) {
+      if (commit !== null) await deleteSnapshot(row.main, thread)
+      return writeEntry(command, event, { archived: true })
+    }
+    console.log(
+      `The snapshot ${commit} of the thread ${thread} did not go back over its folder, and its ref stays: ${back}`,
+    )
+    await unlockWorktree(row.main, row.folder, thread).catch(() => undefined)
+    const change = { snapshot: commit, removedAt: Date.now() }
+    const receipt = writeEntry(command, event, {
+      archived: true,
+      worktree: change,
+    })
+    ownWorktree = { ...row, ...change }
+    options.onChange?.()
+    return receipt
+  }
+
+  /**
+   * The unarchive of a removed worktree (spec 5.12, "The lifetime"): the
+   * folder comes again on its branch, and the paths that the snapshot
+   * changed come back. A path that a commit after the archive changed too
+   * keeps the file of the branch, and the ref stays for it.
+   */
+  function unarchiveWorktree(
+    command: Command,
+    event: ThreadUpdateEvent,
+    row: StoredWorktree,
+  ): Promise<Receipt> {
+    return busy(() => unarchiveSteps(command, event, row))
+  }
+
+  async function unarchiveSteps(
+    command: Command,
+    event: ThreadUpdateEvent,
+    row: StoredWorktree,
+  ): Promise<Receipt> {
+    const place = facts.place.folder ?? row.folder
+    // The steps below run git in the main checkout, and the checkout runs
+    // the filters of its config: a repository that the trust rule refuses
+    // gets no git run. The rule of a worktree with no folder is the one of
+    // its main checkout.
+    const trust = options.repositories.trusted(row.folder, row)
+    if (trust.kind !== "trusted") {
+      const receipt = refused(command, trustRefusal(trust))
+      keepReceipt(command, receipt)
+      return receipt
+    }
+    await lockSteps
+    // A folder that the owner removed is still listed until a prune.
+    await forgetWorktree(row.main, row.folder, thread).catch(() => undefined)
+    // A crash after the removal and before the row write leaves only the
+    // ref, on the HEAD of the archive. A ref on another commit is one that
+    // an earlier unarchive kept, whose files the owner saw already.
+    const snapshot =
+      row.snapshot ??
+      (await crashSnapshot(row.main, row.branch, thread).catch(() => null))
+    // A branch that the owner deleted starts again from the parent of the
+    // snapshot, so the commits of the thread stay on it.
+    const from =
+      snapshot === null
+        ? row
+        : {
+            ...row,
+            base: (await snapshotParent(row.main, snapshot)) ?? row.base,
+          }
+    const failure = await makeWorktree(from, place).catch((error: unknown) =>
+      error instanceof Error ? error.message : String(error),
+    )
+    if (failure !== null) {
+      const receipt = refused(command, {
+        code: REFUSAL.worktreeFailed,
+        message: `The worktree of this thread could not be made again: ${failure}`,
+      })
+      keepReceipt(command, receipt)
+      return receipt
+    }
+    worktreeMade = true
+    let kept: string | null = null
+    if (snapshot !== null) {
+      const restored = await restoreSnapshot(row.folder, snapshot).catch(
+        (error: unknown) => ({
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
+      if ("error" in restored) {
+        kept = snapshot
+        console.log(
+          `The snapshot ${snapshot} of the thread ${thread} was not put back, and its ref stays: ${restored.error}`,
+        )
+      } else if (restored.kept.length > 0) {
+        kept = snapshot
+        console.log(
+          `The thread ${thread} keeps the file of its branch for ${restored.kept.join(", ")}: a commit after the archive changed them too. The commit ${snapshot} keeps the archived files.`,
+        )
+      } else if (!(await onBranch(row.folder, snapshot))) {
+        // The branch no longer holds the commit the snapshot started from:
+        // the ref is the last one that reaches the commits of the thread.
+        kept = snapshot
+        console.log(
+          `The branch of the thread ${thread} no longer holds the parent of its snapshot, so the ref of the commit ${snapshot} stays.`,
+        )
+      } else {
+        const left = await deleteSnapshot(row.main, thread)
+        if (left !== null) console.log(`The ref of ${thread} stays: ${left}`)
+      }
+    }
+    // The archive kept no ignored file (issue 14), so the copy and the
+    // setup run again (issue 30, item 6). The copy writes over no file of
+    // the snapshot.
+    const copy = await copyIncluded(row.main, row.folder).catch(() => null)
+    if (copy?.kind === "refused") {
+      console.log(
+        `The worktree of the thread ${thread} got no copy of the files of ${INCLUDE_FILE}: ${copy.reason}`,
+      )
+    }
+    const change = { snapshot: kept, removedAt: null }
+    const receipt = writeEntry(command, event, {
+      archived: false,
+      worktree: change,
+    })
+    ownWorktree = { ...row, ...change }
+    options.onChange?.()
+    readWorktreeChanges()
+    if (!closed) startSetup(ownWorktree)
+    return receipt
+  }
+
+  /**
+   * Removes the folder and the ref of the worktree of a deleted thread
+   * (spec 5.12). The branch stays: a pull request may need it. The owner
+   * asked for the delete, so a step that fails is logged, and the delete
+   * goes on. A folder that stays has no thread any more, so the lock of the
+   * thread goes: the owner can remove it by hand.
+   */
+  async function dropWorktree(row: StoredWorktree) {
+    await lockSteps
+    const removal = existsSync(row.folder)
+      ? await removeWorktree(row.main, row.folder, thread)
+      : (await forgetWorktree(row.main, row.folder, thread), null)
+    if (removal !== null) {
+      console.log(`The worktree ${row.folder} stays: ${removal}`)
+      await unlockWorktree(row.main, row.folder, thread)
+    }
+    const left = await deleteSnapshot(row.main, thread)
+    if (left !== null) console.log(`The ref of ${thread} stays: ${left}`)
+  }
+
+  /**
+   * Reads the changes of the worktree of the place (runner spec 5.12). It
+   * runs beside the lane, one read at a time, and a new count shows in the
+   * list. A folder that is gone sets `removed` (issue 14).
+   */
+  function readWorktreeChanges() {
+    const folder = facts.place.folder
+    if (facts.place.worktree === undefined || folder === undefined) return
+    if (readingWorktree) {
+      // A turn ended while a read ran: read once more after it.
+      worktreeAgain = true
+      return
+    }
+    readingWorktree = true
+    worktreeAgain = false
+    void readWorktree(folder)
+      .then((read) => {
+        if (closed) return
+        if (read === null) {
+          findGone()
+          return
+        }
+        const next = { ...read, removed: false }
+        if (
+          worktreeView !== null &&
+          worktreeView.changed === next.changed &&
+          worktreeView.ahead === next.ahead
+        ) {
+          return
+        }
+        worktreeView = next
+        options.onChange?.()
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        readingWorktree = false
+        if (worktreeAgain && !closed) readWorktreeChanges()
+      })
   }
 
   function folderTrusted(): boolean {
@@ -1202,19 +2243,44 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       // turn once, so nothing would stop it (issue 07, item 1).
       // A queued message starts its turn after the command that sent it,
       // so the trust check runs again here (runner spec 5.11).
-      start: async (turn, message) => {
+      start: async (turn, message, setup, from) => {
         if (closed) throw new HostStopped(thread)
         const draft = await withCopies(message)
         if (closed) throw new HostStopped(thread)
         // After the copies, so a mark taken back while they run stops it.
         const reason = untrusted()
         if (reason !== null) throw new StartRefused(reason, trustResult(reason))
-        return needDriver().start(turn, draft)
+        // The worktree comes after the trust check of its main checkout: a
+        // checkout runs the filters of the repository config. A failure
+        // ends the turn that it would start, so `turn.retry` tries again.
+        const failure = await placeWorktree()
+        if (closed) throw new HostStopped(thread)
+        if (failure !== null) {
+          sink.ended(turn, { result: worktreeResult(failure) })
+          return
+        }
+        // Again, now that the folder of the worktree exists.
+        const after = untrusted()
+        if (after !== null) throw new StartRefused(after, trustResult(after))
+        // The driver reads its options and its tools as it starts the turn.
+        const { turnOptions: before, startedBy } = facts
+        facts.turnOptions = ownOptions(turn, setup.options)
+        facts.startedBy = automationOf(from)
+        try {
+          return await needDriver().start(turn, draft, setup)
+        } catch (error) {
+          facts.turnOptions = before
+          facts.startedBy = startedBy
+          throw error
+        }
       },
       resume: async (turn, data, note) => {
         if (closed) throw new HostStopped(thread)
         const reason = untrusted()
         if (reason !== null) throw new Error(reason.message)
+        if (ownWorktree !== null && !existsSync(ownWorktree.folder)) {
+          throw new Error(worktreeGone(ownWorktree))
+        }
         return needDriver().resume(turn, data, note)
       },
       steer: async (turn, message) =>
@@ -1331,7 +2397,9 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   }
 
   function state(): ThreadState {
-    const effort = effortFor(facts.settings.model)
+    // While a turn runs in its own options, the picks show those.
+    const now = settingsNow()
+    const effort = effortFor(now.model, now.effort)
     const turn = queueState.turn
     const name = stateName()
     stateSince()
@@ -1355,19 +2423,18 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         {
           id: "permissionMode",
           label: "Mode",
-          value: facts.settings.permissionMode,
-          choices: withValue(
-            driver?.modes.modes ?? [],
-            facts.settings.permissionMode,
-            { agent: facts.provider, list: "mode" },
-          ),
+          value: now.permissionMode,
+          choices: withValue(driver?.modes.modes ?? [], now.permissionMode, {
+            agent: agentLabel(),
+            list: "mode",
+          }),
         },
         {
           id: "model",
           label: "Model",
-          value: facts.settings.model,
-          choices: withValue(driver?.models ?? [], facts.settings.model, {
-            agent: facts.provider,
+          value: now.model,
+          choices: withValue(driver?.models ?? [], now.model, {
+            agent: agentLabel(),
             list: "model",
           }),
         },
@@ -1376,6 +2443,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       queued: queueState.queued,
       ...changesField(),
       ...commandsField(),
+      ...(gitDraft === null ? {} : { gitDraft }),
     }
   }
 
@@ -1394,13 +2462,18 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     })
   }
 
-  function changesField(): Pick<ThreadState, "changes"> {
+  function changesField(): Pick<ThreadState, "changes" | "changesError"> {
     const now = changes.current()
     if (now === null) return {}
+    // Only next to `changes` (spec 5.3).
+    const failure = changes.failure()
+    const error = failure === null ? {} : { changesError: { ...failure } }
     // With no owner git, the app shows no git step (owner git spec 5.2).
-    if (now === "reading" || options.git !== undefined) return { changes: now }
+    if (now === "reading" || options.git !== undefined) {
+      return { changes: now, ...error }
+    }
     const { ahead: _ahead, head: _head, ...rest } = now
-    return { changes: rest }
+    return { changes: rest, ...error }
   }
 
   function commandsField(): Pick<ThreadState, "commands"> {
@@ -1418,11 +2491,20 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
    */
   function halt(): Promise<void> {
     closed = true
+    endTurnWaits()
+    // The setup steps end with the host, and with a delete (issue 30).
+    setupRun?.stop.abort()
+    draftStop?.abort()
     tasks = []
+    stopping.clear()
+    pending = []
     // A host that stopped keeps no open state from before the stop.
     opened.clear()
     changes.stop()
+    const setupDone = setupRun?.done
     halting ??= (async () => {
+      // A delete removes the worktree next: the steps end first.
+      await setupDone
       for (const approval of facts.approvals.values()) {
         approval.reply?.reject(new HostStopped(thread))
         approval.reply = undefined
@@ -1465,10 +2547,15 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   /**
    * Stores the failed mark of a host that the restart check stops, before
    * the halt: the next start that fails again keeps the time of this stop.
-   * When the `restart.failed` entry is lost, the hub's "Failed" push keys
+   * When the `restart.failed` entry is lost, the "Failed" push keys
    * on that time, so a new time at each start would push "Failed" again.
    */
   function markCheckFailed() {
+    // A good start of an idle thread stores the mark `idle` with a new
+    // time, which ends a row of failed starts: a failed start after it is a
+    // new fact. A mark from before the last `restart.failed` entry, as when
+    // its write failed, ends nothing.
+    const before = stateMark
     if (stateMark?.name !== "failed") {
       stateMark = { name: "failed", since: store.now() }
     }
@@ -1485,8 +2572,15 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     try {
       const last = store
         .log(thread)
-        ?.entries.findLast((entry) => entry.event.type !== "thread.update")
-      if (last === undefined || last.event.type === "restart.failed") return
+        ?.entries.findLast(
+          (entry) =>
+            entry.event.type !== "thread.update" &&
+            entry.event.type !== "reminder",
+        )
+      const rowGoesOn =
+        last?.event.type === "restart.failed" &&
+        (before === null || before.name === "failed" || before.since <= last.at)
+      if (last === undefined || rowGoesOn) return
       let lane = store.lane(thread)
       if (lane.staged > 0) {
         lane.abort()
@@ -1513,6 +2607,26 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     throw error
   }
 
+  /** The last `seq` of news in the thread, as its summary gives it. */
+  const newsSeq = () => placeOf(facts.listPlace, stateName()).newsSeq
+
+  /**
+   * The section marks that a write changes, or undefined. News after a settle
+   * ended it already (`sectionOf`), so the write drops the old mark. A
+   * command of the owner that starts or continues a turn ends the snooze.
+   */
+  function sectionAfter(step: StepWrite): SectionMarks | undefined {
+    const { settled, snooze } = facts.section
+    const news = settled !== null && newsSeq() > settled.seq
+    const awake = snooze !== null && isOwnerTurn(step.receipt)
+    if (!news && !awake) return undefined
+    return {
+      ...facts.section,
+      ...(news ? { settled: null } : {}),
+      ...(awake ? { snooze: null } : {}),
+    }
+  }
+
   /**
    * Commits the staged entries and the rest of the step in one write, then
    * shows them to the readers. A failed commit stops the host.
@@ -1522,10 +2636,15 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     staged: readonly Entry[],
     after: readonly HostFrame[] = [],
   ) {
-    const own = ownerSeen(staged)
-    const seen = own > facts.seenSeq ? own : undefined
+    const next = seenAfter(facts, staged)
+    const seen = next > facts.seenSeq ? next : undefined
+    const section = step.section ?? sectionAfter(step)
     try {
-      store.lane(thread).commit(seen === undefined ? step : { ...step, seen })
+      store.lane(thread).commit({
+        ...step,
+        ...(seen === undefined ? {} : { seen }),
+        ...(section === undefined ? {} : { section }),
+      })
     } catch (error) {
       // A refused link wrote nothing, and the lane goes on: no failure.
       if (error instanceof LinkHeld) throw error
@@ -1533,10 +2652,12 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     }
     for (const entry of staged) observe(facts, entry, thread)
     if (seen !== undefined) facts.seenSeq = seen
+    if (section !== undefined) facts.section = section
     if (staged.some((entry) => entry.event.type === "tool.result")) {
       changes.toolResult()
     }
     if (step.queue) queueState = step.queue
+    if (queueState.turn === null) endTurnWaits()
     if (queueState.turn !== null) failedIds = null
     for (const entry of staged) emit({ type: "entry", entry })
     for (const frame of after) emit(frame)
@@ -1728,6 +2849,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     const fitted = kept ??
       (await fitEvent(ended)) ?? { event: ended, holds: [] }
     staged.push(append(turn, fitted.event))
+    const ownOnes = facts.turnOptions?.turn === turn
     // The agent process stays kept after its turn: a shell that it started
     // in the background belongs to the session, as in Claude Code (runner
     // spec 5.5), and the next turn runs in the same process (spec 5.13).
@@ -1746,7 +2868,13 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       },
       staged,
     )
+    // The kept process goes back to the options of the thread, so a turn
+    // that the agent starts by itself does not run in those of the message.
+    if (ownOnes && queueState.turn === null) {
+      await driver?.optionsChanged?.().catch(() => undefined)
+    }
     changes.turnEnded()
+    readWorktreeChanges()
     options.onTurnEnded?.(turn, ended)
   }
 
@@ -1797,6 +2925,8 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     commit(fitted.holds.length > 0 ? { holds: fitted.holds } : {}, [entry])
     const approval = facts.approvals.get(event.id)
     if (approval) approval.reply = reply
+    // An archive that waits for the turn refuses now (issue 14).
+    endTurnWaits()
   }
 
   async function askQuestion(
@@ -1840,6 +2970,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     commit(fitted.holds.length > 0 ? { holds: fitted.holds } : {}, [entry])
     const question = facts.questions.get(event.id)
     if (question) question.reply = reply
+    endTurnWaits()
   }
 
   async function keepProcess(pid: number, turn: string) {
@@ -1945,13 +3076,23 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
    * A git command of the owner (owner git spec 5.2). It is refused while a
    * turn runs or waits for an answer, so no owner commit lands in the
    * middle of a turn, and in a folder that no mark covers, as a message is.
-   * The lane holds it, so no turn starts during it.
+   * The lane holds the commit, so no turn starts during it. A push and a
+   * pull request wait on the network for minutes, so only their checks run
+   * in the lane: the push sends the commit that it read, and a turn that
+   * starts later changes no part of it. Their receipt comes from
+   * `remoteGit`.
    */
   async function ownerGit(
-    command: Extract<Command, { type: "git.commit" }>,
+    command: Extract<
+      Command,
+      { type: "git.commit" | "git.push" | "pr.create" }
+    >,
   ): Promise<Receipt> {
+    const pending = remoteGit.get(command.id)
+    if (pending !== undefined) return pending
+    const git = options.git
     const reason: Refusal | null =
-      options.git === undefined
+      git === undefined
         ? {
             code: REFUSAL.commandUnknown,
             message: `This runner does not know the command ${command.type}.`,
@@ -1959,12 +3100,102 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         : queueState.turn !== null
           ? {
               code: REFUSAL.turnRunning,
-              message: "A turn runs. Commit when it ends.",
+              message: `A turn runs. ${TURN_ENDS[command.type]}`,
             }
-          : (untrusted() ?? (await options.git(command, facts.place)))
-    const receipt: Receipt = reason
-      ? refused(command, reason)
+          : untrusted()
+    if (reason === null && git !== undefined && command.type !== "git.commit") {
+      const place = facts.place
+      const done = (async (): Promise<Receipt> => {
+        const after = await git(command, place)
+        const receipt: Receipt = after
+          ? refused(command, after)
+          : { command: command.id, state: "accepted" }
+        return serial(async () => {
+          keepReceipt(command, receipt)
+          dropUsedDraft(command.type, receipt)
+          return receipt
+        }).catch(() => receipt)
+      })()
+      remoteGit.set(command.id, done)
+      // A stand-in: `command` gives the receipt of `done`. The lane must not
+      // wait for it, because `done` keeps its receipt in the lane.
+      return { command: command.id, state: "accepted" }
+    }
+    const final =
+      reason ?? (git === undefined ? null : await git(command, facts.place))
+    const receipt: Receipt = final
+      ? refused(command, final)
       : { command: command.id, state: "accepted" }
+    keepReceipt(command, receipt)
+    dropUsedDraft(command.type, receipt)
+    return receipt
+  }
+
+  /**
+   * An accepted commit or pull request used its draft: the state no longer
+   * carries the old text to each device.
+   */
+  function dropUsedDraft(type: Command["type"], receipt: Receipt) {
+    if (receipt.state !== "accepted" || gitDraft === null || closed) return
+    const used =
+      (type === "git.commit" && gitDraft.kind === "commit") ||
+      (type === "pr.create" && gitDraft.kind === "pr")
+    if (!used) return
+    draftStop?.abort()
+    gitDraft = null
+    emit({ type: "state", state: state() })
+  }
+
+  /**
+   * A draft of the owner (owner git spec 5.4). The model call runs outside
+   * the lane, for up to 15s, and holds no turn. `gitDraft` shows
+   * `drafting` at once, then `ready` or `failed`. A new draft replaces the
+   * last one, and the answer of a replaced one is dropped. The draft lives
+   * in memory (decision 6.2.3): a restart drops it.
+   */
+  function ownerDraft(
+    command: Extract<Command, { type: "git.draft" }>,
+  ): Receipt {
+    const draft = options.draft
+    const reason: Refusal | null =
+      draft === undefined
+        ? {
+            code: REFUSAL.commandUnknown,
+            message: `This runner does not know the command ${command.type}.`,
+          }
+        : queueState.turn !== null
+          ? {
+              code: REFUSAL.turnRunning,
+              message: `A turn runs. ${TURN_ENDS[command.type]}`,
+            }
+          : untrusted()
+    if (reason !== null || draft === undefined) {
+      const receipt = refused(
+        command,
+        reason ?? { code: REFUSAL.commandUnknown, message: "" },
+      )
+      keepReceipt(command, receipt)
+      return receipt
+    }
+    gitDraft = {
+      kind: command.kind,
+      command: command.id,
+      state: "drafting",
+      ...(command.kind === "commit" && command.paths !== undefined
+        ? { paths: command.paths }
+        : {}),
+    }
+    emit({ type: "state", state: state() })
+    draftStop?.abort()
+    const stop = new AbortController()
+    draftStop = stop
+    void draft(command, facts.place, stop.signal).then((done) => {
+      if (draftStop === stop) draftStop = null
+      if (closed || gitDraft?.command !== command.id) return
+      gitDraft = done
+      emit({ type: "state", state: state() })
+    })
+    const receipt: Receipt = { command: command.id, state: "accepted" }
     keepReceipt(command, receipt)
     return receipt
   }
@@ -2055,6 +3286,21 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         return receipt
       }
     }
+    // A worktree folder that the owner removed shows at the next command
+    // (runner issue 14). A turn in a missing folder would start in no
+    // folder, so a new message waits for an unarchive.
+    findGone()
+    if (
+      ownWorktree?.removedAt != null &&
+      (command.type === "message.send" || command.type === "turn.retry")
+    ) {
+      const receipt = refused(command, {
+        code: REFUSAL.worktreeGone,
+        message: `The worktree folder ${ownWorktree.folder} of this thread is gone. Unarchive the thread to make it again on its branch.`,
+      })
+      keepReceipt(command, receipt)
+      return receipt
+    }
     switch (command.type) {
       case "thread.create":
         return refused(command, {
@@ -2071,9 +3317,10 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         // The size check measures the draft that the log gets, with the
         // stored refs in place of the ones that the app sent.
         const draft = withRefs(command.draft, checked.refs)
-        const overLimit = notesProblem(draft)
-        if (overLimit !== undefined) {
-          const receipt = refused(command, overLimit)
+        const problem =
+          notesProblem(draft) ?? optionsProblem(command.options ?? {})
+        if (problem !== undefined) {
+          const receipt = refused(command, problem)
           keepReceipt(command, receipt)
           return receipt
         }
@@ -2117,7 +3364,10 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           type: "message.send",
           draft: { ...message, id: crypto.randomUUID() },
           how: "auto",
-          ...(facts.lastFrom === undefined ? {} : { from: facts.lastFrom }),
+          ...facts.lastSetup,
+          ...(facts.lastFrom === undefined
+            ? {}
+            : { from: retriedFrom(facts.lastFrom) }),
         })
       }
       case "approval.answer": {
@@ -2201,11 +3451,12 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         const models = driver?.models ?? []
         // A model of the list, the default ("") among them, or any other
         // name that the agent may take.
+        const hasEffort = (model: string) =>
+          effortFor(model)?.choices.some(
+            (choice) => choice.value === command.value,
+          ) === true
         const known =
-          (command.option === "effort" &&
-            effortFor(facts.settings.model)?.choices.some(
-              (choice) => choice.value === command.value,
-            )) ||
+          (command.option === "effort" && hasEffort(settingsNow().model)) ||
           (command.option === "permissionMode" &&
             modes.some((mode) => mode.value === command.value)) ||
           (command.option === "model" &&
@@ -2216,6 +3467,16 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           keepReceipt(command, receipt)
           return receipt
         }
+        // The turn runs on a model of its own, and the model of the thread
+        // has no such level: the pick holds for the turn, and the thread
+        // keeps its own effort.
+        if (command.option === "effort" && !hasEffort(facts.settings.model)) {
+          ownerPicks(facts, { effort: command.value })
+          const receipt: Receipt = { command: command.id, state: "accepted" }
+          keepReceipt(command, receipt)
+          await driver?.optionsChanged?.().catch(() => undefined)
+          return receipt
+        }
         const event: ThreadUpdateEvent = {
           type: "thread.update",
           [command.option]: command.value,
@@ -2224,7 +3485,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           const effort = effortFor(command.value)?.value
           if (effort) event.effort = effort
         }
-        const receipt = writeUpdate(command, event, {})
+        const receipt = writeEntry(command, event, {})
         // The live agent takes the option now, in the lane, so two changes
         // reach it in their order (runner spec 5.13).
         await driver?.optionsChanged?.().catch(() => undefined)
@@ -2238,19 +3499,107 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
             ? {}
             : { archived: command.archived }),
         }
-        return writeUpdate(
+        // The lifetime of a worktree (runner issue 14). Each git step runs
+        // in the lane, and the row changes with the entry, after git.
+        const row = ownWorktree
+        if (row !== null && command.archived === true) {
+          if (row.removedAt === null && existsSync(row.folder)) {
+            return archiveWorktree(command, event, row)
+          }
+        } else if (row !== null && command.archived === false) {
+          if (row.removedAt !== null) {
+            return unarchiveWorktree(command, event, row)
+          }
+        }
+        return writeEntry(
           command,
           event,
           command.archived === undefined ? {} : { archived: command.archived },
         )
       }
+      case "thread.settle": {
+        // State of the reader, as the seen mark: no entry, so the place and
+        // the seen mark stay (thread sections spec 4.2).
+        const at = command.at ?? store.now()
+        const receipt: Receipt = { command: command.id, state: "accepted" }
+        kept.set(command.id, { command, receipt })
+        const section: SectionMarks = command.settled
+          ? { ...NO_SECTION_MARKS, settled: { at, seq: newsSeq() } }
+          : {
+              ...facts.section,
+              settled: null,
+              returnedAt: store.now(),
+              keptSeq: newsSeq(),
+            }
+        commit({ receipt: { command, receipt }, section }, [])
+        return receipt
+      }
+      case "thread.snooze": {
+        const receipt: Receipt = { command: command.id, state: "accepted" }
+        kept.set(command.id, { command, receipt })
+        const at = store.now()
+        // At its wake time the thread goes to the top of the active list, so
+        // a snooze ends a settle.
+        const section: SectionMarks =
+          command.until === null
+            ? {
+                ...facts.section,
+                snooze: null,
+                returnedAt: at,
+                keptSeq: newsSeq(),
+              }
+            : {
+                ...facts.section,
+                settled: null,
+                snooze: { until: command.until, at },
+              }
+        commit({ receipt: { command, receipt }, section }, [])
+        return receipt
+      }
+      case "reminder.post":
+        // The line of a reminder (automations spec 5.6): one entry with no
+        // turn. No turn starts, so the trust of the folder does not matter.
+        return writeEntry(
+          command,
+          {
+            type: "reminder",
+            text: command.text,
+            dueAt: command.dueAt,
+            automation: command.automation.id,
+            name: command.automation.name,
+          },
+          {},
+        )
       case "task.stop": {
         // A task that the list no longer holds ended already: the receipt
         // has no effect (runner spec 5.13).
         // The stop changes no state of the thread, so it runs outside the
         // lane: a slow stop holds no other command.
-        if (tasks.some((task) => task.id === command.task)) {
-          void driver?.stopTask?.(command.task).catch(() => undefined)
+        // When the stop takes effect, the driver tells `taskStopped`, and
+        // one `task.stopped` entry names the task: Claude Code starts no
+        // turn for it, so the log shows the stop of the owner only by this
+        // entry (thread screens issue 13). The driver writes one entry for
+        // a task, however many stops took. A second `task.stop` while one
+        // is out reaches the driver only after `TASK_STOP_RESEND_MS`: a
+        // double click sends one stop. The panel lets the owner stop the
+        // task again only after the longer `TASK_STOP_WAIT_MS` from the
+        // click, so a stop sent again always goes, also when the first one
+        // reached the host late. The wait reads the monotonic clock, so a
+        // step of the wall clock does not change it.
+        const known = tasks.find((task) => task.id === command.task)
+        const at = performance.now()
+        const went = known === undefined ? undefined : stopping.get(known.id)
+        if (
+          known !== undefined &&
+          driver?.stopTask !== undefined &&
+          (went === undefined || at - went >= TASK_STOP_RESEND_MS)
+        ) {
+          const id = known.id
+          stopping.set(id, at)
+          const done = () => {
+            if (stopping.get(id) === at) stopping.delete(id)
+          }
+          void driver.stopTask(command.task).then(done, done)
         }
         const receipt: Receipt = { command: command.id, state: "accepted" }
         keepReceipt(command, receipt)
@@ -2272,24 +3621,24 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         return receipt
       }
       case "git.commit":
-        return ownerGit(command)
-      // The owner's git buttons (owner git issue 01): owner git issues 03
-      // and 04 add these handlers.
-      case "git.draft":
       case "git.push":
-      case "pr.create": {
-        const receipt = refused(command, {
-          code: REFUSAL.commandUnknown,
-          message: `This runner does not know the command ${command.type}.`,
-        })
-        keepReceipt(command, receipt)
-        return receipt
-      }
+      case "pr.create":
+        return ownerGit(command)
+      // The owner's git buttons (owner git issue 01): owner git issue 04
+      // adds this handler.
+      case "git.draft":
+        return ownerDraft(command)
       case "thread.delete": {
         // The turn, the kept process group and each wait for an answer
         // end first. The receipt stays, so a retry gets it (protocol rule 6).
         deleting = true
         await halt()
+        // Git first, then the rows (runner issue 14).
+        if (ownWorktree !== null) {
+          await dropWorktree(ownWorktree).catch((error: unknown) => {
+            console.error(`The worktree of the thread ${thread} stays.`, error)
+          })
+        }
         const receipt: Receipt = { command: command.id, state: "accepted" }
         try {
           store.deleteThread(thread, { command, receipt })
@@ -2340,14 +3689,19 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     // A mode that the driver does not rank is no choice of the pick.
     if (!Object.hasOwn(ranks, reported)) return
     const rank = (one: string) => ranks[one] ?? 0
-    const owner = facts.ownerMode
-    const setting = facts.settings.permissionMode
+    const { ownerMode: owner, permissionMode: setting } = settingsNow()
     const bounded = Object.hasOwn(ranks, owner)
     const leaves = setting !== owner && rank(reported) > rank(setting)
     let mode = reported
     if (!bounded) mode = rank(reported) === 0 ? reported : owner
     else if (leaves || rank(reported) > rank(owner)) mode = owner
-    if (mode !== setting) {
+    const own = facts.turnOptions
+    if (mode !== setting && own?.mode !== undefined) {
+      // The turn runs in its own mode, so the thread keeps its setting.
+      own.options.permissionMode = mode
+      emit({ type: "state", state: state() })
+      options.onChange?.()
+    } else if (mode !== setting) {
       const event: ThreadUpdateEvent = {
         type: "thread.update",
         permissionMode: mode,
@@ -2361,9 +3715,10 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       await driver.optionsChanged?.().catch(() => undefined)
   }
 
-  function writeUpdate(
+  /** Writes one entry with no turn for a command, with its receipt. */
+  function writeEntry(
     command: Command,
-    event: ThreadUpdateEvent,
+    event: ThreadUpdateEvent | ReminderEvent,
     step: StepWrite,
   ): Receipt {
     const entry = append(undefined, event)
@@ -2379,7 +3734,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
 
   async function create(command: ThreadCreate): Promise<Receipt> {
     // The trust check comes first, before any write (runner spec 5.11). It
-    // holds for a command from the app, the hub and a tool alike. A place
+    // holds for a command from the app, a phone and a tool alike. A place
     // with no folder runs in the home folder with the user settings only,
     // and needs no mark. The place keeps the real path that the check
     // read, so the check and the run use the same folder.
@@ -2391,6 +3746,49 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         return refused(command, trustRefusal(trust))
       }
       place = { ...place, folder: trust.folder }
+      // The app finds the icon of a thread by this name, and an
+      // app knows none for a folder of the dialog.
+      if (!place.repository) {
+        const repository = await options.repositories.nameOf(trust.folder)
+        if (closed) throw new HostStopped(thread)
+        if (repository !== null) place = { ...place, repository }
+      }
+    }
+    // The worktree place (runner spec 5.12): the plan goes in
+    // `thread.start` and in the row of the step. The first start makes it.
+    let worktree: NewWorktree | undefined
+    if (command.worktree !== undefined) {
+      if (place.folder === undefined) {
+        closed = true
+        return refused(command, {
+          code: REFUSAL.notARepository,
+          message: "A thread with no folder cannot have a worktree.",
+        })
+      }
+      const planned = await planWorktree({
+        folder: place.folder,
+        ask: command.worktree,
+        text: command.message.text,
+        root: options.worktreeRoot ?? defaultWorktreeRoot(),
+      })
+      if ("refusal" in planned) {
+        closed = true
+        return refused(command, planned.refusal)
+      }
+      const { plan } = planned
+      worktree = {
+        main: plan.main,
+        folder: plan.folder,
+        branch: plan.branch,
+        base: plan.base,
+      }
+      ownWorktree = { thread, ...worktree, snapshot: null, removedAt: null }
+      place = {
+        ...place,
+        folder: plan.place,
+        branch: plan.branch,
+        worktree: { main: plan.main, base: plan.base },
+      }
     }
     const files = command.message.attachments ?? []
     const checked: CheckedFiles =
@@ -2416,8 +3814,9 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       data: null,
       // `ownerMode` stays "" until `thread.start` commits below. A tool call
       // before that gets the approval card, never the plan deny.
-      settings: () => ({ ...facts.settings, ownerMode: facts.ownerMode }),
+      settings: settingsNow,
       trusted: folderTrusted,
+      automation: () => facts.startedBy,
     })
     // A create with no mode takes the default mode of the provider, and
     // `thread.start` holds the mode that the thread took (protocol 5.20).
@@ -2460,7 +3859,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     // The first message is a `message.send` with the id of the create, so
     // its `user.message` names the command that sent it.
     return withFiles(command.message, (holds) =>
-      createStep(command, place, draft, holds),
+      createStep(command, place, draft, holds, worktree),
     )
   }
 
@@ -2469,6 +3868,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     place: ThreadPlace,
     draft: Draft,
     holds: readonly string[],
+    worktree: NewWorktree | undefined,
   ): Promise<Receipt> {
     const taken = await queue.take({
       id: command.id,
@@ -2505,6 +3905,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           logId: crypto.randomUUID(),
           provider: command.provider,
           place,
+          ...(worktree === undefined ? {} : { worktree }),
         },
         receipt: { command, receipt },
         queue: taken.state,
@@ -2515,8 +3916,10 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     // A trusted folder that is not on the list joins it, with no mark of
     // its own. The list is not a part of the step: a failed read of the
     // remote never fails the thread.
-    if (place.folder !== undefined) {
-      void options.repositories.note(place.folder).catch(() => {})
+    // A worktree puts its main checkout on the list, not its own folder.
+    const listed = worktree?.main ?? place.folder
+    if (listed !== undefined) {
+      void options.repositories.note(listed).catch(() => {})
     }
     return receipt
   }
@@ -2535,6 +3938,21 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     return (end?.events ?? []).map((event) => append(end?.turn, event))
   }
 
+  /** What the restart rule needs of the log now. */
+  function restartFacts(): LogFacts {
+    const opened = openedLog
+    openedLog = null
+    const head = store.head(thread)
+    if (
+      opened !== null &&
+      opened.id === head?.id &&
+      opened.seq === head.lastSeq
+    ) {
+      return opened.facts
+    }
+    return readLog(store.log(thread)?.entries ?? [])
+  }
+
   async function recover({ resumeCutTurn }: { resumeCutTurn: boolean }) {
     // The agent process left from before ends first, so a resume never runs
     // a second agent on the session of the first one.
@@ -2542,20 +3960,24 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     if (leftover?.process) await endIfSame(processes, leftover.process)
     agent = null
 
-    const entries = store.log(thread)?.entries ?? []
+    const logFacts = restartFacts()
     const data = (leftover?.data ?? null) as DriverData | null
-    const recoveries =
-      store.threads().find((row) => row.id === thread)?.recoveries ?? 0
+    const recoveries = store.thread(thread)?.recoveries ?? 0
     // A folder with no mark now waits for the owner, as a turn does when
-    // the provider is gone: the resume would start a session there.
+    // the provider is gone: the resume would start a session there. The
+    // check runs git, so it runs only for a cut turn with no cancel, the
+    // one turn that the rule can resume. Most threads have none.
+    const resumable = logFacts.cut.some((cut) => !cut.cancelled)
     const distrust =
-      resumeCutTurn && unavailable === undefined ? untrusted() : null
+      resumable && resumeCutTurn && unavailable === undefined
+        ? untrusted()
+        : null
     const plan = restartRule({
-      ...readLog(entries),
+      ...logFacts,
       recoveries,
       resumeCutTurn:
         resumeCutTurn && unavailable === undefined && distrust === null,
-      hasDriverData: data !== null,
+      hasDriverData: data !== null && !facts.freshWaits,
     })
     const ends = new Map<string, TurnEnd>(
       plan.writes.map((write) => [write.turn, write]),
@@ -2651,7 +4073,29 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
 
   return {
     thread,
-    command: (command) => serial(() => run(command)),
+    command: async (command) => {
+      // An archive of a thread with its own worktree snapshots the worktree
+      // first (runner issue 14).
+      if (
+        command.type === "thread.update" &&
+        command.archived === true &&
+        ownWorktree !== null
+      )
+        return archiveCommand(command)
+      // A push or a pull request of the owner that still runs: its receipt
+      // comes when it ends, outside the lane.
+      const pending = remoteGit.get(command.id)
+      if (pending !== undefined) return pending
+      const receipt = await serial(() => run(command))
+      const later = remoteGit.get(command.id)
+      if (later === undefined) return receipt
+      try {
+        return await later
+      } finally {
+        // The receipt is kept now, so a retry reads it from `kept`.
+        remoteGit.delete(command.id)
+      }
+    },
     recover: (input) =>
       serial(async () => {
         recovering = true
@@ -2699,6 +4143,8 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     waitsForOwner,
     startsLater,
     tasks: () => tasks,
+    worktree: worktreeSummary,
+    pending: () => pending,
     agentMode: (turn) => (agentMode?.turn === turn ? agentMode.mode : null),
     ask: (turn, request) => sink.approval(turn, request),
     facts: () => ({
@@ -2709,9 +4155,19 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       model: facts.settings.model,
       ...(facts.parent === undefined ? {} : { parent: facts.parent }),
       firstAt: facts.firstAt,
-      lastAt: facts.lastAt,
+      ...(facts.origin == null
+        ? {}
+        : {
+            startedBy: {
+              id: facts.origin.automation,
+              name: facts.origin.name,
+            },
+          }),
+      listPlace: facts.listPlace,
       seq: facts.seq,
+      workSeq: facts.workSeq,
       seenSeq: facts.seenSeq,
+      section: facts.section,
       stateSince: stateSince(),
       ...facts.summary.facts,
     }),
@@ -2728,6 +4184,20 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       options.onChange?.()
       return stored
     },
+    // Not a job of the lane, as the seen mark.
+    endSnooze() {
+      if (deleting || facts.section.snooze === null) return
+      store.endSnooze(thread)
+      facts.section = { ...facts.section, snooze: null }
+      options.onChange?.()
+    },
+    // Not a job of the lane, as the seen mark: the name is no entry.
+    nameRepository(repository) {
+      if (deleting || facts.place.repository) return
+      store.namePlace(thread, repository)
+      facts.place = { ...facts.place, repository }
+      options.onChange?.()
+    },
     mergeCancelled: (number) =>
       serial(async () => {
         const event: PrMergeCancelledEvent = {
@@ -2742,6 +4212,27 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         commit({ holds: [event.file.id] }, [append(turn, event)])
         return true
       }),
+    automation: (turn, event) =>
+      serial(async () => {
+        if (facts.seq === 0) return false
+        commit({}, [append(turn, event)])
+        return true
+      }),
+    note: (turn, event) =>
+      serial(async () => {
+        if (queueState.turn !== turn || !turnIsLive(turn)) return false
+        if (facts.runTurn !== turn) return false
+        commit({}, [append(turn, event)])
+        return true
+      }),
+    quiet: (turn, event) =>
+      serial(async () => {
+        if (!turnIsLive(turn) || queueState.turn !== turn) return false
+        commit({}, [append(turn, event)])
+        return true
+      }),
+    asked: () => facts.asked.words,
+    startedBy: () => facts.startedBy,
     link: (event, read) =>
       serial(async () => {
         // GitHub names a repository in any case: the row keeps one form.

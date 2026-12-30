@@ -1,6 +1,6 @@
 # An owner input that moves nothing stops the follow
 
-Status: open. Found in the review of PR 761.
+Status: built in PR 966. A down input never stops the follow, a wheel up stops it on a view that overflows, and an up key or touch only when the view can move up, as use-stick-to-bottom does. Measured: 0/20 to 20/20 keep for each down input.
 
 Spec: [the screens of a thread](../spec.md), section 5.3 ("The scroll stays at the end while the owner is there, and stays put when the owner scrolled up").
 

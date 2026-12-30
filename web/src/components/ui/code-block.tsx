@@ -154,7 +154,7 @@ function CodeBlockContent({
       tabIndex={0}
       style={{ counterReset: `line ${startLine - 1}`, ...style }}
       className={cn(
-        "min-h-0 min-w-0 scroll-fade-xy scrollbar-thin overflow-auto px-3 py-3 text-start font-mono leading-relaxed outline-none group-has-data-[slot=code-block-footer]/code-block:pb-2 group-has-data-[slot=code-block-header]/code-block:pt-2 group-data-[size=sm]/code-block:px-2.5 group-data-[size=sm]/code-block:py-2.5 group-data-[size=sm]/code-block:group-has-data-[slot=code-block-header]/code-block:pt-1.5 data-wrap:wrap-break-word data-wrap:whitespace-pre-wrap",
+        "min-h-0 min-w-0 scroll-fade-xy scrollbar-thin overflow-auto px-3 py-3 text-start font-mono leading-relaxed outline-none group-has-[>[data-slot=code-block-footer]]/code-block:pb-2 group-has-[>[data-slot=code-block-header]]/code-block:pt-2 group-data-[size=sm]/code-block:px-2.5 group-data-[size=sm]/code-block:py-2.5 group-data-[size=sm]/code-block:group-has-[>[data-slot=code-block-header]]/code-block:pt-1.5 group-data-[size=sm]/code-block:group-has-[>[data-slot=code-block-header]]/code-block:not-group-has-[>[data-slot=code-block-footer]]/code-block:pb-1.5 data-wrap:wrap-break-word data-wrap:whitespace-pre-wrap",
         className,
       )}
       {...props}

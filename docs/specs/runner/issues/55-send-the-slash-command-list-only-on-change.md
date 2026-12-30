@@ -1,6 +1,6 @@
 # The runner sends the slash command list in each session frame
 
-Status: open. Found in the review of PR 755. Not built.
+Status: done in PR 958. Found in the review of PR 755.
 
 Spec: [the runner](../spec.md), section 5.3, the driver (the `commands(list)` call).
 

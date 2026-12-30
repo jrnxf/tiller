@@ -1,7 +1,7 @@
 import {
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 // The line of the shell to the socket of the runner (issue 08), with
 // `node:http`, for the main process of Electron.
 import { request } from "node:http"

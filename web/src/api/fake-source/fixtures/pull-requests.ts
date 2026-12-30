@@ -16,7 +16,7 @@ import {
   type Line,
 } from "./lines"
 
-import type { PullRequestCheck } from "@jrnxf/agents/chat/client"
+import type { PullRequestCheck } from "@jrnxf/tiller/chat/client"
 
 export const PULL_REQUESTS_ID = "6d1f4b27-8a3c-4e95-b0d2-7c5a9e1f3b84"
 export const PANEL_CHILD_ID = "3b8e2c61-4f07-4d9a-a5e1-9d2c7b4f0a56"

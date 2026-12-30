@@ -1,3 +1,4 @@
+import { decodeHTMLStrict } from "entities"
 // The slash commands of Claude Code, for the menu of the composer (thread
 // screens issue 14). Claude Code gives its commands in two parts: the rows
 // come from `initializationResult()` of each query and from each
@@ -10,7 +11,7 @@ import { join } from "node:path"
 import { COMMAND_TEXT_MAX } from "../../thread/slash-commands"
 
 import type { SlashCommand as SdkCommand } from "@anthropic-ai/claude-agent-sdk"
-import type { SlashCommand } from "@jrnxf/agents/chat/protocol"
+import type { SlashCommand } from "@jrnxf/tiller/chat/protocol"
 
 /** The tags of the `init` message of a query. */
 export type CommandTags = {
@@ -75,12 +76,18 @@ function sourceOf(
 }
 
 /**
- * The description on one line, with "…" when it is longer than the cap of
- * the cleaner (`COMMAND_TEXT_MAX`, in code points), so the cleaner keeps it
- * whole.
+ * The description as plain text on one line, with "…" when it is longer
+ * than the cap of the cleaner (`COMMAND_TEXT_MAX`, in code points), so the
+ * cleaner keeps it whole. Claude Code sends it with HTML escapes (`&lt;`),
+ * so they become their characters here. The menu shows it as text, never
+ * as HTML (thread-screens 15). A control or bidi character goes, also from
+ * a numeric escape (`&#x202e;` turns the text around).
  */
 function shortened(text: string): string {
-  const line = text.replace(/\s+/g, " ").trim()
+  const line = decodeHTMLStrict(text)
+    .replace(/\s+/g, " ")
+    .replace(/[\p{Cc}\p{Bidi_Control}]/gu, "")
+    .trim()
   const points = [...line]
   if (points.length <= COMMAND_TEXT_MAX) return line
   return `${points

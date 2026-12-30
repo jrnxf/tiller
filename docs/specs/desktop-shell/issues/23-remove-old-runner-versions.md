@@ -1,6 +1,12 @@
 # The remote install keeps every old runner version
 
-Status: open. Found in the review of PR 816. Not built.
+Status: built in PR 1003. Found in the review of PR 816.
+
+## Known gaps
+
+- A process that starts from an old folder between the check and the remove (a Reconnect from another app at that moment) loses its folder. The window is a few milliseconds.
+- A process that runs the binary of an old folder under a path that names neither the folder nor its real path, such as through a link from another folder, is not seen. The runner starts its server with its own executable path (`process.execPath`, runner/main.ts), so this needs a hand-made start.
+- An install that another app runs at the same time is seen only by the time of its download files: a download that writes nothing for 60 minutes, or a folder with no binary that stays unchanged that long, counts as stale and goes. No lock file guards the folder: a lock that a killed install leaves needs the same time rule, and a lock held through a download would make a second app wait for it.
 
 Spec: [the desktop shell](../spec.md), section 5.26, a machine over SSH (the install).
 

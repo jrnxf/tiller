@@ -1,6 +1,6 @@
 # Show only the skeleton while the view opens at an older turn
 
-Status: not built.
+Status: built in PR 1037.
 
 Follow-up of issue 07 (the tail read and the history pages) and issue 14 (the log search). Spec: [thread protocol](../spec.md), sections 5.14 and 5.22. Decision 0013 (the scroll position of a long thread).
 
@@ -23,6 +23,16 @@ A restore into an older turn loads the pages until that turn shows. Each page la
 ## Tests
 
 1. "a restore into an older turn shows no tail turn before the jump" (hidden Electron check, frames of the view; score it first, as `docs/testing.md` says).
+
+## What we found
+
+Measured on 2026-12-26 in Chromium at 1280px, in each painted frame (sampled after paint), with a dev build whose fake source held a thread of 20 turns and served each page after 1s. The owner left the thread at turn 8, opened another screen, then came back.
+
+- Before: the turns of the tail (turn 19) showed 114ms after the back, the first page (turns 17 to 19) at 1153ms, and turn 8 at the top at 3282ms.
+- After: only the skeleton showed until 3250ms, and the first frame with turns had turn 8 at the top. The Latest button stays hidden with the turns.
+- A thread kept at turn 19, in the tail, opens at it with no restore skeleton, as before.
+
+The view keeps the turns in its layout and hides them, so the pages land and the jump finds its turn as before, and a wheel, touch, key or scrollbar drag still reaches the view. The jump and a cancel by the owner show them in the same task as the scroll.
 
 ## What it does not do
 

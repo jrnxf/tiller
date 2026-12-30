@@ -1,6 +1,6 @@
 # Three follow-ups of the remote runner start
 
-Status: open. Found in the review of PR 816. Not built.
+Status: done in PR 960. Measured before the fix: with a socket that takes each connection and never answers, `startRunner` with a 500ms start wait returned after 5005ms. After: within the wait plus at most 1s, the least time of the last read, so a runner that serves late but answers slowly is not stopped. Item 3 skips by `ps -o uid= -p 1`, which works on Linux and macOS, not by `/proc/1`.
 
 Spec: [the runner](../spec.md), section 5.19, the start and stop commands. The notice is in [the desktop shell](../../desktop-shell/spec.md), section 5.26, a machine over SSH.
 

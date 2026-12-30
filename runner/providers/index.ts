@@ -1,8 +1,10 @@
-import { claudeModelOptions, claudeModes } from "../drivers/claude/choices"
+import { attachmentsCan } from "../attachments/limits"
+import { claudeModes } from "../drivers/claude/choices"
+import { claudeModelChoices } from "../drivers/claude/default-model"
 import { findOwnerTool } from "../system/tools"
 import { codexModes, codexProvider } from "./codex"
 
-import type { ProviderInfo } from "@jrnxf/agents/chat/protocol"
+import type { ProviderInfo } from "@jrnxf/tiller/chat/protocol"
 
 import type { DriverModes } from "../queue/types"
 import type { AcpAgents } from "./acp"
@@ -27,10 +29,14 @@ function embedsClaude(): boolean {
 
 /**
  * Claude is ready when the runner carries its own CLI, or finds `claude` on
- * its PATH (checked on each read). Only the CLI knows its sign-in.
+ * its PATH (checked on each read). Only the CLI knows its sign-in. The fake
+ * driver of a test plays Claude with no CLI, so it is ready on each machine.
  */
-export function claudeProvider(): ProviderInfo {
-  const ready = embedsClaude() || findOwnerTool("claude") !== null
+export function claudeProvider(noSandbox: string | null = null): ProviderInfo {
+  const ready =
+    Boolean(process.env.TILLER_RUNNER_FAKE_SCRIPT) ||
+    embedsClaude() ||
+    findOwnerTool("claude") !== null
   return {
     id: "claude",
     kind: "claude",
@@ -43,7 +49,10 @@ export function claudeProvider(): ProviderInfo {
             "Install Claude Code, then run `claude` in a terminal to sign in.",
           notReady: "not_installed" as const,
         }),
-    models: claudeModelOptions,
+    ...(noSandbox === null ? {} : { noSandbox }),
+    attachments: attachmentsCan,
+    // The default row names the model that Claude Code runs, as "Opus 5.5".
+    models: claudeModelChoices(),
     defaultModel: "",
     modes: [...claudeModes.modes],
     defaultMode: claudeModes.default,
@@ -51,10 +60,13 @@ export function claudeProvider(): ProviderInfo {
 }
 
 /** Claude, Codex, then the ACP agents of the owner (spec 5.10). */
-export async function providers(agents?: AcpAgents): Promise<ProviderInfo[]> {
+export async function providers(
+  agents?: AcpAgents,
+  noSandbox: string | null = null,
+): Promise<ProviderInfo[]> {
   const [codex, acp] = await Promise.all([
     codexProvider(),
     agents?.providers() ?? [],
   ])
-  return [claudeProvider(), codex.provider, ...acp]
+  return [claudeProvider(noSandbox), codex.provider, ...acp]
 }

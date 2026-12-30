@@ -4,7 +4,7 @@ import {
   formatLiveDuration,
   type TerminalEnd,
   type TerminalView,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 import { ChevronDownIcon, TimerIcon } from "lucide-react"
 import * as React from "react"
 
@@ -228,7 +228,7 @@ export function TerminalBlock({
   limitSec,
 }: {
   view: TerminalView
-  /** When the call could start, on the clock of the service, for the time bar. */
+  /** When the call could start, on the clock of the runner, for the time bar. */
   startedAt: number | null
   /** The time limit of the command in seconds, when the stream gave it. */
   limitSec: number | null

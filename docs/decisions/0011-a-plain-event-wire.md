@@ -37,7 +37,7 @@ The wire of this product is a log, not a set of calls. An RPC library is good at
 | Plain events over HTTP and SSE | Yes, by the cursor | Yes | Picked. It exists, and it is small enough to read in one sitting. A person can watch a thread with `curl`. Each request carries its own sign-in, and a reader that stops starts again from its cursor |
 | Effect RPC over one WebSocket, as T3 Code has | The app writes it | No. Each client must be an Effect program | One definition gives the client, the server and the errors at once. That fits a closed set of apps. The owner wants an open project. One long socket for everything also brings bugs of its own, such as a socket that died in sleep and gives no close event |
 | A sync engine that copies rows to each app | No data | No data | A thread is a stream of small steps, not a set of rows. Nobody tested one |
-| Durable Streams for the stream | Yes, by the offset | Yes | It is the cursor design of the pick as a public protocol. The protocol of agents has a cursor already, so the gain is a standard, not a new ability. Its client is young |
+| Durable Streams for the stream | Yes, by the offset | Yes | It is the cursor design of the pick as a public protocol. The protocol of tiller has a cursor already, so the gain is a standard, not a new ability. Its client is young |
 
 ## What this does not decide
 

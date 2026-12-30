@@ -6,7 +6,7 @@ import {
   type CoreItem,
   type ReplyTurn,
   type TurnItem,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 import * as React from "react"
 
 import {
@@ -34,7 +34,7 @@ import { cn } from "@/lib/utils"
 
 import type { RegisterAnchor } from "./anchors"
 
-// The item shapes are chat client data (@jrnxf/agents/chat/client), so a
+// The item shapes are chat client data (@jrnxf/tiller/chat/client), so a
 // host builds them with `sessionItems` and no React.
 export type {
   ChatFile,
@@ -44,7 +44,7 @@ export type {
   MarkerItem,
   TurnItem,
   UserItem,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 
 export type RendererProps<I extends ChatItem> = {
   item: I
@@ -418,12 +418,12 @@ export function Transcript<I extends ChatItem>({
   failure?: TurnFailure | null
   /** True while the model works on its next turn. */
   thinking: boolean
-  /** When the model began to work on its next turn, on the service clock. */
+  /** When the model began to work on its next turn, on the runner clock. */
   thinkingSince: number | null
   /** The session is live: running, or waiting for an answer. */
   active: boolean
   /**
-   * The ticking clock of the page, on the service clock, when the page shows a
+   * The ticking clock of the page, on the runner clock, when the page shows a
    * clock of its own. The live reply then reads it, so its time and the
    * clock of the page change in the same draw. Unset: the reply ticks alone.
    */

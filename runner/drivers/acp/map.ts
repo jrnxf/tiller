@@ -19,7 +19,7 @@ import type {
   PlanEvent,
   StoredEventBody,
   TokenCounts,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 export type MapOut =
   | { kind: "event"; event: StoredEventBody }

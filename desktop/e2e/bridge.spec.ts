@@ -4,7 +4,7 @@
 // can run code, and only the page of the app may send one. The stream and
 // the abort are the core promise of a live thread.
 
-import { PROTOCOL_VERSION } from "@jrnxf/agents/chat/protocol"
+import { PROTOCOL_VERSION } from "@jrnxf/tiller/chat/protocol"
 import { expect, test, type Frame, type Page } from "@playwright/test"
 
 import { AGENT_FRAME_SANDBOX, APP_ORIGIN } from "../contract"
@@ -34,7 +34,7 @@ test.describe.configure({ mode: "serial" })
 test.beforeAll(async () => {
   runner = await startFakeRunner()
   hidden = await startHiddenApp({
-    env: { AGENTS_DESKTOP_RUNNER_SOCKET: runner.path },
+    env: { TILLER_DESKTOP_RUNNER_SOCKET: runner.path },
   })
   page = hidden.page
   page.on("console", (message) => consoleLines.push(message.text()))
@@ -46,9 +46,9 @@ test.afterAll(async () => {
 })
 
 test.beforeEach(async () => {
-  await page.goto("app://app/settings")
+  await page.goto("app://app/?settings=machines/this-mac")
   await page.waitForLoadState("load")
-  // The Settings page reads the settings path of the runner once the runner
+  // The This Mac detail reads the settings path of the runner once the runner
   // answers. Its switch shows when that read ends, so it is not one of the
   // check's own.
   await page.locator('[data-slot="auto-fix"] [role="switch"]').waitFor()
@@ -59,12 +59,18 @@ test.beforeEach(async () => {
 
 /**
  * The requests of the check that reached the fake runner, as `METHOD path`.
- * The thread list of the window follows the runner too: its requests are
- * left out.
+ * The thread list of the window, the devices of the Machines page and the
+ * icons of the repositories read the runner too, at a time of their own: their
+ * requests are left out.
  */
 function reached(): string[] {
   return runner.requests
-    .filter((request) => !fromThreadList(request))
+    .filter(
+      (request) =>
+        !fromThreadList(request) &&
+        request.path !== "/v1/devices/events" &&
+        !request.path.startsWith("/v1/repository-icon?"),
+    )
     .map(({ method, path }) => `${method} ${path}`)
 }
 
@@ -174,6 +180,27 @@ test("a command body is cut or lost on the way", async () => {
   expect(command?.headers["sec-fetch-dest"]).toBeUndefined()
 })
 
+test("a pasted image reaches the runner with its Content-Length", async () => {
+  // Chromium sends the body of an `app:` request in chunks, with no length,
+  // and the upload of the runner answers 411 to a body with none.
+  await page.evaluate(
+    async ([url, headers]) => {
+      const file = new File([new Uint8Array(300_000)], "image.png", {
+        type: "image/png",
+      })
+      await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "image/png", ...headers },
+        body: file,
+      })
+    },
+    [`${RUNNER}/v1/attachments?name=image.png`, headers] as const,
+  )
+  const upload = runner.requests.find(({ method }) => method === "POST")
+  expect(upload?.headers["content-length"]).toBe("300000")
+  expect(upload?.headers["transfer-encoding"]).toBeUndefined()
+})
+
 test("a sandboxed frame sends a command to the runner", async () => {
   const frame = await addFrame("allow-scripts", "<p>agent html</p>")
   expect(await fetchStatus(frame, `${RUNNER}/v1/info`)).not.toBe(200)
@@ -222,7 +249,7 @@ test("an HTML answer of the runner opens as a page of the app", async () => {
   // that the shell ends before it starts.
   await page.evaluate(() => document.getElementById("runner-link")?.click())
   await logged("[links] refused a navigation of the window to a runner path")
-  expect(page.url()).toBe("app://app/settings")
+  expect(page.url()).toBe("app://app/?settings=machines/this-mac")
 
   await page.evaluate((href) => {
     location.href = href
@@ -235,7 +262,7 @@ test("an HTML answer of the runner opens as a page of the app", async () => {
         ).length,
     )
     .toBe(2)
-  expect(page.url()).toBe("app://app/settings")
+  expect(page.url()).toBe("app://app/?settings=machines/this-mac")
 
   // A frame that loads a runner path by URL. The CSP of the page
   // (`frame-src 'none'`) refuses it in the renderer, before the navigation
@@ -311,7 +338,7 @@ test("agent HTML in its frame runs a script or reaches the runner", async () => 
     { url: ATTACHMENT, headers },
   )
   // The document of the page frame, as web/src/components/notes/
-  // page-document.ts builds it. The `agents/desktop-wall` lint rule keeps
+  // page-document.ts builds it. The `tiller/desktop-wall` lint rule keeps
   // desktop/ from importing the web app, and the browser test of the page
   // frame proves that builder (e2e/page-frame.spec.ts).
   const layer = `${APP_ORIGIN}/page-layer.js`

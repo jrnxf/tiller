@@ -23,7 +23,7 @@ import type {
   PlanEvent,
   StoredEventBody,
   TokenCounts,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 export type MapOut =
   | { kind: "event"; event: StoredEventBody }
@@ -46,7 +46,7 @@ type Step = {
  * it does for Claude.
  */
 export function codexServerName(name: ToolServerName): string {
-  return `agents_${name}`
+  return `tiller_${name}`
 }
 
 const runnerServers = new Map<string, string>(

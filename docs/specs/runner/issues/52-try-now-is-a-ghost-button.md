@@ -1,6 +1,6 @@
 # The "Try now" action of a machine fault row is a ghost button
 
-Status: open. Found in the review of PR 816. Needs an owner decision. Not built.
+Status: built in PR 1028. Found in the review of PR 816. The owner picked option 1 on 2026-12-26.
 
 Spec: [the runner](../spec.md), section 5.19, the start and stop commands. The card is in [the desktop shell](../../desktop-shell/spec.md), section 5.26.
 
@@ -14,7 +14,9 @@ When a remote machine has a fault, the Machines page shows a notice row with the
 
 ## What to do
 
-Needs an owner decision. The options:
+The owner's pick, 2026-12-26: option 1, an outline button. The repo's UI rules ban ghost buttons. The button also gets the stable id `reconnect-machine` (`data-command`).
+
+The options were:
 
 1. An outline button. **Recommended.**
 2. Keep the ghost button.

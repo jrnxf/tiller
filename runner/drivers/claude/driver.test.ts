@@ -9,7 +9,7 @@ import {
 import {
   CLAUDE_PROVIDER,
   modelLabelOf,
-} from "@jrnxf/agents/chat/client/providers"
+} from "@jrnxf/tiller/chat/client/providers"
 // The Claude driver on the recordings of tests/fixtures/sdk, through a fake
 // query() of the SDK (./fake-query.ts).
 import {
@@ -17,7 +17,7 @@ import {
   resultEventSchema,
   storedEventBodySchema,
   type AttachmentRef,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import { describe, expect, test } from "bun:test"
 import {
   existsSync,
@@ -35,6 +35,7 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { driverContract, recordingSink, type DriverScenario } from "../contract"
+import { turnTools } from "../fake-tool-server"
 import { claudeModels, claudeModes } from "./choices"
 import {
   ASK_TOOL,
@@ -56,6 +57,12 @@ import type {
   DriverSink,
   QuestionAnswer,
 } from "../../queue/types"
+
+// A folder that does not exist, for the drivers whose folders the test
+// never makes. The driver opens its folders, and on a Mac `/home` is an
+// autofs mount: when the automounter sticks, an open of /home blocks the
+// whole test file.
+const FAKE_HOME = join(tmpdir(), "tiller-driver-test-no-such-home")
 
 // The session of the recordings, and a saved one that differs from it.
 const fixtureSession = "00000000-0000-4000-8000-000000000001"
@@ -175,9 +182,9 @@ function startsProcess(sink: DriverSink, records: string | undefined) {
   const fake = fakeQuery([playOf("process-held")])
   const driver = makeClaudeDriver({
     sink,
-    cwd: "/home/user/project",
+    cwd: join(FAKE_HOME, "project"),
     projectSettings: () => true,
-    dataFolder: "/home/user/data",
+    dataFolder: join(FAKE_HOME, "data"),
     options: () => ({}),
     now: () => 0,
     exitGraceMs: 20,
@@ -206,9 +213,9 @@ function make(
   const fake = fakeQuery(plays)
   const driver = makeClaudeDriver({
     sink,
-    cwd: "/home/user/project",
+    cwd: join(FAKE_HOME, "project"),
     projectSettings: () => true,
-    dataFolder: "/home/user/data",
+    dataFolder: join(FAKE_HOME, "data"),
     options: () => options,
     query: fake.query,
     now: () => 0,
@@ -301,6 +308,47 @@ describe("the Claude driver", () => {
     const outcome = await record.ended("turn-1")
     expect(outcome.result.status).toBe("success")
     expect(call?.interrupts).toBe(0)
+  })
+
+  // Bug: a fresh turn goes into the live query, or resumes the saved session,
+  // so the run of an automation reads each run before it. The steps of a
+  // thread must still not repeat: a note names one by its number.
+  test("a fresh Claude session run sees the turns of the run before it", async () => {
+    const record = recordingSink()
+    const live = { messages: turnOne(), holdAt: turnOne().length }
+    const { fake, driver } = make(
+      [live, { messages: load("text") }, { messages: load("text") }],
+      record.sink,
+      {},
+      savedData,
+    )
+    await driver.start("turn-1", { id: "d1", text: "Start the server." })
+    await record.ended("turn-1")
+    await driver.start(
+      "turn-2",
+      { id: "d2", text: "Check the deploy." },
+      { session: "fresh" },
+    )
+    await record.ended("turn-2")
+    await driver.start("turn-3", { id: "d3", text: "And now?" })
+    await record.ended("turn-3")
+
+    expect(fake.calls.map((call) => call.options.resume)).toEqual([
+      savedSession,
+      undefined,
+      fixtureSession,
+    ])
+    expect(fake.most).toBe(1)
+    // The owner reads why the server of the first run stopped.
+    expect(
+      record.calls.find((call) => call.kind === "tasksEnded"),
+    ).toMatchObject({ ended: { reason: "session" } })
+    const steps = record.calls.flatMap((call) =>
+      call.kind === "event" && call.event.type === "step.start"
+        ? [call.event.step]
+        : [],
+    )
+    expect(new Set(steps).size).toBe(steps.length)
   })
 
   // Bug: a tool call that the owner denied runs all the same, or an abort
@@ -645,6 +693,107 @@ describe("the Claude driver", () => {
     await driver.endTasks()
   })
 
+  // Bug: a stop that Claude Code took after the stop grace wrote no stop
+  // line, and a stop sent again after one that hung never reached Claude
+  // Code, so the owner could not stop the task (re-reviews of PR 929). Each
+  // stop goes, gives its own answer, and the task gets one line.
+  test("a stop sent again reaches Claude Code and writes no second line", async () => {
+    const record = recordingSink()
+    const answers = [
+      Promise.withResolvers<void>(),
+      Promise.withResolvers<void>(),
+      Promise.withResolvers<void>(),
+    ]
+    let asked = 0
+    const fake = fakeQuery([
+      {
+        messages: taskTurn,
+        holdAt: taskTurnFirstEnd + 1,
+        stopTask: () => {
+          const answer = answers[asked]
+          asked += 1
+          return answer?.promise ?? Promise.resolve()
+        },
+      },
+    ])
+    const driver = makeClaudeDriver({
+      sink: record.sink,
+      cwd: "/home/user/project",
+      projectSettings: () => true,
+      dataFolder: "/home/user/data",
+      options: () => ({}),
+      query: fake.query,
+      now: () => 0,
+      exitGraceMs: 20,
+      readBackGraceMs: 50,
+    })
+    await driver.start("turn-1", { id: "d1", text: "Run sleep." })
+    await record.ended("turn-1")
+    await fake.held()
+    const hung = driver.stopTask?.(taskTurnShell)
+    const refused = driver.stopTask?.(taskTurnShell)
+    const again = driver.stopTask?.(taskTurnShell)
+    expect(fake.calls[0]?.stoppedTasks).toEqual([
+      taskTurnShell,
+      taskTurnShell,
+      taskTurnShell,
+    ])
+    answers[1]?.reject(new Error("refused"))
+    expect(await refused).toBe(false)
+    answers[2]?.resolve()
+    expect(await again).toBe(true)
+    answers[0]?.resolve()
+    expect(await hung).toBe(true)
+    expect(await driver.stopTask?.(taskTurnShell)).toBe(true)
+    expect(record.calls.filter((c) => c.kind === "taskStopped")).toEqual([
+      {
+        kind: "taskStopped",
+        stopped: { task: taskTurnShell, description: "sleep 3; echo done" },
+      },
+    ])
+    fake.release()
+    await driver.endTasks()
+  })
+
+  // Bug: a task that ended by itself while its stop hung got a stop line
+  // when the stop answered after, so the log said "You stopped" for a task
+  // that completed (re-review of PR 929).
+  test("a task that completes while its stop hangs gets no stop line", async () => {
+    const record = recordingSink()
+    const answer = Promise.withResolvers<void>()
+    const fake = fakeQuery([
+      {
+        messages: taskTurn,
+        holdAt: taskTurnFirstEnd + 1,
+        stopTask: () => answer.promise,
+      },
+    ])
+    const driver = makeClaudeDriver({
+      sink: record.sink,
+      cwd: "/home/user/project",
+      projectSettings: () => true,
+      dataFolder: "/home/user/data",
+      options: () => ({}),
+      query: fake.query,
+      now: () => 0,
+      exitGraceMs: 20,
+      readBackGraceMs: 50,
+    })
+    await driver.start("turn-1", { id: "d1", text: "Run sleep." })
+    await record.ended("turn-1")
+    await fake.held()
+    const hung = driver.stopTask?.(taskTurnShell)
+    // The shell completes: its notice says `completed`, and the task turn
+    // of Claude Code runs to its end.
+    fake.release()
+    const task = await beganTurn(record)
+    await record.ended(task)
+    answer.resolve()
+    expect(await hung).toBe(true)
+    expect(record.calls.some((c) => c.kind === "taskStopped")).toBe(false)
+    await driver.endTasks()
+  })
+
   // Bug: perTaskStopAffordance let a cancel spare a background subagent,
   // which ran on with no turn of the thread, in the mode it started in.
   test("a cancel ends a background subagent", async () => {
@@ -789,8 +938,8 @@ describe("the Claude driver", () => {
     ])
     const driver = makeClaudeDriver({
       sink: record.sink,
-      cwd: "/home/user/project",
-      dataFolder: "/home/user/data",
+      cwd: join(FAKE_HOME, "project"),
+      dataFolder: join(FAKE_HOME, "data"),
       options: () => options,
       query: fake.query,
       now: () => 0,
@@ -862,8 +1011,8 @@ describe("the Claude driver", () => {
     ])
     const driver = makeClaudeDriver({
       sink: record.sink,
-      cwd: "/home/user/project",
-      dataFolder: "/home/user/data",
+      cwd: join(FAKE_HOME, "project"),
+      dataFolder: join(FAKE_HOME, "data"),
       options: () => options,
       query: fake.query,
       now: () => 0,
@@ -893,8 +1042,8 @@ describe("the Claude driver", () => {
     const fake = fakeQuery([{ messages: liveQuery }])
     const driver = makeClaudeDriver({
       sink: record.sink,
-      cwd: "/home/user/project",
-      dataFolder: "/home/user/data",
+      cwd: join(FAKE_HOME, "project"),
+      dataFolder: join(FAKE_HOME, "data"),
       options: () => options,
       query: fake.query,
       now: () => 0,
@@ -1025,6 +1174,12 @@ describe("the Claude driver", () => {
       `${head}[redacted]${tail}`,
     ],
     [
+      // Only this row reads a closing text that is not after the head.
+      "the closing text before the head only",
+      `${failed}x${tail} Invalid proxy URL in HTTPS_PROXY: "http://user:fixture/secret@proxy.example.com:8080`,
+      `${failed}x${tail} Invalid proxy URL in HTTPS_PROXY: "[redacted]`,
+    ],
+    [
       "a line that ends in the quotes",
       `${head}http://user:fixture-secret`,
       `${head}[redacted]`,
@@ -1068,9 +1223,9 @@ describe("the Claude driver", () => {
       const record = recordingSink()
       const driver = makeClaudeDriver({
         sink: record.sink,
-        cwd: "/home/user/project",
+        cwd: join(FAKE_HOME, "project"),
         projectSettings: () => true,
-        dataFolder: "/home/user/data",
+        dataFolder: join(FAKE_HOME, "data"),
         options: () => ({}),
         query() {
           throw new Error(cause)
@@ -1261,9 +1416,9 @@ describe("the Claude driver", () => {
     const home = mkdtempSync(join(tmpdir(), "claude-home-"))
     try {
       // `Library` is a link, so the data folder has two spellings.
-      mkdirSync(join(home, "real", "agents"), { recursive: true })
+      mkdirSync(join(home, "real", "tiller"), { recursive: true })
       symlinkSync(join(home, "real"), join(home, "Library"))
-      const dataFolder = join(home, "Library", "agents")
+      const dataFolder = join(home, "Library", "tiller")
       const record = recordingSink()
       const fake = fakeQuery([{ messages: load("text") }])
       const driver = makeClaudeDriver({
@@ -1284,7 +1439,7 @@ describe("the Claude driver", () => {
         permissions: {
           deny: [
             `Edit(/${dataFolder}/**)`,
-            `Edit(/${join(realpathSync(home), "real", "agents")}/**)`,
+            `Edit(/${join(realpathSync(home), "real", "tiller")}/**)`,
             ...denyLaterRun(),
             ...(await readCheckoutDeny(home)),
           ],
@@ -1303,15 +1458,17 @@ describe("the Claude driver", () => {
   // `d[x]` stayed writable. Live runs: a backslash escape stops the Write
   // tool but not the Bash sandbox, and `?` stops both.
   test("a glob character in the last folder of the data folder still denies it", () => {
-    expect(denyWrite("/home/user/a[gents]*")).toEqual([
-      "Edit(//home/user/a?gents??/**)",
+    expect(denyWrite(join(FAKE_HOME, "a[gents]*"))).toEqual([
+      `Edit(/${join(FAKE_HOME, "a?gents??")}/**)`,
     ])
   })
 
   // A glob character above the last folder leaves that folder free to move
   // out from under the rule, so the runner refuses to start.
   test("a data folder with a glob character above its last folder is refused", () => {
-    expect(() => denyWrite("/home/user/d[x]/agents")).toThrow(DataFolderRefused)
+    expect(() => denyWrite(join(FAKE_HOME, "d[x]", "tiller"))).toThrow(
+      DataFolderRefused,
+    )
   })
 
   // Bug: the agent writes a file named `files`, and each later turn of the
@@ -1325,9 +1482,9 @@ describe("the Claude driver", () => {
       const fake = fakeQuery([{ messages: load("text") }])
       const driver = makeClaudeDriver({
         sink: record.sink,
-        cwd: "/home/user/project",
+        cwd: join(FAKE_HOME, "project"),
         projectSettings: () => true,
-        dataFolder: "/home/user/data",
+        dataFolder: join(FAKE_HOME, "data"),
         options: () => ({}),
         query: fake.query,
         now: () => 0,
@@ -1357,8 +1514,8 @@ describe("the Claude driver", () => {
       ])
       const driver = makeClaudeDriver({
         sink: record.sink,
-        cwd: "/home/user/project",
-        dataFolder: "/home/user/data",
+        cwd: join(FAKE_HOME, "project"),
+        dataFolder: join(FAKE_HOME, "data"),
         options: () => ({}),
         query: fake.query,
         now: () => 0,
@@ -1406,9 +1563,9 @@ describe("the Claude driver", () => {
       ])
       const driver = makeClaudeDriver({
         sink: record.sink,
-        cwd: "/home/user/project",
+        cwd: join(FAKE_HOME, "project"),
         projectSettings: () => true,
-        dataFolder: "/home/user/data",
+        dataFolder: join(FAKE_HOME, "data"),
         options: () => options,
         query: fake.query,
         now: () => 0,
@@ -1441,9 +1598,9 @@ describe("the Claude driver", () => {
       const fake = fakeQuery([{ messages: taskTurn, holdAt: taskTurnCall }])
       const driver = makeClaudeDriver({
         sink: record.sink,
-        cwd: "/home/user/project",
+        cwd: join(FAKE_HOME, "project"),
         projectSettings: () => true,
-        dataFolder: "/home/user/data",
+        dataFolder: join(FAKE_HOME, "data"),
         options: () => ({}),
         query: fake.query,
         now: () => 0,
@@ -1476,9 +1633,9 @@ describe("the Claude driver", () => {
     const fake = fakeQuery([{ messages: taskTurn, holdAt: taskTurnCall }])
     const driver = makeClaudeDriver({
       sink: record.sink,
-      cwd: "/home/user/project",
+      cwd: join(FAKE_HOME, "project"),
       projectSettings: () => trusted,
-      dataFolder: "/home/user/data",
+      dataFolder: join(FAKE_HOME, "data"),
       options: () => ({}),
       query: fake.query,
       now: () => 0,
@@ -1526,9 +1683,9 @@ describe("the Claude driver", () => {
     ])
     const driver = makeClaudeDriver({
       sink: record.sink,
-      cwd: "/home/user/project",
+      cwd: join(FAKE_HOME, "project"),
       projectSettings: () => trusted,
-      dataFolder: "/home/user/data",
+      dataFolder: join(FAKE_HOME, "data"),
       options: () => options,
       query: fake.query,
       now: () => 0,
@@ -1548,6 +1705,99 @@ describe("the Claude driver", () => {
     expect(record.calls.some((c) => c.kind === "begin")).toBe(false)
   })
 
+  // Bug: Claude Code lists its tools at the start of its process, and a
+  // background task keeps that process. A run of an automation then finds no
+  // tool that its message names, the turn of the owner after it keeps that
+  // tool, or a new process ends the server that the owner runs.
+  test("a turn in the live query keeps the tools of the turn before it", async () => {
+    const record = recordingSink()
+    const tools = turnTools()
+    const fake = fakeQuery([{ messages: liveQuery }])
+    const driver = makeClaudeDriver({
+      sink: record.sink,
+      cwd: join(FAKE_HOME, "project"),
+      projectSettings: () => true,
+      dataFolder: join(FAKE_HOME, "data"),
+      options: () => ({}),
+      query: fake.query,
+      now: () => 0,
+      exitGraceMs: 20,
+      readBackGraceMs: 50,
+      threadTools: tools.access,
+    })
+    tools.set("quiet")
+    await driver.start("turn-1", { id: "d1", text: "Start the server." })
+    await record.ended("turn-1")
+    const [live] = fake.calls
+    expect(live?.options.mcpServers).toHaveProperty("run")
+    tools.set(null)
+    await driver.start("turn-2", { id: "d2", text: "Fetch its page." })
+    // A steer goes in after the message that waits for the tools.
+    await driver.steer("turn-2", { id: "d3", text: "Now." })
+    await record.ended("turn-2")
+
+    expect(fake.calls).toHaveLength(1)
+    expect(record.calls.some(({ kind }) => kind === "tasksEnded")).toBe(false)
+    expect(live?.prompts.map(({ message }) => message.content)).toEqual([
+      "Start the server.",
+      "Fetch its page.",
+      "Now.",
+    ])
+    // Claude Code drops only a server that a call named.
+    expect(live?.changes).toEqual([
+      { servers: ["run"], prompts: 1 },
+      { servers: [], prompts: 1 },
+    ])
+  })
+
+  test("a turn that the owner stopped while its tools change still runs", async () => {
+    const record = recordingSink()
+    const tools = turnTools()
+    const asked = Promise.withResolvers<void>()
+    const change = Promise.withResolvers<void>()
+    const fake = fakeQuery([
+      {
+        messages: liveQuery,
+        onChange: () => {
+          asked.resolve()
+          return change.promise
+        },
+      },
+    ])
+    const driver = makeClaudeDriver({
+      sink: record.sink,
+      cwd: join(FAKE_HOME, "project"),
+      projectSettings: () => true,
+      dataFolder: join(FAKE_HOME, "data"),
+      options: () => ({}),
+      query: (input) => {
+        const query = fake.query(input)
+        const { interrupt } = query
+        // Claude Code answers the change of its tools first.
+        query.interrupt = async () => {
+          await change.promise
+          await Bun.sleep(0)
+          return interrupt()
+        }
+        return query
+      },
+      now: () => 0,
+      exitGraceMs: 20,
+      threadTools: tools.access,
+    })
+    await driver.start("turn-1", { id: "d1", text: "Start the server." })
+    await record.ended("turn-1")
+    tools.set("quiet")
+    await driver.start("turn-2", { id: "d2", text: "Watch it." })
+    await asked.promise
+    const stopped = driver.stop("turn-2")
+    change.resolve()
+    await stopped
+    expect(
+      fake.calls[0]?.prompts.map(({ message }) => message.content),
+    ).toEqual(["Start the server."])
+  })
+
   // Bug: an option change that needs a new process ended the live query
   // at once, while the thread was idle, with the background tasks of the
   // owner and no trace (review of PR 600). The change waits for the next
@@ -1565,9 +1815,9 @@ describe("the Claude driver", () => {
     ])
     const driver = makeClaudeDriver({
       sink: record.sink,
-      cwd: "/home/user/project",
+      cwd: join(FAKE_HOME, "project"),
       projectSettings: () => true,
-      dataFolder: "/home/user/data",
+      dataFolder: join(FAKE_HOME, "data"),
       options: () => options,
       query: fake.query,
       now: () => 0,
@@ -1592,11 +1842,22 @@ describe("the Claude driver", () => {
     // No bypass, and the model and the effort stay: only the stricter
     // mode reached the live query.
     expect(live?.changes).toEqual([{ mode: "default" }])
+    // The composer says that the mode waits for the next message.
+    const pending = () => record.calls.filter((c) => c.kind === "pending")
+    expect(pending().at(-1)).toEqual({ kind: "pending", list: ["mode"] })
     // The next message starts the new process.
     await driver.start("turn-2", { id: "d2", text: "Say hi." })
     for (let i = 0; i < 200 && fake.calls.length < 2; i += 1) await tick()
     expect(fake.calls).toHaveLength(2)
     await record.ended("turn-2")
+    // The owner sees why the task went away, and nothing waits any more.
+    const ended = record.calls.filter((c) => c.kind === "tasksEnded")
+    expect(ended).toHaveLength(1)
+    expect(ended[0]).toMatchObject({
+      ended: { reason: "option", options: ["mode"] },
+    })
+    expect(ended[0]).toMatchObject({ ended: { tasks: [expect.anything()] } })
+    expect(pending().at(-1)).toEqual({ kind: "pending", list: [] })
   })
 
   // Bug: a task turn ended the live query, with the tasks of the owner, for
@@ -1615,9 +1876,9 @@ describe("the Claude driver", () => {
     ])
     const driver = makeClaudeDriver({
       sink: record.sink,
-      cwd: "/home/user/project",
+      cwd: join(FAKE_HOME, "project"),
       projectSettings: () => true,
-      dataFolder: "/home/user/data",
+      dataFolder: join(FAKE_HOME, "data"),
       options: () => options,
       query: fake.query,
       now: () => 0,
@@ -1655,9 +1916,9 @@ describe("the Claude driver", () => {
     ])
     const driver = makeClaudeDriver({
       sink: record.sink,
-      cwd: "/home/user/project",
+      cwd: join(FAKE_HOME, "project"),
       projectSettings: () => true,
-      dataFolder: "/home/user/data",
+      dataFolder: join(FAKE_HOME, "data"),
       options: () => options,
       query: fake.query,
       now: () => 0,
@@ -1700,9 +1961,9 @@ describe("the Claude driver", () => {
     ])
     const driver = makeClaudeDriver({
       sink: record.sink,
-      cwd: "/home/user/project",
+      cwd: join(FAKE_HOME, "project"),
       projectSettings: () => true,
-      dataFolder: "/home/user/data",
+      dataFolder: join(FAKE_HOME, "data"),
       options: () => options,
       query: fake.query,
       now: () => 0,
@@ -1739,9 +2000,9 @@ describe("the Claude driver", () => {
     ])
     const driver = makeClaudeDriver({
       sink: record.sink,
-      cwd: "/home/user/project",
+      cwd: join(FAKE_HOME, "project"),
       projectSettings: () => true,
-      dataFolder: "/home/user/data",
+      dataFolder: join(FAKE_HOME, "data"),
       options: () => options,
       query: fake.query,
       now: () => 0,
@@ -1771,9 +2032,9 @@ describe("the Claude driver", () => {
     const fake = fakeQuery([{ messages: load("text"), onChange: refuse }])
     const driver = makeClaudeDriver({
       sink: record.sink,
-      cwd: "/home/user/project",
+      cwd: join(FAKE_HOME, "project"),
       projectSettings: () => true,
-      dataFolder: "/home/user/data",
+      dataFolder: join(FAKE_HOME, "data"),
       options: () => options,
       query: fake.query,
       now: () => 0,
@@ -1797,9 +2058,9 @@ describe("the Claude driver", () => {
     let restored = () => {}
     const driver = makeClaudeDriver({
       sink: record.sink,
-      cwd: "/home/user/project",
+      cwd: join(FAKE_HOME, "project"),
       projectSettings: () => true,
-      dataFolder: "/home/user/data",
+      dataFolder: join(FAKE_HOME, "data"),
       options: () => ({}),
       query: fake.query,
       now: () => 0,
@@ -1847,9 +2108,9 @@ describe("the Claude driver", () => {
     const fake = fakeQuery([{ messages: load("text") }])
     const driver = makeClaudeDriver({
       sink: record.sink,
-      cwd: "/home/user",
+      cwd: FAKE_HOME,
       projectSettings: () => false,
-      dataFolder: "/home/user/data",
+      dataFolder: join(FAKE_HOME, "data"),
       options: () => ({}),
       query: fake.query,
       now: () => 0,
@@ -1987,11 +2248,14 @@ describe("the Claude driver with the thread tools", () => {
     const token = "fixture-thread-token"
     const driver = makeClaudeDriver({
       sink: record.sink,
-      cwd: "/home/user/project",
+      cwd: join(FAKE_HOME, "project"),
       projectSettings: () => true,
-      dataFolder: "/home/user/data",
+      dataFolder: join(FAKE_HOME, "data"),
       options: () => ({}),
-      threadTools: { urls: { thread: "", pr: "", chat: "" }, token },
+      threadTools: {
+        urls: { thread: "", pr: "", chat: "", automations: "" },
+        token,
+      },
       query() {
         throw new Error(`Connection failed with Bearer ${token}`)
       },
@@ -2027,6 +2291,7 @@ describe("the Claude driver with the thread tools", () => {
             thread: "http://127.0.0.1:9/mcp/thread",
             pr: "http://127.0.0.1:9/mcp/pr",
             chat: "http://127.0.0.1:9/mcp/chat",
+            automations: "http://127.0.0.1:9/mcp/automations",
           },
           token,
         },

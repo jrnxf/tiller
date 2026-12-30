@@ -2,16 +2,18 @@
 // an MCP server of a folder runs code on the Mac on the first turn, so the
 // thread host refuses `thread.create` in a folder that the owner did not
 // trust. Each test runs the core with the fake driver, and sends commands as
-// the app does (the socket) and as the line to the hub will (`command` of
-// the core).
+// the app does (the socket) and as the runner itself does (`command` of the
+// core).
 import {
   PROTOCOL_VERSION,
   holdsHidden,
   REFUSAL,
   type Command,
+  type GitCommandApprovalList,
+  type GitCommandList,
   type Receipt,
   type Repository,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import { Database } from "bun:sqlite"
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test"
 import { spawnSync } from "node:child_process"
@@ -41,11 +43,13 @@ import {
   type FakeTurn,
 } from "../drivers/fake"
 import { startServer } from "../server/server"
+import { FileNotAbsolute } from "../store/approved-commands"
+import { dropSectionColumns, dropSettleSettings } from "../store/older-store"
 import { openStore, STORE_FILE, type Store } from "../store/store"
 import { FolderTooWide, makeRepositories } from "./list"
 import { markableTempdir } from "./markable-temp"
 import { aclWrite, privateGroup } from "./owner"
-import { canHoldMark, LOADED_LIMIT } from "./path"
+import { canHoldMark, failureText, LOADED_LIMIT } from "./path"
 
 const cleanups: (() => void | Promise<void>)[] = []
 
@@ -236,32 +240,57 @@ async function until(ready: () => boolean): Promise<void> {
 }
 
 describe("the trust mark", () => {
-  test("a thread from the hub starts in a folder that the owner never trusted", async () => {
+  test("a marked folder that another user can write names the cause, not a new trust", async () => {
+    // Runner issue 43: the trust rule found the cause, then dropped it. The
+    // refusal asked the owner to trust a folder that had a mark already, and
+    // the refusal of the mark named example causes, not the one that applied.
+    const h = harness()
+    const folder = tempFolder("runner-trust-open-")
+    await trust(h, folder)
+    chmodSync(folder, 0o777)
+    try {
+      const receipt = await h.core.command(create(h.core, folder))
+      expect(receipt.state === "refused" ? receipt.reason : null).toEqual({
+        code: REFUSAL.folderCheckFailed,
+        message: `This folder failed the trust check: another user can write ${folder}. Remove the write bits of the group and of others, such as with chmod go-w, then try again.`,
+      })
+      const row = h.core.repositories
+        .list()
+        .find((one) => one.folder === folder)
+      expect(() => h.core.repositories.trust(row?.id ?? "", true)).toThrow(
+        `${folder} cannot be trusted: another user can write ${folder}. Remove the write bits of the group and of others, such as with chmod go-w, then try again.`,
+      )
+    } finally {
+      chmodSync(folder, 0o755)
+    }
+  })
+
+  test("a thread that starts past the socket starts in a folder that the owner never trusted", async () => {
     const h = harness()
     const folder = tempFolder("runner-trust-place-")
     const fromApp = create(h.core, folder)
-    const fromHub = create(h.core, folder)
+    const direct = create(h.core, folder)
 
     expect(refusal(await sendOnSocket(h, fromApp))).toBe(
       REFUSAL.folderUntrusted,
     )
-    const receipt = await h.core.command(fromHub)
+    const receipt = await h.core.command(direct)
     expect(receipt).toEqual({
-      command: fromHub.id,
+      command: direct.id,
       state: "refused",
       reason: {
         code: REFUSAL.folderUntrusted,
         message:
-          "This folder is not trusted, or it failed the trust check. Trust it again on the Mac.",
+          "This folder is not trusted. Trust it on the machine that runs the agents.",
       },
     })
     expect(h.core.threads()).toEqual([])
     expect(h.core.log(fromApp.thread)).toBeNull()
-    expect(h.core.log(fromHub.thread)).toBeNull()
+    expect(h.core.log(direct.thread)).toBeNull()
 
     // A mark through the socket lets the same command start.
     await trust(h, folder)
-    expect((await h.core.command(fromHub)).state).toBe("accepted")
+    expect((await h.core.command(direct)).state).toBe("accepted")
   })
 
   test("a command sets a trust mark", async () => {
@@ -431,7 +460,7 @@ describe("the trust mark", () => {
     expect(ends.at(-1)?.event).toMatchObject({
       subtype: REFUSAL.folderUntrusted,
       errors: [
-        "This folder is not trusted, or it failed the trust check. Trust it again on the Mac.",
+        "This folder is not trusted. Trust it on the machine that runs the agents.",
       ],
     })
   })
@@ -563,7 +592,7 @@ describe("the trust mark", () => {
       status: "error",
       subtype: REFUSAL.folderUntrusted,
       errors: [
-        "This folder is not trusted, or it failed the trust check. Trust it again on the Mac.",
+        "This folder is not trusted. Trust it on the machine that runs the agents.",
       ],
     })
     // The stopped turn ends after the refused one, and the row still reads
@@ -663,7 +692,7 @@ describe("the trust mark", () => {
     for (const folder of [middle, leaf]) {
       chmodSync(folder, 0o777)
       expect(refusal(await h.core.command(create(h.core, leaf)))).toBe(
-        REFUSAL.folderUntrusted,
+        REFUSAL.folderCheckFailed,
       )
       chmodSync(folder, 0o755)
     }
@@ -1562,6 +1591,39 @@ describe("the trust mark", () => {
     )
   }, 20_000)
 
+  // Bug: the list of the index of a repository with more than about 14k
+  // files was more than the 1MB that a sync spawn reads, so git failed and
+  // the repository could never be trusted. The check keeps the submodules
+  // of an index it read, so a submodule added after a check must count.
+  test("a repository with 20k files is trusted, and a later submodule counts", async () => {
+    const h = harness()
+    const top = tempFolder("runner-trust-wide-")
+    const git = (input: string, ...args: string[]) => {
+      const run = spawnSync("git", ["-C", top, ...args], { input })
+      expect(run.status).toBe(0)
+      return run.stdout.toString().trim()
+    }
+    git("", "init", "-q")
+    const blob = git("", "hash-object", "-w", "--stdin")
+    const lines = Array.from(
+      { length: 20_000 },
+      (_, n) => `100644 ${blob}\tsrc/${n % 100}/file-${n}.ts\n`,
+    )
+    git(lines.join(""), "update-index", "--index-info")
+    await trust(h, top)
+    const kind = () => h.core.repositories.trusted(top).kind
+    expect(kind()).toBe("trusted")
+    mkdirSync(join(top, "vendor", "lib"), { recursive: true })
+    chmodSync(join(top, "vendor", "lib"), 0o777)
+    expect(kind()).toBe("trusted")
+    git(
+      `160000 ${"1".repeat(40)}\tvendor/lib\n`,
+      "update-index",
+      "--index-info",
+    )
+    expect(kind()).toBe("untrusted")
+  }, 20_000)
+
   // Bug: a path that is not valid UTF-8 skipped the trust check. The
   // runner read the name with a stand-in for each bad byte, found nothing
   // at that path, and so checked nothing there. APFS rejects such a name.
@@ -1735,11 +1797,11 @@ describe("the trust mark", () => {
     const outer = tempFolder("runner-trust-outer-")
     const temp = join(outer, "temp")
     mkdirSync(temp)
-    expect(canHoldMark(outer, { underHome: false })).toBe(true)
+    expect(canHoldMark(outer, { underHome: false })).toBeNull()
     const before = process.env.TMPDIR
     process.env.TMPDIR = temp
     try {
-      expect(canHoldMark(outer, { underHome: false })).toBe(false)
+      expect(canHoldMark(outer, { underHome: false })?.reason).toBe("temp")
     } finally {
       if (before === undefined) delete process.env.TMPDIR
       else process.env.TMPDIR = before
@@ -1754,12 +1816,12 @@ describe("the trust mark", () => {
       const outer = tempFolder("runner-trust-outer-")
       const temp = join(outer, "temp")
       mkdirSync(temp)
-      expect(canHoldMark(outer, { underHome: false })).toBe(true)
+      expect(canHoldMark(outer, { underHome: false })).toBeNull()
       const before = process.env.TMPDIR
       process.env.TMPDIR = temp
       chmodSync(temp, 0o300)
       try {
-        expect(canHoldMark(outer, { underHome: false })).toBe(false)
+        expect(canHoldMark(outer, { underHome: false })?.reason).toBe("temp")
       } finally {
         chmodSync(temp, 0o700)
         if (before === undefined) delete process.env.TMPDIR
@@ -1785,12 +1847,12 @@ describe("the trust mark", () => {
       const temp = tempFolder("runner-trust-temp-")
       const folder = tempFolder("runner-trust-work-")
       run(folder, "init", "-q", `--separate-git-dir=${join(temp, "git")}`)
-      expect(canHoldMark(folder, { underHome: false })).toBe(true)
+      expect(canHoldMark(folder, { underHome: false })).toBeNull()
       const before = process.env.TMPDIR
       process.env.TMPDIR = name(temp)
       chmodSync(temp, 0o300)
       try {
-        expect(canHoldMark(folder, { underHome: false })).toBe(false)
+        expect(canHoldMark(folder, { underHome: false })?.reason).toBe("temp")
       } finally {
         chmodSync(temp, 0o700)
         if (before === undefined) delete process.env.TMPDIR
@@ -1804,11 +1866,11 @@ describe("the trust mark", () => {
   test("a temp folder that the check cannot read refuses each mark", () => {
     const folder = tempFolder("runner-trust-work-")
     run(folder, "init", "-q")
-    expect(canHoldMark(folder, { underHome: false })).toBe(true)
+    expect(canHoldMark(folder, { underHome: false })).toBeNull()
     const before = process.env.TMPDIR
     process.env.TMPDIR = join(tempFolder("runner-trust-temp-"), "gone")
     try {
-      expect(canHoldMark(folder, { underHome: false })).toBe(false)
+      expect(canHoldMark(folder, { underHome: false })?.reason).toBe("temp")
     } finally {
       if (before === undefined) delete process.env.TMPDIR
       else process.env.TMPDIR = before
@@ -1844,7 +1906,7 @@ describe("the trust mark", () => {
     (_, form) => {
       const folder = tempFolder("runner-trust-ext-")
       run(folder, "init", "-q")
-      expect(canHoldMark(folder, { underHome: false })).toBe(true)
+      expect(canHoldMark(folder, { underHome: false })).toBeNull()
       const config = join(folder, ".git", "config")
       writeFileSync(
         config,
@@ -1852,7 +1914,7 @@ describe("the trust mark", () => {
           '[protocol "ext"]\n\tallow = always\n' +
           form(folder),
       )
-      expect(canHoldMark(folder, { underHome: false })).toBe(false)
+      expect(canHoldMark(folder, { underHome: false })?.reason).toBe("config")
     },
   )
 
@@ -1869,10 +1931,10 @@ describe("the trust mark", () => {
     (_, form) => {
       const folder = tempFolder("runner-trust-vcs-")
       run(folder, "init", "-q")
-      expect(canHoldMark(folder, { underHome: false })).toBe(true)
+      expect(canHoldMark(folder, { underHome: false })).toBeNull()
       const config = join(folder, ".git", "config")
       writeFileSync(config, readFileSync(config, "utf8") + form)
-      expect(canHoldMark(folder, { underHome: false })).toBe(false)
+      expect(canHoldMark(folder, { underHome: false })?.reason).toBe("config")
     },
   )
 
@@ -2240,7 +2302,7 @@ describe("a git folder that another thread can write", () => {
       state: "refused",
       reason: {
         code: REFUSAL.gitCommandUnapproved,
-        message: `The git settings core.editor, alias.st and core.pager of this repository run shell commands that the runner does not read. Remove each core.editor and alias.st line from ${config} and each core.pager line from ${included}.`,
+        message: `The git settings core.editor, alias.st and core.pager of this repository run shell commands that need your approval. Approve them on the machine that runs the agents, or remove each core.editor and alias.st line from ${config} and each core.pager line from ${included}.`,
       },
     })
     expect(h.core.log(inFolder.thread)).toBeNull()
@@ -2251,12 +2313,285 @@ describe("a git folder that another thread can write", () => {
       state: "refused",
       reason: {
         code: REFUSAL.gitCommandUnapproved,
-        message: `The git setting core.editor of this repository runs a shell command that the runner does not read. Remove each core.editor line from ${config}.`,
+        message: `The git setting core.editor of this repository runs a shell command that needs your approval. Approve it on the machine that runs the agents, or remove each core.editor line from ${config}.`,
       },
     })
     unsetAll([config, "core.editor"])
     const again = create(h.core, folder)
     expect((await h.core.command(again)).state).toBe("accepted")
+  })
+
+  /** The shell settings of a folder, as the approval screen reads them. */
+  async function commandsOf(h: Harness, folder: string) {
+    const answer = await h.socket(
+      `/v1/repository-commands?folder=${encodeURIComponent(folder)}`,
+    )
+    expect(answer.status).toBe(200)
+    return ((await answer.json()) as GitCommandList).commands
+  }
+
+  /** Approves each shell setting of a folder, as the Mac app does. */
+  async function approveAll(h: Harness, folder: string) {
+    const commands = (await commandsOf(h, folder)).map(
+      ({ key, file, value, files }) => ({
+        key,
+        file,
+        value,
+        files: files.map(({ path, kind, hash }) => ({ path, kind, hash })),
+      }),
+    )
+    return h.socket("/v1/repository-commands", {
+      method: "POST",
+      body: { folder, commands },
+    })
+  }
+
+  // The owner approves the whole text of a command once (spec 5.11). Bug
+  // (PR 840): a safe alias whose words look like a path, such as a branch
+  // name, was refused with `git_folder_exposed`, which no approval clears.
+  test("an approved shell setting starts the thread, and a new text asks again", async () => {
+    const h = harness()
+    const folder = repository(tempFolder("runner-trust-approve-"))
+    const config = join(folder, ".git", "config")
+    git(folder, "config", "alias.co", "!git checkout feature/x")
+    await trust(h, folder)
+    const first = create(h.core, folder)
+    expect(await h.core.command(first)).toMatchObject({
+      state: "refused",
+      reason: { code: REFUSAL.gitCommandUnapproved },
+    })
+
+    expect((await approveAll(h, folder)).status).toBe(200)
+    expect(await commandsOf(h, folder)).toMatchObject([
+      { key: "alias.co", file: config, state: "approved" },
+    ])
+    expect((await h.core.command(create(h.core, folder))).state).toBe(
+      "accepted",
+    )
+
+    // A new text of the same key is a new command. The screen shows the
+    // text that the owner approved before.
+    git(folder, "config", "alias.co", "!git checkout feature/y")
+    const next = create(h.core, folder)
+    expect(await h.core.command(next)).toEqual({
+      command: next.id,
+      state: "refused",
+      reason: {
+        code: REFUSAL.gitCommandUnapproved,
+        message: `The git setting alias.co of this repository runs a shell command that needs your approval. Approve it on the machine that runs the agents, or remove each alias.co line from ${config}.`,
+      },
+    })
+    expect(await commandsOf(h, folder)).toMatchObject([
+      { state: "new", before: ["!git checkout feature/x"] },
+    ])
+    // A text that the config no longer holds answers 409: the owner reads
+    // the screen again.
+    const stale = await h.socket("/v1/repository-commands", {
+      method: "POST",
+      body: {
+        folder,
+        commands: [
+          {
+            key: "alias.co",
+            file: config,
+            value: "!git checkout feature/x",
+            files: [],
+          },
+        ],
+      },
+    })
+    expect(stale.status).toBe(409)
+    expect(await stale.json()).toMatchObject({ code: "command_changed" })
+  })
+
+  // Bug: a setting that two configs read was checked from the folders of
+  // the first config only, so a script beside a submodule went unseen.
+  test("a setting that a submodule reads too counts from the submodule", async () => {
+    const h = harness()
+    const source = repository(tempFolder("runner-trust-shared-source-"))
+    const folder = repository(tempFolder("runner-trust-shared-"))
+    git(folder, "submodule", "add", "-q", source, "sub")
+    const shared = join(tempFolder("runner-trust-shared-config-"), "x.cfg")
+    writeFileSync(shared, "[alias]\n\tx = !sh run.sh\n")
+    git(folder, "config", "include.path", shared)
+    git(join(folder, "sub"), "config", "include.path", shared)
+    writeFileSync(join(folder, "sub", "run.sh"), "true\n")
+    await trust(h, folder)
+    expect(await commandsOf(h, folder)).toMatchObject([
+      { key: "alias.x", state: "blocked" },
+    ])
+  })
+
+  // A thread can rewrite a script that an approved command runs, so the
+  // runner checks the file at each use (spec 5.11). The refusal names the
+  // key, never the file or the command.
+  test("a file that an approved command reads asks again when a thread changes it", async () => {
+    const h = harness()
+    const folder = repository(tempFolder("runner-trust-pinned-"))
+    const config = join(folder, ".git", "config")
+    mkdirSync(join(folder, "s"))
+    const keys = join(folder, "s", "skip")
+    const later = join(folder, "s", "later.sh")
+    writeFileSync(keys, "^Merge\n")
+    git(folder, "config", "core.pager", `grep -v -f ${keys}`)
+    git(folder, "config", "core.editor", `${later} --wait`)
+    await trust(h, folder)
+    expect((await approveAll(h, folder)).status).toBe(200)
+    expect((await h.core.command(create(h.core, folder))).state).toBe(
+      "accepted",
+    )
+
+    writeFileSync(keys, "^Merge\n^fixup\n")
+    const changed = create(h.core, folder)
+    expect(await h.core.command(changed)).toEqual({
+      command: changed.id,
+      state: "refused",
+      reason: {
+        code: REFUSAL.gitCommandUnapproved,
+        message: `A file that the git setting core.pager of this repository runs changed after your approval. Approve it again on the machine that runs the agents, or remove each core.pager line from ${config}.`,
+      },
+    })
+    expect(await commandsOf(h, folder)).toMatchObject([
+      {
+        key: "core.pager",
+        state: "changed",
+        files: expect.arrayContaining([
+          expect.objectContaining({ path: keys, changed: true }),
+        ]),
+      },
+      { key: "core.editor", state: "approved" },
+    ])
+    // The screen read one content, and a thread wrote another before the
+    // click: the approval names the hash the owner saw, so it answers 409.
+    const seen = await commandsOf(h, folder)
+    writeFileSync(keys, "^Merge\n^squash\n")
+    const late = await h.socket("/v1/repository-commands", {
+      method: "POST",
+      body: {
+        folder,
+        commands: seen.map(({ key, file, value, files }) => ({
+          key,
+          file,
+          value,
+          files: files.map(({ path, kind, hash }) => ({ path, kind, hash })),
+        })),
+      },
+    })
+    expect(late.status).toBe(409)
+    expect(await late.json()).toMatchObject({ code: "command_changed" })
+    expect((await approveAll(h, folder)).status).toBe(200)
+    expect((await h.core.command(create(h.core, folder))).state).toBe(
+      "accepted",
+    )
+
+    // A program that a thread can write loads files that no pin covers, so
+    // once it is there no approval takes it.
+    writeFileSync(later, "#!/bin/sh\n", { mode: 0o755 })
+    expect(await h.core.command(create(h.core, folder))).toMatchObject({
+      state: "refused",
+      reason: { code: REFUSAL.gitCommandUnapproved },
+    })
+    expect(await commandsOf(h, folder)).toMatchObject([
+      { key: "core.pager", state: "approved" },
+      { key: "core.editor", state: "blocked" },
+    ])
+  })
+
+  // The approval is of one config file: the same text in another repository
+  // asks again. Taking the approval back stops the thread again.
+  test("an approval holds for its repository only, and a removed approval asks again", async () => {
+    const h = harness()
+    const a = repository(tempFolder("runner-trust-a-"))
+    const b = repository(tempFolder("runner-trust-b-"))
+    for (const folder of [a, b]) {
+      git(folder, "config", "alias.st", "!git status --short")
+      await trust(h, folder)
+    }
+    expect((await approveAll(h, a)).status).toBe(200)
+    expect((await h.core.command(create(h.core, a))).state).toBe("accepted")
+    expect(await h.core.command(create(h.core, b))).toMatchObject({
+      state: "refused",
+      reason: { code: REFUSAL.gitCommandUnapproved },
+    })
+
+    const list = await h.socket("/v1/repository-commands")
+    const { approvals } = (await list.json()) as GitCommandApprovalList
+    expect(approvals).toMatchObject([
+      { file: join(a, ".git", "config"), key: "alias.st" },
+    ])
+    const id = approvals[0]?.id ?? ""
+    const removed = await h.socket(
+      `/v1/repository-commands/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    )
+    expect(removed.status).toBe(204)
+    expect(await h.core.command(create(h.core, a))).toMatchObject({
+      state: "refused",
+      reason: { code: REFUSAL.gitCommandUnapproved },
+    })
+    const again = await h.socket(
+      `/v1/repository-commands/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    )
+    expect(again.status).toBe(404)
+  })
+
+  // Git runs a placeholder in the program place as the file of the work tree
+  // it names, which a thread writes, so no approval can take it. A FIFO that
+  // a command names cannot be read to a hash without a writer.
+  test("a placeholder program, a FIFO, a folder or make makes a shell setting that no approval takes", async () => {
+    const h = harness()
+    const folder = repository(tempFolder("runner-trust-blocked-"))
+    const config = join(folder, ".git", "config")
+    git(folder, "config", "filter.x.clean", "%f")
+    git(folder, "config", "filter.y.clean", "sh ./clean.sh %f")
+    const fifo = join(folder, "pipe")
+    expect(spawnSync("mkfifo", [fifo]).status).toBe(0)
+    git(folder, "config", "core.editor", fifo)
+    // A folder in the program place has no content to pin: a thread can put
+    // any program in it.
+    mkdirSync(join(folder, "tools"))
+    git(folder, "config", "core.pager", join(folder, "tools"))
+    // `make` reads the Makefile of the folder where git runs it, which a
+    // thread can write.
+    git(folder, "config", "alias.lint", "!make lint")
+    await trust(h, folder)
+
+    expect(await commandsOf(h, folder)).toMatchObject([
+      // Git adds the key to the `[core]` section that `git init` wrote.
+      { key: "core.editor", state: "blocked", files: [{ kind: "other" }] },
+      { key: "core.pager", state: "blocked", files: [{ kind: "folder" }] },
+      { key: "filter.x.clean", state: "blocked", placeholders: ["%f"] },
+      { key: "filter.y.clean", state: "new", placeholders: ["%f"] },
+      { key: "alias.lint", state: "blocked" },
+    ])
+    const refused = await approveAll(h, folder)
+    expect(refused.status).toBe(400)
+    expect(await refused.json()).toMatchObject({ code: "command_blocked" })
+    const blocked = create(h.core, folder)
+    expect(await h.core.command(blocked)).toEqual({
+      command: blocked.id,
+      state: "refused",
+      reason: {
+        code: REFUSAL.gitCommandUnapproved,
+        message: `The git settings core.editor, core.pager, filter.x.clean and alias.lint of this repository cannot be approved. Remove each core.editor, core.pager, filter.x.clean and alias.lint line from ${config}.`,
+      },
+    })
+  })
+
+  // The pin of an approval is an absolute file: a relative one would match
+  // the config of any repository.
+  test("the store refuses an approval of a relative config file", () => {
+    const store = openStore({ folder: tempFolder("runner-trust-store-") })
+    cleanups.push(() => store.close())
+    expect(() =>
+      store.approvedCommands.approve(
+        { file: ".git/config", key: "alias.st", value: "!git status" },
+        [],
+        [],
+      ),
+    ).toThrow(FileNotAbsolute)
+    expect(store.approvedCommands.list()).toEqual([])
   })
 
   // The refusal names the key as git spells it: the section and the name in
@@ -2297,7 +2632,7 @@ describe("a git folder that another thread can write", () => {
       const inFolder = create(h.core, folder)
       const answer = await h.core.command(inFolder)
       const message = answer.state === "refused" ? answer.reason.message : ""
-      const shown = /the git setting (\S+) of/.exec(message)?.[1] ?? ""
+      const shown = /the git setting (\S+) of/i.exec(message)?.[1] ?? ""
       const unset = spawnSync(
         "git",
         ["-C", folder, "config", "--unset", shown],
@@ -2306,13 +2641,21 @@ describe("a git folder that another thread can write", () => {
         },
       )
       expect(unset.status).toBe(0)
+      // A shell setting that names a path of a thread asks for an approval:
+      // the runner checks that path at each use.
       expect(answer).toEqual({
         command: inFolder.id,
         state: "refused",
-        reason: {
-          code: REFUSAL.gitFolderExposed,
-          message: `A thread in ${writable} can write a path that the git setting ${said} of this repository names. Archive or delete that thread, or remove each ${said} line from ${folder}/.git/config.`,
-        },
+        reason:
+          said === "include.path"
+            ? {
+                code: REFUSAL.gitFolderExposed,
+                message: `A thread in ${writable} can write a path that the git setting ${said} of this repository names. Archive or delete that thread, or remove each ${said} line from ${folder}/.git/config.`,
+              }
+            : {
+                code: REFUSAL.gitCommandUnapproved,
+                message: `The git setting ${said} of this repository runs a shell command that needs your approval. Approve it on the machine that runs the agents, or remove each ${said} line from ${folder}/.git/config.`,
+              },
       })
       expect(h.core.log(inFolder.thread)).toBeNull()
     })
@@ -2356,15 +2699,17 @@ describe("a git folder that another thread can write", () => {
     const config = join(folder, ".git", "config")
     const included = join(folder, ".git", "extra.inc")
     // A key of a second thread is the last path in config order: the text
-    // names the first thread alone, and the refusal holds.
+    // names the first thread alone, and the refusal holds. A shell setting
+    // asks for an approval instead, so these keys name a remote and a hooks
+    // folder. The check reads the hooks folder before the remotes.
     writeFileSync(
       included,
-      `[core]\n\tfsmonitor = ${join(writable, "b.sh")}\n\tsshCommand = ${join(second, "x.sh")}\n`,
+      `[core]\n\thooksPath = ${join(writable, "hooks")}\n[remote "y"]\n\turl = ${join(second, "y.git")}\n`,
     )
-    git(folder, "config", "core.pager", join(writable, "a.sh"))
-    git(folder, "config", "core.editor", join(writable, "a.sh"))
+    git(folder, "config", "remote.a.url", join(writable, "a.git"))
+    git(folder, "config", "remote.a.pushurl", join(writable, "a.git"))
     git(folder, "config", "include.path", "extra.inc")
-    // A safe command and an `ext::` remote after them: their keys name none
+    // A shell setting and an `ext::` remote after them: their keys name none
     // of their paths.
     git(folder, "config", "core.askpass", "/usr/bin/true")
     git(folder, "config", "remote.x.url", "ext::/usr/bin/true %S")
@@ -2376,15 +2721,15 @@ describe("a git folder that another thread can write", () => {
       state: "refused",
       reason: {
         code: REFUSAL.gitFolderExposed,
-        message: `A thread in ${writable} can write a path that the git settings core.pager, core.editor and core.fsmonitor of this repository name. Archive or delete that thread, or remove each core.pager and core.editor line from ${config} and each core.fsmonitor line from ${included}.`,
+        message: `A thread in ${writable} can write a path that the git settings core.hookspath, remote.a.url and remote.a.pushurl of this repository name. Archive or delete that thread, or remove each core.hookspath line from ${included} and each remote.a.url and remote.a.pushurl line from ${config}.`,
       },
     })
     // The lines that the text names are enough to clear the refusal of
     // that thread, and the next one names the second thread.
     unsetAll(
-      [config, "core.pager"],
-      [config, "core.editor"],
-      [included, "core.fsmonitor"],
+      [config, "remote.a.url"],
+      [config, "remote.a.pushurl"],
+      [included, "core.hookspath"],
     )
     const next = create(h.core, folder)
     expect(await h.core.command(next)).toEqual({
@@ -2392,10 +2737,10 @@ describe("a git folder that another thread can write", () => {
       state: "refused",
       reason: {
         code: REFUSAL.gitFolderExposed,
-        message: `A thread in ${second} can write a path that the git setting core.sshcommand of this repository names. Archive or delete that thread, or remove each core.sshcommand line from ${included}.`,
+        message: `A thread in ${second} can write a path that the git setting remote.y.url of this repository names. Archive or delete that thread, or remove each remote.y.url line from ${included}.`,
       },
     })
-    unsetAll([included, "core.sshcommand"])
+    unsetAll([included, "remote.y.url"])
     const again = create(h.core, folder)
     expect(await h.core.command(again)).toMatchObject({
       state: "refused",
@@ -2480,7 +2825,7 @@ describe("a git folder that another thread can write", () => {
     const receipt = await h.core.command(create(h.core, below))
     const message = receipt.state === "refused" ? receipt.reason.message : ""
     expect(message).toStartWith(
-      `A thread in ${writable} can write a path that the git settings "filter.a\\u001b[2Jb\\u202ec.clean", alias.k0, alias.k1, `,
+      `The git settings "filter.a\\u001b[2Jb\\u202ec.clean", alias.k0, alias.k1, `,
     )
     expect(message).toMatch(
       / and the lines of \d+ more settings\. Run git config --show-origin --list to see each line with its file\.$/,
@@ -2572,21 +2917,6 @@ describe("a git folder that another thread can write", () => {
   ][] = [
     ["core.hooksPath", (writable) => ["core.hooksPath", writable]],
     ["include.path", (writable) => ["include.path", join(writable, "x.inc")]],
-    [
-      "a program",
-      (writable) => [
-        "filter.x.clean",
-        `"${join(writable, "git-crypt")}" clean`,
-      ],
-    ],
-    // Git takes any character but a newline in a quoted subsection.
-    [
-      "a program under a key with any subsection",
-      (writable) => [
-        "filter.x\u2028y.clean",
-        `"${join(writable, "git-crypt")}" clean`,
-      ],
-    ],
     [
       "a hooks path through a link in the folder",
       (writable) => {
@@ -3190,19 +3520,6 @@ console.log(${own(many)}, ${own(piped)})`
         "core.hookspath",
       ],
       [
-        "a program path with a `..` after a link",
-        (folder, writable, elsewhere) => {
-          mkdirSync(join(elsewhere, "deep", "d"), { recursive: true })
-          const program = join(elsewhere, "deep", "git-crypt")
-          writeFileSync(program, "#!/bin/sh\nexit 1\n", { mode: 0o755 })
-          symlinkSync(join(elsewhere, "deep", "d"), join(writable, "l2"))
-          symlinkSync(join(writable, "l2"), join(elsewhere, "l1"))
-          const named = `${join(elsewhere, "l1")}/../git-crypt`
-          git(folder, "config", "filter.x.clean", `"${named}" clean`)
-        },
-        "filter.x.clean",
-      ],
-      [
         "a remote with a `..` after a link",
         (folder, writable, elsewhere) => {
           mkdirSync(join(elsewhere, "deep", "d"), { recursive: true })
@@ -3500,6 +3817,9 @@ describe("the marks of the first start", () => {
         JSON.stringify({ folder: place }),
       )
     }
+    db.exec("DROP TABLE automation_runs")
+    dropSectionColumns(db)
+    dropSettleSettings(db)
     db.exec("PRAGMA user_version = 13")
     db.close()
     return folder
@@ -3537,4 +3857,12 @@ describe("the marks of the first start", () => {
 
     expect(await list(h)).toEqual([])
   })
+})
+
+// Another user names the entries of a folder that they can write, so a name
+// with a bidi control or a line break must not change the refusal text.
+test("a trust refusal quotes a path with a hidden character", () => {
+  expect(
+    failureText({ reason: "writable", path: "/home/user/a\u202e\nb" }),
+  ).toStartWith('another user can write "/home/user/a\\u202e\\u000ab".')
 })

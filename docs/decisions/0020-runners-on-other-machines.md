@@ -2,6 +2,9 @@
 
 Status: the owner picked each option on 2026-12-24. The first pull request of the build (PR 805) added the release assets. The add over SSH and the `start` and `stop` commands come in the pull request that adds this file ([desktop shell issue 19](../specs/desktop-shell/issues/19-ssh-machine.md)). The tunnel, the automatic reconnect, the update at connect, the hub pairing and the folder of a new thread come in the next pull request.
 Option 2 changed on 2026-12-24 after a measurement: linger does not keep the runner (runner spec 5.19).
+Option 2 changed again on 2026-12-28: a Linux host with an active automation gets a systemd user service (runner spec 5.20). A host with no automation keeps the plain process.
+
+Amended on 2026-12-28. No hub exists, so an added machine pairs with none. The Mac app reads it over SSH (decision [0024](0024-tiller-needs-no-server.md)).
 
 ## Question
 
@@ -58,4 +61,4 @@ The app runs `ssh` with the owner's config, keys and agent, as a terminal would.
 
 ## What can reverse it
 
-A host that must bring its runner back after a reboot with no connect. The owner can install the service of runner issue 32 there by hand today. A Mac host over SSH is not measured yet (runner issue 36).
+A host that must bring its runner back after a reboot with no connect. An automation is that case, and runner spec 5.20 holds the change for Linux. A Mac host keeps the plain process. A Mac host over SSH is not measured yet (runner issue 36).

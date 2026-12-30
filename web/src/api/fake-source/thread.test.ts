@@ -1,7 +1,7 @@
 import {
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import { expect, test } from "bun:test"
 
 import { createFakeSource } from "."

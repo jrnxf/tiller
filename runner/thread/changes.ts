@@ -10,7 +10,8 @@
 // (at most once in 500ms), at each turn end, at a change in the work tree,
 // `HEAD`, the index or a ref that matters (a file watcher, about 200ms
 // after the last change), when another watch of the process closes its
-// watchers, and 5s after a read ends as a safety net. With no reader open,
+// watchers, and after a read ends as a safety net: 5s, twice as long after
+// each safety read that finds no change, up to 60s. With no reader open,
 // no watcher or timer runs, and the list is cleared. A folder in no repo
 // gets one watcher of the folder itself, without recursion: a `git init` in
 // it starts the watchers of the new repo and a read, with no reopen.
@@ -22,25 +23,30 @@
 // no read: `HEAD`, the index and the refs start one through watchers of the
 // git folders, which are outside the work tree in a linked worktree.
 import {
+  type ChangesError,
   PLACE_FILES_CAP,
   type PlaceChanges,
   type PlaceFile,
-} from "@jrnxf/agents/chat/protocol"
-import { constants, watch, type FSWatcher } from "node:fs"
-import { access, lstat, open } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+} from "@jrnxf/tiller/chat/protocol"
+import { realpathSync, watch, type FSWatcher } from "node:fs"
+import { lstat, realpath } from "node:fs/promises"
+import { homedir } from "node:os"
+import { join, resolve } from "node:path"
 import { scheduler } from "node:timers/promises"
 
 import {
   GitError,
   HOOK_LIST,
   hookNames,
-  TOO_MANY_HOOKS,
+  offKeysRefusal,
   hooksOff,
   NO_TRACE,
-  SAFE_CONFIG,
+  onPush,
+  pushedHead,
+  safeGit,
 } from "../github/git"
-import { ownerTool, trustedPath } from "../system/tools"
+import { MissingTool, trustedPath } from "../system/tools"
+import { changedFiles, type FileMemo } from "./change-files"
 
 /**
  * The looks again for a `.git` folder that has no `HEAD` yet, one each
@@ -64,21 +70,14 @@ async function gitKey(folder: string) {
 /** The time limit of one read, in ms. */
 export const CHANGES_LIMIT_MS = 2_000
 
-/** Skip line counts if the new file or its old blob exceeds this size. */
-const COUNT_LIMIT_BYTES = 8 * 1024 * 1024
-
-/**
- * The most bytes that one read reads to count the lines of new files. The
- * files past it are `uncounted` in this read. A later read counts them, as
- * the counted ones come from the memo.
- */
-const COUNT_BUDGET_BYTES = 32 * 1024 * 1024
-
-/** The new files that one read counts at the same time. */
-const COUNT_AT_ONCE = 4
-
 /** The tree of no file: what a repository with no commit compares against. */
-const EMPTY_TREE_ARGS = ["hash-object", "-t", "tree", "/dev/null"]
+const EMPTY_TREE_ARGS = [
+  "hash-object",
+  "--no-filters",
+  "-t",
+  "tree",
+  "/dev/null",
+]
 
 /** The refs that can be the base branch, after the target of `origin/HEAD`. */
 const BASE_REFS = [
@@ -88,10 +87,13 @@ const BASE_REFS = [
   "refs/heads/master",
 ]
 
+/** The text of the timeout of a read. */
+const TOO_LONG = "The read of the changes took too long."
+
 /** A read that took longer than its limit. */
 export class ChangesTimeout extends Error {
   constructor() {
-    super("The read of the changes took too long.")
+    super(TOO_LONG)
   }
 }
 
@@ -103,12 +105,6 @@ export type GitPlace = { top: string; gitDir: string; commonDir: string }
 
 /** The base branch of a place, as a full ref and as the panel names it. */
 type Base = { ref: string; name: string }
-
-/** The lines of one new file, or why it has none. */
-type Count =
-  | { added: number; removed: number }
-  | { binary: true }
-  | { uncounted: true }
 
 /**
  * What a watch keeps from one read to the next. `refs` holds only while
@@ -125,13 +121,31 @@ export type ChangesMemo = {
     place: GitPlace
     base: Base | null
     current: string | null
-    remote: { ref: string; exists: boolean } | null
+    remote: { ref: string; sha: string | null } | null
   } | null
-  counts: Map<string, { size: number; mtimeMs: number; count: Count }>
+  counts: FileMemo
 }
 
 export function newChangesMemo(): ChangesMemo {
-  return { keepRefs: false, epoch: 0, refs: null, counts: new Map() }
+  return {
+    keepRefs: false,
+    epoch: 0,
+    refs: null,
+    counts: { rows: new Map() },
+  }
+}
+
+/**
+ * The start of a git call of the changes view: `safeGit`, with a git older
+ * than 2.45 as a `GitError`, so an owner commit gives its text.
+ */
+function gitStart(): string[] {
+  try {
+    return safeGit()
+  } catch (error) {
+    if (error instanceof MissingTool) throw new GitError(error.message)
+    throw error
+  }
 }
 
 /**
@@ -140,10 +154,10 @@ export function newChangesMemo(): ChangesMemo {
  * aborts. Each call takes `SAFE_CONFIG`, so no hook of a hooks folder,
  * file system monitor or lazy fetch of the config of the place runs,
  * `hooksOff`, so no hook of the config runs, and `NO_TRACE`, so git writes
- * no trace2 file. A call that reads files of the work tree takes
- * `noFilters` too, as `config`. A call that prints paths takes `bytes`:
+ * no trace2 file. A call that prints paths takes `bytes`:
  * its output is then one char for each byte (latin1), so a name that is not
- * UTF-8 keeps its bytes.
+ * UTF-8 keeps its bytes. The hooks to turn off come from `hookList`, once
+ * for each `signal` and repository.
  */
 async function git(
   cwd: string,
@@ -161,27 +175,66 @@ async function git(
     GIT_CONFIG: undefined,
     // A program that git runs comes from a trusted folder too.
     PATH: trustedPath(),
-    // Git takes no optional lock of the index. `diff.autoRefreshIndex=false`
-    // stops the refresh write that `git diff` makes.
+    // No read writes the index, including an optional refresh.
     GIT_OPTIONAL_LOCKS: "0",
     LC_ALL: "C",
     ...NO_TRACE,
     ...config,
   }
-  // The output goes to `names` as it comes, so the runner never holds it.
-  const names = hookNames()
-  const listed = await gitOnce(cwd, HOOK_LIST, signal, undefined, env, names)
-  // 1: no hook key.
-  if (listed.code !== 0 && listed.code !== 1) {
-    throw new Error(`git config ended with code ${listed.code}.`)
-  }
-  const off = hooksOff(names.end(), env)
+  const off = hooksOff(await hookList(cwd, signal, env), env)
   return gitOnce(cwd, args, signal, input, { ...env, ...off }, undefined, bytes)
 }
 
 /**
+ * The hook lists of each `signal`: one read, one owner commit check or one
+ * ignore check. Each key is a repository, as `git()` names it.
+ */
+const hookLists = new WeakMap<
+  AbortSignal,
+  Map<string, Promise<ReadonlySet<string>>>
+>()
+
+/**
+ * The hook names of `HOOK_LIST` in `cwd`, listed once for each `signal`
+ * and repository, not once for each call: the list was 7 of the 14 git
+ * spawns of a read, and each spawn costs the runner about 12-16ms of CPU.
+ * The filter and pathspec keys of `env` name no hook, so they share the
+ * list.
+ *
+ * No call of a change read writes the index or a ref, or fires a hook
+ * event. The list alone cannot protect a call that fires one, since a
+ * later Git process can see a different config.
+ */
+function hookList(
+  cwd: string,
+  signal: AbortSignal,
+  env: Record<string, string | undefined>,
+): Promise<ReadonlySet<string>> {
+  let lists = hookLists.get(signal)
+  if (lists === undefined) {
+    lists = new Map()
+    hookLists.set(signal, lists)
+  }
+  const key = [cwd, env.GIT_DIR ?? "", env.GIT_WORK_TREE ?? ""].join("\0")
+  let listed = lists.get(key)
+  if (listed === undefined) {
+    // The output goes to `names` as it comes, so the runner never holds it.
+    const names = hookNames()
+    listed = gitOnce(cwd, HOOK_LIST, signal, undefined, env, names).then(
+      (run) => {
+        // 1: no hook key.
+        if (run.code !== 0 && run.code !== 1) ok(run, "config")
+        return names.end()
+      },
+    )
+    lists.set(key, listed)
+  }
+  return listed
+}
+
+/**
  * One git call, with `SAFE_CONFIG` and the environment `env`. With `names`,
- * the stdout goes there and the stderr nowhere. With `bytes`, the stdout is
+ * the stdout goes there, not to `out`. With `bytes`, the stdout is
  * one char for each byte (latin1).
  */
 async function gitOnce(
@@ -196,29 +249,32 @@ async function gitOnce(
   if (signal.aborted) throw new ChangesTimeout()
   const written = typeof input === "string" || input instanceof Uint8Array
   const start = () =>
-    Bun.spawn([ownerTool("git"), ...SAFE_CONFIG, ...args], {
+    Bun.spawn([...gitStart(), ...args], {
       cwd,
       signal,
       stdin: written ? "pipe" : (input ?? "ignore"),
       stdout: "pipe",
-      stderr: names === undefined ? "pipe" : "ignore",
+      stderr: "pipe",
       env,
     })
   let child: ReturnType<typeof start>
   try {
     child = start()
   } catch (error) {
-    // The keys of `hooksOff` passed the room that an exec gives.
+    // The off keys of hooks or filter drivers passed the room that an exec
+    // gives: 1 MiB on macOS, a quarter of the stack limit on Linux (6 MiB at most).
     if (error instanceof Error && "code" in error && error.code === "E2BIG") {
-      throw new Error(TOO_MANY_HOOKS, { cause: error })
+      throw new Error(offKeysRefusal(env), { cause: error })
     }
     throw error
   }
   if (names !== undefined) {
+    // The stderr is read at once, so a long one never stops git.
+    const err = new Response(child.stderr).text()
     for await (const chunk of child.stdout) names.push(chunk)
-    const code = await child.exited
+    const [code, said] = await Promise.all([child.exited, err])
     if (signal.aborted) throw new ChangesTimeout()
-    return { code, out: "", err: "" }
+    return { code, out: "", err: said }
   }
   if (written && child.stdin !== undefined) {
     // Git can exit before it reads all of its input. The EPIPE is no crash.
@@ -238,23 +294,254 @@ async function gitOnce(
   return { code, out, err }
 }
 
+/** A git command that ended with a code that is not 0, and what git said. */
+export class GitFailed extends Error {
+  constructor(
+    readonly what: string,
+    readonly code: number,
+    /** The first line of git's message, uncut, or "" for none. */
+    readonly said: string,
+  ) {
+    super(`git ${what} ended with code ${code}.`)
+  }
+}
+
+/** The most characters of git's message that a failure keeps. */
+const SAID_CAP = 160
+
+/** A control character: git prints each byte of a path as it is. */
+// oxlint-disable-next-line no-control-regex -- the point is to drop them
+const CONTROL = /[\u0000-\u001f\u007f]/g
+
+/**
+ * The first `fatal:` or `error:` line of a git stderr, else its first line,
+ * with no `fatal:`, `error:` or `warning:` prefix and no control character.
+ * Uncut, so a match sees all of it.
+ */
+export function gitSaid(err: string): string {
+  const lines = err
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+  const line =
+    lines.find((each) => /^(fatal|error): /.test(each)) ?? lines[0] ?? ""
+  return line.replace(/^(fatal|error|warning): /, "").replace(CONTROL, " ")
+}
+
+/** Text cut to `SAID_CAP` characters. */
+function cut(text: string): string {
+  return text.length > SAID_CAP ? `${text.slice(0, SAID_CAP - 1)}…` : text
+}
+
+/**
+ * The most characters of git's message that a match reads. Far above
+ * `SAID_CAP`, so a normal line is read whole, and a long one cannot hold up
+ * the runner.
+ */
+const MATCH_CAP = 2048
+
+/**
+ * The places that the cause of a failed read must not show as they are:
+ * the folder and the home folder of the runner, each by its path and its
+ * real path, after links.
+ */
+export type HiddenRoots = {
+  readonly folders: readonly string[]
+  readonly homes: readonly string[]
+}
+
+/** The home folder of the runner and its real path, found once. */
+let runnerHomes: readonly string[] | null = null
+
+/** The roots of the runner, with the folder paths `folders`. Never throws. */
+export function runnerRoots(folders: readonly string[] = []): HiddenRoots {
+  if (runnerHomes === null) {
+    const homes: string[] = []
+    try {
+      const home = homedir()
+      homes.push(home)
+      homes.push(realpathSync.native(home))
+    } catch {
+      // No home, or no real path: the paths found so far.
+    }
+    runnerHomes = homes
+  }
+  return { folders, homes: runnerHomes }
+}
+
+/** A character that goes on with a file name. */
+const NAME_ON = /[\p{L}\p{N}_+-]/u
+
+/** True when a path part ends at `at`: the end, or no name goes on. */
+function partEnds(text: string, at: number): boolean {
+  const next = text.charAt(at)
+  if (next === ".") return !NAME_ON.test(text.charAt(at + 1))
+  return next === "" || !NAME_ON.test(next)
+}
+
+/**
+ * `text` with each exact spelling of `roots` swapped (thread protocol spec
+ * 5.3): the folder and a "/" for nothing, so a path in it reads relative
+ * ("src/a.ts"), the bare folder for "this folder", and the home folder for
+ * "~". The longest spelling wins where two start at one place, and a bare
+ * spelling counts only where its last part ends, so "/home/<name>/repo" is
+ * not the folder "/home/<name>/r". Plain text compares only, so no path or
+ * name can break a pattern, and every other character stays as git printed
+ * it.
+ */
+export function hidePaths(text: string, roots: HiddenRoots): string {
+  /** Each spelling, what it gives way to, and whether it is bare. */
+  const swaps = new Map<string, { to: string; bare: boolean }>()
+  const add = (spelling: string, to: string, bare: boolean) => {
+    if (spelling !== "" && !swaps.has(spelling)) {
+      swaps.set(spelling, { to, bare })
+    }
+  }
+  for (const folder of roots.folders) {
+    const path = folder.replace(/\/+$/, "")
+    if (path === "") continue
+    add(`${path}/`, "", false)
+    add(path, "this folder", true)
+  }
+  for (const home of roots.homes) add(home.replace(/\/+$/, ""), "~", true)
+  const order = [...swaps].toSorted(([a], [b]) => b.length - a.length)
+  let out = ""
+  let from = 0
+  let at = 0
+  while (at < text.length) {
+    const hit = order.find(
+      ([spelling, { bare }]) =>
+        text.startsWith(spelling, at) &&
+        (!bare || partEnds(text, at + spelling.length)),
+    )
+    if (hit === undefined) {
+      at++
+      continue
+    }
+    out += text.slice(from, at) + hit[1].to
+    at += hit[0].length
+    from = at
+  }
+  return out + text.slice(from)
+}
+
+/** The scope of a git config file, as the panel names it. */
+function configScope(path: string, roots: HiddenRoots): string {
+  if (/(^|\/)\.git\/(config|config\.worktree)$/.test(path)) {
+    return "the git config of this repo"
+  }
+  if (path.startsWith("/etc/") || path.endsWith("/etc/gitconfig")) {
+    return "the system git config"
+  }
+  if (/(^|\/)\.gitconfig$|(^|\/)git\/config$/.test(path)) {
+    return "the global git config"
+  }
+  return `the git config file ${hidePaths(path, roots)}`
+}
+
 /** Throws when a git command ended with a code that is not 0. */
-function ok(run: { code: number; out: string }, what: string): string {
+function ok(
+  run: { code: number; out: string; err?: string },
+  what: string,
+): string {
   if (run.code !== 0)
-    throw new Error(`git ${what} ended with code ${run.code}.`)
+    throw new GitFailed(what, run.code, gitSaid(run.err ?? ""))
   return run.out
+}
+
+/**
+ * The known refusals of git, as plain text, or null for another message.
+ * Each pattern matches the text of git 2.54.0.
+ */
+function knownRefusal(said: string, roots: HiddenRoots): string | null {
+  const config = /^bad config line (\d+) in (file|blob) (.+)$/.exec(said)
+  if (config !== null) {
+    const where =
+      config[2] === "blob"
+        ? "a git config blob"
+        : configScope(config[3] ?? "", roots)
+    // A config path of any length: cut as every other cause.
+    return cut(`Git cannot read line ${config[1]} of ${where}.`)
+  }
+  if (/index file (smaller than expected|corrupt)|bad index file/.test(said)) {
+    return "The git index of this folder is damaged."
+  }
+  if (said.includes("detected dubious ownership")) {
+    return "Git does not trust this folder, because another user owns it."
+  }
+  if (said.endsWith("Permission denied")) {
+    // The plain words go first, so the cut at the end keeps them.
+    return cut(`Git may not open a file it needs: ${hidePaths(said, roots)}`)
+  }
+  return null
+}
+
+/** The first line of what `error` says, at most `MATCH_CAP` characters. */
+function firstLine(error: unknown): string {
+  if (error instanceof GitFailed) return error.said.slice(0, MATCH_CAP)
+  if (!(error instanceof Error)) return ""
+  return (error.message.split("\n")[0] ?? "").trim().slice(0, MATCH_CAP)
+}
+
+/** The cause when no other text is safe. */
+const FAILED = "The read of the changes failed."
+
+/** The cause of `readFailure`, which may throw. */
+function causeOf(error: unknown, roots: HiddenRoots): string {
+  if (error instanceof ChangesTimeout) return TOO_LONG
+  const said = firstLine(error)
+  if (error instanceof GitFailed) {
+    const known = knownRefusal(said, roots)
+    if (known !== null) return known
+    return said === ""
+      ? error.message
+      : cut(`git ${error.what} failed: ${hidePaths(said, roots)}`)
+  }
+  // A file that the runner reads directly.
+  if (error instanceof Error && "code" in error && "path" in error) {
+    if (error.code === "EACCES" || error.code === "EPERM") {
+      return cut(
+        `The runner may not read ${hidePaths(String(error.path).slice(0, MATCH_CAP), roots)}.`,
+      )
+    }
+  }
+  return said === "" ? FAILED : cut(hidePaths(said, roots))
+}
+
+/**
+ * Why a read of the changes failed, as one plain sentence for the panel
+ * (thread protocol spec 5.3): a known git refusal in plain words, else a
+ * short raw cause, with the folder and the home folder of `roots` hidden.
+ * Never a stack, and never a throw: the watch calls it in a `catch`, where
+ * a throw would end the runner.
+ */
+export function readFailure(error: unknown, roots?: HiddenRoots): string {
+  const hidden = roots ?? runnerRoots()
+  try {
+    return causeOf(error, hidden)
+  } catch {
+    // The plain line of git with the two swaps, else plain words.
+    try {
+      const said = firstLine(error)
+      return said === "" ? FAILED : cut(hidePaths(said, hidden))
+    } catch {
+      return FAILED
+    }
+  }
 }
 
 /** The keys of a filter driver that turn it off. */
 const FILTER_OFF = { clean: "", smudge: "", process: "", required: "false" }
 
-const DRIVER_NOT_UTF8 =
-  "A filter driver name in the git config of this folder is not UTF-8."
+// Every scope of the config counts (`noFilters` reads it with no scope
+// option), so the text names no folder.
+const DRIVER_NOT_UTF8 = "A filter driver name in the git config is not UTF-8."
 
 /** A config key of a filter driver, with the name of the driver and the key. */
 const DRIVER_KEY = /^filter\.(.*)\.(clean|smudge|process|required)$/s
 
 /**
+ * Owner commits and drafts only. Change counts never rely on this list.
  * The config that turns off each filter driver of the place, as the
  * `GIT_CONFIG_COUNT` keys of the environment of git. A diff of the work
  * tree runs the `clean` command of the driver that `.gitattributes` names,
@@ -424,7 +711,7 @@ export async function refsOf(
 ): Promise<{
   base: Base | null
   current: string | null
-  remote: { ref: string; exists: boolean } | null
+  remote: { ref: string; sha: string | null } | null
 }> {
   const [refs, head] = await Promise.all([
     git(
@@ -458,21 +745,25 @@ export async function refsOf(
     base = { ref, name: ref.replace(/^refs\/(heads|remotes)\//, "") }
     break
   }
-  // The remote branch of the current branch, as the last fetch saw it. A
-  // push of the runner writes no ref (`setUpstream` of git.ts), so until
-  // the next fetch the count uses the merge base. A pattern of
-  // `for-each-ref` matches a prefix, so only the exact line counts.
-  let remote: { ref: string; exists: boolean } | null = null
+  // The remote branch of the current branch, as the last fetch saw it, with
+  // its commit or null. A push of the runner writes no ref (`setUpstream`
+  // of git.ts): `pushedHead` gives the pushed commit until a fetch moves
+  // this ref. A pattern of `for-each-ref` matches a prefix, so only the
+  // exact line counts.
+  let remote: { ref: string; sha: string | null } | null = null
   if (current !== null) {
     const ref = current.replace(/^refs\/heads\//, "refs/remotes/origin/")
     const has = await git(
       top,
-      ["for-each-ref", "--format=%(refname)", ref],
+      ["for-each-ref", "--format=%(refname)%09%(objectname)", ref],
       signal,
       undefined,
       pin,
     )
-    remote = { ref, exists: ok(has, "for-each-ref").split("\n").includes(ref) }
+    const line = ok(has, "for-each-ref")
+      .split("\n")
+      .find((entry) => entry.startsWith(`${ref}\t`))
+    remote = { ref, sha: line?.slice(ref.length + 1) ?? null }
   }
   return { base, current, remote }
 }
@@ -491,6 +782,39 @@ export function ownBranch(
     base === null ||
     current !== `refs/heads/${base.name.replace(/^origin\//, "")}`
   )
+}
+
+/**
+ * Where the count of the commits ahead starts: the last push of the runner
+ * while the remote ref is still where it was at that push, and while
+ * `HEAD` still holds the pushed commit, else the remote ref, else the merge
+ * base. A branch made again with the same name does not hold it.
+ */
+async function aheadSince(
+  known: {
+    place: GitPlace
+    current: string | null
+    remote: { ref: string; sha: string | null } | null
+  },
+  mergeBase: string | null,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const { place, current, remote } = known
+  if (current === null || remote === null) return mergeBase
+  const fallback = remote.sha === null ? mergeBase : remote.ref
+  const pushed = pushedHead(
+    place.commonDir,
+    current.replace(/^refs\/heads\//, ""),
+    remote.sha,
+  )
+  if (pushed === null) return fallback
+  const holds = await git(
+    place.top,
+    ["merge-base", "--is-ancestor", pushed, "HEAD"],
+    signal,
+  )
+  // 1: not an ancestor. Above 1: git does not have the commit (pruned).
+  return holds.code === 0 ? pushed : fallback
 }
 
 /** The commits of `HEAD` that `since` lacks, or all of them with none. */
@@ -532,7 +856,7 @@ const C_ESCAPES: Record<number, string> = {
  * `unreadable`. So a quoted path on the wire always starts with `"`, a
  * plain one never does, and two names never share a row.
  */
-function wirePath(raw: string): { path: string; unreadable?: true } {
+export function wirePath(raw: string): { path: string; unreadable?: true } {
   const text = utf8Of(raw)
   const control = Buffer.from(raw, "latin1").some((b) => b < 0x20 || b === 0x7f)
   if (text !== null && !text.startsWith('"') && !control) return { path: text }
@@ -556,688 +880,35 @@ function utf8Of(raw: string): string | null {
   }
 }
 
-/** The file of a path (one char for each byte) in the work tree `top`. */
-function fsPath(top: string, raw: string): Buffer {
-  return Buffer.concat([Buffer.from(`${top}/`), Buffer.from(raw, "latin1")])
-}
+const listOf = (files: PlaceFile[]) => ({
+  files: files
+    .slice(0, PLACE_FILES_CAP)
+    .map((file) => ({ ...file, ...wirePath(file.path) })),
+  more: Math.max(0, files.length - PLACE_FILES_CAP),
+})
 
-/** One record of `git diff --raw --numstat -z`, by path. */
-type DiffFile = Omit<PlaceFile, "uncommitted"> & {
-  /** The blob of a deleted file, to tell an untracked copy that is the same. */
-  before?: string
-  /**
-   * The old blob of a binary file whose mode is the same and whose new id
-   * is all zeros: git did not hash the work tree file. The read hashes it,
-   * and drops the row when the two match, as for a text file whose only
-   * change is its time.
-   */
-  binaryFrom?: string
-}
-
-/**
- * Reads the output of `git diff --raw --numstat -z --no-renames`: the raw
- * records (`:<modes> <ids> <status>`, then the path) give the marks, and the
- * numstat records (`<added>\t<removed>\t<path>`) give the counts.
- */
-export function parseDiff(out: string): Map<string, DiffFile> {
-  const files = new Map<string, DiffFile>()
-  // A file whose stat changed but whose content did not: git lists a text
-  // file whose only change is its time as `M` with no count line, because
-  // the index is not refreshed.
-  const statOnly = new Set<string>()
-  // The old blob of each such file, for a binary file, which has a count line.
-  const unhashed = new Map<string, string>()
-  const parts = out.split("\0")
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i] ?? ""
-    if (part === "") continue
-    if (part.startsWith(":")) {
-      const path = parts[++i] ?? ""
-      const fields = part.split(" ")
-      const status = fields.at(-1) ?? ""
-      const file = files.get(path) ?? { path, added: 0, removed: 0 }
-      if (status === "M" && fields[0] === `:${fields[1] ?? ""}`) {
-        statOnly.add(path)
-        if (/^0+$/.test(fields[3] ?? "")) unhashed.set(path, fields[2] ?? "")
-      }
-      if (status === "A") file.new = true
-      if (status === "D") {
-        file.deleted = true
-        file.before = fields[2] ?? ""
-      }
-      files.set(path, file)
-      continue
-    }
-    const [added = "", removed = "", ...rest] = part.split("\t")
-    const path = rest.join("\t")
-    statOnly.delete(path)
-    const file = files.get(path) ?? { path, added: 0, removed: 0 }
-    if (added === "-" || removed === "-") {
-      file.binary = true
-      const from = unhashed.get(path)
-      if (from !== undefined) file.binaryFrom = from
-    } else {
-      file.added = Number(added)
-      file.removed = Number(removed)
-    }
-    files.set(path, file)
-  }
-  for (const path of statOnly) files.delete(path)
-  return files
-}
-
-/**
- * The default pathspec mode, in which `*` also matches `/`, whatever the
- * environment of the runner sets. `GIT_LITERAL_PATHSPECS`,
- * `GIT_GLOB_PATHSPECS` or `GIT_NOGLOB_PATHSPECS` would make the pattern of
- * a nested `.gitattributes` miss it.
- */
-const PATHSPEC_DEFAULT = {
-  GIT_LITERAL_PATHSPECS: "0",
-  GIT_GLOB_PATHSPECS: "0",
-  GIT_NOGLOB_PATHSPECS: "0",
-  GIT_ICASE_PATHSPECS: "0",
-}
-
-/**
- * The size at which git stops reading a `.gitattributes` file of the work
- * tree and reads the index copy instead: `ATTR_MAX_FILE_SIZE` at attr.h:120
- * of git 2.54.0, checked as `st.st_size >= ATTR_MAX_FILE_SIZE` at
- * attr.c:717. Measured on git 2.54.0: a file of 100 MiB falls back, and a
- * file of one byte less does not.
- */
-const ATTRIBUTES_LIMIT_BYTES = 100 * 1024 * 1024
-
-/**
- * Drops each binary row whose work tree file hashes to its old blob: its
- * only change is its time. One `git hash-object` call hashes them all, with
- * the conversions (eol, ident, encoding) that the `.gitattributes` files of
- * the work tree name. That call loads no index, so it misses two things
- * that the diff reads there. First, it can turn CRLF into LF where the diff
- * keeps the CR, as for a `text=auto` file whose index copy holds a CR. So a
- * second call hashes the raw bytes of each path that matched, with
- * `--no-filters`, and a row drops only when both hashes match. Second, it
- * misses the attributes of a `.gitattributes` that the index holds, which
- * git reads in place of the work tree file when that file is missing (also
- * for a skip-worktree or sparse entry), is a link, cannot be read, or is
- * `ATTRIBUTES_LIMIT_BYTES` or more, whether the diff lists that file or
- * not. So when a file that `git ls-files` names is in such a state, or is
- * not a plain file or a folder, every row stays. Git reads no attributes
- * from a folder that it can open, and neither does `hash-object`. No
- * filter driver runs, because `config` turns the drivers off, as for the
- * diff. Only plain files at or under `COUNT_LIMIT_BYTES` are hashed,
- * `COUNT_BUDGET_BYTES` in all, so a big file cannot make each read time
- * out. Every other file keeps its row. So does a path that `--stdin-paths`
- * cannot take: one that starts with `"`, holds a line break or ends in a
- * CR. When a git call fails, every row stays.
- */
-async function dropSameBinaries(
-  top: string,
-  diffs: readonly (Map<string, DiffFile> | null)[],
-  signal: AbortSignal,
-  config: Record<string, string>,
-): Promise<void> {
-  const paths = new Set<string>()
-  for (const diff of diffs) {
-    for (const file of diff?.values() ?? []) {
-      if (file.binaryFrom === undefined) continue
-      const { path } = file
-      if (path.startsWith('"') || path.includes("\n") || path.endsWith("\r"))
-        continue
-      paths.add(path)
-    }
-  }
-  if (paths.size === 0) return
-  // As countAll does: plain files only, each within the size limit, and all
-  // within the byte budget.
-  const infos = await Promise.all(
-    [...paths].map((path) => lstat(fsPath(top, path)).catch(() => null)),
-  )
-  if (signal.aborted) throw new ChangesTimeout()
-  const list: string[] = []
-  let budget = COUNT_BUDGET_BYTES
-  for (const [i, path] of [...paths].entries()) {
-    const info = infos[i]
-    if (info === null || info === undefined || !info.isFile()) continue
-    if (info.size > COUNT_LIMIT_BYTES || info.size > budget) continue
-    budget -= info.size
-    list.push(path)
-  }
-  if (list.length === 0) return
-  let held: { code: number; out: string }
-  try {
-    held = await git(
-      top,
-      ["ls-files", "-z", "--", ".gitattributes", "*/.gitattributes"],
-      signal,
-      undefined,
-      PATHSPEC_DEFAULT,
-      { bytes: true },
-    )
-  } catch (error) {
-    if (error instanceof ChangesTimeout) throw error
-    return
-  }
-  if (held.code !== 0) return
-  const attributes = held.out.split("\0").filter((path) => path !== "")
-  const found = await Promise.all(
-    attributes.map(async (path) => {
-      // Git reads the index copy when it cannot open the file or folder.
-      const full = fsPath(top, path)
-      const info = await lstat(full).catch(() => null)
-      if (info === null || !(info.isFile() || info.isDirectory())) return info
-      const readable = await access(full, constants.R_OK).then(
-        () => true,
-        () => false,
-      )
-      return readable ? info : null
-    }),
-  )
-  if (signal.aborted) throw new ChangesTimeout()
-  for (const info of found) {
-    if (info === null) return
-    if (info.isDirectory()) continue
-    if (!info.isFile() || info.size >= ATTRIBUTES_LIMIT_BYTES) return
-  }
-  // The hash of each path, or null when git fails: every row then stays.
-  const hashAll = async (
-    paths: readonly string[],
-    flags: readonly string[],
-  ): Promise<Map<string, string> | null> => {
-    let hashed: { code: number; out: string }
-    try {
-      hashed = await git(
-        top,
-        ["hash-object", ...flags, "--stdin-paths"],
-        signal,
-        Buffer.from(`${paths.join("\n")}\n`, "latin1"),
-        config,
-      )
-    } catch (error) {
-      if (error instanceof ChangesTimeout) throw error
-      return null
-    }
-    if (hashed.code !== 0) return null
-    const ids = hashed.out.split("\n")
-    return new Map(paths.map((path, i) => [path, ids[i] ?? ""]))
-  }
-  const sameIn = (hash: Map<string, string>, path: string) =>
-    diffs.some((diff) => {
-      const from = diff?.get(path)?.binaryFrom
-      return from !== undefined && hash.get(path) === from
-    })
-  const converted = await hashAll(list, [])
-  if (converted === null) return
-  const matched = list.filter((path) => sameIn(converted, path))
-  if (matched.length === 0) return
-  const raw = await hashAll(matched, ["--no-filters"])
-  if (raw === null) return
-  for (const diff of diffs) {
-    if (diff === null) continue
-    for (const file of diff.values()) {
-      const from = file.binaryFrom
-      if (from === undefined) continue
-      if (converted.get(file.path) === from && raw.get(file.path) === from) {
-        diff.delete(file.path)
-      }
-    }
-  }
-}
-
-/**
- * The lines of a text file as git counts them: each `\n`, and one more for
- * a last line with no `\n`. A NUL byte in the first 8000 bytes makes it
- * binary, as git checks. `Buffer.indexOf` finds each `\n` in native code,
- * so an 8MB file takes about a millisecond and never blocks the runner.
- */
-async function countFile(path: string | Buffer, size: number): Promise<Count> {
-  const handle = await open(path, "r")
-  try {
-    const bytes = Buffer.allocUnsafe(size)
-    let got = 0
-    while (got < size) {
-      const { bytesRead } = await handle.read(bytes, got, size - got, got)
-      if (bytesRead === 0) break
-      got += bytesRead
-    }
-    const data = bytes.subarray(0, got)
-    if (data.subarray(0, 8000).includes(0)) return { binary: true }
-    let lines = 0
-    for (let at = data.indexOf(10); at !== -1; at = data.indexOf(10, at + 1)) {
-      lines++
-    }
-    if (data.length > 0 && data.at(-1) !== 10) lines++
-    return { added: lines, removed: 0 }
-  } finally {
-    await handle.close()
-  }
-}
-
-/**
- * A path removed from the index can still share lines with the old blob.
- * Pipe the blob to git so binary data stays intact and no temp file is needed.
- */
-async function countAgainstBlob(
-  top: string,
-  path: string,
-  before: string,
-  signal: AbortSignal,
-  config: Record<string, string>,
-): Promise<Count> {
-  // Bun cannot pass bytes that are not UTF-8 in an argument of a spawn.
-  const name = utf8Of(path)
-  if (name === null) return { uncounted: true }
-  const size = ok(
-    await git(top, ["cat-file", "-s", before], signal),
-    "cat-file",
-  )
-  if (Number(size) > COUNT_LIMIT_BYTES) return { uncounted: true }
-  if (signal.aborted) throw new ChangesTimeout()
-  const blob = Bun.spawn(
-    [ownerTool("git"), ...SAFE_CONFIG, "cat-file", "blob", before],
-    {
-      cwd: top,
-      signal,
-      stdout: "pipe",
-      stderr: "ignore",
-      env: { ...process.env, PATH: trustedPath(), ...NO_TRACE },
-    },
-  )
-  const [code, diff] = await Promise.all([
-    blob.exited,
-    git(
-      top,
-      [
-        "diff",
-        "--no-index",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--numstat",
-        "--",
-        "-",
-        `./${name}`,
-      ],
-      signal,
-      blob.stdout,
-      config,
-    ),
-  ])
-  if (code !== 0) throw new Error(`git cat-file ended with code ${code}.`)
-  if (diff.code === 0) return { added: 0, removed: 0 }
-  // With --no-index, 1 means the files differ.
-  if (diff.code !== 1) ok(diff, "diff")
-  // A file that vanished between lstat and diff can also give code 1,
-  // but no numstat record. Never publish invalid counts.
-  const [added, removed] = diff.out.split("\t", 2)
-  if (removed === undefined) throw new Error("git diff gave no line counts.")
-  if (added === "-" || removed === "-") return { binary: true }
-  return { added: Number(added), removed: Number(removed) }
-}
-
-/**
- * Counts the lines of the new files of a read: a few at a time, within the
- * byte budget, with a check of the time limit between files. A file that
- * has the size and the time of the memo takes its count from it. The memo
- * then holds the files of this read only.
- */
-async function countAll(
-  top: string,
-  rows: readonly Row[],
-  memo: ChangesMemo,
-  signal: AbortSignal,
-  config: Record<string, string>,
-): Promise<Map<string, Count>> {
-  const counts = new Map<string, Count>()
-  const kept: ChangesMemo["counts"] = new Map()
-  const queue = new Map(rows.map((row) => [countKey(row), row])).entries()
-  let budget = COUNT_BUDGET_BYTES
-  async function worker() {
-    for (const [key, { path, before }] of queue) {
-      if (signal.aborted) throw new ChangesTimeout()
-      const full = fsPath(top, path)
-      const info = await lstat(full).catch(() => null)
-      // A link is one line: the path that it points to.
-      if (info?.isSymbolicLink() === true && before === undefined) {
-        counts.set(key, { added: 1, removed: 0 })
-        continue
-      }
-      // Gone since git listed it, or no plain file.
-      if (info === null || (!info.isFile() && !info.isSymbolicLink())) {
-        counts.set(key, { uncounted: true })
-        continue
-      }
-      const known = memo.counts.get(key)
-      if (known?.size === info.size && known.mtimeMs === info.mtimeMs) {
-        counts.set(key, known.count)
-        kept.set(key, known)
-        continue
-      }
-      if (info.size > COUNT_LIMIT_BYTES || info.size > budget) {
-        counts.set(key, { uncounted: true })
-        continue
-      }
-      budget -= info.size
-      let count: Count
-      try {
-        count =
-          before !== undefined
-            ? await countAgainstBlob(top, path, before, signal, config)
-            : await countFile(full, info.size)
-      } catch (error) {
-        if (error instanceof ChangesTimeout) throw error
-        // Retry transient failures on the next read, even if the file is unchanged.
-        counts.set(key, { uncounted: true })
-        continue
-      }
-      counts.set(key, count)
-      kept.set(key, { size: info.size, mtimeMs: info.mtimeMs, count })
-    }
-  }
-  await Promise.all(Array.from({ length: COUNT_AT_ONCE }, worker))
-  memo.counts = kept
-  return counts
-}
-
-/** Sorts the files by path, and cuts the list at the cap. */
-function capped<T extends PlaceFile>(files: Iterable<T>) {
-  const all = [...files].toSorted((a, b) =>
-    a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
-  )
-  return {
-    files: all.slice(0, PLACE_FILES_CAP),
-    more: Math.max(0, all.length - PLACE_FILES_CAP),
-  }
-}
-
-/** One row of a view before its counts: the path is in the work tree only. */
-type Row = DiffFile & {
-  /** The file is untracked, so the diff lacks its work tree contents. */
-  fresh?: true
-}
-
-/**
- * The rows of one view: the diff, and the untracked files. Each name is one
- * row, by its bytes (one char for each byte): two names never share a row.
- * An untracked file that the diff deletes was removed from the index (`git
- * rm --cached`): compare the work tree with the blob of each view.
- */
-function rowsOf(diff: Map<string, DiffFile>, untracked: readonly string[]) {
-  const rows = new Map<string, Row>(diff)
-  for (const path of untracked) {
-    const known = rows.get(path)
-    if (known === undefined) {
-      rows.set(path, { path, added: 0, removed: 0, new: true, fresh: true })
-    } else if (known.deleted === true) {
-      const { deleted: _deleted, ...rest } = known
-      rows.set(path, { ...rest, fresh: true })
-    }
-  }
-  return rows
-}
-
-/** The count depends on the path and the old blob, if any. */
-function countKey(row: Row): string {
-  return `${row.path}\0${row.before ?? ""}`
-}
-
-/** A row with its counts: the marks and fields of the wire only. */
-function finish(row: Row, counts: Map<string, Count>): PlaceFile {
-  const { before: _before, binaryFrom: _binaryFrom, fresh, ...rest } = row
-  const file = { ...rest, ...wirePath(row.path) }
-  if (fresh !== true) return file
-  const count = counts.get(countKey(row))
-  if (count === undefined) return file
-  if ("binary" in count || file.binary === true) {
-    return { ...file, added: 0, removed: 0, binary: true }
-  }
-  if ("uncounted" in count) {
-    return { ...file, added: 0, removed: 0, uncounted: true }
-  }
-  return { ...file, ...count }
-}
-
-/** The args of each diff of a view, before `--numstat` and the commit. */
-const DIFF_ARGS = [
-  "-c",
-  "diff.autoRefreshIndex=false",
-  "diff",
-  "--raw",
-  "--no-abbrev",
-  "-z",
-  "--no-renames",
-  "--no-ext-diff",
-  "--no-textconv",
-  // A dirty submodule takes a `git status` in it, with the config of the
-  // submodule, which runs its filters.
-  "--ignore-submodules=dirty",
-]
-
-/**
- * The diff of the work tree against `rev`. `--numstat` reads each changed
- * file, and git stops the whole diff when it cannot read one (`fatal:
- * cannot hash`), as for a file at mode 000, while `git status` warns and
- * goes on (git 2.54.0). So when the diff fails, a `--raw` diff, which reads
- * no file, names the files that git had to read, and each one that the
- * runner cannot open is left out of a second `--numstat` diff. Each such
- * file keeps its row, with no counts (`uncounted`). When no file is
- * unreadable, or the second diff fails too, it throws. A name of the
- * `--raw` diff that a glob can match, and that the second diff lacks, goes
- * to a third `--numstat` diff when it is valid UTF-8. A name that is not
- * keeps a row with no counts, and with its `new` or `deleted` mark.
- * Past 1000 valid names, or past the room that an exec gives, each one
- * keeps a row with no counts as well: there, a file whose only change is
- * its time keeps its row, while under the cap it drops.
- *
- * A deleted row in a folder that the runner cannot search (mode 000 or
- * 644) stays, with no counts and no `deleted` mark: git lists it as
- * deleted, but cannot tell. A commit can change the file, so the row never
- * drops.
- *
- * With `head`, a second diff of the commits `rev` and `head`, which reads
- * no work tree, adds each committed path that the work tree diff lacks,
- * with no counts. Git lists no row for a file that is new in a commit in a
- * folder that it cannot search, yet a push sends the file.
- */
-async function readDiff(
-  top: string,
-  rev: string,
-  signal: AbortSignal,
-  config: Record<string, string>,
-  head?: string,
-): Promise<Map<string, DiffFile>> {
-  const run = (more: readonly string[]) =>
-    git(top, [...DIFF_ARGS, ...more], signal, undefined, config, {
-      bytes: true,
-    })
-  const counted = await run(["--numstat", rev])
-  let files: Map<string, DiffFile>
-  if (counted.code === 0) files = parseDiff(counted.out)
-  else {
-    const raw = ok(await run([rev]), "diff")
-    const blocked = await unreadable(top, raw)
-    if (signal.aborted) throw new ChangesTimeout()
-    if (blocked.length === 0) {
-      throw new Error(`git diff ended with code ${counted.code}.`)
-    }
-    // Bun cannot pass a name that is not UTF-8 in an argument. Its glob
-    // takes `?` for each byte that is not ASCII, so it can match more names.
-    const globbed = blocked
-      .map((file) => file.path)
-      .filter((path) => utf8Of(path) === null)
-    const rest = await run([
-      "--numstat",
-      rev,
-      "--",
-      ...blocked.map((file) => {
-        const name = utf8Of(file.path)
-        if (name !== null) return `:(exclude,literal,top)${name}`
-        const glob = file.path.replaceAll(/[\x80-\xff]|([*?[\\])/g, (c, g) =>
-          g === undefined ? "?" : `\\${c}`,
-        )
-        return `:(exclude,glob,top)${glob}`
-      }),
-    ])
-    files = parseDiff(ok(rest, "diff"))
-    // Each name of the raw diff that a glob can match, and that the second
-    // diff lacks, keeps its row: a glob drops counts, never a row.
-    const near = (path: string) =>
-      globbed.some(
-        (glob) =>
-          (path.length === glob.length || path[glob.length] === "/") &&
-          [...glob].every(
-            (c, i) => c === path[i] || (c >= "\x80" && path[i] !== "/"),
-          ),
-      )
-    const skipped = new Set(blocked.map((file) => file.path))
-    const texts: string[] = []
-    const waiting: DiffFile[] = []
-    const parts = raw.split("\0")
-    for (let i = 0; i + 1 < parts.length; i += 2) {
-      const path = parts[i + 1] ?? ""
-      if (path === "" || files.has(path) || skipped.has(path)) continue
-      if (!near(path)) continue
-      const status = (parts[i] ?? "").split(" ").at(-1)
-      const row: DiffFile = {
-        path,
-        added: 0,
-        removed: 0,
-        uncounted: true,
-        ...(status === "A" ? { new: true as const } : {}),
-        ...(status === "D" ? { deleted: true as const } : {}),
-      }
-      const text = utf8Of(path)
-      // Bun cannot pass this name to git: no counts, but its marks.
-      if (text === null) files.set(path, row)
-      else {
-        texts.push(`:(literal,top)${text}`)
-        waiting.push(row)
-      }
-    }
-    // A valid name gets its counts and marks, and a file whose only change
-    // is its time drops, as in the first diff. Git tries each name against
-    // each pathspec, so the time grows with the square of the names. Past
-    // `cap` names, or past the room that an exec gives, each one keeps its
-    // row with no counts.
-    const cap = 1000
-    let third: Awaited<ReturnType<typeof run>> | null = null
-    if (texts.length > 0 && texts.length <= cap) {
-      try {
-        third = await run(["--numstat", rev, "--", ...texts])
-      } catch (error) {
-        const cause = error instanceof Error ? error.cause : undefined
-        const code = cause instanceof Error && "code" in cause && cause.code
-        if (code !== "E2BIG") throw error
-      }
-    }
-    if (third === null) for (const row of waiting) files.set(row.path, row)
-    else {
-      for (const [path, file] of parseDiff(ok(third, "diff"))) {
-        files.set(path, file)
-      }
-    }
-    for (const file of blocked) files.set(file.path, file)
-  }
-  await uncountUnsearchable(top, files)
-  if (head !== undefined) {
-    const parts = ok(await run([rev, head]), "diff").split("\0")
-    for (let i = 0; i + 1 < parts.length; i += 2) {
-      const path = parts[i + 1] ?? ""
-      if (path === "" || files.has(path)) continue
-      files.set(path, { path, added: 0, removed: 0, uncounted: true })
-    }
-  }
-  if (signal.aborted) throw new ChangesTimeout()
-  return files
-}
-
-/**
- * The rows of a `--raw -z` diff whose work tree file git has to read, as
- * its new id is all zeros, and that the runner cannot open: each with no
- * counts. A deleted file, a link and a submodule need no read. A path that
- * is not a regular file or a link in the work tree (a FIFO, for example)
- * counts as one that the runner cannot open: git cannot hash it.
- */
-async function unreadable(top: string, out: string): Promise<DiffFile[]> {
-  const parts = out.split("\0")
-  const read: DiffFile[] = []
-  for (let i = 0; i + 1 < parts.length; i += 2) {
-    const fields = (parts[i] ?? "").split(" ")
-    const path = parts[i + 1] ?? ""
-    const status = fields.at(-1) ?? ""
-    if (status === "D" || !/^0+$/.test(fields[3] ?? "")) continue
-    if (!(fields[1] ?? "").startsWith("10")) continue
-    read.push({
-      path,
-      added: 0,
-      removed: 0,
-      uncounted: true,
-      ...(status === "A" ? { new: true as const } : {}),
-    })
-  }
-  const open = await Promise.all(
-    read.map(async (file) => {
-      const path = fsPath(top, file.path)
-      try {
-        const stat = await lstat(path)
-        if (stat.isSymbolicLink()) return true
-        if (!stat.isFile()) return false
-        await access(path, constants.R_OK)
-        return true
-      } catch {
-        return false
-      }
-    }),
-  )
-  return read.filter((_, i) => open[i] === false)
-}
-
-/**
- * Marks each deleted row in a folder that the runner cannot search as
- * `uncounted`, with no `deleted` mark: git cannot tell whether the file is
- * there, or what it holds. The row stays, as a commit can change the file
- * (a hidden row would hide that change from the owner before a push). A
- * folder that is gone stays a deletion. One check for each folder.
- */
-async function uncountUnsearchable(top: string, files: Map<string, DiffFile>) {
-  const folders = new Map<string, Promise<boolean>>()
-  const blocked = (folder: string) => {
-    let known = folders.get(folder)
-    if (known === undefined) {
-      known = access(fsPath(top, folder), constants.X_OK).then(
-        () => false,
-        (error: unknown) =>
-          error instanceof Error && "code" in error && error.code === "EACCES",
-      )
-      folders.set(folder, known)
-    }
-    return known
-  }
-  const deleted = [...files.values()].filter((file) => file.deleted === true)
-  const hidden = await Promise.all(
-    deleted.map((file) => blocked(dirname(file.path))),
-  )
-  for (const [i, file] of deleted.entries()) {
-    if (hidden[i] !== true) continue
-    files.set(file.path, {
-      path: file.path,
-      added: 0,
-      removed: 0,
-      uncounted: true,
-    })
-  }
-}
-
-/**
- * Reads the changes of a place: null when the folder is in no git work
- * tree. It throws when git fails, and `ChangesTimeout` when the read takes
- * longer than the limit. `memo` keeps the refs and the counts of a watch.
- */
+/** Git supplies object IDs and attributes. All work-tree comparisons run here. */
 export async function readChanges(
   folder: string,
   {
     limitMs = CHANGES_LIMIT_MS,
-    memo = newChangesMemo(),
+    memo,
   }: { limitMs?: number; memo?: ChangesMemo } = {},
+): Promise<PlaceChanges | null> {
+  const held = memo ?? newChangesMemo()
+  try {
+    return await readWith(folder, limitMs, held)
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "TimeoutError")
+      throw new ChangesTimeout()
+    throw error
+  }
+}
+
+async function readWith(
+  folder: string,
+  limitMs: number,
+  memo: ChangesMemo,
 ): Promise<PlaceChanges | null> {
   const signal = AbortSignal.timeout(limitMs)
   const epoch = memo.epoch
@@ -1250,7 +921,7 @@ export async function readChanges(
     if (memo.keepRefs && memo.epoch === epoch) memo.refs = known
   }
   const { top } = known.place
-  const { base, current, remote } = known
+  const { base, current } = known
   const head = await git(
     top,
     ["rev-parse", "-q", "--verify", "HEAD^{commit}"],
@@ -1270,79 +941,40 @@ export async function readChanges(
     if (found.code === 0) mergeBase = found.out.trim()
   }
   const own = head.code === 0 && ownBranch(base, current)
-  const { config, drivers } = await noFilters(top, signal)
-  const diff = (rev: string, head?: string) =>
-    readDiff(top, rev, signal, config, head)
-  const [headDiff, baseDiff, others, ahead] = await Promise.all([
-    diff(from),
-    // The branch view adds the committed paths: a push sends them.
-    mergeBase === null ? null : diff(mergeBase, from),
-    git(
+  const run = async (args: string[], input?: string | Buffer) => {
+    const result = await git(
       top,
-      ["ls-files", "--others", "--exclude-standard", "-z"],
+      args,
       signal,
-      undefined,
-      {},
+      input,
+      { GIT_NO_REPLACE_OBJECTS: "1" },
       { bytes: true },
+    )
+    if (args[0] === "config" && result.code === 1) return ""
+    return ok(result, args[0] ?? "")
+  }
+  const [{ head: uncommitted, branch, filtered }, ahead] = await Promise.all([
+    changedFiles(
+      top,
+      known.place.gitDir,
+      from,
+      mergeBase,
+      run,
+      memo.counts,
+      signal,
     ),
     own
-      ? aheadOf(top, remote?.exists === true ? remote.ref : mergeBase, signal)
+      ? aheadSince(known, mergeBase, signal).then((since) =>
+          aheadOf(top, since, signal),
+        )
       : null,
   ])
-
-  // The untracked files are in the work tree of both views. A nested
-  // repository shows as its folder, with a `/` at the end: it is not a file.
-  const untracked = ok(others, "ls-files")
-    .split("\0")
-    .filter((path) => path !== "" && !path.endsWith("/"))
-  await dropSameBinaries(top, [headDiff, baseDiff], signal, config)
-  const uncommitted = rowsOf(headDiff, untracked)
-  const branch = baseDiff === null ? null : rowsOf(baseDiff, untracked)
-  const views = {
-    uncommitted: capped(uncommitted.values()),
-    branch:
-      branch === null
-        ? null
-        : capped(
-            [...branch.values()].map((row) =>
-              uncommitted.has(row.path)
-                ? { ...row, uncommitted: true as const }
-                : row,
-            ),
-          ),
-  }
-
-  // The same path may have a different old blob in each view.
-  const shown = [...views.uncommitted.files, ...(views.branch?.files ?? [])]
-  const [counts, filtered] = await Promise.all([
-    countAll(
-      top,
-      shown.filter((row) => row.fresh === true),
-      memo,
-      signal,
-      config,
-    ),
-    // Only the listed paths of the uncommitted view, so `filtered` never
-    // holds more than `PLACE_FILES_CAP` paths.
-    filteredPaths(
-      top,
-      views.uncommitted.files.slice(0, PLACE_FILES_CAP).map((row) => row.path),
-      drivers,
-      signal,
-      {},
-      true,
-    ),
-  ])
   if (signal.aborted) throw new ChangesTimeout()
-  const listOf = (view: { files: Row[]; more: number }) => ({
-    files: view.files.map((row) => finish(row, counts)),
-    more: view.more,
-  })
   return {
-    uncommitted: listOf(views.uncommitted),
-    ...(views.branch === null || base === null
+    uncommitted: listOf(uncommitted),
+    ...(mergeBase === null || base === null
       ? {}
-      : { branch: { ...listOf(views.branch), base: base.name } }),
+      : { branch: { ...listOf(branch), base: base.name } }),
     ...(current === null
       ? {}
       : { current: current.replace(/^refs\/heads\//, "") }),
@@ -1363,7 +995,12 @@ export type ChangesTiming = {
   maxWaitMs: number
   /** The safety read while a reader is open. */
   safetyMs: number
-  /** The longest safety wait: each read that times out doubles the wait. */
+  /**
+   * The longest safety wait. Each read that times out doubles the wait, and
+   * so does each safety read that finds no change. A change, or a read that
+   * a watcher, a tool result, a turn end or a reader asked for, sets it back
+   * to `safetyMs`.
+   */
   safetyMaxMs: number
   /** The shortest time between two reads after tool results. */
   toolMs: number
@@ -1386,6 +1023,11 @@ export type ChangesWatch = {
    * read yet, and null for no folder and no git.
    */
   current(): PlaceChanges | "reading" | null
+  /**
+   * Why the last read failed, while no read since has succeeded, with the
+   * time of the next safety read. Null after a successful read.
+   */
+  failure(): ChangesError | null
   /** A reader opened the stream: a read now. The first starts the watchers. */
   open(): void
   /**
@@ -1464,6 +1106,10 @@ export function makeChangesWatch(options: {
       readChanges(folder, { limitMs: timing.limitMs, memo }))
   let memo = newChangesMemo()
   let current: PlaceChanges | null = null
+  /** Why the last read failed, or null when it succeeded. */
+  let failed: string | null = null
+  /** The failure as the frame carries it, set once the next read is timed. */
+  let failure: ChangesError | null = null
   /** A read landed since the first reader opened the stream. */
   let landed = false
   let shown = ""
@@ -1474,8 +1120,18 @@ export function makeChangesWatch(options: {
   /** Counts each start and stop, so work that one overtook does nothing. */
   let generation = 0
   let watchers: FSWatcher[] = []
+  /** The stops of the push listeners of the watch session (`onPush`). */
+  let pushStops: (() => void)[] = []
   let safety: ReturnType<typeof setTimeout> | null = null
   let safetyMs = timing.safetyMs
+  /** A read was asked for, by other than the safety timer, since one began. */
+  let stirred = false
+  /**
+   * A read failed in a way the frame does not say yet: the first failure, a
+   * new reason, or a safety read. A read that a file event or a tool asked
+   * for, and that fails for the same reason, keeps the frame and the timer.
+   */
+  let failNews = false
   let toolTimer: ReturnType<typeof setTimeout> | null = null
   let lastToolRead = Number.NEGATIVE_INFINITY
   // The paths that changed since the last read, for the ignore check.
@@ -1499,32 +1155,64 @@ export function makeChangesWatch(options: {
     const folder = options.folder()
     if (folder === undefined) return
     const own = generation
+    const asked = stirred
+    stirred = false
     let next: PlaceChanges | null
     try {
       next = await read(folder, memo)
     } catch (error) {
       if (!active() || own !== generation) return
-      if (error instanceof ChangesTimeout) {
+      // Keep the last list, or "reading" until the first successful read,
+      // and say why (spec 5.3). `request` sends it with the next read time.
+      // The folder reads relative, by its path and its real path.
+      const real = await realpath(folder).catch(() => folder)
+      if (!active() || own !== generation) return
+      failed = readFailure(error, runnerRoots([folder, real]))
+      // Only news sends a frame, and a failed safety read (a timeout too)
+      // doubles the next wait. So a repo that git refuses for good sends a
+      // frame at most once a minute, also while an agent writes files. One
+      // pass of the read loop counts once: a pass that a stir adds is no
+      // news (`failure` is set only when the loop ends).
+      if (
+        !failNews &&
+        (!asked || failure === null || failure.reason !== failed)
+      ) {
+        failNews = true
         safetyMs = Math.min(safetyMs * 2, timing.safetyMaxMs)
       }
-      // Keep the last list, or "reading" until the first successful read.
       return
     }
     if (!active() || own !== generation) return
-    safetyMs = timing.safetyMs
+    failed = null
+    failNews = false
+    // The panel shows the failure until a read succeeds, so a read that
+    // finds the same list still sends the frame that clears it.
+    const cleared = failure !== null
+    failure = null
+    const text = JSON.stringify(next)
+    const same = landed && text === shown
+    // The watchers see each change but a lost event, so a quiet tree needs
+    // the safety read less and less often. A lost event then shows within
+    // `safetyMaxMs`, and within `safetyMs` once anything else stirs.
+    // The first good read after a failed one resets the wait.
+    safetyMs =
+      same && !asked && !cleared
+        ? Math.min(safetyMs * 2, timing.safetyMaxMs)
+        : timing.safetyMs
     // A repo where the look found none (a `git init` in a folder above, or
     // one that the folder watcher missed): start its watchers.
     if (next !== null && !repoWatched) lookForRepo()
-    const text = JSON.stringify(next)
-    if (landed && text === shown) return
+    if (same && !cleared) return
     landed = true
     current = next
     shown = text
     options.changed()
   }
 
-  function request() {
+  /** Asks for a read. `fromTimer`: the safety timer asks. */
+  function request(fromTimer = false) {
     if (!active()) return
+    if (!fromTimer) stirred = true
     if (reading !== null) {
       again = true
       return
@@ -1538,6 +1226,8 @@ export function makeChangesWatch(options: {
       } while (again && active())
     })().finally(() => {
       reading = null
+      const news = failNews
+      failNews = false
       // Only a completed read knows the delay for the next safety check.
       if (
         active() &&
@@ -1546,7 +1236,17 @@ export function makeChangesWatch(options: {
         // a repo is found, a read that failed still gets the safety read.
         (!landed || current !== null || repoWatched)
       ) {
-        safety = setTimeout(request, safetyMs)
+        if (failed !== null && failure !== null && !news) {
+          // The same failure as the frame says: keep its read time.
+          const left = Math.max(0, failure.retryAt - Date.now())
+          safety = setTimeout(() => request(true), left)
+        } else {
+          safety = setTimeout(() => request(true), safetyMs)
+          if (failed !== null) {
+            failure = { reason: failed, retryAt: Date.now() + safetyMs }
+            options.changed()
+          }
+        }
         safety.unref()
       }
     })
@@ -1573,9 +1273,14 @@ export function makeChangesWatch(options: {
     const closed = watchers.length > 0
     for (const watcher of watchers) watcher.close()
     watchers = []
+    for (const stop of pushStops) stop()
+    pushStops = []
     clearTimers()
     memo = newChangesMemo()
     current = null
+    failed = null
+    failure = null
+    failNews = false
     landed = false
     shown = ""
     if (closed) watchersClosed(readAgain)
@@ -1756,6 +1461,12 @@ export function makeChangesWatch(options: {
       })
       data.on("error", ignoreError)
       watchers.push(data)
+      // A runner push writes no ref: it moves only the ahead count.
+      pushStops.push(
+        onPush((pushed) => {
+          if (pushed === commonDir) changedPath(top, null)
+        }),
+      )
       if (commonDir !== gitDir) {
         const shared = watch(commonDir, (_event, name) => {
           if (name === null || String(name) === "packed-refs") refsMoved(top)
@@ -1867,6 +1578,7 @@ export function makeChangesWatch(options: {
       if (landed || stopped) return current
       return options.folder() === undefined ? null : "reading"
     },
+    failure: () => failure,
     open() {
       if (stopped) return
       readers++

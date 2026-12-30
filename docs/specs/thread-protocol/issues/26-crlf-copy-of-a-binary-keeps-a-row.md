@@ -1,6 +1,14 @@
 # A CRLF copy of a text=auto binary may keep one extra row
 
-Status: open. Found in the review of PR 794. Measure first. Not built.
+Status: closed with no code change: the row does not show. Measured on main 28ed344b1 (git 2.54.0, macOS). Found in the review of PR 794.
+
+The measure. Each case: commit on `main`, commit the CRLF copy on a branch `feat`, check out the file again, touch it 1.1s later, then compare the read with `git status --porcelain`:
+
+| Case | The `HEAD` blob | `git status` | The read |
+| --- | --- | --- | --- |
+| `* text=auto`, a binary file (a NUL byte), LF on `main`, CRLF on `feat` | `61 00 0d 0a 62 0d 0a` (CRLF kept) | Clean | No row |
+| The same, with `*.x -diff` too | The same | Clean | No row |
+| `*.x text=auto -diff`, a text file whose committed copy holds a CR (committed before the attribute) | `61 0d 0a 62 0d 0a` | Clean | No row |
 
 Spec: [the thread protocol](../spec.md), section 5.3, the changes of the place.
 

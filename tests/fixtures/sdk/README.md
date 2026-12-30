@@ -1,6 +1,6 @@
 # SDK recordings
 
-Each `.jsonl` file is a message stream of the Claude Agent SDK, one message per line. The fake runner (`platform/runtime/fake-runner.ts`) plays them, so tests need no model. A recording of several streams has the parts `.start`, `.resume` and `.resume-2`.
+Each `.jsonl` file is a message stream of the Claude Agent SDK, one message per line. The fake query of the Claude driver (`runner/drivers/claude/fake-query.ts`) plays them, so tests need no model. A recording of several streams has the parts `.start`, `.resume` and `.resume-2`.
 
 | Recording           | What it calls                                                       |
 | ------------------- | ------------------------------------------------------------------- |
@@ -29,13 +29,11 @@ Each `.jsonl` file is a message stream of the Claude Agent SDK, one message per 
 | `live-query`        | A server in the background, fetched in a second turn, then stopped. |
 | `task-turn`         | Bash in the background, then the turn that Claude Code starts at its end. |
 
-`live-run` comes from no scenario. It joins the message shapes of `notes-plan`, `thinking` and `sandbox-builtins`, and adds `model.spend` lines, which the fake runner plays as lines of the service.
+`live-run` comes from no scenario. It joins the message shapes of `notes-plan`, `thinking` and `sandbox-builtins`, and adds `model.spend` lines, which the service of the agents in code wrote.
 
 `steer-late`, `steer-tool`, `notice-prompt`, `attachments`, `live-query` and `task-turn` are streams of one query in streaming input mode, as the runner's Claude driver runs a turn. Claude Code reads back each user message (`--replay-user-messages`), so they hold the read-backs, with the uuid that the script gave each message.
 
 `attachments` has no stream events: a delta of the Read input holds a part of the path, which the scrubber cannot find. Its data folder is under `Application Support`, so the path of the copy holds a space.
-
-No recording file calls the `pr.open` tool of the service (`pr-tools` calls the one of the runner). `tests/coding-run.test.ts` builds one at test time from `sandbox-builtins` and `defer-allow`.
 
 ## Record again
 
@@ -57,12 +55,4 @@ RECORD_PR_REPOSITORY=<owner/name> bun run scripts/record-sdk.ts pr-tools
 
 ## The sandbox recording
 
-`sandbox-builtins` is the stream of a run whose `claude` ran in its Podman sandbox with its built-in tools (M4 8). It calls Glob, Grep, Read, Edit, Write, Skill, Agent (a subagent with Glob and Bash), a slow Bash command and `bun test`. Its agent and its repository are `builtinsAgent` and `builtinsFiles` in `tests/live/sandbox-agents.ts`.
-
-It needs the plan token, the sandbox image and Podman. Its spend cap is 0.80 USD, and the run of 2026-12-05 cost about 0.10 USD:
-
-```sh
-AGENTS_LIVE_PLAN_TOKEN_FILE=<path> bun run scripts/record-sandbox.ts
-```
-
-The script also prints the growth of the live output files in the container, as a check of the command prefix (`sandbox/live-output`).
+`sandbox-builtins` is the stream of a run whose `claude` ran in a Podman sandbox with its built-in tools. It calls Glob, Grep, Read, Edit, Write, Skill, Agent (a subagent with Glob and Bash), a slow Bash command and `bun test`. The script that recorded it left with the agents in code, so no script records it again.

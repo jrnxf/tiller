@@ -1,11 +1,9 @@
-// The log of a thread and its entries (thread protocol spec 5.1), the
-// fields that the hub adds to the state of a thread (spec 5.3), and the
-// summary of a thread in the list of threads (spec 5.8). New
+// The log of a thread and its entries (thread protocol spec 5.1), and
+// the summary of a thread in the list of threads (spec 5.8). New
 // messages: their types come from these schemas. Each object schema is
 // loose, so a reader keeps the fields that it does not know (rule 7).
 import { z } from "zod"
 
-import { mailboxCommandSchema } from "./mailbox"
 import {
   sessionInfoSchema,
   sessionStateSchema,
@@ -21,7 +19,6 @@ import type { Cursor } from "./session"
  * gives it a new id, and each reader then starts from the beginning.
  */
 export const logIdSchema = z.string().min(1)
-export type LogId = z.infer<typeof logIdSchema>
 
 /**
  * One entry of a log. An entry never changes after the runner wrote it
@@ -112,48 +109,8 @@ export function parseCursor(text: Cursor): LogCursor | null {
   return parsed.success ? parsed.data : null
 }
 
-// --- What the hub adds to the state (spec 5.3) ------------------------------
-
-/** The runner of a thread, as the hub sees it. */
-export const threadOwnerSchema = z.looseObject({
-  /** The id of the runner. */
-  runner: z.string(),
-  /**
-   * The name of the runner, as its `hello` gives it, such as "Studio Mac"
-   * (hub copy spec 5.12). A hub of today leaves it out.
-   */
-  name: z.string().optional(),
-  /** Whether the line of the runner to the hub is open now. */
-  open: z.boolean(),
-  /** When the hub last heard from the runner, in ms, or null for never. */
-  heardAt: z.number().nullable(),
-})
-export type ThreadOwner = z.infer<typeof threadOwnerSchema>
-
-/** The last entry that the copy of the hub holds. */
-export const copyMarkSchema = z.looseObject({
-  seq: z.number().int().positive(),
-  /** The `at` of that entry. */
-  at: z.number(),
-})
-export type CopyMark = z.infer<typeof copyMarkSchema>
-
-/**
- * The state of a thread: the `session` frame of today, plus the fields that
- * the hub adds when it serves the thread from its copy. A runner leaves the
- * three out.
- */
-export const threadStateSchema = z.looseObject({
-  ...sessionInfoSchema.shape,
-  owner: threadOwnerSchema.optional(),
-  /** Null when the copy holds no entry yet. */
-  copy: copyMarkSchema.nullable().optional(),
-  /**
-   * The commands of the thread that the mailbox of the hub holds (spec 5.6):
-   * waiting, sent or refused. The whole list, as `queued` is.
-   */
-  mailbox: z.array(mailboxCommandSchema).optional(),
-})
+/** The state of a thread: the `session` frame, as any reader takes it. */
+export const threadStateSchema = z.looseObject(sessionInfoSchema.shape)
 export type ThreadState = z.infer<typeof threadStateSchema>
 
 // --- The pull requests of a thread (tools for threads spec 5.9) ------------
@@ -282,7 +239,7 @@ const latestKnownSchema = z.discriminatedUnion("kind", [
 /**
  * The latest event of a thread, as a kind and its values (spec 5.17). A
  * known kind with a bad value is invalid. A kind that this version does not
- * know passes as it came, so a hub that stores the summary keeps it (rule
+ * know passes as it came, so the saved copy of a device keeps it (rule
  * 7), and a reader reads it as absent (`knownLatestEvent`).
  */
 export const latestEventSchema = z.union([
@@ -319,6 +276,11 @@ export const lastResultSchema = z.looseObject({
   cancelled: z.boolean().optional(),
   /** The cause of that cancel (spec 5.19). `causeOf` reads it. */
   cause: z.string().optional(),
+  /**
+   * The turn ended a run of an automation that had nothing to report
+   * (automations spec 5.7): no push and no alert tells of it.
+   */
+  quiet: z.boolean().optional(),
 })
 export type LastResult = z.infer<typeof lastResultSchema>
 
@@ -347,6 +309,17 @@ export const limitStopSchema = z.looseObject({
 })
 export type LimitStop = z.infer<typeof limitStopSchema>
 
+/**
+ * What the whole thread spent (spec 5.17): the sum of `queryCostUsd` of
+ * each `cost`, and the count of steps that the folds of the turns show.
+ * `usd` is null when the log holds no `cost`.
+ */
+export const threadSpentSchema = z.looseObject({
+  usd: z.number().nullable(),
+  steps: z.number().int().nonnegative(),
+})
+export type ThreadSpent = z.infer<typeof threadSpentSchema>
+
 // --- The summary of a thread (spec 5.8) -------------------------------------
 
 /**
@@ -366,10 +339,65 @@ export const threadTaskSchema = z.looseObject({
 })
 export type ThreadTask = z.infer<typeof threadTaskSchema>
 
+/** The states of the setup of a worktree (runner issue 30). */
+export type ThreadSetup = "running" | "done" | "failed" | "skipped"
+
+/** The `worktree` of a summary (runner spec 5.12). */
+export const threadWorktreeSchema = z.looseObject({
+  changed: z.number().int().nonnegative(),
+  ahead: z.number().int().nonnegative().nullable(),
+  removed: z.boolean(),
+  /**
+   * The setup steps of the worktree (runner issue 30): `skipped` with no
+   * file or no approval. An app reads a value that it does not know as no
+   * state. Left out when the runner has run no setup since it started.
+   */
+  setup: z.string().optional(),
+})
+export type ThreadWorktree = z.infer<typeof threadWorktreeSchema>
+
+/** The most subagents that a summary lists (thread family spec 5.1). */
+export const SUBAGENTS_MAX = 30
+/** The longest title of a subagent in a summary. */
+export const SUBAGENT_TITLE_MAX = 80
+
+/** One subagent of a thread: an Agent call of the main model. */
+export const subagentSchema = z.looseObject({
+  /** The tool call id of the Agent call. */
+  id: z.string(),
+  /** What it does, in the words of the agent. Absent until the input comes. */
+  title: z.string().optional(),
+  /** The `seq` of the `step.start` of the call, so the chat can open there. */
+  seq: z.number().int().nonnegative(),
+  startedAt: z.number(),
+  /** Absent while the subagent works. */
+  endedAt: z.number().optional(),
+  /**
+   * How it ended when it did not end well: `error` or `stopped`. A reader
+   * takes a value that it does not know as an end like any other.
+   */
+  end: z.string().optional(),
+})
+export type Subagent = z.infer<typeof subagentSchema>
+
+/** The `subagents` of a summary. */
+export const threadSubagentsSchema = z.looseObject({
+  /** Each Agent call of the main model in the log. */
+  total: z.number().int().nonnegative(),
+  /** The newest `SUBAGENTS_MAX` by start, oldest first. */
+  list: z.array(subagentSchema),
+})
+export type ThreadSubagents = z.infer<typeof threadSubagentsSchema>
+
+/** The automation that started a thread, with its name at that time. */
+export const startedBySchema = z.looseObject({
+  id: z.string(),
+  name: z.string(),
+})
+
 /**
- * One thread in the list of threads: `GET /v1/threads`, `GET
- * /v1/threads/events`, and the `index` frame of the line. A runner leaves
- * out the two fields of the hub.
+ * One thread in the list of threads: `GET /v1/threads` and
+ * `GET /v1/threads/events`.
  */
 export const threadSummarySchema = z.looseObject({
   /** The id of the thread. */
@@ -387,14 +415,50 @@ export const threadSummarySchema = z.looseObject({
   model: z.string(),
   /** The id of the parent thread, for a child thread. */
   parent: z.uuid().optional(),
+  /**
+   * The automation that started the thread (automations spec 5.15): the
+   * sender of its first message. A thread that the owner or another thread
+   * started leaves it out, and so does an older runner.
+   */
+  startedBy: startedBySchema.optional(),
   /** The active turn to name in `turn.cancel`. Absent when idle. */
   turn: z.string().optional(),
   /** The `at` of the first entry of the log, or null for a log with no entry. */
   firstAt: z.number().nullable(),
-  /** The `at` of the last entry of the log, or null for a log with no entry. */
+  /**
+   * The `at` of the last entry of the log that counts as work of the thread
+   * (`foldPlace`), or null for a log with no such entry. It is the place of
+   * the thread in the list. While the thread is `failed`, the entries of a
+   * quiet run count too (automations spec 5.7).
+   */
   lastAt: z.number().nullable(),
   /** The last `seq` of the log, or 0 for a log with no entry. */
   seq: z.number().int().nonnegative(),
+  /**
+   * The last `seq` that is not the line of a reminder, when the log goes on
+   * with such lines after it. A reminder makes the thread unread, but a
+   * failure that the owner saw is no new failure (spec 5.18).
+   */
+  workSeq: z.number().int().nonnegative().optional(),
+  /**
+   * The last `seq` of a turn that moved the thread (`foldPlace`), or 0. A
+   * rename or a quiet run leaves it, so it tells a snooze of news. While the
+   * thread is `failed`, a failed restart counts too. An older runner leaves
+   * it out.
+   */
+  newsSeq: z.number().int().nonnegative().optional(),
+  /**
+   * The settle of the thread (thread sections spec 4.1): its time in ms, and
+   * the `newsSeq` of the thread then. News after that `seq` ends it. A thread
+   * with none, or an older runner, leaves it out.
+   */
+  settled: z
+    .looseObject({ at: z.number(), seq: z.number().int().nonnegative() })
+    .optional(),
+  /** The snooze of the thread: when it ends and when it was set, in ms. */
+  snooze: z.looseObject({ until: z.number(), at: z.number() }).optional(),
+  /** When the owner took the thread back into the active list, in ms. */
+  returnedAt: z.number().optional(),
   archived: z.boolean(),
   /**
    * The pull requests of the thread, merged and closed ones too. A runner
@@ -412,6 +476,21 @@ export const threadSummarySchema = z.looseObject({
    * the order that the agent lists them. A source with none leaves it out.
    */
   tasks: z.array(threadTaskSchema).optional(),
+  /**
+   * The changes of a worktree place (runner spec 5.12), read at the end of
+   * each turn: the count of changed files, the count of commits ahead of
+   * the upstream branch (null with no upstream), and whether the folder is
+   * gone. A thread that runs in no worktree leaves it out.
+   */
+  worktree: threadWorktreeSchema.optional(),
+  /**
+   * The options whose change waits for a new agent process (runner spec
+   * 5.13): `model`, `mode` or `effort`. The live query and its tasks run on
+   * until the next message of the owner starts that process, and the list
+   * clears then. A source with none leaves it out. A reader skips a value
+   * that it does not know.
+   */
+  pending: z.array(z.string()).optional(),
   /**
    * When the state took its name now, in ms, on the clock of the runner
    * (spec 5.17). A source that does not say leaves it out.
@@ -431,10 +510,18 @@ export const threadSummarySchema = z.looseObject({
   lastCardAnswer: cardAnswerSchema.nullable().optional(),
   /** The limit that stopped the turn of the last result, or null. */
   limit: limitStopSchema.nullable().optional(),
-  /** Hub only: the runner of the thread and whether its line is open now. */
-  owner: threadOwnerSchema.optional(),
-  /** Hub only: how many commands of the thread wait in the mailbox. */
-  mailboxWaiting: z.number().int().nonnegative().optional(),
+  /**
+   * What the whole thread spent (spec 5.17), so a view that holds only a
+   * tail of the log shows the spend of each turn. A source that does not
+   * say leaves it out.
+   */
+  spent: threadSpentSchema.optional(),
+  /**
+   * The subagents of the thread (thread family spec 5.1), so a view of many
+   * threads reads no log. A thread with none leaves it out, and so does a
+   * thread of a provider that marks no subagent.
+   */
+  subagents: threadSubagentsSchema.optional(),
 })
 export type ThreadSummary = z.infer<typeof threadSummarySchema>
 
@@ -464,4 +551,32 @@ export function matchesArchived(
   filter: ArchivedFilter,
 ): boolean {
   return summary.archived === (filter === "only")
+}
+
+/**
+ * Whether an entry counts in `lastAt` of the summary, so it moves the thread
+ * up the list. A link by branch, a failed restart, a stop of a task and the
+ * end of the tasks by a new process are the runner's own facts, not work of
+ * the thread: an idle thread keeps its place and its age. Claude Code sorts
+ * its sessions by the last message, and the end of a background task does
+ * not move one up. A thread that leaves the archive goes back to its place
+ * (`foldPlace` keeps it): an automation takes its thread out before it knows
+ * of any news. A mode that the agent changes is part of its turn.
+ *
+ * The entries of a quiet run need `foldPlace`.
+ */
+export function movesThread(event: {
+  type: string
+  by?: unknown
+  archived?: unknown
+}): boolean {
+  if (event.type === "pr.link") return event.by !== "branch"
+  if (event.type === "thread.update") {
+    return event.archived !== false && event.by !== "agent"
+  }
+  return (
+    event.type !== "restart.failed" &&
+    event.type !== "task.stopped" &&
+    event.type !== "tasks.ended"
+  )
 }

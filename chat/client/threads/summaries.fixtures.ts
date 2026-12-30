@@ -2,11 +2,12 @@
 // shell issue 04, item 11), with each gap field of spec 5.24 filled. They
 // are no fake source: the screens use the fake source of the thread screens.
 // Test data only: no screen imports it.
-import type { LastResult } from "../../protocol"
+import { needsYouOf, type LastResult } from "../../protocol"
+
 import type { ThreadRow } from "./gaps"
 
 export const RUNNER_ID = "runner-mac"
-export const HUB_RUNNER_ID = "runner-other-mac"
+export const OTHER_RUNNER_ID = "runner-other-mac"
 
 /** 12:00 UTC on 2026-12-20. */
 export const NOW = Date.UTC(2026, 11, 20, 12)
@@ -30,7 +31,7 @@ export function threadId(): string {
 
 /** A summary of the runner of this Mac, with no gap field. */
 export function summary(more: Partial<ThreadRow> = {}): ThreadRow {
-  return {
+  const row: ThreadRow = {
     id: threadId(),
     runner: RUNNER_ID,
     title: "Fix the login form",
@@ -45,6 +46,13 @@ export function summary(more: Partial<ThreadRow> = {}): ThreadRow {
     archived: false,
     ...more,
   }
+  // The mark of the wire, as a runner sets it at NOW (protocol 5.18).
+  return "needsYou" in more
+    ? row
+    : {
+        ...row,
+        needsYou: needsYouOf(row, { seenSeq: row.seenSeq ?? 0, now: NOW }),
+      }
 }
 
 /** A summary with each gap field filled, on top of `more`. */
@@ -59,7 +67,6 @@ export function gapSummary(more: Partial<ThreadRow> = {}): ThreadRow {
     pullRequests: [],
     uncommitted: null,
     toPush: null,
-    snoozedUntil: null,
     ...more,
   })
 }
@@ -67,7 +74,7 @@ export function gapSummary(more: Partial<ThreadRow> = {}): ThreadRow {
 /**
  * One thread of each kind the list shows, each gap field filled. Four of
  * them need you: the approval, the unseen failed turn, the cut turn and the
- * limit.
+ * limit. The failed turn that the owner saw does not.
  */
 export function fixtureThreads(): ThreadRow[] {
   return [
@@ -93,6 +100,13 @@ export function fixtureThreads(): ThreadRow[] {
       state: "idle",
       seq: 20,
       seenSeq: 14,
+      lastResult: lastResult("error", "error_during_execution"),
+    }),
+    gapSummary({
+      title: "Pin the lockfile",
+      state: "failed",
+      seq: 16,
+      seenSeq: 16,
       lastResult: lastResult("error", "error_during_execution"),
     }),
     gapSummary({

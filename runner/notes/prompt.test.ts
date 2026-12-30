@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 
 import { fencedBlock, notePlaces, notesBlock } from "./prompt"
 
-import type { Entry, Note } from "@jrnxf/agents/chat/protocol"
+import type { Entry, Note } from "@jrnxf/tiller/chat/protocol"
 
 describe("the notes block", () => {
   // Notes issue 02, test 1, and "done when" item 6. Bug: a copy or a comment

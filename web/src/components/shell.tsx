@@ -1,4 +1,4 @@
-import { type ListThread } from "@jrnxf/agents/chat/client"
+import { familyChildrenOf, type ListThread } from "@jrnxf/tiller/chat/client"
 import {
   Outlet,
   useNavigate,
@@ -8,38 +8,27 @@ import {
 import * as React from "react"
 
 import { type MenuCommand } from "../../../desktop/contract"
-import { useRun } from "@/api/queries"
-import { HandoffDialogProvider } from "@/app/handoff-dialog-state"
-import { LiveRunsProvider } from "@/app/live-runs"
-import { StartDialogProvider, useStartDialog } from "@/app/start-dialog-state"
+import { useAutomationChanges } from "@/api/automations"
+import { useDevicePush, useMachinePushes } from "@/api/device-push"
+import { keepAutomations } from "@/api/keep-automations"
+import { useOutboxWake } from "@/api/outbox"
+import { hasProtocolSource } from "@/api/protocol-source"
 import {
   ThreadListProvider,
-  useHasHub,
-  useRefreshHostThreads,
   useThreadList,
   useThreadListSnapshot,
 } from "@/app/thread-list"
 import { ArchivedView } from "@/components/archived-view"
-import { CredentialBanner } from "@/components/credential-banner"
 import { bandsOpenMs, useFullList } from "@/components/full-list"
-import { HandoffDialog } from "@/components/handoff-dialog"
 import { KeyList } from "@/components/key-list"
-import {
-  newThreadPage,
-  newThreadTo,
-  settingsScreen,
-  workspaceOf,
-  workspacePaths,
-  type WorkspacePath,
-} from "@/components/nav"
-import { usePushState } from "@/components/notifications-setting"
+import { newThreadTo, screens } from "@/components/nav"
 import { SidebarHiddenContext, SidebarSheetContext } from "@/components/page"
 import { Palette, type PaletteActions } from "@/components/palette"
 import { PhoneHomeContext } from "@/components/phone-home"
-import { MarkHubContext } from "@/components/repo-mark"
 import { RowMenu, useRowActions } from "@/components/row-menu"
 import { useRunnerSlots } from "@/components/runner-state"
-import { StartDialog } from "@/components/start-dialog"
+import { SettingsDialog } from "@/components/settings/settings-dialog"
+import { useSettings } from "@/components/settings/use-settings"
 import { ThinSidebar } from "@/components/thin-sidebar"
 import {
   Sheet,
@@ -49,13 +38,13 @@ import {
 } from "@/components/ui/sheet"
 import { Toaster } from "@/components/ui/toast"
 import { UpdateRow } from "@/components/update-row"
+import { WidthEdge } from "@/components/width-edge"
 import { WindowCorner } from "@/components/window-bar"
 import {
   OpenGroupContext,
-  QuotaMeta,
+  QuotaButton,
   flashGroup,
 } from "@/components/workspace/parts"
-import { SectionSidebar } from "@/components/workspace/section-sidebar"
 import { isPhoneNow, WIDE_QUERY } from "@/hooks/use-media-query"
 import {
   isKey,
@@ -65,29 +54,27 @@ import {
   menuKeys,
   type KeyRow,
 } from "@/lib/keys"
-import { readsHost, shell } from "@/lib/shell"
+import { atDoor, shell } from "@/lib/shell"
 import { openLayer, shortcutKey } from "@/lib/shortcut"
+import {
+  clampWidth,
+  closesAt,
+  cssWidth,
+  readWidth,
+  SIDEBAR,
+  SIDEBAR_ROOM_CSS,
+  sidebarRoom,
+  writeWidth,
+} from "@/lib/side-width"
 import { toggleTerminal } from "@/lib/terminal"
 import { useThreadAtEnd } from "@/lib/thread-at-end"
+import {
+  nextThreadView,
+  openThreadId,
+  toggleFamilySubagents,
+  useThreadView,
+} from "@/lib/thread-views"
 import { cn } from "@/lib/utils"
-
-/**
- * The agent and the thread of the open page: the agent page, the thread page,
- * or the page of a run.
- */
-function useOpenPage(pathname: string) {
-  // The run page reads the same query, so this adds no request. The shell
-  // reads no run of a host (desktop shell spec 5.4).
-  const openRun = useRun(
-    readsHost ? /^\/runs\/([^/]+)/.exec(pathname)?.[1] : undefined,
-  )
-  return {
-    agent:
-      /^\/agents\/([^/]+)/.exec(pathname)?.[1] ?? openRun.data?.run.agentId,
-    thread:
-      /^\/threads\/([^/]+)/.exec(pathname)?.[1] ?? openRun.data?.run.chain,
-  }
-}
 
 /** A value of this device, read before the first paint, so nothing moves. */
 function readKept(key: string): string | null {
@@ -106,8 +93,7 @@ function writeKept(key: string, value: string) {
   }
 }
 
-const HIDDEN_KEY = "agents:sidebar-hidden"
-const WORKSPACE_KEY = "agents:workspace-last"
+const HIDDEN_KEY = "tiller:sidebar-hidden"
 
 /** The sidebar that ⌘B hides on a wide window, kept on this device. */
 function useSidebarHidden() {
@@ -123,31 +109,68 @@ function useSidebarHidden() {
   return React.useMemo(() => ({ hidden, set }), [hidden, set])
 }
 
-/**
- * The Workspace screen that the Workspace row opens: the last one the owner
- * used, or Agents the first time (spec 5.12).
- */
-function useLastWorkspace(pathname: string): WorkspacePath {
-  const open = workspaceOf(pathname)
-  const [last, setLast] = React.useState<WorkspacePath>(() => {
-    const kept = readKept(WORKSPACE_KEY)
-    return workspacePaths.find((path) => path === kept) ?? "/agents"
-  })
-  if (open !== null && open !== last) setLast(open)
-  React.useEffect(() => {
-    writeKept(WORKSPACE_KEY, last)
-  }, [last])
-  return last
-}
+const sidebarCss = (width: number) => cssWidth(SIDEBAR, width, SIDEBAR_ROOM_CSS)
 
 /**
- * The page of the thread list that "‹ Threads" of the section sidebar opens
- * again: the last page outside the Workspace, or the new thread page.
+ * The width of the sidebar and its edge. A drag writes the width to the
+ * window box and not to the state, so no move draws the rows of the list
+ * again. A drag to the edge of the window hides the sidebar, and the same drag
+ * back shows it. A hidden sidebar has no edge, and it keeps the width it had
+ * before the drag.
  */
-function useLastThreadsPath(pathname: string): string {
-  const [last, setLast] = React.useState("/")
-  if (workspaceOf(pathname) === null && pathname !== last) setLast(pathname)
-  return last
+function useSidebarWidth(
+  { hidden, set }: { hidden: boolean; set: (hidden: boolean) => void },
+  box: React.RefObject<HTMLDivElement | null>,
+) {
+  const [width, setWidth] = React.useState(() => readWidth(SIDEBAR))
+  // What the drag shows now, between renders.
+  const live = React.useRef({ width, hidden })
+  React.useEffect(() => {
+    live.current.hidden = hidden
+  }, [hidden])
+  const show = (next: number) => {
+    live.current.width = next
+    box.current?.style.setProperty("--sidebar-width", sidebarCss(next))
+  }
+  const keep = (next: number) => {
+    show(next)
+    setWidth(next)
+    writeWidth(SIDEBAR, next)
+  }
+  const edge = (
+    <WidthEdge
+      slot="sidebar-edge"
+      label="Width of the sidebar"
+      side="left"
+      width={hidden ? 0 : width}
+      min={SIDEBAR.min}
+      measure={() => clampWidth(SIDEBAR, width, sidebarRoom(window.innerWidth))}
+      onDrag={(next) => {
+        const close = closesAt(SIDEBAR, next)
+        show(
+          close
+            ? width
+            : clampWidth(SIDEBAR, next, sidebarRoom(window.innerWidth)),
+        )
+        if (close === live.current.hidden) return
+        live.current.hidden = close
+        set(close)
+      }}
+      onDone={() => {
+        if (live.current.width !== width) keep(live.current.width)
+      }}
+      onReset={() => keep(SIDEBAR.initial)}
+      className={cn(
+        "z-30 hidden md:block",
+        // While a drag hides the sidebar, the edge waits at the side of the
+        // window, under the window corner.
+        hidden
+          ? "top-13 left-0 cursor-e-resize after:left-0 after:translate-x-0"
+          : "left-[calc(var(--sidebar-width)-0.25rem)]",
+      )}
+    />
+  )
+  return { css: sidebarCss(width), edge }
 }
 
 const FOCUS_EVENTS = ["focus", "blur", "pageshow", "pagehide"] as const
@@ -174,8 +197,7 @@ function useWindowFocused(): boolean {
  * The owner saw the open thread of this Mac up to its last entry: the view
  * is open, the window has the focus and the last entry is in view
  * (protocol 5.16). A window in the background writes no mark. The store
- * writes to the source at most once each 2s for each thread. A host thread
- * keeps the seen mark of its run page.
+ * writes to the source at most once each 2s for each thread.
  */
 function useMarkSeen(thread: string | undefined) {
   const list = useThreadList()
@@ -187,14 +209,13 @@ function useMarkSeen(thread: string | undefined) {
       ? undefined
       : snapshot.threads.find((row) => row.summary.id === thread)
   const seq = open?.summary.seq
-  const local = open !== undefined && open.place !== "host"
   React.useEffect(() => {
-    if (thread === undefined || !local || seq === undefined) return
+    if (thread === undefined || seq === undefined) return
     if (!focused || !atEnd) return
     list.markSeen(thread).catch(() => {
       // The local mark is kept. Only a source write can fail.
     })
-  }, [list, local, seq, thread, focused, atEnd])
+  }, [list, seq, thread, focused, atEnd])
 }
 
 /**
@@ -253,7 +274,7 @@ function menuCommandOf(event: KeyboardEvent): MenuCommand | null {
 function threadAfter(open: string | undefined, step: 1 | -1): string | null {
   const ids = [
     ...document.querySelectorAll<HTMLElement>(
-      '[data-slot="sidebar-aside"] :is([data-slot="thin-row"], [data-slot="archived-row"])',
+      '[data-slot="sidebar-aside"] :is([data-slot="thin-row"], [data-slot="need-card"], [data-slot="archived-row"])',
     ),
   ]
     .map((row) => row.dataset.thread)
@@ -264,18 +285,21 @@ function threadAfter(open: string | undefined, step: 1 | -1): string | null {
 }
 
 function ShellBody() {
-  // This browser posts its push subscription again on each page load, so
-  // the row of the service stays the one of this browser.
-  usePushState()
+  // A page from the door of a runner posts its push subscription again on each
+  // load, to that runner and to each other machine. So the row of each one
+  // stays the one of this browser.
+  useDevicePush()
+  useMachinePushes()
+  useAutomationChanges(keepAutomations)
+  useOutboxWake()
   const pathname = useRouterState({ select: (s) => s.location.pathname })
-  const href = useRouterState({ select: (s) => s.location.href })
-  const open = useOpenPage(pathname)
-  const workspace = useLastWorkspace(pathname)
+  const openId = openThreadId(pathname)
   const sidebar = useSidebarHidden()
-  const hub = useHasHub()
-  const { state: startDialog } = useStartDialog()
+  const box = React.useRef<HTMLDivElement>(null)
+  const sidebarWidth = useSidebarWidth(sidebar, box)
   const navigate = useNavigate()
   const router = useRouter()
+  const settingsDialog = useSettings()
   const [menuOpen, setMenuOpen] = React.useState(false)
   const [sheetOpen, setSheetOpen] = React.useState(false)
   // The "Needs you" filter of the sidebar and of the sheet: one state, so
@@ -286,28 +310,11 @@ function ShellBody() {
   // The key list (⌘/).
   const [keysOpen, setKeysOpen] = React.useState(false)
   const openSheet = React.useCallback(() => setSheetOpen(true), [])
-  useMarkSeen(open.thread)
-  useOpenThread(open.thread)
+  useMarkSeen(openId)
+  useOpenThread(openId)
   const fullList = useFullList()
   const { shrink: shrinkFullList } = fullList
-  const threadsTo = useLastThreadsPath(pathname)
-  // A Workspace screen swaps the thread list for the section sidebar (spec
-  // 5.12). The full list is the thread list, so it shows over any screen.
-  // `sheetThreads` shows the thread list in the sheet over a Workspace
-  // screen, until the sheet closes.
-  const [sheetThreads, setSheetThreads] = React.useState(false)
-  // Every close of the sheet goes through here, so the next open of the
-  // sheet on a Workspace screen shows the section sidebar again.
-  const closeSheet = React.useCallback(() => {
-    setSheetOpen(false)
-    setSheetThreads(false)
-  }, [])
-  const openSheetThreads = React.useCallback(() => {
-    setSheetThreads(true)
-    setSheetOpen(true)
-  }, [])
-  const section = workspaceOf(pathname) !== null && !fullList.mounted
-  const sheetSection = workspaceOf(pathname) !== null && !sheetThreads
+  const closeSheet = React.useCallback(() => setSheetOpen(false), [])
 
   // Another page shrinks the full list: the page opens under it.
   const shownPath = React.useRef(pathname)
@@ -322,32 +329,31 @@ function ShellBody() {
     [sidebar],
   )
 
-  // The last page that is not a Workspace screen, with its query: Esc on a
-  // Workspace screen goes back to it (spec 5.16).
-  const [lastPlace, setLastPlace] = React.useState<string>(newThreadPage.to)
-  if (workspaceOf(pathname) === null && href !== lastPlace) {
-    setLastPlace(href)
-  }
-
   const rowActions = useRowActions()
   const snapshot = useThreadListSnapshot()
   const openThread =
-    open.thread === undefined
+    openId === undefined
       ? undefined
-      : (snapshot.all.find((row) => row.summary.id === open.thread) ??
-        snapshot.archived.find((row) => row.summary.id === open.thread))
+      : (snapshot.all.find((row) => row.summary.id === openId) ??
+        snapshot.archived.find((row) => row.summary.id === openId))
+
+  // The views of the open thread (thread family spec 5.2). A thread with no
+  // child thread has only its chat.
+  const { view: threadView, show: showThreadView } = useThreadView(openId)
+  const hasViews =
+    openId !== undefined &&
+    familyChildrenOf(
+      snapshot.all.map(({ summary }) => summary),
+      openId,
+    ).length > 0
 
   /** Shows the "Needs you" filter in the sidebar, or in the sheet. */
   const showNeedsYou = React.useCallback(() => {
     setNeedsOnly(true)
     setArchivedOpen(false)
-    // A Workspace screen shows the section sidebar, which has no filter, so
-    // a wide window goes back to the threads.
-    if (window.matchMedia(WIDE_QUERY).matches) {
-      sidebar.set(false)
-      if (section) void navigate({ to: threadsTo })
-    } else openSheetThreads()
-  }, [sidebar, section, navigate, threadsTo, openSheetThreads])
+    if (window.matchMedia(WIDE_QUERY).matches) sidebar.set(false)
+    else openSheet()
+  }, [sidebar, openSheet])
 
   /**
    * The commands of the key table and of the menus of the main process: a
@@ -360,12 +366,20 @@ function ShellBody() {
           // The phone opens it above its home list (issue 09).
           void navigate({
             to: newThreadTo(isPhoneNow()),
-            search: open.agent === undefined ? {} : { agent: open.agent },
             state: { startFocus: true },
           })
           return
+        case "new-thread-no-folder":
+          // The phone page has no "No project" yet (no-folder threads spec,
+          // open question 2): it opens as New thread.
+          void navigate({
+            to: newThreadTo(isPhoneNow()),
+            state: { startFocus: true, noFolder: true },
+          })
+          return
         case "settings":
-          void navigate({ to: settingsScreen.to })
+          // The dialog opens over the page, at its last section.
+          settingsDialog.open()
           return
         case "sidebar":
           if (fullList.full) {
@@ -385,12 +399,15 @@ function ShellBody() {
           if (needsOnly) setNeedsOnly(false)
           else showNeedsYou()
           return
+        case "automations":
+          // The page can be open already, under the full list or the sheet.
+          fullList.shrink()
+          closeSheet()
+          void navigate({ to: screens.automations.to })
+          return
         case "next-thread":
         case "previous-thread": {
-          const id = threadAfter(
-            open.thread,
-            command === "next-thread" ? 1 : -1,
-          )
+          const id = threadAfter(openId, command === "next-thread" ? 1 : -1)
           if (id !== null) {
             void navigate({
               to: "/threads/$threadId",
@@ -410,19 +427,20 @@ function ShellBody() {
           return
         case "terminal":
           // Only a thread of this Mac has a drawer: elsewhere it does nothing.
-          if (open.thread !== undefined) toggleTerminal(open.thread)
+          if (openId !== undefined) toggleTerminal(openId)
           return
       }
     },
     [
       navigate,
       router,
-      open.agent,
-      open.thread,
+      settingsDialog,
+      openId,
       fullList,
       sidebar,
       needsOnly,
       showNeedsYou,
+      closeSheet,
     ],
   )
 
@@ -440,7 +458,6 @@ function ShellBody() {
       }
       // The keys with ⌘ work from a field too.
       if (matchesKey(event, "palette")) {
-        if (startDialog.open) return
         event.preventDefault()
         // Another layer keeps the keys: the palette does not open over it.
         if (!menuOpen && layerOpen()) return
@@ -468,16 +485,25 @@ function ShellBody() {
         } else if (needsOnly) {
           event.preventDefault()
           setNeedsOnly(false)
-        } else if (workspaceOf(pathname) !== null) {
-          event.preventDefault()
-          void navigate({ href: lastPlace })
         }
         return
       }
-      // S snoozes the open thread until tomorrow (spec 5.17).
+      // S snoozes the open thread until tomorrow, and wakes a snoozed one.
       if (isKey(key, "snooze") && openThread !== undefined) {
         event.preventDefault()
-        void rowActions.snooze(openThread)
+        void rowActions.toggleSnoozed(openThread)
+        return
+      }
+      // E settles the open thread, and takes a settled one back.
+      if (isKey(key, "settle") && openThread !== undefined) {
+        event.preventDefault()
+        void rowActions.toggleSettled(openThread)
+        return
+      }
+      // V goes to the next view of the open thread, as its switch does.
+      if (isKey(key, "thread-view-next") && hasViews) {
+        event.preventDefault()
+        showThreadView(nextThreadView(threadView))
         return
       }
       // The one-key N is for the browser, where ⌘N opens a window. The
@@ -490,17 +516,16 @@ function ShellBody() {
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [
-    startDialog.open,
     menuOpen,
     runCommand,
     archivedOpen,
     needsOnly,
-    pathname,
-    lastPlace,
-    navigate,
     openThread,
     rowActions,
     closeSheet,
+    hasViews,
+    threadView,
+    showThreadView,
   ])
 
   const runCommandRef = React.useRef(runCommand)
@@ -534,12 +559,9 @@ function ShellBody() {
   }, [shrinkFullList, closeSheet])
 
   const openMenu = React.useCallback(() => setMenuOpen(true), [])
-  // The phone home list: search opens the palette, and the Workspace button
-  // opens the last Workspace screen (thread screens issue 09).
-  const phoneHome = React.useMemo(
-    () => ({ openSearch: openMenu, workspace }),
-    [openMenu, workspace],
-  )
+  // The phone home list: search opens the palette (thread screens issue
+  // 09).
+  const phoneHome = React.useMemo(() => ({ openSearch: openMenu }), [openMenu])
   const setSidebarHidden = sidebar.set
   // "Open" on a repository row (spec 5.13): the full list on a wide window,
   // the thread list in the sheet on a narrow one, then a flash on the group.
@@ -552,10 +574,10 @@ function ShellBody() {
       if (window.matchMedia(WIDE_QUERY).matches) {
         setSidebarHidden(false)
         growFullList()
-      } else openSheetThreads()
+      } else openSheet()
       setFlash({ key })
     },
-    [growFullList, setSidebarHidden, openSheetThreads],
+    [growFullList, setSidebarHidden, openSheet],
   )
   React.useEffect(() => {
     if (flash === null) return
@@ -578,6 +600,24 @@ function ShellBody() {
       "full-list": () => {
         if (!fullList.full) runCommand("full-list")
       },
+      // Only a window with a thread source starts a thread with no folder.
+      ...(hasProtocolSource()
+        ? { "new-thread-no-folder": () => runCommand("new-thread-no-folder") }
+        : {}),
+      ...(hasViews
+        ? {
+            "thread-view-chat": () => showThreadView("chat"),
+            "thread-view-tree": () => showThreadView("tree"),
+            "thread-view-timeline": () => showThreadView("timeline"),
+            ...(threadView === "chat"
+              ? {}
+              : { "family-subagents": toggleFamilySubagents }),
+          }
+        : {}),
+      settings: () => settingsDialog.open(),
+      ...(atDoor ? {} : { machines: () => settingsDialog.open("machines") }),
+      usage: () => settingsDialog.open("usage"),
+      repositories: () => settingsDialog.open("repositories"),
       archived: () => {
         fullList.shrink()
         setArchivedOpen(true)
@@ -593,171 +633,157 @@ function ShellBody() {
           ].find((button) => button.checkVisibility()) ?? null
       },
     }),
-    [showNeedsYou, fullList, runCommand, sidebar],
+    [
+      showNeedsYou,
+      fullList,
+      runCommand,
+      sidebar,
+      settingsDialog,
+      hasViews,
+      threadView,
+      showThreadView,
+    ],
   )
   // The runner states (desktop shell spec 5.5). The browser build shows none.
   const runnerSlots = useRunnerSlots()
   const sidebarProps = {
     needsOnly,
     onNeedsOnly: setNeedsOnly,
-    selectedThread: open.thread,
-    agent: open.agent,
-    workspace,
-    workspaceActive: workspaceOf(pathname) !== null,
+    selectedThread: openId,
     onSearch: openMenu,
     // The runner states (spec 5.5) and the update row of the app (spec
     // 5.21).
     slots: {
       ...runnerSlots,
       foot: <UpdateRow />,
-      // The quota of the plan week (spec 5.12). Nothing with no hub.
-      workspaceMeta: <QuotaMeta />,
+      // The quota of the plan week, beside Settings (settings dialog spec
+      // 5.2). Nothing with no sample.
+      quota: <QuotaButton />,
+      openArchived: () => {
+        paletteActions.archived?.()
+      },
       rowActions: rowMenuOf,
     },
   }
-  const sectionProps = {
-    threadsTo,
-    agent: open.agent,
-    onSearch: openMenu,
-  }
   return (
-    <MarkHubContext.Provider value={hub}>
-      <OpenGroupContext.Provider value={openGroup}>
-        <SidebarSheetContext.Provider value={openSheet}>
-          <SidebarHiddenContext.Provider value={hiddenValue}>
-            {/* The full list grows over the page from the left edge of this box. */}
-            <div className="relative flex h-full min-w-0">
-              <WindowCorner
-                hidden={sidebar.hidden}
-                onToggle={() => {
-                  if (sidebar.hidden) {
-                    sidebar.set(false)
-                    return
-                  }
-                  fullList.shrink()
-                  sidebar.set(true)
-                }}
-              />
-              <aside
-                data-slot="sidebar-aside"
-                className={cn(
-                  "hidden w-58 shrink-0 border-r",
-                  !sidebar.hidden && "md:flex",
-                )}
-              >
-                {archivedOpen ? (
-                  <ArchivedView
-                    selectedThread={open.thread}
-                    onBack={() => setArchivedOpen(false)}
-                    className="w-full"
-                  />
-                ) : section ? (
-                  <SectionSidebar {...sectionProps} className="w-full" />
-                ) : (
-                  <ThinSidebar
-                    {...sidebarProps}
-                    fullList={fullList}
-                    className="w-full"
-                  />
-                )}
-              </aside>
-              {/* The full list covers the page: no focus, no click, no key. */}
-              <div
-                data-slot="main-column"
-                inert={fullList.full}
-                className="flex min-w-0 flex-1 flex-col"
-              >
-                <CredentialBanner />
-                <main data-slot="main" className="min-h-0 min-w-0 flex-1">
-                  <PhoneHomeContext.Provider value={phoneHome}>
-                    <Outlet />
-                  </PhoneHomeContext.Provider>
-                </main>
-              </div>
-            </div>
-            <Sheet
-              open={sheetOpen}
-              onOpenChange={(next) => (next ? openSheet() : closeSheet())}
-            >
-              <SheetContent
-                side="left"
-                showCloseButton={false}
-                data-slot="sidebar-sheet"
-                className="gap-0 bg-sidebar data-[side=left]:w-64"
-              >
-                <SheetTitle className="sr-only">Menu</SheetTitle>
-                <SheetDescription className="sr-only">
-                  The threads by repository, and the Workspace.
-                </SheetDescription>
-                {archivedOpen ? (
-                  <ArchivedView
-                    selectedThread={open.thread}
-                    onBack={() => setArchivedOpen(false)}
-                    onNavigate={closeSheet}
-                    className="h-full"
-                  />
-                ) : sheetSection ? (
-                  <SectionSidebar
-                    {...sectionProps}
-                    onSearch={() => {
-                      closeSheet()
-                      openMenu()
-                    }}
-                    onNavigate={closeSheet}
-                    className="h-full"
-                  />
-                ) : (
-                  <ThinSidebar
-                    {...sidebarProps}
-                    onSearch={() => {
-                      closeSheet()
-                      openMenu()
-                    }}
-                    onNavigate={closeSheet}
-                    className="h-full"
-                  />
-                )}
-              </SheetContent>
-            </Sheet>
-            <Palette
-              open={menuOpen}
-              onOpenChange={setMenuOpen}
-              actions={paletteActions}
+    <OpenGroupContext.Provider value={openGroup}>
+      <SidebarSheetContext.Provider value={openSheet}>
+        <SidebarHiddenContext.Provider value={hiddenValue}>
+          {/* The full list grows over the page from the left edge of this box. */}
+          <div
+            ref={box}
+            className="relative flex h-full min-w-0"
+            style={
+              {
+                "--sidebar-width": sidebarWidth.css,
+              } as React.CSSProperties
+            }
+          >
+            <WindowCorner
+              hidden={sidebar.hidden}
+              onToggle={() => {
+                if (sidebar.hidden) {
+                  sidebar.set(false)
+                  return
+                }
+                fullList.shrink()
+                sidebar.set(true)
+              }}
             />
-            <KeyList open={keysOpen} onOpenChange={setKeysOpen} />
-            <StartDialog />
-            <HandoffDialog />
-          </SidebarHiddenContext.Provider>
-        </SidebarSheetContext.Provider>
-      </OpenGroupContext.Provider>
-    </MarkHubContext.Provider>
+            <aside
+              data-slot="sidebar-aside"
+              className={cn(
+                "hidden w-(--sidebar-width) shrink-0 border-r",
+                !sidebar.hidden && "md:flex",
+              )}
+            >
+              {archivedOpen ? (
+                <ArchivedView
+                  selectedThread={openId}
+                  onBack={() => setArchivedOpen(false)}
+                  className="w-full"
+                />
+              ) : (
+                <ThinSidebar
+                  {...sidebarProps}
+                  fullList={fullList}
+                  className="w-full"
+                />
+              )}
+            </aside>
+            {!fullList.mounted && sidebarWidth.edge}
+            {/* The full list covers the page: no focus, no click, no key. */}
+            <div
+              data-slot="main-column"
+              inert={fullList.full}
+              className="flex min-w-0 flex-1 flex-col"
+            >
+              <main data-slot="main" className="min-h-0 min-w-0 flex-1">
+                <PhoneHomeContext.Provider value={phoneHome}>
+                  <Outlet />
+                </PhoneHomeContext.Provider>
+              </main>
+            </div>
+          </div>
+          <Sheet
+            open={sheetOpen}
+            onOpenChange={(next) => (next ? openSheet() : closeSheet())}
+          >
+            <SheetContent
+              side="left"
+              showCloseButton={false}
+              data-slot="sidebar-sheet"
+              className="max-w-[calc(100%-3.5rem)] gap-0 bg-sidebar data-[side=left]:w-64"
+            >
+              <SheetTitle className="sr-only">Menu</SheetTitle>
+              <SheetDescription className="sr-only">
+                The threads by repository, and Settings.
+              </SheetDescription>
+              {archivedOpen ? (
+                <ArchivedView
+                  selectedThread={openId}
+                  onBack={() => setArchivedOpen(false)}
+                  onNavigate={closeSheet}
+                  className="h-full"
+                />
+              ) : (
+                <ThinSidebar
+                  {...sidebarProps}
+                  slots={{
+                    ...sidebarProps.slots,
+                    quota: <QuotaButton onOpen={closeSheet} />,
+                  }}
+                  onSearch={() => {
+                    closeSheet()
+                    openMenu()
+                  }}
+                  onNavigate={closeSheet}
+                  className="h-full"
+                />
+              )}
+            </SheetContent>
+          </Sheet>
+          <Palette
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            actions={paletteActions}
+          />
+          <KeyList open={keysOpen} onOpenChange={setKeysOpen} />
+          <SettingsDialog />
+        </SidebarHiddenContext.Provider>
+      </SidebarSheetContext.Provider>
+    </OpenGroupContext.Provider>
   )
 }
 
-/** The live runs of the host, which also tell the host thread list to read again. */
-function LiveRuns({ children }: { children: React.ReactNode }) {
-  const refreshHost = useRefreshHostThreads()
-  return (
-    <LiveRunsProvider onThreadsChange={refreshHost}>
-      {children}
-    </LiveRunsProvider>
-  )
-}
-
-/** The sidebar and the page. The phone approval route has no shell. */
+/** The sidebar and the page. */
 export function Shell() {
   return (
     <div className="h-dvh text-sm">
       <Toaster>
-        <StartDialogProvider>
-          <HandoffDialogProvider>
-            <ThreadListProvider>
-              <LiveRuns>
-                <ShellBody />
-              </LiveRuns>
-            </ThreadListProvider>
-          </HandoffDialogProvider>
-        </StartDialogProvider>
+        <ThreadListProvider>
+          <ShellBody />
+        </ThreadListProvider>
       </Toaster>
     </div>
   )

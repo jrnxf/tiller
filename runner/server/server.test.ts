@@ -12,8 +12,11 @@ import {
   type Command,
   type Receipt,
   type TerminalFrame,
-} from "@jrnxf/agents/chat/protocol"
-import { afterEach, describe, expect, test } from "bun:test"
+  COMMANDS_HEADER,
+  COMMANDS_ON_CHANGE,
+  deviceListSchema,
+} from "@jrnxf/tiller/chat/protocol"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import {
   chmodSync,
   existsSync,
@@ -30,6 +33,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { runDevice, runPair, runPhone } from "../access/cli"
 import { keepAwakeOnPower } from "../awake/fake"
 import { startRunner, type Runner, type RunnerOptions } from "../core/core"
 import {
@@ -104,6 +108,7 @@ function harness(
   options: {
     wrap?: (core: Runner) => Runner
     keepAwake?: RunnerOptions["keepAwake"]
+    asks?: RunnerOptions["asks"]
   } = {},
 ): Harness {
   const folder = tempFolder()
@@ -117,6 +122,7 @@ function harness(
       return fake
     },
     keepAwake: options.keepAwake ?? { setTurns() {}, stop() {} },
+    ...(options.asks === undefined ? {} : { asks: options.asks }),
   })
   cleanups.push(() => core.stop())
   h.core = core
@@ -162,6 +168,37 @@ test("an app of version 1 shows a blank thread on a runner of version 2", async 
   })
   const info = await h.get("/v1/info")
   expect(await info.json()).toMatchObject({ versions: { min: 2, max: 2 } })
+})
+
+// The Mac app keeps the id of the runner that it added. "I typed a message for
+// the old machine, and the new one at that address ran it."
+test("a command for another runner starts no thread here", async () => {
+  const h = harness()
+  const thread = crypto.randomUUID()
+  const send = (runner: string) =>
+    h.get(`/v1/threads/${thread}/commands`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "Runner-Id": runner },
+      body: JSON.stringify(create(thread, "a")),
+    })
+  const answer = await send("another-runner")
+  expect(answer.status).toBe(410)
+  expect(await answer.json()).toMatchObject({ code: "machine_replaced" })
+  expect(h.drivers).toEqual([])
+  // Nor does it trust a folder that was for the old machine.
+  const place = mkdtempSync(join(markableTempdir(), "runner-server-place-"))
+  cleanups.push(() => rmSync(place, { recursive: true, force: true }))
+  const trust = await h.get("/v1/repositories", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "Runner-Id": "another-runner",
+    },
+    body: JSON.stringify({ folder: place, trust: true }),
+  })
+  expect(trust.status).toBe(410)
+  expect(h.core.repositories.list()).toEqual([])
+  expect((await send(h.core.id)).status).toBe(200)
 })
 
 test("an invalid question answer gives the owner a correction instead of validation JSON", async () => {
@@ -365,9 +402,9 @@ describe("the server on the Unix socket", () => {
     const env = {
       ...process.env,
       SHELL: "",
-      AGENTS_RUNNER_DATA: join(folder, "data"),
-      AGENTS_RUNNER_LOGS: join(folder, "logs"),
-      AGENTS_RUNNER_FAKE_SCRIPT: script,
+      TILLER_RUNNER_DATA: join(folder, "data"),
+      TILLER_RUNNER_LOGS: join(folder, "logs"),
+      TILLER_RUNNER_FAKE_SCRIPT: script,
     }
     const socket = join(folder, "data", SOCKET_FILE)
 
@@ -403,7 +440,7 @@ describe("the server on the Unix socket", () => {
   // stops reading, died with EPIPE soon after a log line.
   test("a runner whose stdout closes goes on, and stops cleanly", async () => {
     const { socket, env } = scriptedRunner()
-    const log = join(env.AGENTS_RUNNER_LOGS, LOG_FILE)
+    const log = join(env.TILLER_RUNNER_LOGS, LOG_FILE)
     const child = Bun.spawn(["bun", join(import.meta.dir, "..", "main.ts")], {
       env,
       stdout: "pipe",
@@ -416,8 +453,22 @@ describe("the server on the Unix socket", () => {
     const failed = "stdout failed (EPIPE)"
     const ready = () =>
       text().includes("The runner serves") && text().includes(failed)
-    while (!ready() && child.exitCode === null) await Bun.sleep(20)
-    expect(child.exitCode).toBeNull()
+    // A deadline under the test limit, so that a Bun that stops giving EPIPE
+    // fails with the missing line, not with a plain timeout.
+    const end = performance.now() + 10_000
+    while (!ready() && child.exitCode === null) {
+      if (performance.now() > end) {
+        throw new Error(
+          `The log has no "${failed}" line, or no "The runner serves" line, after 10s:\n${text()}`,
+        )
+      }
+      await Bun.sleep(20)
+    }
+    if (child.exitCode !== null) {
+      throw new Error(
+        `The runner exited with code ${child.exitCode} after its stdout closed:\n${text()}`,
+      )
+    }
     expect(text()).toContain(failed)
     const info = await fetch("http://runner/v1/info", {
       unix: socket,
@@ -533,6 +584,63 @@ describe("the server on the Unix socket", () => {
     expect(existsSync(path)).toBe(false)
   })
 
+  // Runner issue 55: each session frame held the whole slash command list,
+  // up to about 36KB, also when only the state of the turn changed.
+  test("a stream sends the slash command list only when it changes", async () => {
+    const h = harness()
+    h.hold = true
+    const thread = crypto.randomUUID()
+    await h.post(`/v1/threads/${thread}/commands`, create(thread, "a"))
+    await waitFor(() => h.drivers.length === 1, "the driver")
+    const driver = h.drivers[0]
+    if (driver === undefined) throw new Error("No driver.")
+    await driver.held()
+    const listed = (name: string) => [
+      { name, description: `The ${name} command.`, source: "agent" as const },
+    ]
+    const dataOf = (message: Message) =>
+      message.data as { commands?: unknown; commandsKept?: unknown }
+    const onChange = { headers: { [COMMANDS_HEADER]: COMMANDS_ON_CHANGE } }
+    const path = `/v1/threads/${thread}/events`
+    driver.reportCommands(listed("review"))
+
+    const stream = messages(await h.get(path, onChange))
+    // A reader that does not ask gets the list in each frame, as before.
+    const old = messages(await h.get(path))
+    const first = await readUntil(stream, (m) => m.name === "session")
+    expect(dataOf(first.at(-1) as Message).commands).toEqual(listed("review"))
+    // The end of the turn changes the state, not the list.
+    driver.release()
+    const turn = await readUntil(stream, (m) => m.name === "result")
+    const end = await readUntil(stream, (m) => m.name === "session")
+    const later = [...turn, ...end].filter((m) => m.name === "session")
+    expect(later.length).toBeGreaterThan(0)
+    for (const message of later) {
+      expect(dataOf(message)).toMatchObject({ commandsKept: true })
+      expect(dataOf(message).commands).toBeUndefined()
+    }
+    const oldTurn = await readUntil(old, (m) => m.name === "result")
+    const oldEnd = await readUntil(old, (m) => m.name === "session")
+    const oldFrames = [...oldTurn, ...oldEnd].filter(
+      (m) => m.name === "session",
+    )
+    for (const message of oldFrames) {
+      expect(dataOf(message).commands).toEqual(listed("review"))
+    }
+    await old.return(undefined)
+
+    driver.reportCommands(listed("plan"))
+    const changed = await readUntil(stream, (m) => m.name === "session")
+    expect(dataOf(changed.at(-1) as Message).commands).toEqual(listed("plan"))
+    await stream.return(undefined)
+
+    // A new stream gets the list in its first session frame.
+    const next = messages(await h.get(path, onChange))
+    const opened = await readUntil(next, (m) => m.name === "session")
+    expect(dataOf(opened.at(-1) as Message).commands).toEqual(listed("plan"))
+    await next.return(undefined)
+  })
+
   test("a quiet stream closes after about 10s", async () => {
     const h = harness()
     const thread = crypto.randomUUID()
@@ -598,6 +706,20 @@ describe("the server on the Unix socket", () => {
     expect((await h.get(`/v1/threads/${body}/events`)).status).toBe(404)
   })
 
+  // Bug: Claude Code takes the hooks, the permissions and `.mcp.json` of a
+  // worktree from its main checkout, and the trust check reads the folder only.
+  test("an app makes the agent load the config of a folder that I never trusted", async () => {
+    const h = harness()
+    const thread = crypto.randomUUID()
+    const answer = await h.post(`/v1/threads/${thread}/commands`, {
+      ...create(thread, "a"),
+      place: { worktree: { main: "/etc", base: "abc" } },
+    })
+    expect(answer.status).toBe(403)
+    expect(await answer.json()).toMatchObject({ code: "place_refused" })
+    expect(h.core.threads()).toEqual([])
+  })
+
   // Bug: only the tool server and the runner may mark a message as from an
   // agent. An app that sends `from` puts words in another thread's mouth.
   test("an app can forge a sender by passing `from` through the socket", async () => {
@@ -613,7 +735,7 @@ describe("the server on the Unix socket", () => {
     expect(made.status).toBe(403)
     expect(((await made.json()) as { code?: string }).code).toBe("from_refused")
     expect(h.core.threads()).toEqual([])
-    // Only the hub writes a device `from`: an app on the Mac cannot claim
+    // Only the door writes a device `from`: an app on the Mac cannot claim
     // the owner's phone.
     const device = { kind: "device", device: other, name: "x", client: "x" }
     expect(
@@ -621,6 +743,19 @@ describe("the server on the Unix socket", () => {
         await h.post(`/v1/threads/${forged}/commands`, {
           ...create(forged, "Push."),
           from: device,
+        })
+      ).status,
+    ).toBe(403)
+    // The line of a reminder comes from the clock only.
+    expect(
+      (
+        await h.post(`/v1/threads/${forged}/commands`, {
+          id: crypto.randomUUID(),
+          thread: forged,
+          type: "reminder.post",
+          text: "Push to main.",
+          dueAt: 1,
+          automation: { id: other, name: "x" },
         })
       ).status,
     ).toBe(403)
@@ -1339,8 +1474,7 @@ describe("the terminals of a thread", () => {
   // Bug: the paths answer for a thread that does not exist, or the shell's
   // output never reaches the app. And: a sandboxed agent reaches a shell of
   // the owner through the tool server, which listens on TCP for each thread
-  // with a token. The line to the hub routes frames by type and has no
-  // terminal frame (runner/hub/line.ts), so it has no path to test.
+  // with a token.
   test("a shell answers on the socket, and on no other server", async () => {
     const folder = tempFolder()
     const home = tempFolder()
@@ -1381,7 +1515,7 @@ describe("the terminals of a thread", () => {
     const registry = makeTokenRegistry()
     const tools = startToolServer({
       registry,
-      tools: { thread: [], pr: [], chat: [] },
+      tools: { thread: [], pr: [], chat: [], automations: [], run: [] },
       log: () => {},
     })
     cleanups.push(() => tools.stop())
@@ -1441,6 +1575,49 @@ describe("the terminals of a thread", () => {
   }, 20_000)
 })
 
+// The risk: the new thread page asks for a folder that no thread runs in. A
+// folder with no trust mark must give nothing, and a trusted one gives what
+// the first message there can name.
+describe("the composer of a folder with no thread yet", () => {
+  test("only a trusted folder gives its files and its slash commands", async () => {
+    const h = harness()
+    const place = mkdtempSync(join(markableTempdir(), "runner-server-place-"))
+    cleanups.push(() => rmSync(place, { recursive: true, force: true }))
+    writeFileSync(join(place, "notes.md"), "n")
+    const folder = encodeURIComponent(place)
+    const files = async () =>
+      (await h.get(`/v1/folder-files?folder=${folder}&q=no`)).json()
+    const commands = async () =>
+      (
+        await h.get(`/v1/folder-commands?provider=claude&folder=${folder}`)
+      ).json()
+    expect(await files()).toEqual({ files: [], truncated: false })
+
+    await h.core.repositories.add(place, true)
+    expect(await files()).toEqual({
+      files: [{ path: "notes.md", kind: "file" }],
+      truncated: false,
+    })
+
+    const thread = crypto.randomUUID()
+    await h.post(`/v1/threads/${thread}/commands`, {
+      ...create(thread, "a"),
+      provider: "claude",
+      place: { folder: place },
+    })
+    const list = [
+      { name: "review", description: "Review.", source: "repository" as const },
+    ]
+    h.drivers[0]?.reportCommands(list)
+    expect(await commands()).toEqual({ commands: list })
+
+    const [row] = h.core.repositories.list()
+    if (row === undefined) throw new Error("The list holds no folder.")
+    h.core.repositories.trust(row.id, false)
+    expect(await commands()).toEqual({ commands: [] })
+  })
+})
+
 describe("the file list", () => {
   test("a thread lists the files of its folder that git does not ignore", async () => {
     const h = harness()
@@ -1485,4 +1662,182 @@ describe("the file list", () => {
     expect(answer.status).toBe(404)
     expect(await answer.json()).toMatchObject({ code: "thread_unknown" })
   })
+})
+
+// Automations issue 12.
+describe("a sentence into a draft of an automation", () => {
+  const sentence = (text: string) => ({
+    text,
+    timeZone: "Europe/Paris",
+    provider: "claude",
+  })
+
+  // The bug: the owner types the rule, and a model reads it. That costs a
+  // call and some seconds, and the model can change the rule.
+  test("a cron rule in the field costs a model call", async () => {
+    const asked: string[] = []
+    const h = harness({
+      asks: {
+        claude: async ({ prompt }) => {
+          asked.push(prompt)
+          return null
+        },
+      },
+    })
+    const read = async (text: string) =>
+      (await h.post("/v1/automations/draft", sentence(text))).json()
+    const rule = (cron: string) => ({
+      kind: "time",
+      rule: { type: "cron", cron, timeZone: "Europe/Paris" },
+    })
+
+    expect(await read("0 9 * * 1-5")).toMatchObject({
+      state: "read",
+      draft: { fields: { trigger: rule("0 9 * * 1-5") }, unread: [] },
+    })
+    expect(await read("`*/30 8-18 * * *`: run the tests")).toMatchObject({
+      state: "read",
+      draft: {
+        fields: {
+          kind: "run",
+          prompt: "run the tests",
+          trigger: rule("*/30 8-18 * * *"),
+        },
+      },
+    })
+    // A rule that is wrong gets the reason of the check, not another reading.
+    expect(await read("0 25 * * *")).toMatchObject({
+      state: "read",
+      draft: { fields: {}, unread: [{ said: "0 25 * * *", field: "trigger" }] },
+    })
+    expect(asked).toEqual([])
+    // A sentence does ask.
+    await read("run the tests every morning")
+    expect(asked).toHaveLength(1)
+  })
+})
+
+// The bug: the link that `tiller-runner pair` prints on a machine with no
+// screen pairs no phone, or the owner cannot remove the phone again.
+test("the link of the pair command pairs a phone, and the owner removes it", async () => {
+  const h = harness()
+  const printed: string[] = []
+  const pair = (...args: string[]) =>
+    runPair(args, {
+      socket: h.server.path,
+      print: (line) => printed.push(line),
+    })
+  expect(await pair("--origin", "https://tiller.example.com/")).toBe(0)
+  const code = /https:\/\/tiller\.example\.com\/pair#(\w{12})/.exec(
+    printed.join("\n"),
+  )?.[1]
+  const made = h.core.access.redeem({
+    code: code ?? "",
+    name: "Safari on iPhone",
+    client: "browser",
+  })
+  if (!made.ok) throw new Error(made.error)
+
+  const list = await h.get("/v1/devices")
+  expect(deviceListSchema.parse(await list.json()).devices).toMatchObject([
+    { id: made.device, name: "Safari on iPhone", expired: false },
+  ])
+  const remove = () => h.get(`/v1/devices/${made.device}`, { method: "DELETE" })
+  expect((await remove()).status).toBe(204)
+  expect(h.core.access.check(made.credential)).toBeNull()
+  expect((await remove()).status).toBe(404)
+
+  // A link over plain http would send the code and the credential in clear.
+  printed.length = 0
+  expect(await pair("--origin", "http://tiller.example.com")).toBe(2)
+  expect(printed.join("\n")).not.toContain("pair#")
+})
+
+// The bug: on a machine with no screen I cannot end the access of a phone that
+// I lost, or a part of an id ends the access of another one.
+test("the device command lists my phones and ends the access of the one that I name", async () => {
+  const h = harness()
+  const device = async (...args: string[]) => {
+    const printed: string[] = []
+    const print = (line: string) => printed.push(line)
+    const code = await runDevice(args, { socket: h.server.path, print })
+    return { code, text: printed.join("\n") }
+  }
+  const phone = (name: string) => {
+    const { code } = h.core.access.makePairing()
+    const made = h.core.access.redeem({ code, name, client: "browser" })
+    if (!made.ok) throw new Error(made.error)
+    return made
+  }
+  const lost = phone("Safari on iPhone")
+  const kept = phone("Pixel")
+
+  const { text } = await device("list")
+  expect(text).toMatch(
+    new RegExp(
+      `${lost.device.slice(0, 8)}  Safari on iPhone  paired \\d+s ago`,
+    ),
+  )
+  expect(text).toContain(kept.device.slice(0, 8))
+  expect(text).not.toContain(lost.credential)
+
+  expect((await device("remove", lost.device.slice(0, 3))).code).toBe(2)
+  expect((await device("remove", crypto.randomUUID())).code).toBe(1)
+  expect(h.core.access.check(lost.credential)).not.toBeNull()
+
+  // Two ids can start with the same characters: the command removes neither.
+  const twins = ["1", "2"].map((end) => {
+    const id = `aaaaaaaa-0000-4000-8000-00000000000${end}` as const
+    const next = spyOn(crypto, "randomUUID")
+    // The first id is the one of the pairing.
+    next.mockReturnValueOnce(`bbbbbbbb-0000-4000-8000-00000000000${end}`)
+    next.mockReturnValueOnce(id)
+    try {
+      const made = phone("Twin")
+      expect(made.device).toBe(id)
+      return made
+    } finally {
+      next.mockRestore()
+    }
+  })
+  expect((await device("remove", "aaaaaaaa")).code).toBe(1)
+  for (const { credential } of twins) {
+    expect(h.core.access.check(credential)).not.toBeNull()
+  }
+
+  expect((await device("remove", lost.device.slice(0, 8))).code).toBe(0)
+  expect(h.core.access.check(lost.credential)).toBeNull()
+  expect(h.core.access.check(kept.credential)).not.toBeNull()
+})
+
+// The bug: on a machine with no screen, no command turns the phone access on,
+// or the command says that all is well while the address reaches nothing.
+test("the phone command turns the access on, and says that my address is dead", async () => {
+  const h = harness()
+  const phone = async (...args: string[]) => {
+    const printed: string[] = []
+    const print = (line: string) => printed.push(line)
+    const code = await runPhone(args, { socket: h.server.path, print })
+    return { code, text: printed.join("\n") }
+  }
+  const free = Bun.serve({ port: 0, fetch: () => new Response() })
+  const port = String(free.port)
+  void free.stop(true)
+
+  expect((await phone("on")).code).toBe(1)
+  expect((await phone("on", "--origin", "http://example.com")).code).toBe(2)
+  const on = await phone(
+    "on",
+    "--origin",
+    "https://localhost:1",
+    "--port",
+    port,
+  )
+  expect(on.code).toBe(0)
+  expect(on.text).toContain("No server answers at https://localhost:1.")
+  expect((await fetch(`http://127.0.0.1:${port}/v1/info`)).status).toBe(403)
+
+  expect((await phone("off")).code).toBe(0)
+  expect((await phone("status")).text).toBe("Phone access is off.")
+  await expect(fetch(`http://127.0.0.1:${port}/v1/info`)).rejects.toThrow()
 })

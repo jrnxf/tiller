@@ -1,6 +1,6 @@
 # The protocol additions
 
-Status: not built.
+Status: built.
 
 Wave 1. Spec: [the owner's git buttons](../spec.md), sections 5.4 and 5.7, rules 3 and 4.
 

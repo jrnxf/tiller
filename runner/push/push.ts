@@ -1,0 +1,616 @@
+// The push of this runner (no server spec 5.6). It tells the paired devices
+// that a thread needs the owner and what the clock has to say. The rule of a
+// thread is in shared/notify/thread-push.ts.
+//
+// Each fact of a thread is claimed in the store before its send. So a second
+// check or a restart of the runner sends nothing. A fact is claimed with no
+// device too: one that turns its notifications on later hears no old news.
+// A push that waits for its next try is in the store, so a restart keeps it.
+//
+// The log names a device by its id and a push service by its host. No key, no
+// endpoint and no text of a thread goes there.
+import { randomUUID } from "node:crypto"
+
+import {
+  CLAIM_KEEP_MS,
+  PUSH_MAX_AGE_MS,
+  threadEndOf,
+  type ThreadPush,
+  threadPushOf,
+} from "../../shared/notify/thread-push"
+import {
+  buildPayload,
+  hostOf,
+  sendPush,
+  type PushNotice,
+  type PushOutcome,
+  type PushTarget,
+  type VapidDetails,
+} from "../../shared/notify/web-push"
+import { makePushAgent } from "./address"
+import { openPushKeys, type PushKeyFile } from "./keys"
+
+import type {
+  PushKeys,
+  PushReport,
+  PushState,
+  PushSubscribe,
+} from "@jrnxf/tiller/chat/protocol"
+
+import type { AutomationNews, Taken } from "../clock/clock"
+import type { Runner } from "../core/core"
+import type { PushRetry, PushSubscriptionRow } from "../store/push"
+
+/**
+ * How long an open stream of a thread holds its push back. The page writes
+ * the seen mark at most once each 2s, and only when the owner has the window
+ * in front. So a window that stays open on a desk does not mute the phone.
+ */
+const LOOK_MS = 3_000
+
+/** The waits before the next tries of a push that did not go out. */
+const RETRY_MS: readonly number[] = [5_000, 30_000, 120_000, 600_000]
+
+/**
+ * How long a subscription counts as new. FCM can answer 410 for one of the
+ * first seconds and then take it: 5 of 11 new ones did, and the longest took
+ * about 4s (measured, no server spec 2.6). The page subscribes one time, so a
+ * removal then would keep the phone quiet until the owner opens the app again.
+ */
+const NEW_SUBSCRIPTION_MS = 60_000
+
+const PRUNE_EVERY_MS = 60 * 60 * 1000
+
+/** How long a stop waits for the sends that run. */
+const STOP_WAIT_MS = 1_000
+
+/** The sends whose report the runner can time. */
+const KEPT_SENDS = 100
+
+export type SendPush = (
+  target: PushTarget,
+  payload: string,
+  vapid: VapidDetails,
+) => Promise<PushOutcome>
+
+export type PushOptions = {
+  /** The data folder, for the key pair. */
+  folder: string
+  core: Pick<
+    Runner,
+    | "access"
+    | "clock"
+    | "id"
+    | "push"
+    | "ready"
+    | "thread"
+    | "threads"
+    | "watch"
+    | "watched"
+  >
+  /** True while the door is on. No push goes out for a door that is off. */
+  isOn: () => boolean
+  /** The public origin of the door of this machine, or null with none. */
+  origin: () => string | null
+  now?: () => number
+  /** In place of the send over HTTPS. */
+  send?: SendPush
+  lookMs?: number
+  /** In place of the waits before the next tries. */
+  retryMs?: readonly number[]
+}
+
+export type Push = {
+  /** What a device sees of its own push. */
+  state(device: string): PushState
+  /**
+   * Writes the subscription of a device. `gone`: the device is. `key_changed`:
+   * it was made with a key that this runner does not sign with now.
+   */
+  subscribe(
+    device: string,
+    origin: string,
+    body: PushSubscribe,
+  ): "ok" | "gone" | "key_changed"
+  unsubscribe(device: string): void
+  /** False when the device has no subscription. */
+  setThreadEnds(device: string, on: boolean): boolean
+  /**
+   * A device got a push. False when it has no subscription. One of another
+   * runner says nothing about the pushes of this one.
+   */
+  report(device: string, push: PushReport): boolean
+  /** When each device last said that a push came, by the id of the device. */
+  lastReports(): ReadonlyMap<string, number | null>
+  /** The key pair, for another machine of the owner. Never for the door. */
+  keys(): PushKeys
+  /** Signs with the pair of the home, when it can (runner/push/keys.ts). */
+  takeKeys(keys: PushKeys): ReturnType<PushKeyFile["take"]>
+  /**
+   * This machine leaves its home: it forgets the pair of the home, and each
+   * subscription that needs that pair or that a page of another machine made.
+   */
+  leaveHome(): void
+  stop(): Promise<void>
+}
+
+type Send = Pick<PushRetry, "notice" | "fact">
+
+function textOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+export function startPush(options: PushOptions): Push {
+  const { core, isOn } = options
+  const now = options.now ?? Date.now
+  const lookMs = options.lookMs ?? LOOK_MS
+  const retryMs = options.retryMs ?? RETRY_MS
+  const keys = openPushKeys(options.folder)
+  const agent = makePushAgent()
+  const send: SendPush =
+    options.send ??
+    ((target, payload, vapid) => sendPush(target, payload, { vapid, agent }))
+
+  let stopped = false
+  const running = new Set<Promise<unknown>>()
+  const timers = new Set<ReturnType<typeof setTimeout>>()
+  const sent = new Map<string, { device: string; at: number }>()
+  /** The last failure of each device, so a log says it one time. */
+  const failures = new Map<string, string>()
+  /** What the last full check of each thread read. The same gives the same. */
+  const checked = new Map<string, string>()
+  /** The pushes that wait to see whether the owner looks at the thread. */
+  const looks = new Map<string, { key: string; seq: number; over: boolean }>()
+
+  function track(work: Promise<unknown>): void {
+    const safe = work.catch((error: unknown) => {
+      console.error(`A push failed: ${textOf(error)}`)
+    })
+    running.add(safe)
+    void safe.finally(() => running.delete(safe))
+  }
+
+  function later(ms: number, does: () => void): void {
+    const timer = setTimeout(() => {
+      timers.delete(timer)
+      does()
+    }, ms)
+    timer.unref()
+    timers.add(timer)
+  }
+
+  /** The subscriptions of the devices whose credential still works. */
+  function live(): PushSubscriptionRow[] {
+    const rows = core.push.list()
+    if (rows.length === 0) return rows
+    // A credential that ended takes no push: a lost phone goes quiet too.
+    const devices = new Set(
+      core.access
+        .devices()
+        .filter(({ expired }) => !expired)
+        .map(({ id }) => id),
+    )
+    return rows.filter(({ device }) => devices.has(device))
+  }
+
+  /** The subscriptions that get a push now. */
+  function targets(): PushSubscriptionRow[] {
+    return stopped || !isOn() ? [] : live()
+  }
+
+  /**
+   * The notice for the page that subscribed. A phone whose page comes from
+   * another machine opens the thread there, so its link names this machine.
+   */
+  function noticeFor(notice: PushNotice, origin: string): PushNotice {
+    if (origin === options.origin()) return notice
+    const url = new URL(notice.url, origin)
+    if (url.origin !== origin) return notice
+    url.searchParams.set("machine", core.id)
+    return { ...notice, url: url.href }
+  }
+
+  /** One send to one device, with what follows its outcome. */
+  async function deliver(
+    row: PushSubscriptionRow,
+    notice: PushNotice,
+  ): Promise<PushOutcome> {
+    const { auth, device, endpoint, origin, p256dh } = row
+    const id = randomUUID()
+    const payload = buildPayload(noticeFor(notice, origin), origin, {
+      id,
+      runner: core.id,
+    })
+    sent.set(id, { device, at: now() })
+    for (const old of sent.keys()) {
+      if (sent.size <= KEPT_SENDS) break
+      sent.delete(old)
+    }
+    let outcome = await send(
+      { endpoint, keys: { p256dh, auth } },
+      payload,
+      keys.read(),
+    )
+    if (outcome.state === "gone" && now() - row.madeAt < NEW_SUBSCRIPTION_MS) {
+      const message = `status ${outcome.status} for a new subscription`
+      outcome = { state: "failed", message, again: true }
+    }
+    const where = `device ${device}, ${hostOf(endpoint)}`
+    switch (outcome.state) {
+      case "sent":
+        failures.delete(device)
+        console.log(`A push went out (${where}).`)
+        break
+      case "gone":
+        failures.delete(device)
+        // The store is closed after a stop. The next send finds it again.
+        if (!stopped) core.push.remove(device, endpoint)
+        console.log(
+          `The push service answered ${outcome.status}, so the subscription is removed (${where}).`,
+        )
+        break
+      case "failed":
+        if (failures.get(device) !== outcome.message) {
+          failures.set(device, outcome.message)
+          console.error(`A push failed: ${outcome.message} (${where}).`)
+        }
+    }
+    return outcome
+  }
+
+  /** Sends to one device, and tries again later when that can work. */
+  async function sendTo(
+    row: PushSubscriptionRow,
+    { notice, fact }: Send,
+    tries = 0,
+    at = now(),
+  ): Promise<void> {
+    const outcome = await deliver(row, notice)
+    if (
+      stopped ||
+      outcome.state !== "failed" ||
+      !outcome.again ||
+      tries >= retryMs.length
+    ) {
+      return
+    }
+    const retry: PushRetry = {
+      id: randomUUID(),
+      device: row.device,
+      notice,
+      fact,
+      tries: tries + 1,
+      at,
+    }
+    core.push.addRetry(retry)
+    plan(retry)
+  }
+
+  function plan(retry: PushRetry): void {
+    later(retryMs[retry.tries - 1] ?? 0, () => {
+      try {
+        sendAgain(retry)
+      } catch (error) {
+        console.error(`The next try of a push failed: ${textOf(error)}`)
+      }
+    })
+  }
+
+  /**
+   * The next try. It leaves the store before its send, as a claim does: one
+   * that a stop of the runner cuts off can have come, and is not sent again.
+   */
+  function sendAgain({ id, device, notice, fact, tries, at }: PushRetry): void {
+    if (stopped || !core.push.takeRetry(id)) return
+    if (now() - at > PUSH_MAX_AGE_MS) return
+    // It can have a new subscription, or none, by now.
+    const row = targets().find((one) => one.device === device)
+    if (row === undefined) return
+    // The fact can be over, and the device can have its switch off.
+    if (fact !== null && pushOf(fact.thread, [row])?.push.key !== fact.key) {
+      return
+    }
+    track(sendTo(row, { notice, fact }, tries, at))
+  }
+
+  function sendAll(rows: readonly PushSubscriptionRow[], what: Send): void {
+    for (const row of rows) track(sendTo(row, what))
+  }
+
+  /** The push that a thread asks for now, or null. */
+  function pushOf(
+    thread: string,
+    rows: readonly PushSubscriptionRow[],
+  ): { push: ThreadPush; seq: number; seenSeq: number; endAt: number } | null {
+    const summary = core.thread(thread)
+    if (summary === null) return null
+    const end = threadEndOf(summary, now())
+    const since = rows
+      .map((row) => row.threadEndsSince)
+      .filter((at) => at !== null)
+    if (!summary.needsYou && (end === null || since.length === 0)) return null
+    const log = core.push.log(thread)
+    if (log === null) return null
+    const seenSeq = summary.seenSeq ?? 0
+    const push = threadPushOf({
+      summary,
+      logId: log.id,
+      seq: log.seq,
+      stopSeq: log.stopSeq,
+      seenSeq,
+      entries: log.entries,
+      now: now(),
+      threadEndSince: since.length === 0 ? null : Math.min(...since),
+      childRuns:
+        end !== null &&
+        core
+          .threads()
+          .some((one) => one.parent === thread && one.turn !== undefined),
+    })
+    return push === null
+      ? null
+      : { push, seq: log.seq, seenSeq, endAt: end?.at ?? 0 }
+  }
+
+  function check(thread: string): void {
+    if (stopped) return
+    const summary = core.thread(thread)
+    if (summary === null) {
+      checked.delete(thread)
+      looks.delete(thread)
+      return
+    }
+    // A thread that works changes many times a second.
+    if (!summary.needsYou && threadEndOf(summary, now()) === null) return
+    const mark = [
+      summary.seq,
+      summary.state,
+      summary.stateSince,
+      summary.needsYou,
+      summary.turn,
+    ].join()
+    if (checked.get(thread) === mark) return
+    // Each subscription, not only the ones that get a push now: a fact that
+    // comes while the door is off counts as told.
+    const found = pushOf(thread, core.push.list())
+    if (found === null) {
+      looks.delete(thread)
+      checked.set(thread, mark)
+      return
+    }
+    const { push, seq, seenSeq, endAt } = found
+    let seen = false
+    const look = looks.get(thread)
+    if (look?.key === push.key) {
+      if (!look.over) return
+      // The owner can look at the card and close the thread before the wait
+      // is over, so the mark counts also with no stream now.
+      seen = seenSeq >= look.seq
+    } else if (push.silent !== true && core.watched(thread)) {
+      const next = { key: push.key, seq, over: false }
+      looks.set(thread, next)
+      later(lookMs, () => {
+        next.over = true
+        if (looks.get(thread) === next) attempt(thread)
+      })
+      return
+    }
+    looks.delete(thread)
+    checked.set(thread, mark)
+    if (!core.push.claim(`thread:${thread}:${push.key}`, now())) return
+    if (seen || push.silent === true) return
+    const rows = targets()
+    const done = summary.needsYou === false
+    sendAll(
+      done
+        ? rows.filter(
+            ({ threadEndsSince }) =>
+              threadEndsSince !== null && threadEndsSince <= endAt,
+          )
+        : rows,
+      {
+        notice: {
+          title: push.title,
+          body: push.body,
+          url: `/threads/${thread}`,
+        },
+        fact: { thread, key: push.key },
+      },
+    )
+  }
+
+  function attempt(thread: string): void {
+    try {
+      check(thread)
+    } catch (error) {
+      console.error(`The check of a push failed: ${textOf(error)}`)
+    }
+  }
+
+  /**
+   * A reminder comes again until each device has it. The end for each device is
+   * in the store, so a try for one device sends no second push to another. A
+   * send that a stop cuts off has no end: nobody knows whether it came, and
+   * the next start sends it again.
+   */
+  async function remind({
+    over,
+    push,
+    run,
+  }: Extract<AutomationNews, { kind: "reminder" }>): Promise<Taken> {
+    let out = false
+    let again = false
+    const keyOf = (device: string) => `reminder:${run}:${device}`
+    if (over) {
+      out = core.push
+        .list()
+        .some(({ device }) => core.push.settled(keyOf(device)) === true)
+      return out ? undefined : "nobody"
+    }
+    await Promise.all(
+      targets().map(async (row) => {
+        const key = keyOf(row.device)
+        const settled = core.push.settled(key)
+        if (settled !== null) {
+          if (settled) out = true
+          return
+        }
+        try {
+          const outcome = await deliver(row, push)
+          if (outcome.state === "sent") out = true
+          if (outcome.state === "failed" && outcome.again) again = true
+          else if (!stopped) {
+            core.push.settle(key, outcome.state === "sent", now())
+          }
+        } catch (error) {
+          // No send went out: the file of the key pair cannot be read, say.
+          again = true
+          console.error(`A push failed: ${textOf(error)}`)
+        }
+      }),
+    )
+    if (again) throw new Error("A reminder did not reach each device.")
+    return out ? undefined : "nobody"
+  }
+
+  /** True when the push of the thread itself tells this news. */
+  function toldByThread(news: AutomationNews): boolean {
+    // The wait on an answer is a fact of the thread. Each later one of the
+    // same wait is not.
+    if (news.kind === "asks") return !news.again
+    // A run that was refused wrote nothing in its thread. The thread can have
+    // failed before, and then its own push is an old one.
+    if (news.kind !== "failed" || !news.turn || news.thread === null) {
+      return false
+    }
+    // A turn can fail while its thread is fine: it met a usage limit, say.
+    const summary = core.thread(news.thread)
+    return summary !== null && summary.needsYou && summary.state === "failed"
+  }
+
+  const offThreads = core.watch(attempt)
+  // The owner hears of a pairing on each other device (sign-in spec 5.2).
+  const offPaired = core.access.onPaired(({ id, name }) => {
+    try {
+      sendAll(
+        targets().filter(({ device }) => device !== id),
+        {
+          notice: {
+            title: `A new device paired: ${name}`,
+            body: "Not you? Remove it in Settings → Phone on your computer.",
+            url: "/",
+          },
+          fact: null,
+        },
+      )
+    } catch (error) {
+      console.error(`The push of a pairing failed: ${textOf(error)}`)
+    }
+  })
+  const offNews = core.clock.onNews((news): Taken | Promise<Taken> => {
+    if (stopped) return undefined
+    if (news.kind === "reminder") {
+      const work = remind(news)
+      // The clock hears of its failure. Here it only holds the stop.
+      track(work.catch(() => undefined))
+      return work
+    }
+    if (!toldByThread(news)) {
+      sendAll(targets(), { notice: news.push, fact: null })
+    }
+    return undefined
+  })
+
+  function prune(): void {
+    try {
+      core.push.prune(now() - CLAIM_KEEP_MS)
+    } catch (error) {
+      console.error(`The prune of the pushes failed: ${textOf(error)}`)
+    }
+  }
+  prune()
+  // The threads are read first: a push of a thread that is not here is over.
+  void core.ready
+    .then(() => {
+      if (!stopped) for (const retry of core.push.retries()) plan(retry)
+    })
+    .catch((error: unknown) => {
+      console.error(`The pushes that wait were not read: ${textOf(error)}`)
+    })
+  const pruning = setInterval(prune, PRUNE_EVERY_MS)
+  pruning.unref()
+
+  return {
+    state(device) {
+      const row = core.push.of(device)
+      return {
+        publicKey: keys.read().publicKey,
+        subscription:
+          row === null
+            ? null
+            : {
+                endpoint: row.endpoint,
+                threadEnds: row.threadEndsSince !== null,
+              },
+        lastPushAt: row?.reportedAt ?? null,
+      }
+    },
+    subscribe(device, origin, { endpoint, publicKey, keys: { auth, p256dh } }) {
+      if (publicKey !== keys.read().publicKey) return "key_changed"
+      const row = { device, endpoint, p256dh, auth, origin, madeAt: now() }
+      return core.push.put(row) ? "ok" : "gone"
+    },
+    unsubscribe: (device) => core.push.remove(device),
+    setThreadEnds(device, on) {
+      const row = core.push.of(device)
+      if (row === null) return false
+      // A second "on" keeps its time, so no end between the two is lost.
+      if ((row.threadEndsSince !== null) === on) return true
+      return core.push.setThreadEnds(device, on ? now() : null)
+    },
+    report(device, { id, runner }) {
+      if (runner !== core.id) return core.push.of(device) !== null
+      const at = now()
+      if (!core.push.setReported(device, at)) return false
+      const push = sent.get(id)
+      const age =
+        push?.device === device
+          ? `${((at - push.at) / 1000).toFixed(1)}s after its send`
+          : "from an earlier start"
+      console.log(`A push came (device ${device}, ${age}).`)
+      return true
+    },
+    lastReports: () =>
+      new Map(core.push.list().map((row) => [row.device, row.reportedAt])),
+    keys() {
+      const { publicKey, privateKey } = keys.read()
+      return { publicKey, privateKey }
+    },
+    takeKeys: (pair) => keys.take(pair, () => live().length > 0),
+    leaveHome() {
+      const changed = keys.leave()
+      const own = options.origin()
+      for (const { device, origin } of core.push.list()) {
+        if (changed || origin !== own) core.push.remove(device)
+      }
+    },
+    async stop() {
+      if (stopped) return
+      offThreads()
+      offNews()
+      offPaired()
+      clearInterval(pruning)
+      for (const timer of timers) clearTimeout(timer)
+      timers.clear()
+      let wait: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([
+        Promise.allSettled(running),
+        new Promise<void>((resolve) => {
+          wait = setTimeout(resolve, STOP_WAIT_MS)
+        }),
+      ])
+      clearTimeout(wait)
+      stopped = true
+    },
+  }
+}

@@ -13,11 +13,12 @@ import {
   messageFromSchema,
   questionReplySchema,
   threadPlaceSchema,
+  turnOptionsSchema,
 } from "./schema"
 import { PLACE_FILES_CAP } from "./session"
 
-// A reader keeps the fields it does not know (rule 7), so an older hub that
-// stores a parsed command keeps a newer optional field. Each schema of a
+// A reader keeps the fields it does not know (rule 7), so a store that
+// keeps a parsed command keeps a newer optional field. Each schema of a
 // command, and each object in one, is loose. The draft and its attachments
 // come from `./schema`, which proves them against their types, and so does
 // the place, which `thread.start` shares.
@@ -57,10 +58,25 @@ export const threadCreateSchema = z.looseObject({
   parent: z.uuid().optional(),
   /**
    * Who sent the first message, when it is not the owner. Only the tool
-   * server and the watch set it (tools for threads spec 5.8). The hub sets
-   * the `device` kind on a message of the owner (hub copy spec 6.1.4).
+   * server and the watch set it (tools for threads spec 5.8). The door
+   * sets the `device` kind on a message of the owner, and the clock the
+   * `automation` kind (automations spec 5.4).
    */
   from: messageFromSchema.optional(),
+  /**
+   * Run the thread in a new git worktree of the repository of the folder
+   * (runner spec 5.12). `branch` names the branch: a branch that exists is
+   * checked out as it is. With none, the runner names a new one. `base` is
+   * a commit or a ref of the place to start a new branch from. With none,
+   * the runner fetches the default branch of `origin` and starts from it.
+   * With no `worktree`, the thread runs in the folder of the place.
+   */
+  worktree: z
+    .looseObject({
+      branch: z.string().min(1).optional(),
+      base: z.string().min(1).optional(),
+    })
+    .optional(),
 })
 
 export const messageSendSchema = z.looseObject({
@@ -70,10 +86,23 @@ export const messageSendSchema = z.looseObject({
   how: sendHowSchema,
   /**
    * Who sent the message, when it is not the owner. Only the tool server
-   * and the watch set it (tools for threads spec 5.8). The hub sets the
-   * `device` kind on a message of the owner (hub copy spec 6.1.4).
+   * and the watch set it (tools for threads spec 5.8). The door sets the
+   * `device` kind on a message of the owner, and the clock the `automation`
+   * kind (automations spec 5.4).
    */
   from: messageFromSchema.optional(),
+  /**
+   * `fresh`: the turn of the message starts a new session of the provider
+   * in the same thread (automations spec 5.4). Such a message never steers.
+   * Send it only to a runner whose `hello` names the feature `turn.setup`:
+   * an older one drops the field, and the turn would see the old session.
+   */
+  session: z.literal("fresh").optional(),
+  /**
+   * The model, the effort and the permission mode of this one turn, in
+   * place of those of the thread. The same feature covers it.
+   */
+  options: turnOptionsSchema.optional(),
 })
 
 export const queueRemoveSchema = z.looseObject({
@@ -158,10 +187,55 @@ export const taskStopSchema = z.looseObject({
   task: z.string(),
 })
 
+/**
+ * Puts a thread out of the active list as done, or takes it back (thread
+ * sections spec 4.2). State of the reader: it writes no entry, so `seq`,
+ * `lastAt` and the seen mark stay. A command to a parent does the same to
+ * each child that is not archived.
+ */
+export const threadSettleSchema = z.looseObject({
+  ...base,
+  type: z.literal("thread.settle"),
+  settled: z.boolean(),
+  /** The time of the settle, in ms. With none, now. */
+  at: z.number().int().nonnegative().optional(),
+})
+
+/**
+ * Snoozes a thread until a time, or wakes it with null (thread sections spec
+ * 4.2). As a settle, it writes no entry, and a command to a parent does the
+ * same to each child that is not archived.
+ */
+export const threadSnoozeSchema = z.looseObject({
+  ...base,
+  type: z.literal("thread.snooze"),
+  /** When the snooze ends, in ms. Null ends it now. */
+  until: z.number().int().nonnegative().nullable(),
+})
+
 export const threadDeleteSchema = z.looseObject({
   ...base,
   type: z.literal("thread.delete"),
 })
+
+/** The longest text of a reminder, in characters. */
+export const REMINDER_TEXT_MAX = 200
+
+/**
+ * The line of a reminder (automations spec 5.6). The clock of the runner
+ * sends it, never an app. The runner writes one `reminder` entry with no
+ * turn, and starts nothing.
+ */
+export const reminderPostSchema = z.looseObject({
+  ...base,
+  type: z.literal("reminder.post"),
+  text: z.string().min(1).max(REMINDER_TEXT_MAX),
+  /** The due time, in ms on the clock of the sender. */
+  dueAt: z.number().int().nonnegative(),
+  /** The automation that fired, and its name then. */
+  automation: z.looseObject({ id: z.uuid(), name: z.string() }),
+})
+export type ReminderPost = z.infer<typeof reminderPostSchema>
 
 const pullRequestBase = {
   ...base,
@@ -217,7 +291,7 @@ export const gitDraftCommandSchema = z.looseObject({
   type: z.literal("git.draft"),
   kind: z.enum(["commit", "pr"]),
   /** For a commit: the ticked paths, from the top of the work tree. */
-  paths: z.array(z.string().min(1)).min(1).optional(),
+  paths: z.array(z.string().min(1)).min(1).max(PLACE_FILES_CAP).optional(),
 })
 
 /** The longest message of an owner commit, in characters. */
@@ -230,8 +304,16 @@ export const gitCommitSchema = z.looseObject({
   paths: z.array(z.string().min(1)).min(1).max(PLACE_FILES_CAP),
   message: z
     .string()
-    .max(COMMIT_MESSAGE_MAX)
-    .regex(/\S/, "The message is empty."),
+    .max(
+      COMMIT_MESSAGE_MAX,
+      `The message is longer than ${COMMIT_MESSAGE_MAX} characters.`,
+    )
+    .regex(/\S/, "The message is empty.")
+    // Git cannot store a NUL in a commit message: `commit-tree` fails.
+    .refine(
+      (message) => !message.includes("\0"),
+      "The message holds a NUL character, and git cannot store it.",
+    ),
   /** The full id of `HEAD` that the owner saw. */
   head: commitShaSchema,
 })
@@ -245,8 +327,8 @@ export const gitPushSchema = z.looseObject({
 
 /**
  * Opens a pull request for the current branch, through the path of the
- * agent's `pr_open` tool. It is not in `prCommandSchema`: it names no pull
- * request, and the watch does not run it.
+ * agent's `pr_open` tool. It names no pull request, and the watch does
+ * not run it.
  */
 export const prCreateSchema = z.looseObject({
   ...base,
@@ -258,14 +340,6 @@ export const prCreateSchema = z.looseObject({
   head: commitShaSchema,
 })
 
-export const prCommandSchema = z.discriminatedUnion("type", [
-  prMergeSchema,
-  prReadySchema,
-  prFixSchema,
-])
-
-export type PrCommand = z.infer<typeof prCommandSchema>
-
 export const commandSchema = z.discriminatedUnion("type", [
   threadCreateSchema,
   messageSendSchema,
@@ -276,6 +350,8 @@ export const commandSchema = z.discriminatedUnion("type", [
   questionAnswerSchema,
   optionSetSchema,
   threadUpdateSchema,
+  threadSettleSchema,
+  threadSnoozeSchema,
   threadDeleteSchema,
   prMergeSchema,
   prReadySchema,
@@ -285,17 +361,32 @@ export const commandSchema = z.discriminatedUnion("type", [
   gitCommitSchema,
   gitPushSchema,
   prCreateSchema,
+  reminderPostSchema,
 ])
 
-/** An invalid answer reaches the owner in the question card. */
+/**
+ * The sentence of a refused command. An invalid answer reaches the owner in
+ * the question card, and an invalid commit message in the commit box.
+ */
 export function commandErrorMessage(body: unknown, error: z.ZodError): string {
-  if (
-    typeof body !== "object" ||
-    body === null ||
-    !("type" in body) ||
-    body.type !== "question.answer"
-  )
+  if (typeof body !== "object" || body === null || !("type" in body)) {
     return error.message
+  }
+  if (body.type === "git.commit") {
+    // A message that a rule of the schema refuses gets the sentence of that
+    // rule, not the JSON. A missing message or one of another type has no
+    // sentence: the app never sends one.
+    const message = error.issues.find(
+      (issue) =>
+        issue.path.length === 1 &&
+        issue.path[0] === "message" &&
+        (issue.code === "custom" ||
+          issue.code === "too_big" ||
+          issue.code === "invalid_format"),
+    )
+    return message?.message ?? error.message
+  }
+  if (body.type !== "question.answer") return error.message
   const length = error.issues.find(
     (issue) => issue.code === "custom" && issue.path.at(-1) === "text",
   )
@@ -306,7 +397,6 @@ export function commandErrorMessage(body: unknown, error: z.ZodError): string {
 }
 
 export type Command = z.infer<typeof commandSchema>
-export type CommandType = Command["type"]
 
 /** Why the runner refused a command. */
 export const refusalSchema = z.looseObject({
@@ -318,8 +408,8 @@ export const refusalSchema = z.looseObject({
 export type Refusal = z.infer<typeof refusalSchema>
 
 /**
- * The codes of the refusals of a thread, and of the errors of the hub that
- * name a thread or a file. This file decides the first five.
+ * The codes of the refusals of a thread, and of the errors that name a
+ * thread or a file. This file decides the first five.
  */
 export const REFUSAL = {
   /** The id of a known command came again with another body. */
@@ -343,17 +433,6 @@ export const REFUSAL = {
    * or more than one label for a question with a single choice.
    */
   answerInvalid: "answer_invalid",
-  /**
-   * The owner removed the runner of the thread from the hub (hub copy spec
-   * 5.9). The hub refuses each command of the mailbox of that runner, and
-   * answers a new command with 409.
-   */
-  runnerRemoved: "runner_removed",
-  /**
-   * The hub has no bytes of the file yet: the runner has not sent them
-   * (hub copy spec 5.10). `GET /v1/attachments/:id` answers 404.
-   */
-  filePending: "file_pending",
   // Runner issue 09: the limits of a message.
   /** An attachment of the draft names no file that the runner holds. */
   attachmentUnknown: "attachment_unknown",
@@ -371,6 +450,13 @@ export const REFUSAL = {
    * the Mac sets a mark (runner rule 9).
    */
   folderUntrusted: "folder_untrusted",
+  /**
+   * A trust mark covers the folder of the thread, but the folder fails the
+   * trust check, such as a folder that another user can write. The message
+   * names the cause. A new mark would not help, so the Mac shows the text
+   * and asks for no trust (runner issue 43).
+   */
+  folderCheckFailed: "folder_check_failed",
   /** The folder of the thread is not a folder on the Mac. */
   folderMissing: "folder_missing",
   /**
@@ -388,12 +474,37 @@ export const REFUSAL = {
    * on each command that starts a turn.
    */
   gitCommandUnapproved: "git_command_unapproved",
+  // The worktree place (runner spec 5.12).
+  /**
+   * `thread.create` with `worktree` names a folder that is not in a git
+   * repository, or a place with no folder.
+   */
+  notARepository: "not_a_repository",
+  /**
+   * `thread.create` with `worktree` names a branch or a base that the
+   * runner cannot use. A step that fails after the create ends the first
+   * turn with a `result` of this subtype instead (`WORKTREE_FAILED`). An
+   * archive whose snapshot fails, and an unarchive that cannot make the
+   * folder again, get it too (runner issue 14): the thread stays as it was.
+   */
+  worktreeFailed: "worktree_failed",
+  /**
+   * `message.send` or `turn.retry` in a thread whose worktree folder is
+   * gone: an archive removed it, or the owner did (runner spec 5.12). A
+   * `thread.update` with `archived: false` makes it again.
+   */
+  worktreeGone: "worktree_gone",
   // Protocol issue 08: the size limit of an entry.
   /**
    * The `user.message` of the draft would be over the size limit of an
    * entry (spec 5.15). The runner never cuts the words of the owner.
    */
   messageTooLarge: "message_too_large",
+  /**
+   * The messages that wait in the thread are at the size cap of the queue
+   * (thread protocol issue 19). The runner never drops or cuts one.
+   */
+  queueFull: "queue_full",
   // More drivers issue 11: the ACP agents of the runner.
   /** The runner holds no ACP agent with this id. */
   agentUnknown: "agent_unknown",
@@ -416,6 +527,12 @@ export const REFUSAL = {
    */
   gitFailed: "git_failed",
 } as const
+
+/**
+ * The `result` subtype of a first turn whose worktree the runner could not
+ * make (runner spec 5.12). `turn.retry` tries the steps again.
+ */
+export const WORKTREE_FAILED = REFUSAL.worktreeFailed
 
 /**
  * What the runner says about a command. `seq` is the last entry that the
@@ -494,8 +611,8 @@ export type ThreadView = {
 
 /**
  * The refusal of a command that names a state the thread has left, or null
- * when the state lets the command run. So an old command from the mailbox
- * cannot hit a new state.
+ * when the state lets the command run. So an old command from the outbox of a
+ * device cannot hit a new state.
  */
 export function refuseForState(
   view: ThreadView,
@@ -583,6 +700,22 @@ export function decide(
 const commandTypes: ReadonlySet<string> = new Set(
   commandSchema.options.map((option) => option.shape.type.value),
 )
+
+/**
+ * The refusal of a command that only the runner makes, when a device or an
+ * app sends it: the line of a reminder names an automation, and the owner
+ * cannot take it back. Null for each other command.
+ */
+export function refuseServiceCommand(
+  command: Command,
+): { code: string; message: string } | null {
+  return command.type === "reminder.post"
+    ? {
+        code: "service_command",
+        message: "Only the runner sends the line of a reminder.",
+      }
+    : null
+}
 
 const headSchema = z.looseObject({ ...base, type: z.string() })
 

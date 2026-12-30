@@ -9,7 +9,7 @@
 // The fake runner serves one ended thread, as the runner writes it, and
 // keeps each command in its log.
 
-import { formatCursor, threadStateSchema } from "@jrnxf/agents/chat/protocol"
+import { formatCursor, threadStateSchema } from "@jrnxf/tiller/chat/protocol"
 import { expect, test, type Page } from "@playwright/test"
 
 import {
@@ -217,7 +217,7 @@ test.beforeAll(async () => {
     ],
   })
   hidden = await startHiddenApp({
-    env: { AGENTS_DESKTOP_RUNNER_SOCKET: runner.path },
+    env: { TILLER_DESKTOP_RUNNER_SOCKET: runner.path },
   })
   ;({ page } = hidden)
 })
@@ -316,7 +316,7 @@ test("a click on a note of a sent message marks its target for 2s", async () => 
   /** The marked text, and whether it shows in the window. */
   const mark = () =>
     page.evaluate(() => {
-      const range = [...(CSS.highlights.get("agents-note-pending") ?? [])][0]
+      const range = [...(CSS.highlights.get("tiller-note-pending") ?? [])][0]
       if (!(range instanceof Range)) return null
       const box = range.getBoundingClientRect()
       return {

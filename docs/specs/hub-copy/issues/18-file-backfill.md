@@ -1,6 +1,6 @@
 # Send the files of threads that the hub copied before the file sender
 
-Status: not built.
+Status: built in PR 993. The first way: the `files` frame after `welcome`.
 
 Spec: [the hub copy and the mailbox](../spec.md), section 5.10, and the owner's pick 6.1.5. Issue 17 sends a file only after the `ack` of the batch that names it.
 
@@ -38,3 +38,9 @@ Changed: `runner/hub/line.ts`, `runner/hub/line.test.ts`. With the first way: `c
 ## Dependencies
 
 Issue 17.
+
+## Known gaps
+
+- The re-pair after `signin_required` has no test of its own. The `files` frame of the next `welcome` lists the same files again, so a regression there costs one more round, not a lost file.
+- The hub lists a file at each connect while `hub_files` lacks it: one that the store of the Mac lost, or one that the hub or a proxy refused. The runner skips a lost file until its next run. It tries a refused file once more at each connect, so a hub or proxy that keeps refusing it costs one put per connect.
+

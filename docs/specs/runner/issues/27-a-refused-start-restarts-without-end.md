@@ -48,7 +48,7 @@ A refused start fails in the same way each time. A loop with no end helps no one
 
 ## Acceptance check
 
-- A runner that refuses each start (for example, `AGENTS_RUNNER_DATA` set to a folder of another user) exits 1 five times, then exits 0 at the sixth start. `launchctl print` then shows the job not running, with last exit status 0, and `launchd` starts it no more.
+- A runner that refuses each start (for example, `TILLER_RUNNER_DATA` set to a folder of another user) exits 1 five times, then exits 0 at the sixth start. `launchctl print` then shows the job not running, with last exit status 0, and `launchd` starts it no more.
 - "Start the runner" in the app gives one more try, also inside the window.
 - A runner that serves, 10s after its start, removes the record.
 - A FIFO, a link or a folder at the record neither hangs nor stops a start.

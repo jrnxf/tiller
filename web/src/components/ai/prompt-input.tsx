@@ -41,7 +41,7 @@ export function PromptInput({
       }}
       {...props}
     >
-      <InputGroup className="h-auto rounded-3xl border-foreground/10 bg-card shadow-[0_0.25rem_1.25rem_rgb(0_0_0/0.045)] transition-[border-color,box-shadow] hover:border-foreground/15 has-[[data-slot=input-group-control]:focus-visible]:border-foreground/20 has-[[data-slot=input-group-control]:focus-visible]:shadow-[0_0.25rem_1.5rem_rgb(0_0_0/0.075)] has-[[data-slot=input-group-control]:focus-visible]:ring-0 dark:border-foreground/10 dark:bg-card dark:shadow-none">
+      <InputGroup className="h-auto rounded-3xl border-foreground/10 bg-card shadow-none transition-[border-color] hover:border-foreground/15 has-[[data-slot=input-group-control]:focus-visible]:border-foreground/20 has-[[data-slot=input-group-control]:focus-visible]:ring-0 dark:border-foreground/10 dark:bg-card">
         {children}
       </InputGroup>
     </form>

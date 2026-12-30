@@ -45,6 +45,21 @@ function kill(pid: number) {
   }
 }
 
+/** Whether pid 1 runs as the user of the test, as in some containers. */
+/**
+ * Whether pid 1 is ours, as in some containers: the tests of another user
+ * skip. A ps that shows no pid 1 (`hidepid`) leaves it another user's, as
+ * signal 0 still gives EPERM. A ps that does not run skips them.
+ */
+function pidOneIsOurs(): boolean {
+  try {
+    const ps = Bun.spawnSync([tools.systemTool("ps"), "-o", "uid=", "-p", "1"])
+    return ps.stdout.toString().trim() === String(process.geteuid?.())
+  } catch {
+    return true
+  }
+}
+
 function alive(pid: number): boolean {
   try {
     process.kill(pid, 0)
@@ -75,9 +90,9 @@ function runnerEnv() {
   const env = {
     ...process.env,
     SHELL: "",
-    AGENTS_RUNNER_DATA: data,
-    AGENTS_RUNNER_LOGS: join(folder, "logs"),
-    AGENTS_RUNNER_FAKE_SCRIPT: script,
+    TILLER_RUNNER_DATA: data,
+    TILLER_RUNNER_LOGS: join(folder, "logs"),
+    TILLER_RUNNER_FAKE_SCRIPT: script,
   }
   return { data, env }
 }
@@ -157,6 +172,15 @@ test("a started runner outlives the hangup of its session, a second start reuses
   expect(existsSync(join(data, RUN_FILE))).toBe(false)
   expect(await answers(first.socket)).toBeNull()
   expect(run === null ? false : alive(run.pid)).toBe(false)
+}, 60_000)
+
+// Bug: the app and a terminal start the runner at the same moment. One runner
+// serves, and the app says that the runner exited.
+test("starts at the same moment each report the one runner that serves", async () => {
+  const { env } = runnerEnv()
+  const all = await Promise.all([1, 2, 3, 4].map(() => cli("start", env)))
+  expect(all.map(({ line }) => line.status)).toEqual(["up", "up", "up", "up"])
+  expect(new Set(all.map(({ line }) => line.id)).size).toBe(1)
 }, 60_000)
 
 test("stop refuses a runner that start did not start, and start reports it", async () => {
@@ -299,6 +323,89 @@ test("start does not start a second runner while a process holds the socket", as
   expect(line).toMatchObject({ ok: true, status: "down", reason: "timeout" })
   expect(existsSync(spawned)).toBe(false)
   expect(readRunFile(data)).toBeNull()
+})
+
+// Each read of the runner had its own 5s limit, so a read that began near
+// the end of the start wait ended up to 5s after it (runner issue 40).
+test("a read of a runner that does not answer runs 5s past the start wait", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "rs-"))
+  cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
+  const data = join(folder, "data")
+  mkdirSync(data)
+  // A process that takes each connection and never answers or closes it.
+  const holder = Bun.listen({
+    unix: join(data, SOCKET_FILE),
+    socket: { data: () => {} },
+  })
+  cleanups.push(() => holder.stop(true))
+  const began = performance.now()
+  const line = await startRunner({
+    folder: data,
+    command: ["true"],
+    execPath: process.execPath,
+    startWaitMs: 500,
+  })
+  expect(line).toMatchObject({ ok: true, status: "down", reason: "timeout" })
+  // The wait plus the last read of 1s, with room for a loaded machine, and
+  // well under the 5s of a read with its own limit.
+  expect(performance.now() - began).toBeLessThan(3500)
+}, 20_000)
+
+test("start with the service of the runner on the host starts that service, and a plain runner only when systemd does not", async () => {
+  // Bug: after a reboot, the app connects while systemd starts the runner. A
+  // second plain runner fails on the store of the first, or takes its place,
+  // and the next reboot starts none of them.
+  const { data } = runnerEnv()
+  mkdirSync(data, { recursive: true })
+  const plain = join(data, "plain-ran")
+  const socket = join(data, SOCKET_FILE)
+  const startedAt = await processStart(process.pid)
+  if (startedAt === null) throw new Error("ps gave no start time.")
+  const options = {
+    folder: data,
+    command: ["sh", "-c", `: > "${plain}"; exit 1`],
+    execPath: process.execPath,
+  }
+  const service = {
+    settle: async () => true,
+    state: async () => "runs" as const,
+    start: async () => {
+      const server = Bun.serve({
+        unix: socket,
+        fetch: () => Response.json({ id: "of-the-service" }),
+      })
+      cleanups.push(() => void server.stop(true))
+      writeRunFile(data, {
+        // This process has the pid, so the cleanup must not find the file.
+        pid: process.pid,
+        startedAt,
+        build: "test",
+        binary: process.execPath,
+        socket,
+        atReboot: "starts",
+      })
+      return true
+    },
+  }
+  try {
+    expect(await startRunner({ ...options, service })).toMatchObject({
+      status: "up",
+      id: "of-the-service",
+      managed: "plain",
+      started: true,
+      atReboot: "starts",
+    })
+    expect(existsSync(plain)).toBe(false)
+  } finally {
+    rmSync(join(data, RUN_FILE), { force: true })
+    for (const cleanup of cleanups.splice(1)) cleanup()
+  }
+
+  await startRunner({
+    ...options,
+    service: { ...service, start: async () => false },
+  })
+  expect(existsSync(plain)).toBe(true)
 })
 
 // A newer runner may have migrated the store. An older runner on it fails at
@@ -608,10 +715,38 @@ test("a runner that ignores the signal keeps its run file when ps fails after th
   expect(alive(runner.pid)).toBe(true)
 }, 20_000)
 
-// Signal 0 to a live pid of another user gives EPERM. That pid lives, so a
-// ps that fails must not make it gone. Root gets no EPERM, so it skips.
-test.skipIf(process.getuid?.() === 0)(
-  "a live pid of another user keeps its run file when ps fails",
+// Runner issue 38: the binary of a process of another user is hidden, and a
+// hidden binary counted as "may be the runner", so a stale run file whose
+// pid the system gave to such a process got start-changed on every stop,
+// and the remove refused too. Pid 1 belongs to root, except as root or in a
+// container whose pid 1 is the test user.
+test.skipIf(process.geteuid?.() === 0 || pidOneIsOurs())(
+  "a stale run file whose pid belongs to another user is removed by a stop",
+  async () => {
+    const folder = mkdtempSync(join(tmpdir(), "rs-"))
+    cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
+    writeRunFile(folder, {
+      pid: 1,
+      startedAt: Date.now(),
+      build: "source",
+      binary: process.execPath,
+      socket: join(folder, SOCKET_FILE),
+    })
+    expect(
+      await stopRunner({ folder, command: [], execPath: process.execPath }),
+    ).toMatchObject({ ok: true, action: "stop", stopped: false })
+    expect(existsSync(join(folder, RUN_FILE))).toBe(false)
+  },
+  20_000,
+)
+
+// Signal 0 to a live pid of another user gives EPERM. That pid lives, but
+// it is not the runner, which runs as the user of the command, so the run
+// file is stale even when ps cannot see the pid (as under `hidepid`, runner
+// issue 38). Root gets no EPERM, so it skips, as does a container whose
+// pid 1 is ours (runner issue 40).
+test.skipIf(process.geteuid?.() === 0 || pidOneIsOurs())(
+  "a live pid of another user is not the runner when ps fails",
   async () => {
     const folder = mkdtempSync(join(tmpdir(), "rs-"))
     cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
@@ -635,8 +770,8 @@ test.skipIf(process.getuid?.() === 0)(
     try {
       expect(
         await stopRunner({ folder, command: [], execPath: process.execPath }),
-      ).toMatchObject({ ok: false, reason: "start-changed" })
-      expect(existsSync(join(folder, RUN_FILE))).toBe(true)
+      ).toMatchObject({ ok: true, stopped: false })
+      expect(existsSync(join(folder, RUN_FILE))).toBe(false)
     } finally {
       void mock.module(path, () => real)
     }

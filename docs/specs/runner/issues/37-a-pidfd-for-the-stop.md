@@ -1,6 +1,6 @@
 # A pidfd for the stop
 
-Status: not built. Step 1 is a gate: if it fails, this issue closes as won't-do.
+Status: built in the PR of branch `fix/pidfd-stop`. The step 1 gate passed on both targets (see "Step 1 results").
 
 On Linux, `stop` checks the runner of the run file, then signals its pid. A pid that the system gives to another process between the check and the signal gets the `SIGTERM`. This issue holds a pidfd across that gap, so the signal reaches only the process that the check saw. Spec: [the runner](../spec.md), section 5.19. Code: `stopRunner` in `runner/remote/start.ts`, on main 16bfeec55.
 
@@ -48,6 +48,19 @@ Each claim below names its basis: read, measured or not measured.
 
 Keep the `bun:ffi` part in one small module that only the Linux path calls.
 
+## Step 1 results
+
+Measured on 2026-12-26 with Bun 1.4.5 (the version of `package.json`), probe built with `bun build --compile --target=bun-linux-x64` and `--target=bun-linux-arm64`. Each run printed: `pidfd_open` gave a descriptor of 0 or more, the first send gave 0 and the child ended by `SIGTERM`, and the send to the reaped child gave -1 with `errno` 3 (`ESRCH`).
+
+| Target | Host | Kernel | glibc | Path | Result |
+| --- | --- | --- | --- | --- | --- |
+| linux-x64 | a Linux host | 7.0.2 | 2.41 | glibc functions | pass |
+| linux-x64 | Debian bullseye container on that host | 7.0.2 | 2.31 | `syscall(2)`, 5 `i64` arguments | pass |
+| linux-arm64 | Debian trixie container in an arm64 Linux VM | 6.8.0 | 2.41 | glibc functions | pass |
+| linux-arm64 | Debian bullseye container in that VM | 6.8.0 | 2.31 | `syscall(2)`, 5 `i64` arguments | pass |
+
+So a fixed list of 5 `i64` arguments works for the variadic `syscall` on both CPUs (measured). The acceptance check of the compiled binary ran with a throwaway runner whose `process.kill` path threw: `stop --json` gave `"stopped":true` on `linux-x64` (the Linux host) and on `linux-arm64` (the trixie container), so the signal went through the pidfd. Basis: measured.
+
 ## What it does not do
 
 - The wait after the signal (lines 484-488). It reads the pid again, but sends no signal.
@@ -65,7 +78,7 @@ Keep the `bun:ffi` part in one small module that only the Linux path calls.
 
 ## Tests
 
-1. "on Linux, the stop signals a process that took the pid of the runner after the check". The test opens the pidfd of a child process, lets the child end, reaps it, and shows that the send fails with `ESRCH`. A plain test cannot make the system give the pid to a new process, so it proves the guard on the reaped child. Linux only.
+1. "on Linux, the stop does not signal a process that took the pid of the runner after the check". The test opens the pidfd of a child process, lets the child end, reaps it, and shows that the send fails. A plain test cannot make the system give the pid to a new process, so it proves the guard on the reaped child. Linux only.
 
 ## Dependencies
 

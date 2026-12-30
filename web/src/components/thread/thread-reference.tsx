@@ -3,7 +3,7 @@ import {
   threadLinkIdPattern as idPattern,
   threadReferenceParts as parts,
   type ThreadReference as Reference,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import { Link } from "@tanstack/react-router"
 import { MessageSquareIcon } from "lucide-react"
 

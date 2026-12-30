@@ -1,3 +1,5 @@
+import { codexModeRanks, defaultModeOf } from "@jrnxf/tiller/chat/protocol"
+
 import { startCodex } from "../drivers/codex/rpc"
 import {
   MIN_CODEX_VERSION,
@@ -8,9 +10,9 @@ import {
 } from "../drivers/codex/schema"
 import { codexWindows, planLimits } from "../limits"
 import { findOwnerTool } from "../system/tools"
-import { access } from "./modes"
+import { runnerVersion } from "../version"
 
-import type { ProviderInfo } from "@jrnxf/agents/chat/protocol"
+import type { ProviderInfo } from "@jrnxf/tiller/chat/protocol"
 import type { z } from "zod"
 
 import type { DriverModes } from "../queue/types"
@@ -21,12 +23,8 @@ export const codexModes: DriverModes = {
     { value: "auto", label: "Default" },
     { value: "full-access", label: "Full Access" },
   ],
-  default: "auto",
-  ranks: {
-    "read-only": access.readOnly,
-    auto: access.sandboxed,
-    "full-access": access.full,
-  },
+  default: defaultModeOf("codex"),
+  ranks: codexModeRanks,
 }
 
 type Limits = z.infer<typeof rateLimitSnapshot>["rateLimits"]
@@ -38,6 +36,8 @@ const base = {
   label: "Codex",
   modes: [...codexModes.modes],
   defaultMode: codexModes.default,
+  // The driver refuses a message with files (runner/drivers/codex).
+  attachments: false as const,
 } satisfies Partial<ProviderInfo>
 
 type NotReady = NonNullable<ProviderInfo["notReady"]>
@@ -84,12 +84,19 @@ export const loginCodex = "Run `codex login` in a terminal."
  */
 export async function checkCodex(
   rpc: ReturnType<typeof startCodex>,
+  /** The capabilities of the client, for a call that needs one. */
+  capabilities: { experimentalApi: boolean } | null = null,
 ): Promise<CodexRefusal | null> {
   const { userAgent } = await rpc.read(
     "initialize",
     {
-      clientInfo: { name: "tiller", title: "tiller", version: "1" },
-      capabilities: null,
+      // Codex asks for the version of the app here.
+      clientInfo: {
+        name: "tiller",
+        title: "tiller",
+        version: runnerVersion ?? "source",
+      },
+      capabilities,
     },
     initialize,
   )

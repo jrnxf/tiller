@@ -3,7 +3,7 @@ import { expect, test } from "bun:test"
 import { causeId } from "../tools/ids"
 import { makeChildren } from "./children"
 
-import type { Command, Entry, ThreadSummary } from "@jrnxf/agents/chat/protocol"
+import type { Command, Entry, ThreadSummary } from "@jrnxf/tiller/chat/protocol"
 
 const parent = "00000000-0000-4000-8000-000000000001"
 const child = "00000000-0000-4000-8000-000000000002"

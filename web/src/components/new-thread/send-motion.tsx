@@ -1,9 +1,10 @@
 // The send of the new thread page, as one gesture (decided in the composer
-// review). All in one ease-out family, all under 200ms:
-//   0ms    the box glides from where it stood to the foot (180ms): the lead
-//   0ms    the empty state fades out where it stood (100ms), the title fades in
-//   40ms   the message rises in (180ms), while the box still moves
-//   200ms  the steps after it rise in (150ms)
+// review and the empty state review):
+//   0ms    the box glides from the middle of the page to the foot (420ms, a
+//          strong ease-in-out, because it travels far): the lead
+//   0ms    the empty state fades out where it stood (200ms), the title fades in
+//   140ms  the first turn rises in (200ms), while the box still moves
+//   200ms  the turns after it rise in (150ms)
 // Under reduced motion, everything only fades.
 //
 // The new thread page keeps a snapshot of its empty state and the place of
@@ -15,6 +16,22 @@ import * as React from "react"
 import { reducedMotion } from "@/hooks/use-media-query"
 
 const ease = "cubic-bezier(0.23, 1, 0.32, 1)"
+
+/** Where the parts of the thread page are, and how its motion plays. */
+const stage = {
+  /** The view that shows when the page has its data. */
+  view: "[data-slot=thread-view]",
+  /** The parts of its header, which rise in place. */
+  header: "[data-slot=thread-top-bar] > *",
+  /** The turns, which rise in. */
+  items: "[data-slot=thread-turn]",
+  /** The glide of the box to the foot. */
+  box: { ms: 420, easing: "cubic-bezier(0.77, 0, 0.175, 1)" },
+  /** The fade of the empty state. */
+  ghostMs: 200,
+  /** When the first item rises, and how long it takes. */
+  first: { delay: 140, ms: 200 },
+}
 
 /** What the thread page needs from the new thread page. */
 type Departure = {
@@ -76,9 +93,9 @@ const rise = (
   )
 
 /**
- * Plays the arrival of a send on the thread page. Its parent holds the run
- * view, and the top of the parent is the top of the main area, as on the new
- * thread page.
+ * Plays the arrival of a send on the thread page. Its parent holds the view
+ * of the thread, and the top of the parent is the top of the main area, as on
+ * the new thread page.
  */
 export function SendArrival({ threadId }: { threadId: string }) {
   const [found] = React.useState(() => arrive(threadId))
@@ -92,7 +109,7 @@ export function SendArrival({ threadId }: { threadId: string }) {
     const running: Animation[] = []
     const play = (view: Element) => {
       const fade = ghostRef.current?.animate([{ opacity: 1 }, { opacity: 0 }], {
-        duration: 100,
+        duration: stage.ghostMs,
         easing: "ease-out",
         fill: "forwards",
       })
@@ -109,20 +126,20 @@ export function SendArrival({ threadId }: { threadId: string }) {
         running.push(
           box.animate(
             [{ transform: `translateY(${dy}px)` }, { transform: "none" }],
-            { duration: 180, easing: ease },
+            { duration: stage.box.ms, easing: stage.box.easing },
           ),
         )
       }
-      for (const part of view.querySelectorAll("[data-slot=run-header] > *")) {
+      for (const part of view.querySelectorAll(stage.header)) {
         running.push(rise(part, { delay: 0, ms: 150, px: 0 }, still))
       }
-      const items = view.querySelectorAll("[data-slot=message-scroller-item]")
+      const items = view.querySelectorAll(stage.items)
       for (const [index, item] of [...items].entries()) {
         running.push(
           rise(
             item,
             index === 0
-              ? { delay: 40, ms: 180, px: 6 }
+              ? { ...stage.first, px: 6 }
               : { delay: 200, ms: 150, px: 4 },
             still,
           ),
@@ -132,16 +149,16 @@ export function SendArrival({ threadId }: { threadId: string }) {
     const cancel = () => {
       for (const animation of running) animation.cancel()
     }
-    const view = node.querySelector("[data-slot=run-view]")
+    const view = node.querySelector(stage.view)
     if (view !== null) {
       play(view)
       return cancel
     }
-    // The run view can still wait on its data behind a skeleton. The ghost
+    // The view can still wait on its data behind a skeleton. The ghost
     // covers that, and the motion plays when the view shows. A view that
     // does not show soon gets no motion: the ghost goes.
     const observer = new MutationObserver(() => {
-      const shown = node.querySelector("[data-slot=run-view]")
+      const shown = node.querySelector(stage.view)
       if (shown === null) return
       observer.disconnect()
       clearTimeout(late)

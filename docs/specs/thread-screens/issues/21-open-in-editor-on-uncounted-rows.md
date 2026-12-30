@@ -1,6 +1,6 @@
 # "Open in editor" shows on a row whose file cannot open
 
-Status: open. Found in the security re-check of PR 826 (fix round 1).
+Status: built in PR 930. The button hides by the new `unsearchable` mark of issue 22, so an index-lost file over 8MB keeps its button.
 
 Spec: [the screens of a thread](../spec.md), section 5.7, the Changes part of the thread panel. The button comes from desktop shell [issue 17](../../desktop-shell/issues/17-open-in-editor.md).
 

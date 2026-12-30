@@ -1,6 +1,6 @@
 # The lifetime of a worktree
 
-Status: not built.
+Status: built.
 
 Wave 8. Spec: [the runner](../spec.md), rule 10, section 5.12 ("The lifetime"), and the owner's pick of question 7.4 (section 6, the picks of the second round).
 
@@ -9,7 +9,7 @@ Wave 8. Spec: [the runner](../spec.md), rule 10, section 5.12 ("The lifetime"), 
 1. The protocol addition of spec section 5.15 that this issue needs: the refusal code `worktree_gone` in `REFUSAL` of `chat/protocol/commands.ts`.
 2. The archive. A `thread.update` with `archived: true` on a worktree thread waits for the end of the turn that runs. Then it stops each background task of the thread with `endTasks` of issue 15, because a dev server never ends by itself. Then the runner keeps each change in git and removes the folder:
    - The size limit. Before the snapshot, the runner sums the sizes of the untracked files that git does not ignore (`git ls-files -o --exclude-standard -z`). Over 1 GiB in all, or with one file over 100 MiB, it takes no snapshot and keeps the folder. The thread is archived, and the summary keeps `removed: false`. The limit is reversible pick 13 of the spec.
-   - With changes, it writes a commit of the whole tree, tracked and untracked files, through a temp index (`GIT_INDEX_FILE`), with the HEAD as parent. It keeps that commit in the ref `refs/agents/snapshots/<thread>`, and in the `worktrees` row. It uses no stash: the stash list is shared by all worktrees of a repository.
+   - With changes, it writes a commit of the whole tree, tracked and untracked files, through a temp index (`GIT_INDEX_FILE`), with the HEAD as parent. It keeps that commit in the ref `refs/tiller/snapshots/<thread>`, and in the `worktrees` row. It uses no stash: the stash list is shared by all worktrees of a repository.
    - Then `git worktree remove --force`. The branch stays. The row gets the time of the removal.
    - A failure of the snapshot keeps the folder. The archive then fails, and the thread stays as it was. The runner never removes a folder whose changes it did not keep (spec rule 10).
 3. The unarchive. A `thread.update` with `archived: false` makes the worktree again on its branch, with `git worktree add <folder> <branch>`. With a snapshot, it puts back only the paths that the snapshot changed:
@@ -59,6 +59,11 @@ New: `runner/worktrees/snapshot.ts`. Changed: `runner/worktrees/git.ts` and `run
 Inside this spec: issue 13 (the worktree place and the `worktrees` table). Issue 15 for `endTasks`, the stop of the background tasks at an archive.
 
 Across specs: none. The archive button belongs to the thread screens spec.
+
+## What the build left
+
+- The copy of the ignored files and the setup steps at an unarchive wait for [issue 30](30-worktree-setup.md), which is not built yet. The unarchive makes the folder and puts back the snapshot. Issue 30 adds both steps to the make of a worktree, and the unarchive gets them from there.
+- The archive calls `endTasks` of the driver, which exists already (issue 15).
 
 ## What it does not do
 

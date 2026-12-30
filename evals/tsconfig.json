@@ -1,0 +1,16 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": ["bun"]
+  },
+  "files": [],
+  "include": ["./**/*"],
+  // Fixtures are sample apps for the agent under test, and private copies hold the owner's setup.
+  "exclude": [
+    "./agent/cases/*/fixture",
+    "./agent/env",
+    "./agent/env-*",
+    "./agent/private"
+  ]
+}

@@ -10,7 +10,7 @@ Write `docs/specs/run-profile/spec.md`. Docs only.
 
 1. Each repository owns its run profile: an image file on top of the pinned base image, its limits and its check command.
 2. The platform applies a profile only after the owner approves its exact content.
-3. The first profile is for `jrnxf/agents`: the Postgres 17 programs, and a check command that runs the checks one at a time.
+3. The first profile is for `jrnxf/tiller`: the Postgres 17 programs, and a check command that runs the checks one at a time.
 
 ## Why
 

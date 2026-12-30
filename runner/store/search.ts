@@ -9,7 +9,7 @@ import {
   snippetOf,
   type SearchAnswer,
   type SearchQuery,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import { sql } from "drizzle-orm"
 
 import { run } from "./run"

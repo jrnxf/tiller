@@ -1,6 +1,6 @@
 # Four race tests each poll pg_locks in their own loop
 
-Status: open. Found in the review of PR 647. Not built.
+Status: done in PR 965. The four tests call `waitForLockWait` in `tests/support/lock-wait.ts`. Found in the review of PR 647.
 
 Spec: [the runner](../spec.md). No section covers these tests. The writes they guard are in [the hub copy](../../hub-copy/spec.md), section 5.5.
 

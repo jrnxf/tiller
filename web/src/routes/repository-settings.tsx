@@ -1,36 +1,27 @@
-// The repository page of the Repositories screen (desktop shell spec 5.14,
-// issue 10, items 3, 6 and 7): where the new threads of one repository run,
-// its override of "resume a cut turn", and the default mode of its new
-// threads. A folder with no repository has no page: its new threads follow
-// "Where a new thread runs" and the default mode of the provider.
+// The repository detail of the settings dialog (desktop shell spec 5.14,
+// issue 10, items 6 and 7, and settings dialog spec 4): the override of
+// "resume a cut turn" of one repository, and the default mode of its new
+// threads. A folder with no repository has no detail: its new threads follow
+// the default mode of the provider.
 import {
   CLAUDE_PROVIDER,
   modeName,
   repositoryMode,
-  runsOnChoices,
   withRepositorySettings,
   type RepositorySettings,
-} from "@jrnxf/agents/chat/client"
-import { Link } from "@tanstack/react-router"
-import { ChevronRightIcon } from "lucide-react"
+} from "@jrnxf/tiller/chat/client"
 
-import {
-  HOST_SPEAKS,
-  RUNS_ON_LABELS,
-  appSettings,
-  useAppSettings,
-} from "@/api/new-thread-ports"
-import { readsMacRunner, useRunnerSettings } from "@/api/runner-settings"
+import { appSettings, useAppSettings } from "@/api/new-thread-ports"
+import { readsMacRunner } from "@/api/runner-settings"
 import {
   NEEDS_NEWER_RUNNER,
   RunnerSettingsFailed,
+  useSavedRunnerSettings,
 } from "@/components/mac-settings"
-import { PageHeader } from "@/components/page"
 import { useRunnerView } from "@/components/runner-state"
 import {
   ChoiceControl,
   ChoiceSkeleton,
-  PlainValue,
   SettingRow,
   SettingsGroup,
   type Choice,
@@ -42,59 +33,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { WorkspaceColumn } from "@/components/workspace/parts"
 
 const DEFAULT = "default-of-app"
 
 function change(repository: string, next: RepositorySettings) {
   appSettings.write(
     withRepositorySettings(appSettings.read(), repository, next),
-  )
-}
-
-function RunsOnRow({ repository }: { repository: string }) {
-  const settings = useAppSettings()
-  const own = settings.repositories[repository]?.runsOn
-  const choices: Choice<string>[] = [
-    { value: DEFAULT, label: "Use the default" },
-    ...runsOnChoices(HOST_SPEAKS).map((value) => ({
-      value,
-      label: RUNS_ON_LABELS[value],
-    })),
-  ]
-  // A "Host" kept from before reads as This Mac while no host runner speaks
-  // the protocol, as the place chip does.
-  const value =
-    own === undefined ? DEFAULT : own === "host" && !HOST_SPEAKS ? "mac" : own
-  // While no host runner speaks the protocol, each choice means This Mac.
-  if (!HOST_SPEAKS) {
-    return (
-      <SettingRow
-        data-slot="repository-runs-on"
-        title="New threads run on"
-        description="The host runs no threads yet."
-      >
-        <PlainValue>{RUNS_ON_LABELS.mac}</PlainValue>
-      </SettingRow>
-    )
-  }
-  return (
-    <SettingRow
-      data-slot="repository-runs-on"
-      title="New threads run on"
-      description={`The default: ${RUNS_ON_LABELS[settings.newThreadRunsOn]}, from Settings.`}
-    >
-      <ChoiceControl
-        label="New threads run on"
-        value={value}
-        choices={choices}
-        onChange={(picked) =>
-          change(repository, {
-            runsOn: picked === "mac" || picked === "host" ? picked : undefined,
-          })
-        }
-      />
-    </SettingRow>
   )
 }
 
@@ -110,8 +54,8 @@ const resumeChoices: readonly Choice<"default" | "on" | "off">[] = [
  */
 function ResumeRow({ repository }: { repository: string }) {
   const view = useRunnerView()
-  const { values, failed, retry, change } = useRunnerSettings()
-  // The browser app has no runner, and a runner that does not answer gives
+  const { values, failed, retry, change } = useSavedRunnerSettings()
+  // A page at a door shows none, and a runner that does not answer gives
   // no settings (spec 5.14).
   if (!readsMacRunner || view.state !== "ok") return null
   if (failed) return <RunnerSettingsFailed retry={retry} />
@@ -194,41 +138,19 @@ function ModeRow({ repository }: { repository: string }) {
   )
 }
 
-/** The settings of one repository, by its `owner/name`. */
-export function RepositorySettingsScreen({
+/**
+ * The settings of one repository, by its `owner/name`: the body of its
+ * detail in the settings dialog (settings dialog spec 4).
+ */
+export function RepositorySettingsGroups({
   repository,
 }: {
   repository: string
 }) {
   return (
-    <div
-      data-screen="repository-settings"
-      className="flex h-full min-h-0 flex-col"
-    >
-      <PageHeader
-        title={
-          <span className="flex items-center gap-1">
-            <Link
-              to="/repositories"
-              className="text-muted-foreground outline-none hover:text-foreground focus-visible:underline"
-            >
-              Repositories
-            </Link>
-            <ChevronRightIcon
-              aria-hidden
-              className="size-3.5 text-muted-foreground"
-            />
-            <span className="font-mono text-sm">{repository}</span>
-          </span>
-        }
-      />
-      <WorkspaceColumn className="flex flex-col gap-5">
-        <SettingsGroup label="New threads" data-slot="repository-new-threads">
-          <RunsOnRow repository={repository} />
-          <ModeRow repository={repository} />
-          <ResumeRow repository={repository} />
-        </SettingsGroup>
-      </WorkspaceColumn>
-    </div>
+    <SettingsGroup label="New threads" data-slot="repository-new-threads">
+      <ModeRow repository={repository} />
+      <ResumeRow repository={repository} />
+    </SettingsGroup>
   )
 }

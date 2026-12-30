@@ -4,7 +4,7 @@
 // the events path as the runner sends it. Both paths take `archived`
 // (protocol 5.21): from no cursor, only the threads that match it; after a
 // cursor, each change, archived or not.
-import { matchesArchived, readArchived } from "@jrnxf/agents/chat/protocol"
+import { matchesArchived, readArchived } from "@jrnxf/tiller/chat/protocol"
 
 import { cursorOf, problem, sse, stream, type FakeModule } from "./http"
 

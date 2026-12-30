@@ -9,8 +9,8 @@
 // move between lines and sides, and Enter or Space opens the popover. The
 // same rows show unified or split, and both give the anchor of the same
 // `DiffLine` rows, so a note is the same in either view.
-import { addDraftNote, diffLineRange } from "@jrnxf/agents/chat/client"
-import { knownAnchor } from "@jrnxf/agents/chat/protocol"
+import { addDraftNote, diffLineRange } from "@jrnxf/tiller/chat/client"
+import { knownAnchor } from "@jrnxf/tiller/chat/protocol"
 import { PlusIcon } from "lucide-react"
 import * as React from "react"
 import { flushSync } from "react-dom"
@@ -23,6 +23,14 @@ import {
   type DiffPlace,
 } from "./diff-anchor"
 import { DiffSheet, keepAboveSheet, roomForSheet } from "./diff-sheet"
+import {
+  BREAK_HEIGHT,
+  CHUNK_FROM,
+  CHUNK_ROWS,
+  ROW_HEIGHT,
+  useDrawnChunks,
+  type DrawnChunks,
+} from "./diff-window"
 import { NotePopover } from "./note-popover"
 import { useDraftNotes } from "./note-tray"
 import { appDrafts } from "@/api/thread-drafts"
@@ -30,8 +38,8 @@ import { useThreadActions } from "@/components/thread/thread-actions"
 import { useIsPhone } from "@/hooks/use-media-query"
 import { cn } from "@/lib/utils"
 
-import type { DiffLine } from "@jrnxf/agents/chat/client"
-import type { DiffAnchor } from "@jrnxf/agents/chat/protocol"
+import type { DiffLine } from "@jrnxf/tiller/chat/client"
+import type { DiffAnchor } from "@jrnxf/tiller/chat/protocol"
 
 import type { DiffLayout } from "./diff-layout"
 
@@ -54,13 +62,25 @@ export type DiffRowsProps = {
    * handler, the composer sends with `send` and takes the focus.
    */
   afterAdd?: (send: boolean) => void
+  /** A long diff draws its rows in chunks (`diff-window`). */
+  windowed?: boolean
+  /** The scroll box of the rows, for `windowed`. */
+  scroller?: HTMLElement | null
 }
 
 /** The rows of a diff. They take notes on a thread page with a place. */
 export function DiffRows(props: DiffRowsProps) {
   const threadId = useThreadActions()?.threadId
   if (props.place === null || threadId === undefined) {
-    return <RowsView lines={props.lines} layout={props.layout} gutter={null} />
+    return (
+      <RowsView
+        lines={props.lines}
+        layout={props.layout}
+        gutter={null}
+        windowed={props.windowed ?? false}
+        scroller={props.scroller ?? null}
+      />
+    )
   }
   return <NotedRows {...props} place={props.place} threadId={threadId} />
 }
@@ -73,6 +93,8 @@ type Gutter = {
   phone: boolean
   /** The cell with the one Tab stop of the rows, as `<side>:<index>`. */
   tabCell: string | null
+  /** The lines that draw at once in a long diff: the pick and the Tab stop. */
+  pinned: readonly number[]
   /** The split side that shows the + of a picked line in both files. */
   plusSide: "l" | "r"
   cellRef: (key: string) => (element: HTMLElement | null) => void
@@ -247,6 +269,8 @@ function NotedRows({
   layout,
   place,
   afterAdd,
+  windowed,
+  scroller,
   threadId,
 }: DiffRowsProps & { place: DiffPlace; threadId: string }) {
   const actions = useThreadActions()
@@ -275,10 +299,20 @@ function NotedRows({
   // pointer finds the row under it, the popover opens at the start of the
   // row, and an arrow key moves the focus.
   const cells = React.useRef(new Map<string, HTMLElement>())
+  // A long diff draws only the rows near the view: a cell that an arrow key
+  // goes to may draw only with the next render. It takes the focus then.
+  const focusNext = React.useRef<string | null>(null)
   const cellRef = React.useCallback(
     (key: string) => (element: HTMLElement | null) => {
-      if (element === null) cells.current.delete(key)
-      else cells.current.set(key, element)
+      if (element === null) {
+        cells.current.delete(key)
+        return
+      }
+      cells.current.set(key, element)
+      if (focusNext.current === key) {
+        focusNext.current = null
+        element.focus()
+      }
     },
     [],
   )
@@ -311,7 +345,10 @@ function NotedRows({
 
   function focusCell(cell: Cell) {
     setActive(cell)
-    cells.current.get(`button:${cell.side}:${cell.index}`)?.focus()
+    const key = `button:${cell.side}:${cell.index}`
+    const element = cells.current.get(key)
+    if (element === undefined) focusNext.current = key
+    else element.focus()
   }
 
   const notes = useDraftNotes(threadId)
@@ -429,6 +466,9 @@ function NotedRows({
     dragging,
     phone,
     tabCell: tab === null ? null : `${tab.side}:${tab.index}`,
+    pinned: [pick?.a, pick?.b, tab?.index].filter(
+      (index) => index !== undefined,
+    ),
     plusSide: active?.side === "l" ? "l" : "r",
     cellRef,
     onPointerDown(event, index, side) {
@@ -630,7 +670,13 @@ function NotedRows({
 
   return (
     <>
-      <RowsView lines={lines} layout={layout} gutter={gutter} />
+      <RowsView
+        lines={lines}
+        layout={layout}
+        gutter={gutter}
+        windowed={windowed ?? false}
+        scroller={scroller ?? null}
+      />
       {/* It stays mounted, so it slides out as it closes. */}
       {phone && (
         <DiffSheet
@@ -774,17 +820,205 @@ function cellName(line: CodeLine, side: Side): string {
   return `Line ${line.line ?? line.oldLine ?? ""}`
 }
 
+/** The longest code line of a diff, by its count of characters. */
+function longestText(lines: readonly DiffLine[]): string {
+  let longest = ""
+  for (const line of lines) {
+    if (isCodeLine(line) && line.text.length > longest.length) {
+      longest = line.text
+    }
+  }
+  return longest
+}
+
+/** The split row of each line, for a line that has one. */
+function rowOfLine(rows: readonly SplitRow[]): Map<number, number> {
+  const map = new Map<number, number>()
+  for (const [at, row] of rows.entries()) {
+    if ("other" in row) map.set(row.other, at)
+    else {
+      if (row.left !== -1) map.set(row.left, at)
+      if (row.right !== -1) map.set(row.right, at)
+    }
+  }
+  return map
+}
+
+const PLAIN_TONE: Record<string, string> = {
+  same: "",
+  removed: "bg-destructive/10",
+  added: "bg-pass-fill/10",
+}
+
+/** The text of a line, or nothing for a line with no code. */
+function textAt(lines: readonly DiffLine[], index: number): string {
+  const line = lines[index]
+  return isCodeLine(line) ? line.text : ""
+}
+
+/** A chunk of rows: its height before it draws, and its range of lines. */
+type ChunkShape = { height: number; lo: number; hi: number }
+
+/** The chunks of a long diff: lines in a unified view, rows in a split one. */
+function chunksOf(
+  lines: readonly DiffLine[],
+  rows: readonly SplitRow[],
+  split: boolean,
+): ChunkShape[] {
+  const count = split ? rows.length : lines.length
+  const out: ChunkShape[] = []
+  for (let from = 0; from < count; from += CHUNK_ROWS) {
+    const shape = { height: 0, lo: Infinity, hi: -1 }
+    for (let at = from; at < Math.min(from + CHUNK_ROWS, count); at += 1) {
+      const row = rows[at]
+      const indexes = split
+        ? row === undefined
+          ? []
+          : "other" in row
+            ? [row.other]
+            : [row.left, row.right].filter((index) => index !== -1)
+        : [at]
+      const isBreak = split
+        ? row !== undefined && "other" in row
+        : !isCodeLine(lines[at])
+      shape.height += isBreak ? BREAK_HEIGHT : ROW_HEIGHT
+      for (const index of indexes) {
+        shape.lo = Math.min(shape.lo, index)
+        shape.hi = Math.max(shape.hi, index)
+      }
+    }
+    out.push(shape)
+  }
+  return out
+}
+
+/**
+ * The parts of the gutter that a chunk shows, as text: a chunk draws again
+ * only when its text changes.
+ */
+function chunkSig(
+  gutter: Gutter | null,
+  lo: number,
+  hi: number,
+  pickLo: number,
+  pickHi: number,
+  plusAt: number,
+): string {
+  if (gutter === null) return ""
+  const parts = [gutter.dragging ? "d" : ""]
+  const from = Math.max(pickLo, lo)
+  const to = Math.min(pickHi, hi)
+  if (pickLo !== -1 && from <= to) parts.push(`p${from}-${to}`)
+  if (plusAt >= lo && plusAt <= hi) parts.push(`+${plusAt}${gutter.plusSide}`)
+  const tab = gutter.tabCell
+  const tabAt = tab === null ? -1 : Number(tab.slice(tab.indexOf(":") + 1))
+  if (tabAt >= lo && tabAt <= hi) parts.push(`t${tab}`)
+  for (const index of gutter.marked) {
+    if (index >= lo && index <= hi) parts.push(`m${index}`)
+  }
+  return parts.join(" ")
+}
+
+type ChunkProps = {
+  chunk: number
+  height: number
+  split: boolean
+  drawn: boolean
+  sig: string
+  base: object
+  observe: DrawnChunks["observe"]
+  render: (full: boolean) => React.ReactNode
+}
+
+/**
+ * A chunk of rows. The browser skips its layout while it is out of view.
+ * It draws again only when its props other than `render` change.
+ */
+const Chunk = React.memo(
+  function Chunk({ chunk, height, split, drawn, observe, render }: ChunkProps) {
+    return (
+      <span
+        ref={(element) => observe(chunk, element)}
+        data-chunk={chunk}
+        style={{ "--chunk-h": `${height}px` } as React.CSSProperties}
+        className={cn(
+          "-mx-2.5 grid px-2.5 [contain-intrinsic-height:auto_var(--chunk-h)] [content-visibility:auto]",
+          split
+            ? "min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-5"
+            : "content-start",
+        )}
+      >
+        {render(drawn)}
+      </span>
+    )
+  },
+  (a, b) =>
+    a.chunk === b.chunk &&
+    a.height === b.height &&
+    a.split === b.split &&
+    a.drawn === b.drawn &&
+    a.sig === b.sig &&
+    a.base === b.base &&
+    a.observe === b.observe,
+)
+
 function RowsView({
   lines,
   layout,
   gutter,
+  windowed,
+  scroller,
 }: {
   lines: readonly DiffLine[]
   layout: DiffLayout
   gutter: Gutter | null
+  windowed: boolean
+  scroller: HTMLElement | null
 }) {
   const widths = React.useMemo(() => numberWidths(lines), [lines])
   const rows = React.useMemo(() => splitRows(lines), [lines])
+  const split = layout === "split"
+  const rowOf = React.useMemo(
+    () => (split ? rowOfLine(rows) : null),
+    [split, rows],
+  )
+  // The handlers of a row read the gutter of the last render: a chunk that
+  // did not draw again still calls the current gutter.
+  const live = React.useRef(gutter)
+  React.useLayoutEffect(() => {
+    live.current = gutter
+  })
+  const count = split ? rows.length : lines.length
+  // The scroll box comes after the first render: the chunks do not wait
+  // for it, or the first render draws each row.
+  const chunked = windowed && count >= CHUNK_FROM
+  const chunks = React.useMemo(
+    () => (chunked ? chunksOf(lines, rows, split) : []),
+    [chunked, lines, rows, split],
+  )
+  const forced = chunked
+    ? (gutter?.pinned ?? []).map((index) =>
+        Math.floor(
+          (rowOf === null ? index : (rowOf.get(index) ?? -CHUNK_ROWS)) /
+            CHUNK_ROWS,
+        ),
+      )
+    : []
+  const drawn = useDrawnChunks({
+    chunks: chunks.length,
+    scroller: chunked ? (scroller ?? null) : null,
+    forced,
+    reset: chunks,
+  })
+  const plain = gutter === null
+  const base = React.useMemo(
+    () => ({ lines, layout, widths, plain }),
+    [lines, layout, widths, plain],
+  )
+  const longest = React.useMemo(
+    () => (chunked && !split ? longestText(lines) : ""),
+    [chunked, split, lines],
+  )
   const lo = gutter?.pick ? Math.min(gutter.pick.a, gutter.pick.b) : -1
   const hi = gutter?.pick ? Math.max(gutter.pick.a, gutter.pick.b) : -1
   // The + of the picked range: at the moving end while a drag goes, else
@@ -847,12 +1081,14 @@ function RowsView({
         aria-label={cellName(line, side)}
         aria-pressed={on}
         aria-haspopup="dialog"
-        onPointerDown={(event) => gutter.onPointerDown(event, index, side)}
-        onPointerMove={gutter.onPointerMove}
-        onPointerUp={gutter.onPointerEnd}
-        onPointerCancel={gutter.onPointerEnd}
-        onClick={(event) => gutter.onClick(event, index, side)}
-        onKeyDown={(event) => gutter.onKeyDown(event, index, side)}
+        onPointerDown={(event) =>
+          live.current?.onPointerDown(event, index, side)
+        }
+        onPointerMove={(event) => live.current?.onPointerMove(event)}
+        onPointerUp={(event) => live.current?.onPointerEnd(event)}
+        onPointerCancel={(event) => live.current?.onPointerEnd(event)}
+        onClick={(event) => live.current?.onClick(event, index, side)}
+        onKeyDown={(event) => live.current?.onKeyDown(event, index, side)}
         className={cn(
           "group/cell grid cursor-pointer touch-none rounded-sm tabular-nums outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50",
           columns.length > 1 && "col-span-2 grid-cols-subgrid",
@@ -870,81 +1106,84 @@ function RowsView({
   const textClass =
     "min-w-0 in-data-wrap:whitespace-pre-wrap in-data-wrap:wrap-anywhere"
 
-  if (layout === "unified") {
-    return lines.map((line, index) => {
-      if (!isCodeLine(line)) {
-        return (
-          <span
-            key={index}
-            ref={gutter?.cellRef(`lead:${index}`)}
-            className={cn(rowBase, "grid-cols-[auto_auto_1fr]", breakClass)}
-          >
-            <span
-              style={{ "--number-w": widths.bare } as React.CSSProperties}
-              className="w-(--number-w)"
-            />
-            <span
-              style={{ "--number-w": widths.plus } as React.CSSProperties}
-              className="w-(--number-w)"
-            />
-            <span className="min-w-0">{breakText(line)}</span>
-          </span>
-        )
-      }
-      const on = picked(index)
-      const ref = gutter?.cellRef
+  function unifiedRow(line: DiffLine | undefined, index: number) {
+    if (line === undefined) return null
+    if (!isCodeLine(line)) {
       return (
         <span
           key={index}
-          ref={
-            ref === undefined
-              ? undefined
-              : (element) => {
-                  ref(`u:${index}`)(element)
-                  ref(`lead:${index}`)(element)
-                }
-          }
-          data-slot="code-block-line"
-          data-variant={line.kind}
-          data-side="u"
-          onPointerDown={gutter?.onRowPointerDown}
-          onPointerUp={
-            gutter === null
-              ? undefined
-              : (event) => gutter.onRowPointerUp(event, index)
-          }
-          className={cn(
-            "group/row",
-            rowBase,
-            "grid-cols-[auto_auto_1fr]",
-            TONE[line.kind],
-            gutter?.marked.has(index) && "bg-note!",
-            on &&
-              "bg-note! before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:bg-note-line",
-            gutter?.dragging && "select-none",
-          )}
+          ref={gutter?.cellRef(`lead:${index}`)}
+          className={cn(rowBase, "grid-cols-[auto_auto_1fr]", breakClass)}
         >
-          {numbers(index, "u", [
-            {
-              width: widths.bare,
-              number: line.kind === "added" ? null : line.oldLine,
-              plus: false,
-            },
-            {
-              width: widths.plus,
-              number: line.kind === "removed" ? null : line.line,
-              plus: true,
-            },
-          ])}
           <span
-            data-slot="code-block-line-content"
-            className={cn(textClass, "whitespace-pre")}
-          >
-            {line.text}
-          </span>
+            style={{ "--number-w": widths.bare } as React.CSSProperties}
+            className="w-(--number-w)"
+          />
+          <span
+            style={{ "--number-w": widths.plus } as React.CSSProperties}
+            className="w-(--number-w)"
+          />
+          <span className="min-w-0">{breakText(line)}</span>
         </span>
       )
-    })
+    }
+    const on = picked(index)
+    const ref = gutter?.cellRef
+    return (
+      <span
+        key={index}
+        ref={
+          ref === undefined
+            ? undefined
+            : (element) => {
+                ref(`u:${index}`)(element)
+                ref(`lead:${index}`)(element)
+              }
+        }
+        data-slot="code-block-line"
+        data-variant={line.kind}
+        data-side="u"
+        onPointerDown={
+          gutter === null
+            ? undefined
+            : (event) => live.current?.onRowPointerDown(event)
+        }
+        onPointerUp={
+          gutter === null
+            ? undefined
+            : (event) => live.current?.onRowPointerUp(event, index)
+        }
+        className={cn(
+          "group/row",
+          rowBase,
+          "grid-cols-[auto_auto_1fr]",
+          TONE[line.kind],
+          gutter?.marked.has(index) && "bg-note!",
+          on &&
+            "bg-note! before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:bg-note-line",
+          gutter?.dragging && "select-none",
+        )}
+      >
+        {numbers(index, "u", [
+          {
+            width: widths.bare,
+            number: line.kind === "added" ? null : line.oldLine,
+            plus: false,
+          },
+          {
+            width: widths.plus,
+            number: line.kind === "removed" ? null : line.line,
+            plus: true,
+          },
+        ])}
+        <span
+          data-slot="code-block-line-content"
+          className={cn(textClass, "whitespace-pre")}
+        >
+          {line.text}
+        </span>
+      </span>
+    )
   }
 
   function cell(index: number, side: "l" | "r", leadOf: readonly number[]) {
@@ -1008,28 +1247,178 @@ function RowsView({
     )
   }
 
-  return (
-    <span className="col-span-full grid w-full min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-5">
-      {rows.map((row) => {
-        if ("other" in row) {
-          return (
-            <span
-              key={`o${row.other}`}
-              ref={gutter?.cellRef(`lead:${row.other}`)}
-              className={cn(rowBase, "col-span-full", breakClass)}
-            >
-              {breakText(lines[row.other] ?? { kind: "gap" })}
-            </span>
-          )
+  function splitRow(row: SplitRow | undefined) {
+    if (row === undefined) return null
+    if ("other" in row) {
+      return (
+        <span
+          key={`o${row.other}`}
+          ref={gutter?.cellRef(`lead:${row.other}`)}
+          className={cn(rowBase, "col-span-full", breakClass)}
+        >
+          {breakText(lines[row.other] ?? { kind: "gap" })}
+        </span>
+      )
+    }
+    const leads = [row.left, row.right].filter((index) => index !== -1)
+    return (
+      <React.Fragment key={`${row.left}:${row.right}`}>
+        {cell(row.left, "l", leads)}
+        {cell(row.right, "r", leads)}
+      </React.Fragment>
+    )
+  }
+
+  const splitGrid =
+    "grid w-full min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-5"
+
+  // The plain text of the code lines in a chunk that has not drawn its
+  // rows: one block for each run of lines of one kind, with the tint of
+  // the kind. Find in page and a selection see each line.
+  function plainRun(
+    at: number,
+    texts: readonly string[],
+    kind: string,
+    pad: string,
+  ) {
+    return (
+      <span
+        key={`p${at}`}
+        style={
+          {
+            "--plain-pad": pad,
+            "--plain-lines": texts.length,
+          } as React.CSSProperties
         }
-        const leads = [row.left, row.right].filter((index) => index !== -1)
-        return (
-          <React.Fragment key={`${row.left}:${row.right}`}>
-            {cell(row.left, "l", leads)}
-            {cell(row.right, "r", leads)}
-          </React.Fragment>
-        )
-      })}
+        className={cn(
+          "-mx-2.5 block min-h-[calc(var(--plain-lines)*1lh)] px-2.5 ps-(--plain-pad)",
+          PLAIN_TONE[kind],
+          textClass,
+          split ? "overflow-hidden whitespace-pre" : "whitespace-pre",
+        )}
+      >
+        {texts.join("\n")}
+      </span>
+    )
+  }
+
+  function plainUnified(from: number, to: number) {
+    const out: React.ReactNode[] = []
+    const pad = `calc(${widths.bare} + ${widths.plus} + 2.125rem)`
+    let at = from
+    while (at < to) {
+      const line = lines[at]
+      if (!isCodeLine(line)) {
+        out.push(unifiedRow(line, at))
+        at += 1
+        continue
+      }
+      const texts: string[] = []
+      const start = at
+      for (
+        let next = lines[at];
+        at < to && isCodeLine(next) && next.kind === line.kind;
+        next = lines[at]
+      ) {
+        texts.push(next.text)
+        at += 1
+      }
+      out.push(plainRun(start, texts, line.kind, pad))
+    }
+    return out
+  }
+
+  function plainSplit(from: number, to: number) {
+    const out: React.ReactNode[] = []
+    const pad = `calc(${widths.plus} + 1.375rem)`
+    let at = from
+    while (at < to) {
+      const row = rows[at]
+      if (row === undefined) break
+      if ("other" in row) {
+        out.push(splitRow(row))
+        at += 1
+        continue
+      }
+      const left: string[] = []
+      const right: string[] = []
+      const start = at
+      for (
+        let next = rows[at];
+        at < to && next !== undefined && !("other" in next);
+        next = rows[at]
+      ) {
+        left.push(textAt(lines, next.left))
+        right.push(textAt(lines, next.right))
+        at += 1
+      }
+      out.push(plainRun(start, left, "same", pad))
+      out.push(plainRun(-start - 1, right, "same", pad))
+    }
+    return out
+  }
+
+  if (chunked) {
+    // A hidden row with the longest line gives the block the width of the
+    // widest row: a chunk that the browser skips adds no width.
+    return (
+      <span className="col-span-full block">
+        {!split && (
+          <span
+            aria-hidden
+            className={cn(
+              rowBase,
+              "invisible h-0 min-h-0 grid-cols-[auto_auto_1fr] overflow-hidden select-none",
+            )}
+          >
+            <span
+              style={{ "--number-w": widths.bare } as React.CSSProperties}
+              className="w-(--number-w)"
+            />
+            <span
+              style={{ "--number-w": widths.plus } as React.CSSProperties}
+              className="w-(--number-w)"
+            />
+            <span className={cn(textClass, "whitespace-pre")}>{longest}</span>
+          </span>
+        )}
+        {chunks.map((chunk, at) => {
+          const from = at * CHUNK_ROWS
+          const to = Math.min(from + CHUNK_ROWS, count)
+          return (
+            <Chunk
+              key={at}
+              chunk={at}
+              height={chunk.height}
+              split={split}
+              drawn={drawn.drawn(at)}
+              sig={chunkSig(gutter, chunk.lo, chunk.hi, lo, hi, plusAt)}
+              base={base}
+              observe={drawn.observe}
+              render={(full) => {
+                if (split) {
+                  return full
+                    ? rows.slice(from, to).map((row) => splitRow(row))
+                    : plainSplit(from, to)
+                }
+                return full
+                  ? lines
+                      .slice(from, to)
+                      .map((line, index) => unifiedRow(line, from + index))
+                  : plainUnified(from, to)
+              }}
+            />
+          )
+        })}
+      </span>
+    )
+  }
+
+  if (!split) return lines.map((line, index) => unifiedRow(line, index))
+
+  return (
+    <span className={cn("col-span-full", splitGrid)}>
+      {rows.map((row) => splitRow(row))}
     </span>
   )
 }

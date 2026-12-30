@@ -69,8 +69,8 @@ test("a home folder with a space or a % starts the runner, and the unit holds on
     `ExecStart="${base}/.local/share/tiller/runner/bin/tiller-runner"\n`,
   )
   expect(text.match(/^Environment=.*$/gm)).toEqual([
-    `Environment="AGENTS_RUNNER_DATA=${base}/.local/share/tiller/runner"`,
-    `Environment="AGENTS_RUNNER_LOGS=${base}/.local/state/tiller/logs"`,
+    `Environment="TILLER_RUNNER_DATA=${base}/.local/share/tiller/runner"`,
+    `Environment="TILLER_RUNNER_LOGS=${base}/.local/state/tiller/logs"`,
   ])
 })
 
@@ -97,7 +97,7 @@ test("a refused install with a linked data path leaves no new folder", async () 
   mkdirSync(target)
   symlinkSync(target, join(home, "link"))
   const { unit, calls } = setup(home, {
-    AGENTS_RUNNER_DATA: join(home, "link", "data"),
+    TILLER_RUNNER_DATA: join(home, "link", "data"),
   })
 
   await expect(unit.install()).rejects.toThrow(/a systemd unit cannot hold it/)
@@ -117,19 +117,19 @@ test("a refused install removes no folder above the first one it made", async ()
   mkdirSync(join(target, "inner"), { recursive: true })
   symlinkSync(target, join(home, "link"))
   const { unit } = setup(home, {
-    AGENTS_RUNNER_DATA: join(home, "link", "inner", "new", "data"),
+    TILLER_RUNNER_DATA: join(home, "link", "inner", "new", "data"),
   })
   await expect(unit.install()).rejects.toThrow(/a systemd unit cannot hold it/)
   expect(readdirSync(join(target, "inner"))).toEqual([])
 })
 
-test("a bad logs path tells the owner to set AGENTS_RUNNER_LOGS", async () => {
-  // Bug: the refusal always said "Set AGENTS_RUNNER_DATA", also for the
+test("a bad logs path tells the owner to set TILLER_RUNNER_LOGS", async () => {
+  // Bug: the refusal always said "Set TILLER_RUNNER_DATA", also for the
   // logs path, so the owner set the wrong variable and failed again.
   const home = tempHome("logs")
-  const { unit } = setup(home, { AGENTS_RUNNER_LOGS: join(home, 'l"x') })
+  const { unit } = setup(home, { TILLER_RUNNER_LOGS: join(home, 'l"x') })
 
-  await expect(unit.install()).rejects.toThrow(/Set AGENTS_RUNNER_LOGS to/)
+  await expect(unit.install()).rejects.toThrow(/Set TILLER_RUNNER_LOGS to/)
 })
 
 test("status and a second install from a shell with another XDG_DATA_HOME use the folders of the unit", async () => {
@@ -144,7 +144,7 @@ test("status and a second install from a shell with another XDG_DATA_HOME use th
   expect((await unit.status()).socket).toBe(join(data, "runner.sock"))
   await unit.install()
   expect(readFileSync(unit.unitPath, "utf8")).toContain(
-    `Environment="AGENTS_RUNNER_DATA=${data}"`,
+    `Environment="TILLER_RUNNER_DATA=${data}"`,
   )
 })
 

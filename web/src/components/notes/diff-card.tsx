@@ -25,7 +25,7 @@ import {
 import { useIsPhone } from "@/hooks/use-media-query"
 import { cn } from "@/lib/utils"
 
-import type { DiffView, StreamStep } from "@jrnxf/agents/chat/client"
+import type { DiffView, StreamStep } from "@jrnxf/tiller/chat/client"
 
 /** The segmented control of the diff layout: unified or split. */
 export function DiffLayoutToggle() {
@@ -93,6 +93,9 @@ export function DiffCard({
   const phone = useIsPhone()
   // A phone has no room for two files side by side.
   const layout = phone ? "unified" : chosen
+  // State, not a ref: the rows watch the box from an effect, and the effect
+  // must run again when React attaches the box after the rows.
+  const [scroller, setScroller] = React.useState<HTMLElement | null>(null)
   return (
     <CodeBlock data-slot="diff-block" size="sm">
       <CodeBlockHeader>
@@ -113,6 +116,7 @@ export function DiffCard({
         </CodeBlockActions>
       </CodeBlockHeader>
       <CodeBlockContent
+        ref={setScroller}
         wrap={wrap}
         className={cn(
           capped && "max-h-72",
@@ -126,6 +130,8 @@ export function DiffCard({
           layout={layout}
           place={place}
           afterAdd={afterAdd}
+          windowed={capped}
+          scroller={scroller}
         />
       </CodeBlockContent>
     </CodeBlock>

@@ -38,3 +38,21 @@ export const HIDDEN_CHAR = new RegExp(
 export function holdsHidden(text: string): boolean {
   return HIDDEN_CHAR.test(text.replaceAll(/[\n\t]/g, " "))
 }
+
+/**
+ * The name as it is, or in double quotes with each hidden character as
+ * `\uXXXX`, as git quotes a path (`core.quotePath`): a key or a file name
+ * can hold a line break, a terminal escape or a bidi control.
+ */
+export function quotedName(name: string): string {
+  if (!HIDDEN_CHAR.test(name)) return name
+  const body = name
+    .replaceAll(/["\\]/g, "\\$&")
+    .replaceAll(new RegExp(HIDDEN_CHAR.source, "gu"), (char) =>
+      // Each UTF-16 unit, as JSON writes it.
+      [...Array(char.length).keys()]
+        .map((at) => `\\u${char.charCodeAt(at).toString(16).padStart(4, "0")}`)
+        .join(""),
+    )
+  return `"${body}"`
+}

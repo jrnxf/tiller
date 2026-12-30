@@ -1,6 +1,6 @@
 # A spent total in the summary
 
-Status: not built.
+Status: built in PR 1038. The build folds the spend with the summary facts, so the `threads` row gets no column: the runner reads each log at load in any case. It sums `cost.queryCostUsd`, not `result.totalCostUsd`, which is a running total of the session.
 
 Follow-up of issue 07 (the tail read and the history pages). Spec: [thread protocol](../spec.md), sections 5.13 and 5.17.
 

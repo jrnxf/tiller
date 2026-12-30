@@ -9,12 +9,16 @@ import {
   cancelCommand,
   cancelTurnOf,
   composerControls,
-  deliveryOf,
   draftOf,
   draftProblem,
   fileDraft,
   largeDraft,
-  mailboxOf,
+  isEarlyTurn,
+  noticeFromOf,
+  CannotWait,
+  NoAnswer,
+  outboxDelivery,
+  outboxRowOf,
   MESSAGE_FILE,
   modelPick,
   modePick,
@@ -22,17 +26,23 @@ import {
   openCardOf,
   optionCommand,
   outgoingLanded,
+  pendingLine,
   removeCommand,
   removeDraftNote,
   retryOutgoing,
   sendCommand,
   sendHowOf,
+  sendPlace,
   uniqueNotes,
+  withOutbox,
   type Delivery,
   type Outgoing,
+  type Outbox,
+  type OutboxRow,
   type PickView,
-} from "@jrnxf/agents/chat/client"
-import { MAILBOX_REFUSAL, type Draft } from "@jrnxf/agents/chat/protocol"
+  type ThreadLog,
+} from "@jrnxf/tiller/chat/client"
+import { REFUSAL, type Draft } from "@jrnxf/tiller/chat/protocol"
 import { ChevronDownIcon, ShieldIcon } from "lucide-react"
 import * as React from "react"
 
@@ -43,24 +53,24 @@ import {
   PHONE_COMPOSER,
 } from "./composer-frame"
 import {
-  forgetSent,
-  keepSent,
-  markListed,
-  markQueued,
-  useSentCommands,
-} from "./sent-commands"
+  DraftFileRow,
+  LargeDraftError,
+  PlanLimitLine,
+  useDraftFiles,
+} from "./draft-files"
+import { QueueSender } from "./notice-row"
 import { useThreadActions } from "./thread-actions"
 import { ThreadEditor } from "./thread-editor"
 import { DeliveryLine, type DeliveryAction } from "./thread-lines"
 import { PlusSheet, plusSheetHasRows } from "./thread-phone"
 import { ThreadMessage } from "./thread-reference"
 import { useThreadView } from "./thread-view"
-import { attachmentKind, sizeLabel } from "@/api/attachments"
 import { usePlanLimits } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
-import { ProtocolError, type ProtocolClient } from "@/api/protocol-client"
+import { outboxAt, useOutbox } from "@/api/outbox"
+import { useOwnMachine } from "@/api/own-machine"
 import { appDrafts } from "@/api/thread-drafts"
-import { PromptInputAttachment } from "@/components/ai/prompt-input"
+import { useMachineKey } from "@/app/machine"
 import {
   ComposerShell,
   type ComposerShellProps,
@@ -70,7 +80,12 @@ import {
   notesLabel,
   type QueueEntry,
 } from "@/components/chat/composer-queue"
+import {
+  GitCommandApproval,
+  useGitCommandReview,
+} from "@/components/git-command-approval"
 import { NoteTray, useDraftNotes } from "@/components/notes/note-tray"
+import { isAway, useRunnerView } from "@/components/runner-state"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -87,40 +102,9 @@ import { useIsPhone } from "@/hooks/use-media-query"
 import { useMinute } from "@/hooks/use-minute"
 import { cn } from "@/lib/utils"
 
-import type {
-  AttachmentRef,
-  Command,
-  SendHow,
-} from "@jrnxf/agents/chat/protocol"
+import type { Command, SendHow } from "@jrnxf/tiller/chat/protocol"
 
-/** A file of the draft, from the pick to its reference. */
-type DraftFile = {
-  key: string
-  name: string
-  kind: "image" | "file"
-  bytes: number
-  /** A local URL of an image, for its thumbnail. */
-  preview: string | null
-  /** The reference of the source, once the upload is in. */
-  ref: AttachmentRef | null
-  abort: AbortController
-  /** The bytes, for a put again before a send. */
-  file: File
-}
-
-/**
- * A file whose last put is older than this goes up again before a send
- * (hub copy issue 11). The hub keeps a file 24h after its last put, so a
- * draft that waits a day still sends a file that the hub holds. A younger
- * put needs no second one: the command reaches the hub well inside the 24h.
- */
-const PUT_AGAIN_AFTER_MS = 60 * 60 * 1000
-
-/** Stops the upload of a file and frees its thumbnail. */
-function freeFile(file: DraftFile) {
-  file.abort.abort()
-  if (file.preview !== null) URL.revokeObjectURL(file.preview)
-}
+import type { ProtocolClient } from "@/api/protocol-client"
 
 /**
  * The first message of a thread that the new thread page started, by thread
@@ -134,6 +118,27 @@ export function handOffFirstMessage(threadId: string, message: Outgoing) {
   started.set(threadId, message)
 }
 
+/**
+ * The log of a new thread, read up to `live` by the new thread page, by
+ * thread id. The view takes it once, so its first frame shows the thread.
+ */
+const primedLogs = new Map<string, ThreadLog>()
+
+/** Hands the log that the new thread page read to the view of its thread. */
+export function handOffPrimedLog(threadId: string, log: ThreadLog) {
+  primedLogs.set(threadId, log)
+}
+
+/** The log that the new thread page read for this thread, if any. */
+export function primedLogOf(threadId: string): ThreadLog | null {
+  return primedLogs.get(threadId) ?? null
+}
+
+/** Drops the log once the view holds it. */
+export function dropPrimedLog(threadId: string) {
+  primedLogs.delete(threadId)
+}
+
 const PLACEHOLDER = "Message, or select text in an answer to add a note"
 
 /** The text of a refusal or a failed request. */
@@ -141,16 +146,36 @@ function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : "The command did not go."
 }
 
+/** Sends a refused message of the outbox again. */
+async function sendAgain(
+  outbox: Outbox | null,
+  row: OutboxRow,
+): Promise<{ reason: string; code: string | null } | null | "held"> {
+  try {
+    const answer = await outbox?.retry(row.id)
+    if (answer?.state !== "refused") {
+      return answer?.state === "accepted" ? null : "held"
+    }
+    return { reason: answer.reason.message, code: answer.reason.code }
+  } catch (failure) {
+    return { reason: reasonOf(failure), code: null }
+  }
+}
+
 export function ThreadComposer({
   client,
   threadId,
+  pending,
 }: {
   client: ProtocolClient
   threadId: string
+  /** The options of the summary that wait for a new process. */
+  pending?: readonly string[]
 }) {
-  const { log, turns, toEnd, provider } = useThreadView()
+  const machineKey = useMachineKey()
+  const { log, turns, toEnd, provider, viewState, showEarly } = useThreadView()
   const state = log.state
-  const controls = composerControls(state)
+  const controls = composerControls(viewState)
   const turn = cancelTurnOf(turns)
   // A plan limit of the provider of the thread that is close or reached
   // (more drivers spec 5.8), as one line under the field.
@@ -163,6 +188,9 @@ export function ThreadComposer({
   // The phone moves the mode and the model to the sheet of the plus button
   // (spec 5.12).
   const phone = useIsPhone()
+  // An option change that waits for a new process (issue 13, item 7): the
+  // live query and its tasks run on until the next message.
+  const waits = pendingLine(pending)
   const [plusOpen, setPlusOpen] = React.useState(false)
   const plusButton = React.useRef<HTMLButtonElement>(null)
 
@@ -211,6 +239,17 @@ export function ThreadComposer({
     hadQuestion.current = question
   }, [question, field])
 
+  // The messages that this device takes back now, until each one is back. A
+  // set: two take backs at once each keep their own hold.
+  const [takingBack, setTakingBack] = React.useState<ReadonlySet<string>>(
+    () => new Set(),
+  )
+  const holdTakeBack = (command: string) =>
+    setTakingBack((all) => new Set([...all, command]))
+  const dropTakeBack = (command: string) =>
+    setTakingBack((all) =>
+      all.has(command) ? new Set([...all].filter((id) => id !== command)) : all,
+    )
   // The messages on their way, until the stream returns them.
   const [outgoing, setOutgoing] = React.useState<readonly Outgoing[]>(() => {
     const first = started.get(threadId)
@@ -226,45 +265,51 @@ export function ThreadComposer({
   if (landed.length > 0) {
     setOutgoing((all) => all.filter((o) => !landed.includes(o)))
   }
-  // The commands that this device sent to the mailbox of a hub, and the
-  // mailbox of the latest frame (spec 5.10).
-  const sentCommands = useSentCommands(threadId)
-  const mailbox = React.useMemo(() => mailboxOf(state), [state])
-  // The ids as one string, so a new frame with the same ids does not write.
-  const listed = mailbox
-    .map((m) => m.command.id)
-    .filter((id) => sentCommands.some((s) => s.command === id && !s.listed))
-    .join(" ")
-  React.useEffect(() => {
-    if (listed !== "") markListed(threadId, listed.split(" "))
-  }, [threadId, listed])
-  // When a frame first listed each draft of this device in the queue, for
-  // the time of "Taken by the Mac".
-  const queuedDrafts = (state?.queued ?? [])
-    .flatMap((q) => (q.draftId === undefined ? [] : [q.draftId]))
-    .join(" ")
-  React.useEffect(() => {
-    if (queuedDrafts === "") return
-    markQueued(
-      threadId,
-      queuedDrafts.split(" "),
-      Date.now() + log.clockOffsetMs,
-    )
-  }, [threadId, queuedDrafts, log.clockOffsetMs])
-  // After a reload, a message of this device that waits in the mailbox
-  // shows again as on its way.
-  const restored: Outgoing[] = mailbox.flatMap((m) =>
-    m.command.type === "message.send" &&
-    sentCommands.some((s) => s.command === m.command.id) &&
-    !outgoing.some((o) => o.command.id === m.command.id)
-      ? [{ command: m.command, state: "held" as const, reason: null }]
-      : [],
+  // The messages that wait on this device for the machine (no server spec
+  // 5.5): of this page, of the page before a reload, and of another tab.
+  const outbox = outboxAt(machineKey)
+  const kept = useOutbox(machineKey)
+  const away = isAway(useRunnerView(), machineKey)
+  const machine = useOwnMachine().inline
+  // Nothing on this device keeps a message for it, so Send waits for it.
+  const off = away && outbox === null
+  const withKept =
+    outbox === null
+      ? outgoing
+      : withOutbox(outgoing, kept, {
+          thread: threadId,
+          entries: log.entries,
+          state,
+          away,
+        })
+  if (withKept !== outgoing) setOutgoing(withKept)
+  const shown = withKept.filter(
+    (o) => !landed.includes(o) && !outgoingLanded(o, log.entries, state),
   )
-  const shown = [
-    ...restored,
-    ...outgoing.filter((o) => !landed.includes(o)),
-  ].filter((o) => !outgoingLanded(o, log.entries, state))
-  const [takingBack, setTakingBack] = React.useState<string | null>(null)
+  // A message shows in its final place from the send: as the next turn, or
+  // in the queue. One that failed, or that waits for a machine that is
+  // away, shows over the composer with its line and its actions.
+  const placed = shown.filter(
+    (o) => o.place !== undefined && o.state !== "refused" && o.state !== "held",
+  )
+  const early = placed.findLast((o) => o.place === "turn") ?? null
+  const joining = placed.filter((o) => o.place === "queue")
+  const pendingMessages = shown.filter(
+    (o) => o !== early && !joining.includes(o),
+  )
+  // The last message that showed as a turn. The view drops it by itself once
+  // the stream returned it and its state.
+  const lastEarly = React.useRef<Outgoing | null>(null)
+  const { entries } = log
+  // Before the paint, so no frame shows the message in two places or none.
+  React.useLayoutEffect(() => {
+    const last = lastEarly.current
+    lastEarly.current = early
+    if (early !== null) showEarly(early)
+    else if (last !== null && !outgoingLanded(last, entries, state)) {
+      showEarly(null)
+    }
+  }, [early, lastEarly, showEarly, entries, state])
   // The picked values that the stream has not returned yet.
   const [sent, setSent] = React.useState<Readonly<Record<string, string>>>({})
   const mode = modePick(state, sent.permissionMode ?? null)
@@ -289,72 +334,107 @@ export function ThreadComposer({
   // The last refusal of the notes limits: a note remove clears only it.
   const notesRefusal = React.useRef<string | null>(null)
   const [cancelling, setCancelling] = React.useState(false)
-  const [removing, setRemoving] = React.useState<string | null>(null)
-  const [files, setFiles] = React.useState<readonly DraftFile[]>([])
-  // The thumbnails hold memory until they are freed: free the ones left
-  // when the thread closes.
-  const filesNow = React.useRef(files)
+  // The draft of a turn that the owner stopped before the stream returned it.
+  const [stopNext, setStopNext] = React.useState<string | null>(null)
+  const stopTurn =
+    stopNext === null
+      ? undefined
+      : turns.findLast((t) => t.messages.some((m) => m.draftId === stopNext))
+  // The turn to stop, once the stream returned it. Null while it did not.
+  // Blank when it was refused, queued or ended: there is no turn to stop.
+  const stopId =
+    stopNext === null || (stopTurn !== undefined && isEarlyTurn(stopTurn.id))
+      ? null
+      : stopTurn?.running === true
+        ? stopTurn.id
+        : ""
   React.useEffect(() => {
-    filesNow.current = files
-  }, [files])
+    if (stopId === null) return
+    const answer =
+      stopId === ""
+        ? Promise.resolve(null)
+        : client
+            .command(cancelCommand(threadId, stopId))
+            .then(
+              (receipt) =>
+                receipt.state === "refused" ? receipt.reason.message : null,
+              reasonOf,
+            )
+    void answer.then((reason) => {
+      if (reason !== null) setError(reason)
+      setStopNext(null)
+      setCancelling(false)
+    })
+  }, [stopId, client, threadId])
+  const [removing, setRemoving] = React.useState<string | null>(null)
+  const draftFiles = useDraftFiles({
+    client,
+    limits: controls.attachments,
+    onError: setError,
+  })
+  const { files, refs, uploading } = draftFiles
   // The draft now, for "Send as a file": the upload takes time, and an
   // edit in that time must not go lost.
   const draftNow = React.useRef({ text, files, notes })
-  // The time of the last put of each file, by its key: from the render
-  // that shows its upload in.
-  const putAt = React.useRef(new Map<string, number>())
-  React.useEffect(() => {
-    const now = Date.now()
-    for (const f of files) {
-      if (f.ref !== null && !putAt.current.has(f.key)) {
-        putAt.current.set(f.key, now)
-      }
-    }
-  }, [files])
   React.useEffect(() => {
     draftNow.current = { text, files, notes }
   }, [text, files, notes])
-  React.useEffect(
-    () => () => {
-      for (const f of filesNow.current) freeFile(f)
-    },
-    [],
-  )
 
   /**
    * Sends a command, and gives the reason of a refusal or a failure. A
-   * command that the hub keeps in its mailbox gives `held`.
+   * message that waits on this device gives `held`.
    */
-  async function run(command: Command): Promise<string | null | "held"> {
+  async function run(
+    command: Command,
+  ): Promise<{ reason: string; code: string | null } | null | "held"> {
     try {
       const answer = await client.command(command)
       if (answer.state === "waiting") return "held"
-      return answer.state === "refused" ? answer.reason.message : null
+      return answer.state === "refused"
+        ? { reason: answer.reason.message, code: answer.reason.code }
+        : null
     } catch (failure) {
-      return reasonOf(failure)
+      const code =
+        failure instanceof CannotWait || failure instanceof NoAnswer
+          ? failure.code
+          : null
+      return { reason: reasonOf(failure), code }
     }
   }
 
-  /** Sends a command that is no message: the mailbox makes no difference. */
+  /** Sends a command that is no message, so it never waits. */
   async function act(command: Command): Promise<string | null> {
-    const reason = await run(command)
-    return reason === "held" ? null : reason
+    const answer = await run(command)
+    return answer === "held" || answer === null ? null : answer.reason
   }
 
-  async function dispatch(message: Outgoing) {
+  /** `again`: the outbox has the message, and sends it once more. */
+  async function dispatch(sentMessage: Outgoing, again?: OutboxRow) {
+    const message = {
+      ...sentMessage,
+      // A message for a machine that is away waits over the composer.
+      place: away ? undefined : sendPlace(viewState, sentMessage.command.how),
+    }
     const draft = message.command.draft.id
     setOutgoing((all) => [
       ...all.filter((o) => o.command.draft.id !== draft),
       message,
     ])
-    const reason = await run(message.command)
-    // Only this device knows the id, so it keeps it for the delivery line.
-    if (reason === "held") {
-      keepSent(threadId, {
-        command: message.command.id,
-        draft,
-        listed: false,
-      })
+    const reason = await (again === undefined
+      ? run(message.command)
+      : sendAgain(outbox, again))
+    // The machine is away and this device cannot keep the message, so it did
+    // not go. The words go back to the field.
+    if (
+      reason !== null &&
+      reason !== "held" &&
+      reason.code === "cannot_wait" &&
+      message.command.draft.attachments === undefined &&
+      appDrafts.read(threadId).text.trim() === ""
+    ) {
+      putBack(message)
+      setError(reason.reason)
+      return
     }
     // The stream can return the message before its receipt. Then it left
     // the list already, and an accepted receipt must not bring it back.
@@ -366,12 +446,18 @@ export function ThreadComposer({
             ? [{ ...o, state: "accepted" as const }]
             : reason === "held"
               ? [{ ...o, state: "held" as const }]
-              : [{ ...o, state: "refused" as const, reason }],
+              : [
+                  {
+                    ...o,
+                    state: "refused" as const,
+                    reason: reason.reason,
+                    code: reason.code,
+                  },
+                ],
       ),
     )
   }
 
-  const uploading = files.some((f) => f.ref === null)
   // A draft with notes and no text can send (notes spec 5.7).
   const empty = text.trim() === "" && files.length === 0 && notes.length === 0
 
@@ -382,32 +468,13 @@ export function ThreadComposer({
    * draft in the field.
    */
   function putAgainFirst(how: SendHow, go: (how: SendHow) => void): boolean {
-    const now = Date.now()
-    const old = files.filter(
-      (f) =>
-        f.ref !== null &&
-        now - (putAt.current.get(f.key) ?? now) > PUT_AGAIN_AFTER_MS,
-    )
-    if (old.length === 0) return false
+    if (!draftFiles.old()) return false
     const upload = new AbortController()
     filingNow.current = upload
     setFiling(true)
     const before = draftNow.current
     void (async () => {
-      let failed: string | null = null
-      for (const f of old) {
-        try {
-          const ref = await client.upload(f.file, f.name, upload.signal)
-          if (ref.id !== f.ref?.id) {
-            failed = `${f.name}: the file changed on this device. Add it again.`
-            break
-          }
-          putAt.current.set(f.key, Date.now())
-        } catch (failure: unknown) {
-          failed = `${f.name}: ${reasonOf(failure)}`
-          break
-        }
-      }
+      const failed = await draftFiles.putAgain(upload.signal)
       // The owner left the thread: nothing goes, and the draft stays.
       if (upload.signal.aborted) return
       filingNow.current = null
@@ -431,9 +498,9 @@ export function ThreadComposer({
   }
 
   function submit(how: SendHow) {
-    if (empty || uploading || filingNow.current !== null || controls.off) return
+    if (empty || uploading || filingNow.current !== null) return
+    if (controls.off || off) return
     if (putAgainFirst(how, submit)) return
-    const refs = files.flatMap((f) => (f.ref === null ? [] : [f.ref]))
     const draft = draftOf({ text, attachments: refs, notes })
     // The entry limit, before the send: the runner refuses the same drafts.
     // The draft stays.
@@ -460,14 +527,13 @@ export function ThreadComposer({
    * edit in that time keeps the draft in the field.
    */
   async function sendAsFile(how: SendHow) {
-    if (filingNow.current !== null || controls.off) return
+    if (filingNow.current !== null || controls.off || off) return
     if (uploading) {
       setError("Wait for the files to upload.")
       return
     }
     if (putAgainFirst(how, (next) => void sendAsFile(next))) return
     const before = { text, files, notes }
-    const refs = files.flatMap((f) => (f.ref === null ? [] : [f.ref]))
     const draft = draftOf({ text, attachments: refs, notes })
     // The draft can have changed since the line came: its files, its notes.
     const over = largeDraft(draft, controls.attachments)
@@ -519,9 +585,7 @@ export function ThreadComposer({
     setTextState("")
     setLarge(null)
     appDrafts.write(threadId, { text: "", notes: [] })
-    for (const f of files) freeFile(f)
-    putAt.current.clear()
-    setFiles([])
+    draftFiles.clear()
     setError(null)
     void dispatch({
       command: sendCommand(threadId, draft, how),
@@ -543,6 +607,8 @@ export function ThreadComposer({
     // the tray, so none is lost.
     const now = appDrafts.read(threadId)
     if (now.text.trim() === "") setText(draft.text)
+    // A message that waited has its words nowhere else.
+    else if (outbox !== null) setText(`${draft.text}\n\n${now.text}`)
     if (draft.notes !== undefined && draft.notes.length > 0) {
       appDrafts.write(threadId, {
         notes: uniqueNotes([...draft.notes, ...now.notes]),
@@ -551,38 +617,42 @@ export function ThreadComposer({
     field.current?.focus()
   }
 
-  /**
-   * Takes back a command that waits in the mailbox, or removes a refused
-   * one: the `DELETE` of the mailbox does both (spec 5.10).
-   */
+  /** "Take back" of a message that waits on this device. */
   async function takeBack(message: Outgoing) {
     const command = message.command.id
-    setTakingBack(command)
+    holdTakeBack(command)
     setError(null)
     try {
-      await client.takeBack(threadId, command)
-      forgetSent(threadId, command)
+      // False: it left in the meantime, and its line says so.
+      if (await outbox?.takeBack(command)) putBack(message)
+    } catch (failure) {
+      setError(reasonOf(failure))
+    } finally {
+      dropTakeBack(command)
+    }
+  }
+
+  /** "Remove" of a refused message. */
+  async function removeRefused(message: Outgoing) {
+    const row = outboxRowOf(kept.rows, message)
+    try {
+      if (row !== undefined) await outbox?.remove(row.id)
       putBack(message)
     } catch (failure) {
-      if (
-        failure instanceof ProtocolError &&
-        (failure.code === MAILBOX_REFUSAL.sent ||
-          failure.code === MAILBOX_REFUSAL.unknown)
-      ) {
-        // The hub sent it in the meantime, or the runner took it and it
-        // left the mailbox: the line says "Sent to the Mac" (spec 5.10).
-        markListed(threadId, [command])
-      } else {
-        setError(reasonOf(failure))
-      }
-    } finally {
-      setTakingBack(null)
+      setError(reasonOf(failure))
     }
   }
 
   async function cancel() {
     if (turn === null) return
     setCancelling(true)
+    // The runner does not know the turn yet: the stop goes once it does.
+    if (isEarlyTurn(turn)) {
+      setStopNext(
+        turns.find((t) => t.id === turn)?.messages[0]?.draftId ?? null,
+      )
+      return
+    }
     setError(await act(cancelCommand(threadId, turn)))
     setCancelling(false)
   }
@@ -606,49 +676,6 @@ export function ThreadComposer({
     setError(reason)
   }
 
-  function addFiles(picked: File[]) {
-    const limits = controls.attachments
-    if (limits === false) return
-    setError(null)
-    for (const file of picked) {
-      const kind = attachmentKind(file.type)
-      if (!limits.kinds.includes(kind)) {
-        setError(`${file.name}: this thread takes no ${kind}s.`)
-        continue
-      }
-      if (file.size > limits.maxBytes) {
-        setError(
-          `${file.name} is ${sizeLabel(file.size)}. The limit is ${sizeLabel(limits.maxBytes)}.`,
-        )
-        continue
-      }
-      const entry: DraftFile = {
-        key: crypto.randomUUID(),
-        name: file.name,
-        kind,
-        bytes: file.size,
-        preview: kind === "image" ? URL.createObjectURL(file) : null,
-        ref: null,
-        abort: new AbortController(),
-        file,
-      }
-      setFiles((all) => [...all, entry])
-      client.upload(file, file.name, entry.abort.signal).then(
-        (ref) =>
-          setFiles((all) =>
-            all.map((f) => (f.key === entry.key ? { ...f, ref } : f)),
-          ),
-        (failure: unknown) => {
-          // A removed file aborts its upload: that is no failure to show.
-          const removed = entry.abort.signal.aborted
-          freeFile(entry)
-          setFiles((all) => all.filter((f) => f.key !== entry.key))
-          if (!removed) setError(`${file.name}: ${reasonOf(failure)}`)
-        },
-      )
-    }
-  }
-
   // While a turn runs, Send does what `can.send` says. With Send off and
   // "Send now" on, Send is "Send now" (spec 5.6).
   const primary: { how: SendHow; label: string } | null =
@@ -663,12 +690,8 @@ export function ThreadComposer({
   const sendNow = controls.sendNow && controls.send !== null && !empty
 
   const queued: QueueEntry[] = (state?.queued ?? []).map((q) => {
-    // A message of this device that the hub held: "Taken by the Mac" and
-    // the time the queue took it (spec 5.10).
-    const own =
-      q.draftId === undefined
-        ? undefined
-        : sentCommands.find((s) => s.draft === q.draftId)
+    // A message that the owner did not write names its sender here too.
+    const notice = noticeFromOf(q)
     return {
       id: q.id,
       text: q.text,
@@ -676,28 +699,32 @@ export function ThreadComposer({
       ...(q.notes === undefined || q.notes.length === 0
         ? {}
         : { notes: q.notes.length }),
-      ...(own === undefined
+      ...(notice === null
         ? {}
         : {
-            status: (
-              <DeliveryLine
-                className="shrink-0 self-center"
-                delivery={deliveryOf(own, {
-                  mailbox,
-                  queued: state?.queued ?? [],
-                  entries: log.entries,
-                })}
-              />
-            ),
+            status: <QueueSender from={notice} />,
           }),
     }
   })
+  for (const { command } of joining) {
+    const { draft } = command
+    queued.push({
+      // The id that the runner gives it in the queue, so its row stays.
+      id: command.id,
+      text: draft.text,
+      ...(draft.attachments === undefined
+        ? {}
+        : { attachments: draft.attachments }),
+      ...(draft.notes === undefined ? {} : { notes: draft.notes.length }),
+      waiting: true,
+    })
+  }
 
   // The files row of the plus sheet, off while the composer is off (as
   // `takesFiles` turns off the menu row of the desktop). A sheet with no row
   // has no plus button.
   const phoneFiles =
-    controls.attachments === false || controls.off ? null : addFiles
+    controls.attachments === false || controls.off ? null : draftFiles.add
   const plusRows = plusSheetHasRows({ mode, model, addFiles: phoneFiles })
 
   const renderField: NonNullable<ComposerShellProps["field"]> = (shell) => (
@@ -712,7 +739,7 @@ export function ThreadComposer({
         client.files(threadId, q, signal).then((answer) => answer.files)
       }
       phone={phone}
-      addFiles={addFiles}
+      addFiles={draftFiles.add}
       label="Message"
       placeholder={phone ? "Message" : PLACEHOLDER}
     />
@@ -725,27 +752,22 @@ export function ThreadComposer({
       className={cn(COMPOSER_COLUMN, phone && PHONE_COMPOSER)}
     >
       <div className="mx-auto flex max-w-(--chat-width) flex-col gap-2">
-        {shown.map((message) => {
-          const own = sentCommands.find((s) => s.command === message.command.id)
+        {pendingMessages.map((message) => {
+          const row = outboxRowOf(kept.rows, message)
           const delivery =
-            message.state === "held" && own !== undefined
-              ? deliveryOf(own, {
-                  mailbox,
-                  queued: state?.queued ?? [],
-                  entries: log.entries,
-                })
-              : null
+            message.state !== "held" || row === undefined
+              ? null
+              : outboxDelivery(row, machine)
           return (
             <PendingMessage
               key={message.command.draft.id}
               message={message}
               delivery={delivery}
               takeBack={
-                delivery?.kind === "waiting" || delivery?.kind === "refused"
+                delivery?.kind === "waiting"
                   ? {
-                      label:
-                        delivery.kind === "waiting" ? "Take back" : "Remove",
-                      pending: takingBack === message.command.id,
+                      label: "Take back",
+                      pending: takingBack.has(message.command.id),
                       run: () => void takeBack(message),
                     }
                   : undefined
@@ -753,9 +775,15 @@ export function ThreadComposer({
               onRetry={() => {
                 // A retry is a send again, so it shows at the end too.
                 toEnd()
-                void dispatch(retryOutgoing(message))
+                void dispatch(
+                  // It can have reached the machine, so its id stays.
+                  message.code === "no_answer"
+                    ? { ...message, state: "sending", reason: null, code: null }
+                    : retryOutgoing(message),
+                  row,
+                )
               }}
-              onRemove={() => putBack(message)}
+              onRemove={() => void removeRefused(message)}
             />
           )
         })}
@@ -770,7 +798,7 @@ export function ThreadComposer({
           send={{
             // The upload of "Send as a file" shows on Send.
             pending: filing,
-            ready: primary !== null && !uploading,
+            ready: primary !== null && !uploading && !off,
             ...(primary === null ? {} : { label: primary.label }),
           }}
           {...(controls.stop && turn !== null
@@ -785,7 +813,7 @@ export function ThreadComposer({
             : {})}
           {...(controls.attachments === false || (phone && !plusRows)
             ? {}
-            : { files: { add: addFiles } })}
+            : { files: { add: draftFiles.add } })}
           {...(phone && plusRows
             ? { plus: () => setPlusOpen(true), plusRef: plusButton }
             : {})}
@@ -825,23 +853,13 @@ export function ThreadComposer({
           }
           attachments={
             files.length > 0 && (
-              <>
-                {files.map((f) => (
-                  <PromptInputAttachment
-                    key={f.key}
-                    name={f.name}
-                    url={f.preview}
-                    progress={f.ref === null ? 0 : 1}
-                    note={sizeLabel(f.bytes)}
-                    onRemove={() => {
-                      freeFile(f)
-                      putAt.current.delete(f.key)
-                      setFiles((all) => all.filter((x) => x.key !== f.key))
-                      field.current?.focus()
-                    }}
-                  />
-                ))}
-              </>
+              <DraftFileRow
+                files={files}
+                onRemove={(key) => {
+                  draftFiles.remove(key)
+                  field.current?.focus()
+                }}
+              />
             )
           }
           options={
@@ -849,6 +867,8 @@ export function ThreadComposer({
               {sendNow && (
                 <InputGroupButton
                   size="pick"
+                  aria-disabled={off}
+                  className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
                   onClick={() => submit("interrupt")}
                 >
                   Send now
@@ -875,44 +895,43 @@ export function ThreadComposer({
             large === null ? (
               error
             ) : (
-              <>
-                <span>{large.message}</span>
-                {large.asFile && (
-                  <span className="text-foreground">
-                    <Button
-                      data-slot="send-as-file"
-                      size="xs"
-                      variant="outline"
-                      disabled={filing}
-                      // The turn can start or end while the line shows: the
-                      // send takes the mode of now. "Send now" stays.
-                      onClick={() =>
-                        void sendAsFile(
-                          large.how === "interrupt"
-                            ? large.how
-                            : (primary?.how ?? large.how),
-                        )
-                      }
-                    >
-                      Send as a file
-                    </Button>
-                  </span>
-                )}
-              </>
+              <LargeDraftError
+                large={large}
+                pending={filing}
+                // The turn can start or end while the line shows: the send
+                // takes the mode of now. "Send now" stays.
+                onSendAsFile={() =>
+                  void sendAsFile(
+                    large.how === "interrupt"
+                      ? large.how
+                      : (primary?.how ?? large.how),
+                  )
+                }
+              />
             )
           }
           note={
-            limit !== null && (
-              <p
-                data-slot="composer-limit"
-                className={cn(
-                  "px-3 text-xs text-muted-foreground num",
-                  limit.reached && "text-attn",
-                )}
-              >
-                {limit.text}
-              </p>
-            )
+            <>
+              {/* In the padding under the box, so nothing moves. */}
+              {off && (
+                <p
+                  role="status"
+                  data-slot="composer-away"
+                  className="absolute inset-x-0 top-full truncate px-3 text-xs leading-4.5 text-muted-foreground"
+                >
+                  {machine} does not answer.
+                </p>
+              )}
+              {waits !== null && (
+                <p
+                  data-slot="composer-pending"
+                  className="px-3 text-xs text-muted-foreground"
+                >
+                  {waits}
+                </p>
+              )}
+              {limit !== null && <PlanLimitLine limit={limit} />}
+            </>
           }
         />
         {phone && (
@@ -964,6 +983,19 @@ export function Pick({
             title={item.option === "provider" ? choice.label : choice.value}
           >
             <span className="truncate">{choice.label}</span>
+            {/* The empty model is the default of the agent. A runner that
+                knows that model names it, so the row says it is the
+                default, as the menu lists that model again by its id. */}
+            {item.option === "model" &&
+              choice.value === "" &&
+              choice.label !== "Default" && (
+                <span
+                  data-slot="composer-pick-default"
+                  className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground"
+                >
+                  default
+                </span>
+              )}
           </DropdownMenuRadioItem>
         ))}
       </DropdownMenuRadioGroup>
@@ -1006,10 +1038,16 @@ export function Pick({
 }
 
 /**
+ * From the edge of the box of the composer to the edge of the turns, so a
+ * waiting message does not move when it lands (14px on a phone, else 8px).
+ */
+const TURN_INSET = "px-3.5 md:px-2"
+
+/**
  * A message on its way: faded until the stream returns it. A refused one
  * shows its reason under it, with a retry and a remove.
  */
-function PendingMessage({
+export function PendingMessage({
   message,
   delivery,
   takeBack,
@@ -1017,26 +1055,36 @@ function PendingMessage({
   onRemove,
 }: {
   message: Outgoing
-  /** The delivery line of a message that the hub holds, or null. */
+  /** The line of a message that waits on this device, or null. */
   delivery: Delivery | null
-  /** "Take back" or "Remove" of the mailbox. */
+  /** "Take back" of a message that waits. */
   takeBack: DeliveryAction | undefined
   onRetry: () => void
   onRemove: () => void
 }) {
   const { draft } = message.command
-  const refused = message.state === "refused" || delivery?.kind === "refused"
+  // A refusal for a git shell setting with no approval: "Review" opens the
+  // approval screen, and its "Approve" sends the message again. Only the
+  // socket of the Mac answers the approvals.
+  const actions = useThreadActions()
+  const review = useGitCommandReview(
+    actions?.client ?? null,
+    actions?.folder,
+    message.state === "refused" &&
+      message.code === REFUSAL.gitCommandUnapproved,
+  )
+  const [reviewing, setReviewing] = React.useState(false)
   return (
     <div
       data-slot="thread-pending-message"
       data-state={message.state}
-      className="flex flex-col items-end gap-1"
+      className={cn("flex flex-col items-end gap-1", TURN_INSET)}
     >
       <p
         className={cn(
           // oxlint-disable-next-line shadcn/no-arbitrary-values -- the size of a message of the thread view (round 12), between two steps of the scale
           "max-w-[84%] rounded-xl bg-muted px-3 py-2 text-[13.5px]/[21px] wrap-break-word whitespace-pre-wrap",
-          !refused && "opacity-60",
+          message.state !== "refused" && "opacity-60",
         )}
       >
         <ThreadMessage text={draft.text} />
@@ -1057,9 +1105,22 @@ function PendingMessage({
       {message.state === "refused" && (
         <p
           role="alert"
-          className="flex items-center gap-2 text-xs text-destructive"
+          data-slot="thread-pending-refusal"
+          className="flex flex-wrap items-center gap-2 text-xs text-destructive"
         >
-          {message.reason}
+          <span className="min-w-0 flex-[1_1_10rem] wrap-anywhere">
+            {message.reason}
+          </span>
+          {review && (
+            <Button
+              size="xs"
+              variant="outline"
+              data-slot="git-command-review"
+              onClick={() => setReviewing(true)}
+            >
+              Review
+            </Button>
+          )}
           <Button size="xs" variant="outline" onClick={onRetry}>
             Retry
           </Button>
@@ -1067,6 +1128,18 @@ function PendingMessage({
             Remove
           </Button>
         </p>
+      )}
+      {review && actions !== null && (
+        <GitCommandApproval
+          client={actions.client}
+          folder={reviewing ? (actions.folder ?? null) : null}
+          thread={actions.title ?? "This thread"}
+          onApproved={() => {
+            setReviewing(false)
+            onRetry()
+          }}
+          onCancel={() => setReviewing(false)}
+        />
       )}
     </div>
   )

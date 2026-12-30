@@ -73,7 +73,7 @@ describe("groupTurns", () => {
     expect(numbers(groupTurns(steps))).toEqual([[1, 2], [3, 4], [5]])
   })
 
-  // Events from before the service named the turn.
+  // Events from before the runner named the turn.
   test("with no turn, a step that read input tokens starts a turn", () => {
     const steps = [
       step(1, { tokens: tokens(900) }),
@@ -290,7 +290,7 @@ describe("replyOf", () => {
   // The result schema of the agent can refuse an output that the SDK took.
   // The run row then keeps the first line of the text, and the reply shows
   // the whole text.
-  test("the reply shows the text of the run when the service refused the output", () => {
+  test("the reply shows the text of the run when the runner refused the output", () => {
     const turns = buildTurns({
       view: {
         steps: [

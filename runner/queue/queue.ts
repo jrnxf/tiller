@@ -2,20 +2,24 @@
 import {
   decide,
   type Draft,
+  isAutomationFrom,
   isDeviceFrom,
   isThreadFrom,
   isWatchFrom,
   type KeptCommand,
   type MessageFrom,
+  type QueuedDraft,
   type Receipt,
   REFUSAL,
   type ResultEvent,
   type Refusal,
   type RunCancelCause,
   sendHow,
-} from "@jrnxf/agents/chat/protocol"
+  type TurnSetup,
+} from "@jrnxf/tiller/chat/protocol"
 
 import { agentText, promptTitle, referenceBlock } from "../tools/references"
+import { QUEUE_MAX_BYTES, queueFits } from "./size"
 import { QUEUE_REFUSAL, StartRefused } from "./types"
 
 import type {
@@ -37,11 +41,12 @@ import type {
  * when it began to wait, on the clock of the queue: "Take new runs" starts
  * the oldest one first, across threads (runner spec 5.14). `logSeq` is the
  * last `seq` of the log when it joined, so the host tells it from a later
- * entry by the log, not by the clock.
+ * entry by the log, not by the clock. `setup` says how its turn starts.
  */
 type Waiting = {
   command: string
   draft: Draft
+  setup: TurnSetup
   from?: MessageFrom
   at: number
   logSeq?: number
@@ -78,6 +83,34 @@ async function request(doing: Doing, call: () => Promise<void>) {
   }
 }
 
+/** The setup of a command, a queued message or an entry, and nothing else. */
+export function setupOf({ session, options }: TurnSetup): TurnSetup {
+  return {
+    ...(session === undefined ? {} : { session }),
+    ...(options === undefined ? {} : { options }),
+  }
+}
+
+/** A waiting message as the state and the store hold it. */
+function queuedOf(waiting: Waiting): QueuedDraft {
+  const { command, draft, setup, from, at, logSeq } = waiting
+  return {
+    id: command,
+    text: draft.text,
+    at,
+    ...(logSeq === undefined ? {} : { logSeq }),
+    draftId: draft.id,
+    ...partsOf(draft),
+    ...setup,
+    ...(from === undefined ? {} : { from }),
+  }
+}
+
+const queueFull: Refusal = {
+  code: REFUSAL.queueFull,
+  message: `The queue of this thread is full: at most ${QUEUE_MAX_BYTES / 1024 / 1024} MB of messages can wait. Send it again when a waiting message starts, or remove one from the queue.`,
+}
+
 /** True for the owner's words: no `from`, or a device of the owner. */
 function ownerOf(from: MessageFrom | undefined): boolean {
   return from === undefined || isDeviceFrom(from)
@@ -102,6 +135,10 @@ export function fromHeading(
   if (isWatchFrom(from)) {
     return `[From the watch of pull request ${from.repository}#${from.number}, not the owner]`
   }
+  if (isAutomationFrom(from)) {
+    // A name can be the text of an agent, so it is cleaned as a title is.
+    return `[From the automation "${promptTitle(from.name)}", not the owner]`
+  }
   return "[Not from the owner]"
 }
 
@@ -119,11 +156,37 @@ function receiptOf(
   }
 }
 
+/**
+ * What a message carries beside its text and its ids. The queue and the log
+ * keep each one, so a message that waits keeps the time zone it was sent
+ * with (automations spec 5.12).
+ */
+function partsOf({
+  attachments,
+  notes,
+  timeZone,
+}: Pick<Draft, "attachments" | "notes" | "timeZone">) {
+  return {
+    ...(attachments ? { attachments } : {}),
+    ...(notes ? { notes } : {}),
+    ...(timeZone ? { timeZone } : {}),
+  }
+}
+
 /** The driver as the queue uses it. The thread host ends the tasks. */
 export type QueueDriver = Omit<
   Driver,
-  "endTasks" | "stopTask" | "optionsChanged"
->
+  "endTasks" | "stopTask" | "optionsChanged" | "start"
+> & {
+  /** The host applies the options of the setup, and the driver its session. */
+  start(
+    turn: string,
+    message: Draft,
+    setup: TurnSetup,
+    /** Who sent the message, when that is not the owner. */
+    from: MessageFrom | undefined,
+  ): Promise<void>
+}
 
 export function makeQueue(options: {
   driver: QueueDriver
@@ -167,9 +230,9 @@ export function makeQueue(options: {
     draft: {
       id: queued.draftId ?? queued.id,
       text: queued.text,
-      ...(queued.attachments ? { attachments: queued.attachments } : {}),
-      ...(queued.notes ? { notes: queued.notes } : {}),
+      ...partsOf(queued),
     },
+    setup: setupOf(queued),
     ...(queued.from === undefined ? {} : { from: queued.from }),
   }))
   let last: Promise<unknown> = Promise.resolve()
@@ -183,19 +246,16 @@ export function makeQueue(options: {
   }
 
   function state(): QueueState {
-    return {
-      turn,
-      queued: waiting.map(({ command, draft, from, at, logSeq }) => ({
-        id: command,
-        text: draft.text,
-        at,
-        ...(logSeq === undefined ? {} : { logSeq }),
-        draftId: draft.id,
-        ...(draft.attachments ? { attachments: draft.attachments } : {}),
-        ...(draft.notes ? { notes: draft.notes } : {}),
-        ...(from === undefined ? {} : { from }),
-      })),
-    }
+    return { turn, queued: waiting.map(queuedOf) }
+  }
+
+  /**
+   * Whether `message` can wait behind the messages `others` (thread protocol
+   * issue 19). The queue never drops or cuts a message, so a message over
+   * the cap is refused before anything changes.
+   */
+  function hasRoom(message: Waiting, others: readonly Waiting[]): boolean {
+    return queueFits([...others, message].map(queuedOf))
   }
 
   function write(
@@ -219,8 +279,8 @@ export function makeQueue(options: {
    */
   function forDriver(draft: Draft, sender: MessageFrom | undefined): Draft {
     const { titleOf } = options
-    // A message from a device of the owner is the owner's words (hub copy
-    // spec 6.1.4): no heading, and no escape.
+    // A message from a device of the owner is the owner's words: no heading,
+    // and no escape.
     const from = ownerOf(sender) ? undefined : sender
     const parts = [
       ...(from === undefined ? [] : [fromHeading(from, titleOf)]),
@@ -234,17 +294,19 @@ export function makeQueue(options: {
   async function start(doing: Doing, next: Waiting, queued: boolean) {
     const id = crypto.randomUUID()
     const sent = forDriver(next.draft, next.from)
-    await request(doing, () => options.driver.start(id, sent))
+    await request(doing, () =>
+      options.driver.start(id, sent, next.setup, next.from),
+    )
     turn = id
     waiting = waiting.filter((w) => w !== next)
-    const { draft, command, from } = next
+    const { draft, command, setup, from } = next
     const event: QueueEvent = {
       type: "user.message",
       text: draft.text,
       draftId: draft.id,
       ...(queued ? { queuedId: command } : {}),
-      ...(draft.attachments ? { attachments: draft.attachments } : {}),
-      ...(draft.notes ? { notes: draft.notes } : {}),
+      ...partsOf(draft),
+      ...setup,
       ...(from === undefined ? {} : { from }),
       command,
     }
@@ -270,7 +332,7 @@ export function makeQueue(options: {
   function refuseWaiting(doing: Doing, result: ResultEvent) {
     for (const next of waiting) {
       const id = crypto.randomUUID()
-      const { draft, command, from } = next
+      const { draft, command, setup, from } = next
       write(
         doing,
         id,
@@ -279,8 +341,8 @@ export function makeQueue(options: {
           text: draft.text,
           draftId: draft.id,
           queuedId: command,
-          ...(draft.attachments ? { attachments: draft.attachments } : {}),
-          ...(draft.notes ? { notes: draft.notes } : {}),
+          ...partsOf(draft),
+          ...setup,
           ...(from === undefined ? {} : { from }),
           command,
         },
@@ -324,18 +386,23 @@ export function makeQueue(options: {
           ...(logSeq === undefined ? {} : { logSeq: logSeq() }),
           command: command.id,
           draft: command.draft,
+          setup: setupOf(command),
           ...(command.from === undefined ? {} : { from: command.from }),
         }
         // A steer has no `from` in the log, so a message of an agent or of
         // the runner never steers: it waits as `auto` does, and reads as
         // a notice when its turn starts. A message from a device of the
-        // owner steers, as the owner's words do.
+        // owner steers, as the owner's words do. A message with its own
+        // session or options never steers: it needs a turn of its own.
+        const own =
+          command.session !== undefined || command.options !== undefined
         const how =
-          !ownerOf(command.from) && command.how === "steer"
+          (own || !ownerOf(command.from)) && command.how === "steer"
             ? "auto"
             : sendHow(command.how, turn !== null)
         if (turn === null) {
           if (held()) {
+            if (!hasRoom(message, waiting)) return queueFull
             waiting = [...waiting, message]
             return
           }
@@ -345,11 +412,16 @@ export function makeQueue(options: {
           }
           // A queued message failed to start before. This message joins the
           // queue first, so a second failure of the older one loses nothing.
+          // The older one leaves when it starts, so it takes no room here:
+          // a send must be able to start a full queue again. Each failure
+          // then leaves the queue at most one message over the cap.
+          if (!hasRoom(message, waiting.slice(1))) return queueFull
           waiting = [...waiting, message]
           await startNext(doing)
           return
         }
         if (how === "auto") {
+          if (!hasRoom(message, waiting)) return queueFull
           waiting = [...waiting, message]
           return
         }
@@ -362,13 +434,14 @@ export function makeQueue(options: {
             type: "steer",
             id: draft.id,
             text: draft.text,
-            ...(draft.attachments ? { attachments: draft.attachments } : {}),
-            ...(draft.notes ? { notes: draft.notes } : {}),
+            ...partsOf(draft),
             command: command.id,
           }
           write(doing, running, event, true)
           return
         }
+        // While paused, the message stays in the queue after the stop.
+        if (held() && !hasRoom(message, waiting)) return queueFull
         // The message waits first before the stop, so a failed start or a
         // failed write leaves it queued once, as after `ended`.
         await cut(doing, turn, "send_now", message)

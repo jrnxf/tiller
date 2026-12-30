@@ -4,13 +4,16 @@
 import { describe, expect, test } from "bun:test"
 
 import {
+  gitStep,
   changesPanel,
   childStopTurn,
   contextUse,
   fixBox,
+  keptStops,
   pullRequestPanel,
   runningTurnStart,
   stepsText,
+  taskRows,
   threadSpent,
 } from "./thread-panel"
 
@@ -213,11 +216,17 @@ describe("the context use", () => {
 })
 
 describe("Spent", () => {
-  test("counts the query cost of each result, not the running total", () => {
-    // Three queries of $1: the running totals are $1, $2 and $3, and a sum
-    // of them would say $6.
-    const spent = threadSpent([cost(1, 1), cost(1, 2), cost(1, 3)], [])
-    expect(spent.usd).toBe(3)
+  // Thread protocol issue 16: a tail of a 30-turn thread showed the cost of
+  // its 2 turns, and the number grew as each page loaded.
+  test("a tail shows the spend of the whole thread", () => {
+    const whole = { usd: 30, steps: 90 }
+    // The tail holds the last 2 of 30 turns of $1.
+    const tail = [cost(1, 29), cost(1, 30)]
+    expect(threadSpent(whole, tail, true)).toEqual(whole)
+    // A page loads: the number stays.
+    expect(threadSpent(whole, [...tail, ...tail], true)).toEqual(whole)
+    // A source with no `spent` waits for the page that reaches `seq` 1.
+    expect(threadSpent(undefined, tail, true)).toBeNull()
   })
 })
 
@@ -265,4 +274,65 @@ test("a count of no step shows no text", () => {
   expect(stepsText(0)).toBeNull()
   expect(stepsText(1)).toBe("1 step")
   expect(stepsText(9)).toBe("9 steps")
+})
+
+// The background tasks of the agent (thread screens issue 13).
+describe("the task list", () => {
+  test("a stopped task shows as stopping until the summary drops it, and then leaves", () => {
+    const dev = {
+      id: "t1",
+      kind: "shell",
+      description: "bun run dev",
+      startedAt: 0,
+    }
+    const review = {
+      id: "t2",
+      kind: "agent",
+      description: "Review the column",
+      startedAt: 0,
+    }
+    const clicked = new Set(["t1"])
+    // The receipt came, but the summary still lists the task.
+    const waiting = keptStops(clicked, [dev, review])
+    expect(
+      taskRows([dev, review], waiting, 60_000).map((row) => row.stopping),
+    ).toEqual([true, false])
+    // The summary dropped it: no row, and no stop waits for it.
+    const done = keptStops(waiting, [review])
+    expect(done.size).toBe(0)
+    expect(taskRows([review], done, 60_000).map((row) => row.id)).toEqual([
+      "t2",
+    ])
+  })
+})
+
+// The bug: a staged edit in a closed folder kept the step on "Commit",
+// whose dialog then listed 0 files, so Push never showed.
+test("a place whose only uncommitted rows are in a closed folder shows the push step", () => {
+  const closed = {
+    added: 0,
+    removed: 0,
+    uncounted: true,
+    unsearchable: true,
+  } as const
+  const changes = (
+    files: PlaceChanges["uncommitted"]["files"],
+  ): PlaceChanges => ({
+    uncommitted: { files, more: 0 },
+    ahead: 1,
+    head: "c0ffee",
+  })
+  const step = (files: PlaceChanges["uncommitted"]["files"]) => {
+    const found = gitStep(changes(files), {
+      busy: false,
+      openPullRequest: false,
+    })
+    return found.kind === "step" ? found.id : found.kind
+  }
+
+  expect(step([{ path: "sub/g.txt", ...closed }])).toBe("git-push")
+  // A staged removal in a closed folder is in the dialog, so it commits.
+  expect(step([{ path: "sub/g.txt", ...closed, stagedRemoval: true }])).toBe(
+    "git-commit",
+  )
 })

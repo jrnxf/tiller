@@ -4,10 +4,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { makeFakeAcp } from "../drivers/acp/fake-agent"
+import { RECEIPT_KEY_FILE } from "../store/receipt-key"
 import { openStore, type Store } from "../store/store"
-import { makeAcpAgents, type AcpCheck } from "./acp"
+import { makeAcpAgents, type AcpCheck, type CheckAcpAgent } from "./acp"
 
-import type { RunnerCommand } from "@jrnxf/agents/chat/protocol"
+import type { RunnerCommand } from "@jrnxf/tiller/chat/protocol"
 
 const folders: string[] = []
 const open: Store[] = []
@@ -151,6 +152,35 @@ test("an agent added twice by a retry shows two times", async () => {
   expect(second.providers()).toEqual([])
   // The remove left no copy of the environment in the store.
   expect(JSON.stringify(rows.receipt(command.id))).not.toContain(secret)
+})
+
+// Runner issue 57: a lost key file gives a new key at the next start, so a
+// retry with the same body got a new digest, and the text said that the
+// body changed.
+test("a retry after a new receipt key names the new key, not a changed body", () => {
+  const at = folder()
+  const check: CheckAcpAgent = () => Promise.resolve({ ready: true })
+  const command = add("Gemini", "gemini")
+  const first = makeAcpAgents({ rows: store(at).acpAgents, check, log: quiet })
+  first.command(command)
+  // Under the same key, a changed body is a changed body.
+  expect(first.command({ ...command, name: "Other" })).toMatchObject({
+    state: "refused",
+    reason: { message: "This command id was sent before with another body." },
+  })
+
+  for (const made of open.splice(0)) made.close()
+  rmSync(join(at, RECEIPT_KEY_FILE))
+  const second = makeAcpAgents({ rows: store(at).acpAgents, check, log: quiet })
+
+  expect(second.command(command)).toMatchObject({
+    state: "refused",
+    reason: {
+      code: "id_reused",
+      message: expect.stringContaining("a new receipt key"),
+    },
+  })
+  expect(second.providers()).toHaveLength(1)
 })
 
 test("the provider list answers at once while the check of an agent hangs", () => {

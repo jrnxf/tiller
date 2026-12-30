@@ -3,6 +3,8 @@
 Status: approved. The owner decided the four choices of section 6.1 on 2026-12-21. Section 6.2 holds the reversible choices of this spec. Nothing in it is built. 13 issue files are in `issues/`.
 Date: 2026-12-21.
 
+Changed since: the runs token, the ticket token and the commands that sent them went with the agents in code ([issue 14](../remove-agents-in-code/issues/14-the-old-reminders-go.md)). Each request that is not public needs a credential, and an address that is not in `TRUSTED_PEERS` reaches no route.
+
 This is one of the eight specs of decision [0014](../../decisions/0014-thread-system-plan.md), item 1. The layout is in [the issue tracker note](../../agents/issue-tracker.md).
 
 ## 1. Objective
@@ -24,7 +26,7 @@ The spec is a success when all of these are true:
 1. Each request to the hub, other than the few public paths of section 5.9, fails with 401 when it carries no valid credential. This holds for each peer, loopback too.
 2. The owner pairs a browser, the Mac app with its runner, and the installed web app on the phone, each from a one-time link or code, with no account.
 3. The owner sees each paired device and runner with its last use, and a removal cuts its open streams and its line within 1s.
-4. A runner takes commands only from the hub that it paired with, and a runner credential can do nothing but hold the line of its own runner.
+4. A runner takes commands only from the hub that it paired with, and a runner credential can do nothing but hold the line, the files and the automations of its own runner.
 
 ## 2. Facts
 
@@ -35,9 +37,9 @@ The spec is a success when all of these are true:
 | "The console has no user login. Anyone who can reach it can read every run, its transcript and its store, start and cancel runs, and approve or deny tool calls." The host is reached on the private network only | `docs/host.md`, "Access to the console" and "What the host must provide" |
 | Each request passes `checkRequest`: a peer rule, then a `Host` check, then the bearer tokens, then an `Origin` check on a request that changes state, then a size cap and a JSON type check | `platform/http/guards.ts` (`checkRequest`) |
 | The peer rule: with `TRUSTED_PEERS` set, a peer off the list reaches only the run routes and the reminder routes, and only with `RUNS_API_TOKEN`. Loopback and `LISTEN_HOST` are always trusted. With no list, each peer is trusted | `platform/http/guards.ts` (`isTrustedPeer`), `docs/host.md`, "The runs token and trusted peers" |
-| Two bearer tokens exist: `TICKETS_API_TOKEN` (the external status app) and `RUNS_API_TOKEN` (`agents runs` on another machine). Each is one fixed value in the env file. A route takes a token only when it carries the mark `acceptsTicketToken` or `acceptsRunsToken`. Tokens are compared as SHA-256 digests with `timingSafeEqual` | `platform/http/guards.ts`, `platform/config.ts` |
+| Two bearer tokens exist: `TICKETS_API_TOKEN` (the external status app) and `RUNS_API_TOKEN` (`tiller runs` on another machine). Each is one fixed value in the env file. A route takes a token only when it carries the mark `acceptsTicketToken` or `acceptsRunsToken`. Tokens are compared as SHA-256 digests with `timingSafeEqual` | `platform/http/guards.ts`, `platform/config.ts` |
 | The routes of the service: 80 `method:` lines in `platform/http/routes/`, with 23 marks of `exemptOrigin`, `acceptsRunsToken` or `acceptsTicketToken` in 9 files | `platform/http/routes/`, counted on 2026-12-21 |
-| The CLI of the host (`agents runs`, `agents tickets`, `agents reminders`) and `scripts/tape.ts` call the service over HTTP at `AGENTS_URL`. On the host they send no token: loopback is a trusted peer | `platform/runs/service-client.ts` (`createClient`), `platform/service-address.ts` |
+| The CLI of the host (`tiller runs`, `tiller tickets`, `tiller reminders`) and `scripts/tape.ts` call the service over HTTP at `TILLER_URL`. On the host they send no token: loopback is a trusted peer | `platform/runs/service-client.ts` (`createClient`), `platform/service-address.ts` |
 | The service sets no cookie today | A search of `platform/http` and `web/src/api`, 2026-12-21 |
 | A page load names its API reads in a `Link: rel=preload` header, so the browser starts them with the script | `platform/http/page-reads.ts` |
 | Web Push subscriptions are rows keyed by their endpoint. No row names a device | `platform/db/push.ts` (`pushSubscriptions`) |
@@ -163,19 +165,19 @@ Why the code sits in the fragment: the browser does not send a fragment to the s
 No device is signed in at the first start. So the command line of the host makes the first pairing:
 
 ```sh
-agents pair            # a pairing for a device
-agents pair --runner   # a pairing for a runner
+tiller pair            # a pairing for a device
+tiller pair --runner   # a pairing for a runner
 ```
 
 The command writes the pairing to Postgres through `platform/db/`, as the other commands of the host do. It prints the link, the code and a QR code in the terminal. It needs no HTTP call and no credential: a person who can run it on the host can read the database already.
 
-The same command is the way back when the owner has removed each device or lost them. `agents devices list` and `agents devices remove <id>` give the access list on the host too.
+The same command is the way back when the owner has removed each device or lost them. `tiller devices list` and `tiller devices remove <id>` give the access list on the host too.
 
 ### 5.5 A browser
 
 - A page of the hub with no valid cookie shows the sign-in page: the name of the hub (`GET /v1/info`), a field "Pairing code" and the button "Sign in". When the URL holds a code in its fragment, the page fills the field and sends it at once.
 - The redeem body: `{ code, kind: "device", client: "browser", name }`. The name is the browser and the system from the user agent, such as "Safari on iPhone". The owner can rename it in the access list.
-- The hub answers with `Set-Cookie: __Host-agents_session=<credential>; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=34560000` (400 days, the cap of Chromium). The hub, not the cookie, decides when the credential ends (section 5.2).
+- The hub answers with `Set-Cookie: __Host-tiller_session=<credential>; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=34560000` (400 days, the cap of Chromium). The hub, not the cookie, decides when the credential ends (section 5.2).
   - `HttpOnly`: a script of the page cannot read it. So a script that agent HTML injects cannot take it.
   - `SameSite=Strict`: a request from another site carries no cookie. The `Origin` check of today stays on each request that changes state.
   - `__Host-`: the cookie must be `Secure`, with `Path=/` and no `Domain`. So no other host of the domain can set it.
@@ -201,10 +203,10 @@ The same command is the way back when the owner has removed each device or lost 
 
 The main process keeps the credential and serves the hub on `app://app/hub/`. Section 6.1.3 gives the decision and its reasons.
 
-**Pair a hub.** On a Mac with no hub, Settings → Hub shows "Pair a hub", with two fields: the URL of the hub and the pairing code. A pasted link fills both. The owner gets the link from another signed-in device or from `agents pair` on the host.
+**Pair a hub.** On a Mac with no hub, Settings → Hub shows "Pair a hub", with two fields: the URL of the hub and the pairing code. A pasted link fills both. The owner gets the link from another signed-in device or from `tiller pair` on the host.
 
-1. The main process reads `GET /v1/info` of the URL. It checks that the kind is `hub`, and shows its name: "Pair with agents-hub?"
-2. It redeems the code with `{ code, kind: "device", client: "mac-app", name }`. The name is "Agents on <computer name>".
+1. The main process reads `GET /v1/info` of the URL. It checks that the kind is `hub`, and shows its name: "Pair with tiller-hub?"
+2. It redeems the code with `{ code, kind: "device", client: "mac-app", name }`. The name is "tiller on <computer name>".
 3. It keeps the credential, the URL and the id of the hub with `safeStorage`, in a file of the user data folder of the app. The renderer never gets the credential.
 4. With the device credential, it makes a second pairing of the kind `runner` and gives its code and the hub URL to its own runner over the socket (section 5.8). So one step of the owner pairs both. The runner credential never passes through the app.
 
@@ -251,11 +253,11 @@ This replaces two lines of the desktop shell spec section 5.4: the hub origin in
 | Line | Who | Proof | Where it lives |
 |---|---|---|---|
 | App to runner | The Mac app | None. The file mode of the socket (runner spec) | - |
-| App to hub | A browser, the installed web app | The cookie `__Host-agents_session`. The `Origin` check on a request that changes state | The cookie store of the browser |
+| App to hub | A browser, the installed web app | The cookie `__Host-tiller_session`. The `Origin` check on a request that changes state | The cookie store of the browser |
 | App to hub | The Mac app | `Authorization: Bearer agd_…`, added by the main process | `safeStorage` (section 5.7) |
 | App to hub | The Expo app, later | `Authorization: Bearer agd_…` | `expo-secure-store` |
 | Runner to hub | A runner | `Authorization: Bearer agr_…` on the request that opens the line | `hub.json`, mode `0600` |
-| A tool to the hub | `agents runs`, the status app | `RUNS_API_TOKEN`, `TICKETS_API_TOKEN`, as today, on their routes only | The env file and a token file, as today |
+| A tool to the hub | `tiller runs`, the status app | `RUNS_API_TOKEN`, `TICKETS_API_TOKEN`, as today, on their routes only | The env file and a token file, as today |
 | GitHub to the hub | The relay | The webhook signature, as today | - |
 
 A stream (SSE) carries the same proof as a request: the cookie, or the bearer header that the main process adds. No credential and no ticket goes in a URL (rule 4). The Expo app reads streams with `fetch`, which can set the header (decision 0009, consequences).
@@ -272,7 +274,7 @@ A stream (SSE) carries the same proof as a request: the cookie, or the bearer he
 
 1. The peer rule of today, unchanged (`TRUSTED_PEERS`).
 2. The `Host` check, unchanged.
-3. The proof: a public path, a token of today on a route that takes it, a device credential, or a runner credential as a bearer on a runner path (section 5.10). Else 401 with `signin_required`. A credential of the wrong kind gets 403 with `credential_kind`.
+3. The proof: a public path, a token of today on a route that takes it, a device credential, or a runner credential as a bearer on a path that takes it (section 5.10). Else 401 with `signin_required`. A credential of the wrong kind gets 403 with `credential_kind`.
 4. The `Origin` check on a request that changes state and carries a cookie. A request with a bearer skips it, as a token request does today: a page of another site cannot set that header.
 5. The size cap and the JSON check, unchanged.
 
@@ -298,7 +300,7 @@ The hub checks the proof on each peer, loopback too. The reverse proxy connects 
 | `DELETE /v1/devices/:id` | Removes a device. `current` names the device that asks: that is sign out |
 | `GET /v1/runners/access` | The paired runners: runner id, name, paired, last use, last address, line open |
 | `DELETE /v1/runners/:id/access` | Removes a runner |
-| `DELETE /v1/runners/current` | A runner removes itself, with its own credential. A runner credential reaches this path, the line and the two file paths of the hub copy spec (`/v1/runner/files/:sha256`), and no other |
+| `DELETE /v1/runners/current` | A runner removes itself, with its own credential. A runner credential reaches this path, the line, the two file paths of the hub copy spec (`/v1/runner/files/:sha256`) and the automation paths (`/v1/automations`, [automations spec](../automations/spec.md) section 5.14), and no other. The automation paths take a device credential too |
 
 The schemas of these paths join `chat/protocol` as an addition (protocol rule 7), in a file of their own, `chat/protocol/access.ts`. So each app uses one client code.
 
@@ -350,10 +352,10 @@ New codes for the list of protocol section 5.11. The list only grows.
 | `TRUSTED_PEERS` | Stays, as the outer wall |
 | The `Host` and `Origin` checks | Stay. The `Origin` check covers each cookie request that changes state |
 | `RUNS_API_TOKEN` and `TICKETS_API_TOKEN` | Stay, on their routes only. They are tools, not devices |
-| The host command line over HTTP | Loopback no longer proves the owner. `agents runs`, `agents tickets` and `agents reminders` on the host send `RUNS_API_TOKEN` (or the ticket token), which they read from the env file of the host. `docs/host.md` then says that the runs token is required for the command line |
-| "Access to the console" in `docs/host.md` | Rewritten: the console has a sign-in, and the first pairing is `agents pair` on the host |
+| The host command line over HTTP | Loopback no longer proves the owner. `tiller runs`, `tiller tickets` and `tiller reminders` on the host send `RUNS_API_TOKEN` (or the ticket token), which they read from the env file of the host. `docs/host.md` then says that the runs token is required for the command line |
+| "Access to the console" in `docs/host.md` | Rewritten: the console has a sign-in, and the first pairing is `tiller pair` on the host |
 
-The deploy of this change locks the browser out until it pairs. The owner runs `agents pair` on the host right after the deploy. The release notes say so.
+The deploy of this change locks the browser out until it pairs. The owner runs `tiller pair` on the host right after the deploy. The release notes say so.
 
 ## 6. Decisions
 
@@ -409,7 +411,7 @@ Each one is easy to change later. The reason is next to it.
 10. **The host command line sends the runs token on the host** (section 5.13). It needs no new kind of credential.
 11. **The runner checks the id of the hub in `welcome`** (section 5.8). Decision 0007 asks that a runner takes work only from the hub that it paired with.
 12. **The device name comes from the client, and the owner can rename it** (section 5.5). T3 Code names a machine by its machine name, and offers a rename.
-13. **The limit of failed redeems is one counter for the whole hub, not one for each address** (section 5.3). The cost: a person who reaches the hub and keeps sending wrong codes blocks every pairing, the owner's too, for as long as they send. The network gate is the only defence against that person. A count for each address cannot replace the hub count, because each browser comes through the reverse proxy, which connects from its own address, often loopback (section 5.9). So each request has the same address. The counter lives in the memory of the service, so a restart of the service clears it. Each redeem takes its place in the count before it reads the database, so redeems sent at one time cannot pass the limit together.
+13. **The limit of failed redeems is one counter for the whole hub, not one for each address** (section 5.3). The cost: a person who reaches the hub and keeps sending wrong codes blocks every pairing, the owner's too, for as long as they send. The network gate is the only defence against that person. A count for each address cannot replace the hub count, because each browser comes through the reverse proxy, which connects from its own address, often loopback (section 5.9). So each request has the same address. The counter lives in the memory of the service, so a restart of the service clears it. Each redeem takes its place in the count before it reads the database, so redeems sent at one time cannot pass the limit together. The door of the runner ([tiller with no server](../no-server/spec.md), section 5.1) differs: an open code passes at the limit too, so wrong codes of a stranger block no pairing there. The 60 bits, the 10 minutes and the one use of a code are the defence.
 
 ## 7. Questions
 
@@ -427,7 +429,7 @@ The 13 issue files are in `issues/`, one pull request each. A wave starts when t
 
 | Wave | Parts |
 |---|---|
-| 1 | The tables and the credential code in `platform/db/` and `platform/access/`. `agents pair` and `agents devices`. The schemas in `chat/protocol/access.ts` |
+| 1 | The tables and the credential code in `platform/db/` and `platform/access/`. `tiller pair` and `tiller devices`. The schemas in `chat/protocol/access.ts` |
 | 2 | The proof in `checkRequest`, the public paths, the cookie, the sign-in page, the preload rule of `page-reads.ts`, the runs token in the host command line, `docs/host.md` |
 | 3 | The access paths, Settings → Devices and the pairing sheet in the web UI, the close of open streams on a removal, the push of a new pairing |
 | 4 | The Mac app: "Pair a hub", `safeStorage`, the `app://app/hub/` bridge. The runner: `hub.json` and the three socket paths |
@@ -436,14 +438,14 @@ The 13 issue files are in `issues/`, one pull request each. A wave starts when t
 ## 9. Done when
 
 1. A request with no credential gets 401 `signin_required` on each route of the hub but the public paths of section 5.9, from loopback too. A test walks the route table and checks each route.
-2. `agents pair` prints a link. The browser opens it, gets the cookie, and the console works. The same link fails a second time with `pairing_invalid`.
+2. `tiller pair` prints a link. The browser opens it, gets the cookie, and the console works. The same link fails a second time with `pairing_invalid`.
 3. A typed code signs in a page with no fragment, in a WebKit browser test, as the installed web app does.
    The typed-code test runs in Chromium. WebKit is not in CI.
 4. The Mac app pairs a hub from one pasted link, and its runner shows `paired` in `GET /v1/hub`. The renderer holds no credential: a test reads each storage of the window and finds none.
 5. A removal of a device closes its open stream within 1s, and its next request gets 401. A removal of a runner closes its line, and its next connect gets 401.
 6. A runner credential gets 403 `credential_kind` on `GET /v1/threads`.
 7. A runner that reads another hub id in `welcome` closes the line and reports `hub_mismatch`.
-8. `agents runs` on the host works with the runs token, and fails with 401 without it.
+8. `tiller runs` on the host works with the runs token, and fails with 401 without it.
 9. `bun preflight` passes, and `bun run test:desktop` passes.
 
 ## 10. Out of scope

@@ -1,7 +1,7 @@
 // A reader that opens a thread in the middle of a step (thread protocol spec
 // 5.4). The test serves the core with the fake driver on a socket and reads
 // the stream as the app does, so it proves the frames that the app gets.
-import { PROTOCOL_VERSION, type Command } from "@jrnxf/agents/chat/protocol"
+import { PROTOCOL_VERSION, type Command } from "@jrnxf/tiller/chat/protocol"
 import { afterEach, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"

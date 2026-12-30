@@ -1,11 +1,13 @@
+import { NO_FOLDER } from "@jrnxf/tiller/chat/client"
 // The two chips under the field of the new thread page (thread screens spec
-// 5.13): the repository, a menu of folders with a search and "Choose a
-// folder" last, and the place, where the thread runs.
+// 5.13): the repository, a menu with "No project" first (no-folder threads
+// spec 4.1), the folders with a search, and "Choose a folder" last, and the
+// place, where the thread runs.
 import {
   ChevronDownIcon,
   FolderOpenIcon,
   LaptopIcon,
-  ServerIcon,
+  SquareDashedIcon,
 } from "lucide-react"
 import * as React from "react"
 
@@ -31,26 +33,42 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { InputGroupButton } from "@/components/ui/input-group"
 
-import type { RepositoryItem, RunsOn } from "@jrnxf/agents/chat/client"
+import type { RepositoryItem } from "@jrnxf/tiller/chat/client"
 
 /** The chevron of a chip, as the picks of the composer draw it. */
 function Chevron() {
   return <ChevronDownIcon aria-hidden className="size-3 opacity-60" />
 }
 
-/** An item of the menu: a folder, or "Choose a folder". */
+/** An item of the menu: "No project", a folder, or "Choose a folder". */
 type MenuItem = RepositoryItem & { choose?: true }
 
 /** A group of the menu. */
-type MenuGroup = { value: "folders" | "choose"; items: MenuItem[] }
+type MenuGroup = { value: "none" | "folders" | "choose"; items: MenuItem[] }
+
+const NONE_GROUP: MenuGroup = { value: "none", items: [NO_FOLDER] }
+
+const GROUP_LABELS: Record<MenuGroup["value"], string> = {
+  none: "No project",
+  folders: "Folders",
+  choose: "Other folder",
+}
+
+/** The mark of a thread with no folder: a dashed square, as T3 Code. */
+export function NoFolderMark() {
+  return <SquareDashedIcon aria-hidden className="size-4 shrink-0" />
+}
 
 const CHOOSE: MenuItem = { folder: "", label: "Choose a folder", choose: true }
 
 const CHOOSE_GROUP: MenuGroup = { value: "choose", items: [CHOOSE] }
 
-/** The search matches the label and the folder. "Choose a folder" stays. */
+/**
+ * The search matches the label and the folder. "No project" and "Choose a
+ * folder" stay.
+ */
 function matches(item: MenuItem, query: string): boolean {
-  if (item.choose === true) return true
+  if (item.choose === true || item.none === true) return true
   const text = query.trim().toLowerCase()
   return (
     text === "" ||
@@ -71,7 +89,9 @@ function pathParts(folder: string): string[] {
  * another item has too: the fewest parent parts that tell them apart
  * (`~/dev`, `work`). A unique label needs no hint. The key is the folder.
  */
-function clashHints(items: readonly RepositoryItem[]): Map<string, string> {
+export function clashHints(
+  items: readonly RepositoryItem[],
+): Map<string, string> {
   const byLabel = new Map<string, RepositoryItem[]>()
   for (const item of items) {
     byLabel.set(item.label, [...(byLabel.get(item.label) ?? []), item])
@@ -114,17 +134,21 @@ export function RepositoryChip({
   value,
   onPick,
   onChoose,
+  noFolderOff,
 }: {
   items: readonly RepositoryItem[]
   value: RepositoryItem | null
   onPick: (item: RepositoryItem) => void
   /** Opens the folder dialog. Null: the window has no dialog. */
   onChoose: (() => void) | null
+  /** Why "No project" is off, or null: it is on. */
+  noFolderOff: string | null
 }) {
-  // The folders, then "Choose a folder" in a group of its own: a listbox
-  // holds options and groups only, so no separator.
+  // "No project", the folders, then "Choose a folder", each in a group of
+  // its own: a listbox holds options and groups only, so no separator.
   const groups = React.useMemo<MenuGroup[]>(
     () => [
+      NONE_GROUP,
       { value: "folders", items: [...items] },
       ...(onChoose === null ? [] : [CHOOSE_GROUP]),
     ],
@@ -143,7 +167,7 @@ export function RepositoryChip({
       filter={matches}
       itemToStringLabel={(item) => item.label}
       isItemEqualToValue={(a, b) =>
-        a.folder === b.folder && a.choose === b.choose
+        a.folder === b.folder && a.choose === b.choose && a.none === b.none
       }
       autoHighlight
     >
@@ -160,13 +184,20 @@ export function RepositoryChip({
       >
         {value === null ? (
           <FolderOpenIcon aria-hidden />
+        ) : value.none === true ? (
+          <SquareDashedIcon aria-hidden />
         ) : (
           <RepoMark label={value.label} repository={value.repository} />
         )}
         <span className="truncate">{value?.label ?? "Pick a folder"}</span>
         <Chevron />
       </ComboboxTrigger>
-      <ComboboxPopup side="top" align="start" sideOffset={8} className="w-80">
+      <ComboboxPopup
+        side="bottom"
+        align="start"
+        sideOffset={8}
+        className="w-80"
+      >
         <ComboboxSearch
           placeholder="Search folders"
           aria-label="Search folders"
@@ -177,12 +208,30 @@ export function RepositoryChip({
             <ComboboxPrimitive.Group
               key={group.value}
               items={group.items}
-              aria-label={group.value === "choose" ? "Other folder" : "Folders"}
+              aria-label={GROUP_LABELS[group.value]}
               className="not-first:-mx-1 not-first:mt-1 not-first:border-t not-first:px-1 not-first:pt-1"
             >
               <ComboboxPrimitive.Collection>
                 {(item: MenuItem) =>
-                  item.choose === true ? (
+                  item.none === true ? (
+                    <ComboboxItem
+                      key="none"
+                      value={item}
+                      data-slot="new-thread-no-folder"
+                      disabled={noFolderOff !== null}
+                      className="items-start"
+                    >
+                      <span className="flex h-5 items-center text-muted-foreground">
+                        <NoFolderMark />
+                      </span>
+                      <span className="flex min-w-0 flex-col">
+                        <span>No project</span>
+                        <span className="text-xs text-muted-foreground">
+                          {noFolderOff ?? "An empty sandboxed folder"}
+                        </span>
+                      </span>
+                    </ComboboxItem>
+                  ) : item.choose === true ? (
                     <ComboboxItem
                       key="choose"
                       value={item}
@@ -222,25 +271,34 @@ export function RepositoryChip({
   )
 }
 
-const PLACES: Record<RunsOn, { label: string; icon: React.ReactNode }> = {
-  mac: { label: "This Mac", icon: <LaptopIcon aria-hidden /> },
-  host: { label: "Host", icon: <ServerIcon aria-hidden /> },
+/** A place that the chip offers. */
+export type PlaceChoice = {
+  value: string
+  label: string
+  icon: React.ReactNode
+  /** A quiet word after the label, as "Offline". */
+  note?: string
 }
 
-/**
- * The place chip: the runner that will own the thread. "Host" shows only
- * when a host runner speaks the protocol (decision 0014, item 4).
- */
+/** The place of a page with one machine. */
+export const THIS_MAC: PlaceChoice = {
+  value: "mac",
+  label: "This Mac",
+  icon: <LaptopIcon aria-hidden />,
+}
+
+/** The place chip: the machine that will own the thread. */
 export function PlaceChip({
   value,
   choices,
   onPick,
 }: {
-  value: RunsOn
-  choices: readonly RunsOn[]
-  onPick: (value: RunsOn) => void
+  value: string | null
+  choices: readonly PlaceChoice[]
+  onPick: (value: string) => void
 }) {
-  const place = PLACES[value]
+  const place = choices.find((choice) => choice.value === value)
+  if (place === undefined) return null
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -257,17 +315,24 @@ export function PlaceChip({
         <span className="truncate">{place.label}</span>
         <Chevron />
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="start" className="w-48">
+      <DropdownMenuContent side="bottom" align="start" className="w-48">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Runs on</DropdownMenuLabel>
           <DropdownMenuRadioGroup
             value={value}
-            onValueChange={(next: RunsOn) => onPick(next)}
+            onValueChange={(next: string) => onPick(next)}
           >
             {choices.map((choice) => (
-              <DropdownMenuRadioItem key={choice} value={choice} closeOnClick>
-                {PLACES[choice].icon}
-                {PLACES[choice].label}
+              <DropdownMenuRadioItem
+                key={choice.value}
+                value={choice.value}
+                closeOnClick
+              >
+                {choice.icon}
+                <span className="truncate">{choice.label}</span>
+                {choice.note !== undefined && (
+                  <span className="text-muted-foreground">{choice.note}</span>
+                )}
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>

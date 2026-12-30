@@ -1,7 +1,10 @@
 // The tool server of the runner (tools for threads spec, section 5.2). One
-// `Bun.serve` on 127.0.0.1 at a port that the system picks, with three MCP
-// paths: `/mcp/thread`, `/mcp/pr` and `/mcp/chat` (runner spec 5.10). Each request carries the bearer token
-// of one thread, so the server keeps no MCP session: each request gets a new
+// `Bun.serve` on 127.0.0.1 at a port that the system picks, with one MCP path
+// for each name of `TOOL_SERVERS`: `/mcp/thread`, `/mcp/pr`, `/mcp/chat`
+// (runner spec 5.10), `/mcp/automations` (automations spec 5.12) and
+// `/mcp/run` (automations spec 5.7), whose tools only a turn of an automation
+// gets. Each request carries the bearer token of one thread, so the
+// server keeps no MCP session: each request gets a new
 // MCP server and a new stateless transport, as the MCP SDK 1.32.2 asks ("a
 // stateless transport cannot be reused across requests").
 //
@@ -28,14 +31,13 @@ import {
   type ToolServerName,
 } from "../tools/tool"
 
+import type { AutomationFrom } from "@jrnxf/tiller/chat/protocol"
+
 import type { ToolServerAccess } from "../queue/types"
 import type { TokenRegistry } from "./registry"
 
 /** The runner core as the tool server reads it. */
-export type ToolServerRunner = ToolRunner & {
-  /** The caller facts of a thread with a turn that runs, or null. */
-  caller(thread: string): Caller | null
-}
+export type ToolServerRunner = ToolRunner
 
 export type ToolServerOptions = {
   registry: TokenRegistry
@@ -59,8 +61,15 @@ export type ToolServer = {
    * token gets 401.
    */
   bind(runner: ToolServerRunner): void
-  /** A new token of the thread with the URL of each path. */
-  access(thread: string): ToolServerAccess
+  /**
+   * A new token of the thread with the URL of each path. `automation` gives
+   * the automation of the turn that runs or starts now. Left out: no turn of
+   * the thread has one.
+   */
+  access(
+    thread: string,
+    automation?: () => AutomationFrom | null,
+  ): ToolServerAccess
   /** Stops the server, ends its open requests, and stops each token. */
   stop(): Promise<void>
 }
@@ -122,6 +131,14 @@ export function startToolServer(options: ToolServerOptions): ToolServer {
   let runner: ToolServerRunner | null = null
   let host = ""
 
+  /** The tools of the `run` server in a turn of this automation. */
+  function runTools(automation: AutomationFrom | null): readonly ThreadTool[] {
+    if (automation === null) return []
+    return options.tools.run.filter(
+      ({ serves }) => serves?.(automation) ?? true,
+    )
+  }
+
   /** The MCP server of one request, for one caller. */
   function mcpFor(
     name: ToolServerName,
@@ -139,7 +156,9 @@ export function startToolServer(options: ToolServerOptions): ToolServer {
       },
     )
     // A child thread gets no `thread.start` (spec 5.6, the depth limit).
-    const tools = options.tools[name].filter(
+    const all =
+      name === "run" ? runTools(original.automation) : options.tools[name]
+    const tools = all.filter(
       (tool) => !(tool.parentsOnly === true && original.parent !== null),
     )
     if (tools.length === 0) {
@@ -277,12 +296,19 @@ export function startToolServer(options: ToolServerOptions): ToolServer {
     bind(bound) {
       runner = bound
     },
-    access(thread) {
+    access(thread, automation = () => null) {
       return {
         urls: {
           thread: `${url}/mcp/thread`,
           pr: `${url}/mcp/pr`,
           chat: `${url}/mcp/chat`,
+          automations: `${url}/mcp/automations`,
+          get run() {
+            const names = runTools(automation()).map((tool) => tool.name)
+            return names.length === 0
+              ? undefined
+              : `${url}/mcp/run?tools=${names.join(",")}`
+          },
         },
         token: registry.issue(thread),
         redact: registry.redact,

@@ -35,7 +35,7 @@ function memoryLoginItem(): LoginItem {
 
 function loginItemOf(hidden: boolean): LoginItem {
   const own =
-    app.isPackaged && !hidden && process.env.AGENTS_DESKTOP_DATA === undefined
+    app.isPackaged && !hidden && process.env.TILLER_DESKTOP_DATA === undefined
   return own ? systemLoginItem() : memoryLoginItem()
 }
 

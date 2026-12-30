@@ -1,6 +1,6 @@
 # Three paths that the runner decodes as UTF-8 with loss
 
-Status: open. Found in a review of build 3. Each item is read, not measured.
+Status: done in PR 994. Item 1 measured on main 28ed344b1: a `.gitmodules` path `sub\xff` gave `paths: ["sub\uFFFD"]`, and the deny rules of the Claude driver named that folder with no warning. Now `submodulePaths` decodes each value with `fatal: true`, and one that fails goes to `refused`, so the driver warns. Item 2 measured on a Linux host (ext4, git 2.54.0): a file `bad\xff.txt` alone gets no row on main, because the lstat of the lossy name finds no file. With a second file `bad\uFFFD.txt`, the list showed two `bad\uFFFD.txt` rows. Now each path decodes with `fatal: true`, and one that fails gets no row, as a path with a control character gets none. Item 3: no change, as step 3 says. The fix of item 2 gives no shared helper: the watcher takes its names from `fs.watch` as text, not from a git output, and a wrong match costs at most one read or a 5s wait for the safety read.
 
 Spec: [the thread protocol](../spec.md), section 5.25 (the file list) and section 5.3 (the changes of the place). Item 1 belongs to [the runner](../../runner/spec.md). This folder holds the issue because two of the three items are here.
 

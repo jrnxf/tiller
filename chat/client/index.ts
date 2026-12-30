@@ -14,11 +14,15 @@ export * from "./turns"
 // the pull request view model.
 export * from "./open-card"
 export * from "./owner-label"
+// The latest event of a summary in words.
+export * from "./latest-line"
 
 // The thread view (thread screens issue 01): the log of a protocol thread,
 // its turns, and the work time that the run page shares.
 export * from "./thread-log"
 export * from "./thread-turns"
+export * from "./child-chats"
+export * from "./automation-receipts"
 export * from "./work-time"
 
 // The shared thread list (desktop shell issue 04): the sources, the joined
@@ -29,9 +33,15 @@ export * from "./threads"
 // changes, the child threads, spent and the context use.
 export * from "./thread-panel"
 
+// The family of a thread (thread family issue 04): its child threads and
+// their subagents, for the Tree and the Timeline.
+export * from "./family"
+
 // The composer (thread screens issue 02): the fixed provider list, the
 // controls, the picks and the commands of the composer of a thread.
 export * from "./composer"
+export * from "./early-turn"
+export { deviceZone } from "./time-zone"
 export * from "./providers"
 
 // The question card (thread screens issue 11): the answer of the owner on
@@ -43,6 +53,12 @@ export * from "./question-card"
 export * from "./new-thread"
 export * from "./settings"
 export * from "./trust"
+// The repository list of the runner and its trust marks (thread screens
+// issue 12).
+export * from "./repositories"
+// The approvals of the git shell settings of a repository (runner spec
+// 5.11): the client paths and the view of the approval screen.
+export * from "./git-commands"
 
 // The agent's plan (thread screens issue 08): the plan line above the
 // composer.
@@ -51,6 +67,7 @@ export * from "./plan"
 // The cut turn line and the delivery line (thread screens issue 07).
 export * from "./cut-turn"
 export * from "./delivery"
+export * from "./sender"
 
 // The phone thread screen (thread screens issue 10): the draft of each
 // thread.
@@ -68,3 +85,7 @@ export * from "./limits"
 // The ACP agents of the owner (more drivers issue 11): the form of
 // Settings → Providers, and the runner commands it sends.
 export * from "./acp-agents"
+
+// The saved copy of the threads on this device (no server issue 08): the
+// list and the logs in IndexedDB, for a machine that is off.
+export * from "./saved"

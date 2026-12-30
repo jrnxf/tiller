@@ -1,14 +1,26 @@
 import * as React from "react"
 
+import {
+  DARK_THEMES,
+  DEFAULT_DARK_THEME,
+  type DarkTheme,
+} from "../../../desktop/contract"
 import { shell } from "./shell"
 
 export type Theme = "system" | "light" | "dark"
+export type { DarkTheme }
 
-// public/theme.js reads the same key before the first paint.
+// public/theme.js reads the same keys before the first paint.
 const storageKey = "theme"
+const darkKey = "dark-theme"
 const darkQuery = "(prefers-color-scheme: dark)"
 // The colours of the browser bar. They match --background in index.css.
-const barColor = { light: "#ffffff", dark: "#0a0a0a" }
+const lightBar = "#ffffff"
+const darkBar: Record<DarkTheme, string> = {
+  ink: "#0a0a0a",
+  charcoal: "#181818",
+  smoke: "#191919",
+}
 
 function read(): Theme {
   try {
@@ -20,7 +32,20 @@ function read(): Theme {
   return "system"
 }
 
+function readDark(): DarkTheme {
+  try {
+    const held = localStorage.getItem(darkKey)
+    const found = DARK_THEMES.find((name) => name === held)
+    if (found) return found
+  } catch {
+    // A blocked storage leaves the default dark theme.
+  }
+  return DEFAULT_DARK_THEME
+}
+
 let current: Theme = typeof window === "undefined" ? "system" : read()
+let currentDark: DarkTheme =
+  typeof window === "undefined" ? DEFAULT_DARK_THEME : readDark()
 const listeners = new Set<() => void>()
 
 /** Puts the class and the bar colour on the page. */
@@ -30,10 +55,11 @@ function apply() {
     (current === "system" && window.matchMedia(darkQuery).matches)
   const root = document.documentElement
   root.classList.toggle("dark", dark)
+  root.dataset.darkTheme = currentDark
   for (const meta of document.querySelectorAll<HTMLMetaElement>(
     'meta[name="theme-color"]',
   )) {
-    meta.content = dark ? barColor.dark : barColor.light
+    meta.content = dark ? darkBar[currentDark] : lightBar
   }
 }
 
@@ -43,7 +69,7 @@ function apply() {
  * loads (desktop shell spec, section 5.20).
  */
 function tellShell() {
-  shell?.setTheme(current).catch(() => undefined)
+  shell?.setTheme(current, currentDark).catch(() => undefined)
 }
 
 if (typeof window !== "undefined") {
@@ -55,8 +81,9 @@ if (typeof window !== "undefined") {
   })
   // A change in another tab comes here too.
   window.addEventListener("storage", (event) => {
-    if (event.key !== storageKey) return
+    if (event.key !== storageKey && event.key !== darkKey) return
     current = read()
+    currentDark = readDark()
     apply()
     tellShell()
     for (const listener of listeners) listener()
@@ -76,6 +103,19 @@ export function setTheme(next: Theme) {
   for (const listener of listeners) listener()
 }
 
+export function setDarkTheme(next: DarkTheme) {
+  currentDark = next
+  try {
+    if (next === DEFAULT_DARK_THEME) localStorage.removeItem(darkKey)
+    else localStorage.setItem(darkKey, next)
+  } catch {
+    // The choice still holds for this page.
+  }
+  apply()
+  tellShell()
+  for (const listener of listeners) listener()
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener)
   return () => listeners.delete(listener)
@@ -87,5 +127,14 @@ export function useTheme(): Theme {
     subscribe,
     () => current,
     () => "system",
+  )
+}
+
+/** The dark theme of the owner: Ink, Charcoal or Smoke. */
+export function useDarkTheme(): DarkTheme {
+  return React.useSyncExternalStore(
+    subscribe,
+    () => currentDark,
+    () => DEFAULT_DARK_THEME,
   )
 }

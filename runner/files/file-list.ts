@@ -17,7 +17,7 @@
 //    After one trailing `/` is stripped, a path of git with an empty, `.`,
 //    `..` or `.git` part (in any case), a control or format character, or
 //    more than 4096 UTF-16 units, is dropped: an index that git did not
-//    write can hold such paths.
+//    write can hold such paths. So is a path that is not UTF-8.
 // 3. 25,000 paths at most, 8 MiB of git output at most, and 5s for git.
 // 4. One list for each folder, kept 10s.
 import {
@@ -27,15 +27,15 @@ import {
   fileQuerySchema,
   type FileAnswer,
   type FileRow,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import { go, snapshot, type SnapshotKey } from "fuzzysort"
 import { existsSync } from "node:fs"
 import { lstat, mkdir, realpath, stat } from "node:fs/promises"
 import { dirname, join, relative, sep } from "node:path"
 
-import { NO_TRACE, SAFE_CONFIG } from "../github/git"
+import { NO_TRACE, safeGit } from "../github/git"
 import { realFolder } from "../repositories/path"
-import { ownerTool, trustedPath } from "../system/tools"
+import { MissingTool, trustedPath } from "../system/tools"
 
 import type { Runner } from "../core/core"
 
@@ -60,6 +60,12 @@ export type FileLists = {
    * place folder, or whose folder is gone, gets an empty list.
    */
   find(thread: string, q: string | null): Promise<FileFind>
+  /**
+   * The best rows of the file list of a folder for `q`, before a thread runs
+   * in it. The caller checks the trust of the folder and gives its real
+   * path. Null: no folder that may be listed, so an empty list.
+   */
+  findIn(folder: string | null, q: string | null): Promise<FileFind>
 }
 
 type Listed = {
@@ -97,7 +103,7 @@ export function openFileLists(options: {
       if (existsSync(join(folder, "HEAD"))) return folder
       await mkdir(dirname(folder), { recursive: true })
       const child = Bun.spawn(
-        [ownerTool("git"), ...SAFE_CONFIG, "init", "--bare", "--quiet", folder],
+        [...safeGit(), "init", "--bare", "--quiet", folder],
         { stdin: "ignore", stdout: "ignore", stderr: "pipe", env: gitEnv() },
       )
       const [err, code] = await Promise.all([
@@ -115,6 +121,17 @@ export function openFileLists(options: {
   }
 
   async function walk(folder: string): Promise<Listed> {
+    try {
+      return await walkOnce(folder)
+    } catch (error) {
+      // A git older than 2.45 gives an empty list, as a failed git does.
+      if (!(error instanceof MissingTool)) throw error
+      console.warn(`The file list of a folder failed: ${error.message}`)
+      return listedOf([], false)
+    }
+  }
+
+  async function walkOnce(folder: string): Promise<Listed> {
     let run = await lsFiles(folder, [])
     if (run.code === 128 && /not a git repository/i.test(run.err)) {
       const repository = await emptyRepository()
@@ -152,30 +169,36 @@ export function openFileLists(options: {
     return listed
   }
 
+  async function findIn(
+    folder: string | null,
+    q: string | null,
+  ): Promise<FileFind> {
+    const query = fileQuerySchema.safeParse(q ?? "")
+    if (!query.success) {
+      return {
+        kind: "invalid",
+        message: query.error.issues[0]?.message ?? "q is not valid.",
+      }
+    }
+    if (folder === null) return { kind: "list", answer: EMPTY }
+    const listed = await listOf(folder)
+    const files =
+      query.data === ""
+        ? listed.rows.slice(0, FILE_ROWS_MAX)
+        : go(query.data, listed.snap, { limit: FILE_ROWS_MAX }).map(
+            (result) => result.obj,
+          )
+    return { kind: "list", answer: { files, truncated: listed.truncated } }
+  }
+
   return {
     async find(thread, q) {
       if (core.state(thread) === null) return { kind: "unknown" }
-      const query = fileQuerySchema.safeParse(q ?? "")
-      if (!query.success) {
-        return {
-          kind: "invalid",
-          message: query.error.issues[0]?.message ?? "q is not valid.",
-        }
-      }
       const { cwd, roots } = await core.shows.folders(thread)
       // The home folder of a thread with no place is no root.
-      if (!roots.includes(cwd)) return { kind: "list", answer: EMPTY }
-      const folder = realFolder(cwd)
-      if (folder === null) return { kind: "list", answer: EMPTY }
-      const listed = await listOf(folder)
-      const files =
-        query.data === ""
-          ? listed.rows.slice(0, FILE_ROWS_MAX)
-          : go(query.data, listed.snap, { limit: FILE_ROWS_MAX }).map(
-              (result) => result.obj,
-            )
-      return { kind: "list", answer: { files, truncated: listed.truncated } }
+      return findIn(roots.includes(cwd) ? realFolder(cwd) : null, q)
     },
+    findIn,
   }
 }
 
@@ -223,8 +246,7 @@ async function lsFiles(
 ): Promise<GitRun> {
   const child = Bun.spawn(
     [
-      ownerTool("git"),
-      ...SAFE_CONFIG,
+      ...safeGit(),
       ...repository,
       "ls-files",
       "-z",
@@ -272,12 +294,28 @@ async function lsFiles(
     child.exited,
   ])
   clearTimeout(timer)
-  const parts = Buffer.concat(chunks).toString("utf8").split("\0")
-  // The last part is the rest after the last NUL: empty, or a cut path.
-  parts.pop()
+  // A path on disk is bytes. Each path decodes on its own, and one that is
+  // not UTF-8 is dropped: decoded with loss, its row would show another name,
+  // or the name of another file that holds U+FFFD.
+  // `ignoreBOM` keeps a leading U+FEFF, so the format character check
+  // drops the path, where a dropped U+FEFF would name another file.
+  const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+  const all = Buffer.concat(chunks)
+  const paths: string[] = []
+  // The rest after the last NUL is a cut path, so it is not read.
+  for (let at = 0, nul = all.indexOf(0); nul !== -1; nul = all.indexOf(0, at)) {
+    const raw = all.subarray(at, nul)
+    at = nul + 1
+    if (paths.length === FILE_LIST_MAX) break
+    try {
+      paths.push(strict.decode(raw))
+    } catch {
+      // Not UTF-8: no row.
+    }
+  }
   return {
     code,
-    paths: parts.slice(0, FILE_LIST_MAX),
+    paths,
     err,
     truncated,
     timedOut,

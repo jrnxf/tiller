@@ -1,6 +1,7 @@
-// The four facts of the log that a summary carries (spec 5.17): the latest
-// event, the last result, the last card answer and the limit. One fold, so
-// the runner, the hub copy and the screens of the app give the same values.
+// The facts of the log that a summary carries (spec 5.17): the latest
+// event, the last result, the last card answer, the limit and the spend.
+// One fold, so the runner, the saved copy and the screens of the app give the
+// same values.
 import {
   emptyTurnEnds,
   foldTurnEvent,
@@ -11,41 +12,94 @@ import {
   type TurnFold,
 } from "./failed-turn"
 import {
+  EMPTY_QUIET_FOLD,
+  foldQuiet,
+  quietReason,
+  type QuietFold,
+} from "./quiet-run"
+import {
   LATEST_TEXT_MAX,
+  SUBAGENT_TITLE_MAX,
+  SUBAGENTS_MAX,
   type CardAnswer,
   type Entry,
   type LastResult,
   type LatestEvent,
   type LimitStop,
+  type Subagent,
+  type ThreadSpent,
+  type ThreadSubagents,
 } from "./thread"
 import { LINE_MARK } from "./title"
 
 import type {
   ApprovalEvent,
+  BackgroundAgentsEvent,
+  CostEvent,
   Json,
   JsonObject,
   QuestionEvent,
   ResultEvent,
   RunCancelEvent,
   StepEndEvent,
+  StepStartEvent,
   ToolInputEvent,
 } from "./events"
 import type { UserMessageEvent } from "./session"
 
-/** The four facts of the log. Null: the log holds none. */
+/** The facts of the log. Null: the log holds none. */
 export type SummaryFacts = {
   latestEvent: LatestEvent | null
   lastResult: LastResult | null
   lastCardAnswer: CardAnswer | null
   limit: LimitStop | null
+  spent: ThreadSpent
+  subagents: ThreadSubagents | null
 }
+
+export const NO_SPENT: ThreadSpent = Object.freeze({ usd: null, steps: 0 })
 
 export const NO_SUMMARY_FACTS: SummaryFacts = Object.freeze({
   latestEvent: null,
   lastResult: null,
   lastCardAnswer: null,
   limit: null,
+  spent: NO_SPENT,
+  subagents: null,
 })
+
+/**
+ * What the fold keeps to count the spend. A step counts as the fold of a
+ * turn shows it (`threadTurns` of chat/client): each call of the agent but
+ * the call of a question card, and each thinking step with text. A text is
+ * the answer or a note, so it does not count, and neither does a step of a
+ * subagent.
+ */
+type SpentFold = {
+  usd: number | null
+  /** The thinking steps of the agent that have not ended yet, by step. */
+  thinking: Set<number>
+  /** The count of the calls of the agent, by tool call id. */
+  calls: Map<string, number>
+  /** The tool call ids of the question cards. */
+  questions: Set<string>
+  steps: number
+}
+
+/**
+ * What the fold keeps of the subagents (thread family spec 5.1). A subagent
+ * is an Agent call of the main model: a step of a subagent makes none.
+ */
+type SubagentFold = {
+  /** Each Agent call of the log, so a call that starts again counts once. */
+  seen: Set<string>
+  /** The Agent calls that have not ended: the turn of each one. */
+  open: Map<string, string | undefined>
+  /** The Agent call of each open step. */
+  steps: Map<number, string>
+  /** The calls whose subagent runs on after the step of the call ends. */
+  background: Set<string>
+}
 
 /** What a fold keeps of a turn beside its `TurnFold`. */
 type TurnMore = {
@@ -77,10 +131,21 @@ export type SummaryFold = {
    * far. A `result` with the status `success` shows it in place of itself.
    */
   reply: { turn: string | undefined; event: LatestEvent } | null
+  spent: SpentFold
+  subagents: SubagentFold
+  /** The run of a quiet automation (automations spec 5.7). */
+  quiet: QuietFold
 }
 
 export function emptySummaryFold(): SummaryFold {
   return {
+    spent: emptySpentFold(),
+    subagents: {
+      seen: new Set(),
+      open: new Map(),
+      steps: new Map(),
+      background: new Set(),
+    },
     facts: NO_SUMMARY_FACTS,
     ends: emptyTurnEnds(),
     more: new Map(),
@@ -88,6 +153,7 @@ export function emptySummaryFold(): SummaryFold {
     segment: { fold: EMPTY_TURN_FOLD, more: { resultAt: null } },
     looseEnd: null,
     reply: null,
+    quiet: EMPTY_QUIET_FOLD,
   }
 }
 
@@ -384,8 +450,164 @@ function noteMore(more: TurnMore, entry: Entry) {
   }
 }
 
+function emptySpentFold(): SpentFold {
+  return {
+    usd: null,
+    thinking: new Set(),
+    calls: new Map(),
+    questions: new Set(),
+    steps: 0,
+  }
+}
+
+/** The spend of the events of a whole log, in order: the `spent` fact alone. */
+export function spentOf(events: Iterable<Entry["event"]>): ThreadSpent {
+  const spent = emptySpentFold()
+  for (const event of events) noteSpent(spent, event)
+  return { usd: spent.usd, steps: spent.steps }
+}
+
+/** Counts one entry into the spend. It changes `spent` in place. */
+function noteSpent(spent: SpentFold, event: Entry["event"]): void {
+  switch (event.type) {
+    case "cost": {
+      const { queryCostUsd } = event as CostEvent
+      // A value that is no finite number would make the sum one, and the
+      // summary schema refuses it.
+      if (Number.isFinite(queryCostUsd)) {
+        spent.usd = (spent.usd ?? 0) + queryCostUsd
+      }
+      return
+    }
+    case "step.start": {
+      const start = event as StepStartEvent
+      if (start.parentToolUseId !== undefined) return
+      if (start.kind === "thinking") spent.thinking.add(start.step)
+      if (start.kind === "tool") {
+        const id = start.toolUseId
+        spent.calls.set(id, (spent.calls.get(id) ?? 0) + 1)
+        if (!spent.questions.has(id)) spent.steps++
+      }
+      return
+    }
+    case "step.end": {
+      const end = event as StepEndEvent
+      if (end.kind !== "thinking" || !spent.thinking.delete(end.step)) return
+      if ((end.text ?? "").trim() !== "") spent.steps++
+      return
+    }
+    case "question": {
+      const { toolUseId } = event as QuestionEvent
+      if (spent.questions.has(toolUseId)) return
+      spent.questions.add(toolUseId)
+      spent.steps -= spent.calls.get(toolUseId) ?? 0
+      return
+    }
+  }
+}
+
+/**
+ * Folds one entry into the subagents of the thread. It gives `facts` as it
+ * came when the entry changes none, so most entries copy no list.
+ */
+function noteSubagents(
+  fold: SubagentFold,
+  facts: ThreadSubagents | null,
+  { event, seq, at, turn }: Entry,
+): ThreadSubagents | null {
+  const change = (ids: readonly string[], to: Partial<Subagent>) =>
+    facts === null || ids.length === 0
+      ? facts
+      : {
+          ...facts,
+          list: facts.list.map((one) =>
+            ids.includes(one.id) ? { ...one, ...to } : one,
+          ),
+        }
+  const close = (ids: readonly string[], end?: string) => {
+    for (const id of ids) fold.open.delete(id)
+    return change(ids, { endedAt: at, ...(end === undefined ? {} : { end }) })
+  }
+  switch (event.type) {
+    case "step.start": {
+      const start = event as StepStartEvent
+      if (
+        start.kind !== "tool" ||
+        start.toolName !== "Agent" ||
+        start.parentToolUseId !== undefined
+      ) {
+        return facts
+      }
+      const id = start.toolUseId
+      fold.steps.set(start.step, id)
+      // The replay of a call after a resume is the same subagent.
+      const again = fold.seen.has(id)
+      fold.seen.add(id)
+      fold.open.set(id, turn)
+      const before = facts?.list ?? []
+      if (again) {
+        return {
+          total: fold.seen.size,
+          list: before.map((one) => {
+            if (one.id !== id) return one
+            const { endedAt: _endedAt, end: _end, ...rest } = one
+            return rest
+          }),
+        }
+      }
+      return {
+        total: fold.seen.size,
+        list: [...before, { id, seq, startedAt: at }].slice(-SUBAGENTS_MAX),
+      }
+    }
+    case "tool.input": {
+      const { toolUseId, input } = event as ToolInputEvent
+      if (!fold.seen.has(toolUseId)) return facts
+      const text = field(input, "description") ?? field(input, "subagent_type")
+      const title = text === null ? "" : oneLine(text, SUBAGENT_TITLE_MAX)
+      return title === "" ? facts : change([toolUseId], { title })
+    }
+    case "step.end": {
+      const { step, status } = event as StepEndEvent
+      const id = fold.steps.get(step)
+      if (id === undefined) return facts
+      fold.steps.delete(step)
+      if (!fold.open.has(id)) return facts
+      if (status === "done") {
+        return fold.background.has(id) ? facts : close([id])
+      }
+      return close([id], status === "error" ? "error" : "stopped")
+    }
+    case "background.agents": {
+      const { ids, end } = event as BackgroundAgentsEvent
+      if (ids === undefined) return facts
+      const gone = [...fold.background].filter((id) => !ids.includes(id))
+      fold.background = new Set(ids)
+      return close(
+        gone.filter((id) => fold.open.has(id)),
+        end,
+      )
+    }
+    case "run.cancel":
+    case "result":
+      // Claude Code ends its subagents with the turn.
+      return close(
+        [...fold.open].filter(([, of]) => of === turn).map(([id]) => id),
+        "stopped",
+      )
+    case "run.start":
+      // A new stream holds no subagent of the one before it.
+      fold.background.clear()
+      return close([...fold.open.keys()], "stopped")
+    default:
+      return facts
+  }
+}
+
 /** The facts of the end of the last turn that ended, as `ownerOf` reads them. */
-function endFacts(fold: SummaryFold): Omit<SummaryFacts, "latestEvent"> {
+function endFacts(
+  fold: SummaryFold,
+): Omit<SummaryFacts, "latestEvent" | "spent" | "subagents"> {
   let end: Segment | null = fold.looseEnd
   let turn: string | null = null
   if (end === null) {
@@ -399,6 +621,8 @@ function endFacts(fold: SummaryFold): Omit<SummaryFacts, "latestEvent"> {
     return { lastResult: null, lastCardAnswer: null, limit: null }
   }
   const { cancelled, limit, answer } = end.fold
+  const quiet =
+    fold.quiet.run?.turn === turn && quietReason(fold.quiet) !== null
   return {
     lastResult: {
       turn,
@@ -409,6 +633,7 @@ function endFacts(fold: SummaryFold): Omit<SummaryFacts, "latestEvent"> {
       ...(cancelled && end.more.cause !== undefined
         ? { cause: end.more.cause }
         : {}),
+      ...(quiet ? { quiet } : {}),
     },
     lastCardAnswer:
       answer === null
@@ -437,6 +662,7 @@ function endFacts(fold: SummaryFold): Omit<SummaryFacts, "latestEvent"> {
  */
 export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
   const { event } = entry
+  fold.quiet = foldQuiet(fold.quiet, entry)
   if (event.type === "approval") {
     const { id, toolName } = event as ApprovalEvent
     fold.tools.set(id, toolName)
@@ -457,15 +683,23 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
     fold.looseEnd = turn === undefined ? fold.segment : null
     fold.segment = { fold: EMPTY_TURN_FOLD, more: { resultAt: null } }
   }
+  noteSpent(fold.spent, event)
   const latest = replyOf(fold, turn, latestOf(event))
+  const { usd, steps } = fold.spent
+  const spent =
+    usd === fold.facts.spent.usd && steps === fold.facts.spent.steps
+      ? fold.facts.spent
+      : { usd, steps }
   fold.facts = {
     latestEvent: latest ?? fold.facts.latestEvent,
     ...endFacts(fold),
+    spent,
+    subagents: noteSubagents(fold.subagents, fold.facts.subagents, entry),
   }
   return fold.facts
 }
 
-/** The four facts of the entries of a log, in order. */
+/** The facts of the entries of a log, in order. */
 export function summaryFactsOf(entries: Iterable<Entry>): SummaryFacts {
   const fold = emptySummaryFold()
   for (const entry of entries) summaryFacts(fold, entry)

@@ -1,0 +1,154 @@
+// The git calls of the worktree place (runner spec 5.12, issue 13). Each one
+// goes through `git` of `runner/github/git.ts`: the git of a trusted folder of
+// the `PATH` that the runner read from the owner's login shell at its start
+// (`runner/launchd/shell-path.ts`), with no hook, no file system monitor and
+// no trace target, and with a time limit.
+import { GitError, git } from "../github/git"
+
+/** The time limit of a local git call of a worktree, in ms. */
+export const WORKTREE_GIT_LIMIT_MS = 30_000
+
+/** The time limit of the fetch of the default branch, in ms (spec 5.12). */
+export const FETCH_LIMIT_MS = 30_000
+
+/** One git call that ended: its exit code and its output. */
+export type Done = { code: number; out: string; err: string }
+
+/**
+ * Runs git in `folder`. A git that cannot start or passes its limit gives
+ * a code of -1 with the reason in `err`, so each caller reads one shape.
+ */
+export async function run(
+  folder: string,
+  args: readonly string[],
+  {
+    limitMs = WORKTREE_GIT_LIMIT_MS,
+    env = {},
+    input,
+  }: {
+    limitMs?: number
+    /** More environment keys, such as a temp index. */
+    env?: Record<string, string>
+    /** Text or bytes for the stdin of git, such as a list of paths. */
+    input?: string | Uint8Array
+  } = {},
+): Promise<Done> {
+  try {
+    const done = await git(folder, args, {
+      limitMs,
+      // A read never takes the index lock from a git of the agent.
+      env: { GIT_OPTIONAL_LOCKS: "0", ...env },
+      ...(input === undefined ? {} : { input }),
+    })
+    return { code: done.code, out: done.out, err: done.err }
+  } catch (error) {
+    if (error instanceof GitError)
+      return { code: -1, out: "", err: error.message }
+    throw error
+  }
+}
+
+/** The trimmed stdout of a call that passed, or null. */
+export async function read(
+  folder: string,
+  args: readonly string[],
+): Promise<string | null> {
+  const done = await run(folder, args)
+  return done.code === 0 ? done.out.trim() : null
+}
+
+/**
+ * The count of the lines of stdout of a call that passed, or null. The
+ * output streams past the cap of `git`, so a list of any length counts.
+ */
+export async function countLines(
+  folder: string,
+  args: readonly string[],
+): Promise<number | null> {
+  let count = 0
+  let open = false
+  try {
+    const done = await git(folder, args, {
+      limitMs: WORKTREE_GIT_LIMIT_MS,
+      env: { GIT_OPTIONAL_LOCKS: "0" },
+      onStdout: (chunk) => {
+        for (const byte of chunk) {
+          if (byte === 10) {
+            count += 1
+            open = false
+          } else {
+            open = true
+          }
+        }
+      },
+    })
+    if (done.code !== 0) return null
+  } catch (error) {
+    if (error instanceof GitError) return null
+    throw error
+  }
+  return count + (open ? 1 : 0)
+}
+
+/**
+ * The NUL-separated names of the stdout of a call that passed (`-z`), or
+ * null. The output streams past the cap of `git`, so a list of any length
+ * reads whole. A name is one character for each byte (`latin1`), so a path
+ * that is not UTF-8 goes back to git and to the disk as it was:
+ * `pathBytes` gives its bytes.
+ */
+export async function readNul(
+  folder: string,
+  args: readonly string[],
+  {
+    limitMs = WORKTREE_GIT_LIMIT_MS,
+    input,
+    accept = [],
+  }: {
+    limitMs?: number
+    /** Bytes for the stdin of git, such as a NUL-separated list of paths. */
+    input?: Uint8Array
+    /** Exit codes other than 0 that still mean an answer, such as 1. */
+    accept?: readonly number[]
+  } = {},
+): Promise<string[] | null> {
+  const chunks: Uint8Array[] = []
+  try {
+    const done = await git(folder, args, {
+      limitMs,
+      env: { GIT_OPTIONAL_LOCKS: "0" },
+      ...(input === undefined ? {} : { input }),
+      onStdout: (chunk) => {
+        chunks.push(chunk.slice())
+      },
+    })
+    if (done.code !== 0 && !accept.includes(done.code)) return null
+  } catch (error) {
+    if (error instanceof GitError) return null
+    throw error
+  }
+  const text = Buffer.concat(chunks).toString("latin1")
+  return text.split("\0").filter((name) => name !== "")
+}
+
+/** The bytes of a name of `readNul`. */
+export function pathBytes(name: string): Buffer {
+  return Buffer.from(name, "latin1")
+}
+
+/** The lines of a text that hold more than space. */
+function lines(text: string): string[] {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+}
+
+/** The last line of what git said, for the message of a failed step. */
+export function lastLine(done: Done): string {
+  return (
+    lines(done.err).at(-1) ??
+    lines(done.out).at(-1) ??
+    `git exited with ${done.code}.`
+  )
+}

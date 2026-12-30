@@ -1,6 +1,10 @@
 # The Repositories count shows 0 while a repository waits
 
-Status: open. Found in the repro of PR 835 (a deleted profile waits for approval). Not compared with main.
+Status: built in PR 1007. Reproduced on main 28ed344b1: with one repository that only a waiting profile names, and one that only an image names, the Workspace row said 6 and the screen listed 8 (6 thread groups of the dev source). Now both read `useRepositoryRows`, which needs no Podman: the marks read also names each repository with an approved run profile, and only the Repositories screen reads the images. Found in the repro of PR 835.
+
+Known gaps:
+
+- A repository that only a profile names shows in lowercase (`acme/api` for `Acme/API`). The host stores profile keys in lowercase, so it has no other spelling to give.
 
 Spec: [the desktop shell](../spec.md), section 5.12. The Workspace group shows "Repositories a count" at the right of the row.
 

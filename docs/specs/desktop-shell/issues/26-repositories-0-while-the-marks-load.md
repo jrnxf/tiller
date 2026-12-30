@@ -1,6 +1,6 @@
 # The sidebar shows "Repositories 0" while the marks load
 
-Status: open. Found in the review of PR 857. Not built.
+Status: built in PR 906. Found in the review of PR 857.
 
 Spec: [the desktop shell](../spec.md), section 5.12, the Workspace row (Repositories shows a count).
 

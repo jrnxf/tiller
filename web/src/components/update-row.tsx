@@ -1,5 +1,5 @@
 // The update row of the sidebar foot (desktop shell spec 5.21, issue 14): a
-// quiet row "Restart to update", over the Workspace row, when an update of
+// quiet row "Restart to update", over the Settings row, when an update of
 // the app is ready. It shows nothing while an update downloads, with no
 // update, and in a browser.
 import { RotateCwIcon } from "lucide-react"

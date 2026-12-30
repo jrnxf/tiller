@@ -146,7 +146,7 @@ function ShortcutRow({ api }: { api: ShellApi }) {
 export function ShortcutSetting() {
   if (!shell) return null
   return (
-    <SettingsGroup label="Shortcut" data-slot="shortcut-group">
+    <SettingsGroup label="Global" data-slot="shortcut-group">
       <ShortcutRow api={shell} />
     </SettingsGroup>
   )

@@ -1,6 +1,6 @@
 # The setup of a new worktree
 
-Status: not built. The owner decided choices 1 and 3 on 2026-12-23 (section "The owner's decisions"). Waits on issue 13.
+Status: built.
 
 Wave 9. Spec: [the runner](../spec.md), rule 9, sections 5.11 and 5.12 ("The setup of a new worktree"). Thread screens: [the screens of a thread](../../thread-screens/spec.md), section 5.13 (the trust step).
 
@@ -16,7 +16,7 @@ A new worktree has no ignored files, such as `.env`, and no installed packages. 
    - The runner skips a source that is a symbolic link, or that is under one. The real path of the source must be the real path of the main checkout plus the relative path. Codex "skips source symlinks and won't overwrite files that already exist".
    - The real path of the folder of each destination must be inside the worktree, so a tracked link to a folder cannot send a write outside it.
    - The runner opens each destination with `O_CREAT | O_EXCL | O_NOFOLLOW`. It never writes over a file. It keeps the mode bits `0o777` of the source and drops the others.
-3. **The setup script.** The runner reads `.tiller/worktree.jsonc` in the main checkout. For the `0.2.x` releases it also reads `.agents/worktree.jsonc` when `.tiller/` does not exist (tiller identifiers spec, section 5.8).
+3. **The setup script.** The runner reads `.tiller/worktree.jsonc` in the main checkout. It reads no file of the old project folder (tiller identifiers spec, section 5.8).
 
    ```jsonc
    {
@@ -58,7 +58,7 @@ The owner took the recommended option of both choices on 2026-12-23. The table k
 | Choice | Decided | Other options | What competitors do |
 | --- | --- | --- | --- |
 | 1. Who approves the script | Approve the exact steps by hash. A change asks again | The trust mark of the folder covers the script. No migration and no new dialog, but each edit of the file runs with no look | Orca: an approval of each command of `orca.yaml`, with saved trust. T3 Code: "requires approval" for `worktreeLayout` commands. Conductor: no script in the repository. Claude Code: the trust of the folder, and no setup script. Codex app and Emdash: not stated |
-| 3. Where the script is set | `.tiller/worktree.jsonc` | A key in the run profile (`.agents/profile.jsonc` today). `platform/profile/schema.ts` reads the profile with `strictObject`, so a new key needs a new profile version, and the host approves the profile in its own flow | Conductor: the app settings. Orca: `orca.yaml`. Emdash: `.emdash.json`. Codex app: the `.codex` folder. T3 Code: `t3.json` |
+| 3. Where the script is set | `.tiller/worktree.jsonc` | A key in the run profile (`.tiller/profile.jsonc` today). `platform/profile/schema.ts` reads the profile with `strictObject`, so a new key needs a new profile version, and the host approves the profile in its own flow | Conductor: the app settings. Orca: `orca.yaml`. Emdash: `.emdash.json`. Codex app: the `.codex` folder. T3 Code: `t3.json` |
 
 ## The time of the setup
 
@@ -105,3 +105,9 @@ Inside this spec: issue 12 (the repository list) and issue 13 (the worktree plac
 - A default copy pattern, such as the `.env*` of Conductor.
 - A setting in the app for the copy list or the script.
 - A wait for the setup before the first turn (section "The time of the setup").
+
+## Notes from the build
+
+- The setup state (running, done, failed, skipped) lives in the memory of the runner. A restart of the runner loses it. The log in `setup-logs/` keeps the record.
+- The app does not send `worktree` in `thread.create` yet. So the setup dialog asks about a script that only a child thread (`worktree: true`) or an unarchive runs today.
+- Through the hub, the app has no repository list (thread screens spec 5.14). So the phone line about the setup shows only on the socket.

@@ -2,7 +2,7 @@
 // a real `/bin/sh` in a real PTY, with a temp HOME, so no rc file of the
 // owner runs. The shell prints what a test reads, such as its own pid, so
 // no test reaches inside the set.
-import { TERMINAL_KEEP_UNITS } from "@jrnxf/agents/chat/protocol"
+import { TERMINAL_KEEP_UNITS } from "@jrnxf/tiller/chat/protocol"
 import { afterEach, describe, expect, test } from "bun:test"
 import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
@@ -170,17 +170,17 @@ describe("the terminals of a thread", () => {
 
   test("a key of the runner does not reach the shell, the SSH agent does", async () => {
     // Risk: a key of the runner leaks into a shell that an agent's folder
-    // can steer. The runner reads its data folder from AGENTS_RUNNER_DATA
+    // can steer. The runner reads its data folder from TILLER_RUNNER_DATA
     // (runner/main.ts). And with no SSH agent, a git push over SSH in the
     // shell asks for a passphrase or fails.
     const data = tempFolder()
     const { terminals } = open([{ id: "a", archived: false, place: {} }], {
       ...process.env,
-      AGENTS_RUNNER_DATA: data,
+      TILLER_RUNNER_DATA: data,
       SSH_AUTH_SOCK: "/home/user/.ssh/agent.sock",
       ANTHROPIC_API_KEY: "sk-ant-fake",
       CLAUDE_CODE_OAUTH_TOKEN: "fake-oauth-token",
-      AGENTS_MCP_TOKEN: "fake-mcp-token",
+      TILLER_MCP_TOKEN: "fake-mcp-token",
     })
     const id = await start(terminals, "a")
     terminals.write("a", id, `env; echo "end-$((2+3))"\n`)
@@ -188,10 +188,10 @@ describe("the terminals of a thread", () => {
     expect(seen).toContain("TERM=xterm-256color")
     expect(seen).toContain("SSH_AUTH_SOCK=/home/user/.ssh/agent.sock")
     for (const key of [
-      "AGENTS_RUNNER_DATA",
+      "TILLER_RUNNER_DATA",
       "ANTHROPIC_API_KEY",
       "CLAUDE_CODE_OAUTH_TOKEN",
-      "AGENTS_MCP_TOKEN",
+      "TILLER_MCP_TOKEN",
     ]) {
       expect(seen).not.toContain(key)
     }

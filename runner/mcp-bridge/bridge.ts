@@ -47,8 +47,8 @@ export type BridgeOptions = {
  */
 export async function runBridge(options: BridgeOptions = {}): Promise<number> {
   const env = options.env ?? process.env
-  const url = env["AGENTS_MCP_URL"] ?? ""
-  const token = env["AGENTS_MCP_TOKEN"] ?? ""
+  const url = env["TILLER_MCP_URL"] ?? ""
+  const token = env["TILLER_MCP_TOKEN"] ?? ""
   const warn = (line: string) => {
     const clean = token === "" ? line : line.replaceAll(token, "[redacted]")
     ;(options.warn ?? ((one: string) => process.stderr.write(`${one}\n`)))(
@@ -59,11 +59,11 @@ export async function runBridge(options: BridgeOptions = {}): Promise<number> {
   try {
     target = new URL(url)
   } catch {
-    warn("AGENTS_MCP_URL must name the URL of a tool server.")
+    warn("TILLER_MCP_URL must name the URL of a tool server.")
     return 2
   }
   if (token === "") {
-    warn("AGENTS_MCP_TOKEN must hold the token of the thread.")
+    warn("TILLER_MCP_TOKEN must hold the token of the thread.")
     return 2
   }
 

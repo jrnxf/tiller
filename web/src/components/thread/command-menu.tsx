@@ -2,7 +2,7 @@
 // skills that the agent takes as `/name` at the start of a message. The
 // session frame carries the list (thread protocol 5.3). A pick only puts
 // `/name ` in the field, and the agent expands the command itself.
-import type { SlashCommand } from "@jrnxf/agents/chat/protocol"
+import type { SlashCommand } from "@jrnxf/tiller/chat/protocol"
 
 /**
  * The query of the slash menu, from the text before the cursor, or null.

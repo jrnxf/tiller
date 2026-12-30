@@ -7,7 +7,7 @@
 // The fake runner logs each open and close of a thread stream. A tail
 // stream sends `tail=0`; the stream of a thread page sends none.
 
-import { type ThreadSummary } from "@jrnxf/agents/chat/protocol"
+import { type ThreadSummary } from "@jrnxf/tiller/chat/protocol"
 import { expect, test, type Page } from "@playwright/test"
 
 import {
@@ -34,17 +34,18 @@ function thread(n: number, more: Partial<ThreadSummary>): ThreadSummary {
   })
 }
 
-// 8 threads that wait, the newest first. 20 idle threads sit between the
-// seventh and the eighth, so the oldest one starts out of view.
+// 8 threads that wait, the newest first. 40 idle threads sit between the
+// seventh and the eighth: more than one window holds, so the oldest one is
+// never in view with the others.
 const waiting = Array.from({ length: 8 }, (_, n) =>
   thread(n, {
     title: `Waits ${n}`,
     state: "waiting",
     needsYou: true,
-    lastAt: NOW - (n < 7 ? n + 1 : 40) * MINUTE,
+    lastAt: NOW - (n < 7 ? n + 1 : 60) * MINUTE,
   }),
 )
-const idle = Array.from({ length: 20 }, (_, n) =>
+const idle = Array.from({ length: 40 }, (_, n) =>
   thread(20 + n, {
     title: `Idle ${n}`,
     state: "idle",
@@ -52,7 +53,7 @@ const idle = Array.from({ length: 20 }, (_, n) =>
   }),
 )
 // A failed turn: the runner sets `failed`, and so does the fake.
-const failed = thread(50, {
+const failed = thread(90, {
   title: "The failed one",
   state: "failed",
   lastAt: NOW - 30_000,
@@ -108,7 +109,7 @@ async function start(options: { tailRead?: boolean } = {}) {
     ...options,
   })
   hidden = await startHiddenApp({
-    env: { AGENTS_DESKTOP_RUNNER_SOCKET: runner.path },
+    env: { TILLER_DESKTOP_RUNNER_SOCKET: runner.path },
   })
   ;({ page } = hidden)
   await expect(row(w0)).toHaveCount(1, { timeout: 10_000 })
@@ -124,7 +125,10 @@ test("5 tail streams follow the rows in view, and a failed thread gets none", as
   await expect.poll(tails).toEqual(sorted(waiting.slice(0, 5).map((t) => t.id)))
 
   // A scroll to the oldest row opens its stream and closes one out of view.
-  await row(w7).scrollIntoViewIfNeeded()
+  // The list draws only the rows near the view, so the wheel brings it in.
+  await row(w0).hover()
+  await page.mouse.wheel(0, 10_000)
+  await expect(row(w7)).toBeInViewport()
   await expect
     .poll(tails)
     .toEqual(sorted([...waiting.slice(0, 4).map((t) => t.id), w7]))

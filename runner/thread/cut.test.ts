@@ -10,7 +10,7 @@ import {
   type JsonObject,
   type ResultEvent,
   type StoredEventBody,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -650,7 +650,7 @@ test("a question whose labels the redact makes the same is refused", async () =>
   const registry = makeTokenRegistry()
   const token = registry.issue(thread)
   const sink = redactedSink(host, {
-    urls: { thread: "", pr: "", chat: "" },
+    urls: { thread: "", pr: "", chat: "", automations: "" },
     token,
     redact: registry.redact,
   })

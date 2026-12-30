@@ -1,5 +1,7 @@
 # Spec: run outcomes
 
+Removed with the agents in code (decision [0022](../../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)).
+
 Status: built in part. Issues 01, 02 and 04 are on `main` (PRs 307, 308 and 325). Issue 03, the agent page strip, is not built.
 Date: 2026-12-12.
 
@@ -21,7 +23,7 @@ The same numbers come from the API, so a later weekly report agent can read them
 
 ## 2. Facts
 
-Read on 2026-12-12, on `main` at `b73d94bf`, and from the live service through `agents runs list` and `agents runs show`.
+Read on 2026-12-12, on `main` at `b73d94bf`, and from the live service through `tiller runs list` and `tiller runs show`.
 
 ### 2.1 The run history
 

@@ -1,6 +1,6 @@
 # The "needs you" mark of the summary
 
-Status: not built.
+Status: built in PR 1029.
 
 Wave 7. Spec: [thread protocol](../spec.md), section 5.18, and the owner's picks of 2026-12-21, second round (protocol question 7.8).
 
@@ -11,7 +11,7 @@ Wave 7. Spec: [thread protocol](../spec.md), section 5.18, and the owner's picks
    - a cut turn waits: the `subtype` of `lastResult` is `runner_restart_approval`, `runner_restart_limit` or `runner_restart_setting`, and no turn runs,
    - a limit stopped the last turn and still holds: `limit` is not null, its `resetsAt` is null or after the time now, and no turn runs. The caller passes the time now with `seen`,
    - the last turn failed (`turnFailed` of `chat/protocol/failed-turn.ts`), and `seq` is past `seen`,
-   - an open pull request has a failed check that no agent fixes, and the state is `idle` or `failed`. A running turn gives the agent (thread screens spec section 5.8).
+   - an open pull request has a failed check that no agent fixes, and the state is `idle` or `failed`. A running turn gives the agent (thread screens spec section 5.8). A last turn that ended with an error after a deny gives "Stopped" first, as the table of `ownerOf` says, so this case does not hold for it.
 2. The part of the "who" rule of `ownerOf` (`chat/client/owner-label.ts`) that reads only the summary moves into `needsYouOf`. `ownerOf` calls it with the same mark, so for one mark the row label and the function agree. The mark on the wire can differ from a row whose app holds a larger local mark (spec section 5.18). The set of cut subtypes (`CUT_WAITS`) moves with it.
 3. `summaryOf` in `runner/core/core.ts` sets `needsYou` with `needsYouOf`, in place of `state === "waiting" || state === "failed"`. A seen write that raises the mark (issue 09) sends the summary again, so `needsYou` turns false once the owner sees a failure. For the limit case, `summaryOf` needs the time now, and the runner sends the summary again at `resetsAt`, so `needsYou` turns false at the reset with no new entry.
 4. Fixtures, in `chat/client/owner-label.fixtures.ts` and `chat/client/threads/summaries.fixtures.ts`: a cut turn that waits, a limit, a failure that the owner saw and a failure that the owner did not see. The summary fixtures in `tests/fixtures/protocol/` get the same four.

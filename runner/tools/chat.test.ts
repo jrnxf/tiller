@@ -2,7 +2,7 @@ import {
   REFUSAL,
   type ChatShowEvent,
   type Command,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 // chat.show on a real runner core and a real tool server, with the fake
 // driver (runner spec 5.10, issue 11). Each test speaks HTTP to the `chat`
 // path as Claude Code does, with the id of the call in `_meta`.

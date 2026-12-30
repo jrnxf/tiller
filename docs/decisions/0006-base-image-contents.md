@@ -1,10 +1,12 @@
 # 0006: What goes in the base image, and what goes in a run profile
 
-Status: proposed on 2026-12-17. The owner set the direction. The wording below waits for the owner's approval. Spec: the run profile spec, section 3.1 (`.agents/Containerfile`).
+The sandbox image left with the agents in code (decision [0022](0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)).
+
+Status: proposed on 2026-12-17. The owner set the direction. The wording below waits for the owner's approval. Spec: the run profile spec, section 3.1 (`.tiller/Containerfile`).
 
 ## Question
 
-The base image (`sandbox/Containerfile`) is the same for every run. A repository can add layers on top of it in its own `.agents/Containerfile`, after the owner approves them. Which tools belong in the base, and which belong in a repository's profile?
+The base image (`sandbox/Containerfile`) is the same for every run. A repository can add layers on top of it in its own `.tiller/Containerfile`, after the owner approves them. Which tools belong in the base, and which belong in a repository's profile?
 
 ## Decision
 
@@ -14,7 +16,7 @@ The base holds:
 2. Tools that work the same on any repository, whatever its language, where one version serves all.
 3. One default runtime set (Bun, Node and python3), with what their installers need to work.
 
-Anything that a repository needs at its own version goes in its `.agents/Containerfile`.
+Anything that a repository needs at its own version goes in its `.tiller/Containerfile`.
 
 ### The test for a new tool
 

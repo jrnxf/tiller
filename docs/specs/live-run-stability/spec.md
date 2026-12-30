@@ -1,5 +1,7 @@
 # Spec: a live run page that does not flicker or jump
 
+Removed with the agents in code (decision [0022](../../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)). The run page is gone. A thread keeps the one live slot of this spec (`web/src/components/chat/live-slot.ts`).
+
 Status: built. The owner accepted the recommendations of section 6 on 2026-12-13. The nine issues are on `main`: PRs 311 to 318 and 320, and PR 324 for the tuning of the timing values. The run page of a host run keeps this build.
 Date: 2026-12-13.
 

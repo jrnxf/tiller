@@ -35,7 +35,8 @@ import {
   type ToolServerAccess,
 } from "../../queue/types"
 import { findRepository } from "../../repositories/git-config"
-import { TOOL_SERVERS } from "../../tools/tool"
+import { covers, realFolder } from "../../repositories/path"
+import { servedKey, servedTools } from "../../tools/tool"
 import { endProcessGroup } from "../claude/process"
 import {
   approvalAsk,
@@ -62,13 +63,14 @@ import {
   threadOpened,
   turnNotice,
   turnStarted,
+  itemNotice,
 } from "./schema"
 
 import type {
   Draft,
   ResultEvent,
   TokenCounts,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 import type { ThreadSettings } from "../../thread/host"
 
@@ -98,14 +100,15 @@ export function codexThreadOptions(
   return { model, mode, ...(level === undefined ? {} : { effort: level }) }
 }
 
-/** The saved data of a Codex thread. */
+/**
+ * The saved data of a Codex thread. The id is empty after the start of a
+ * fresh thread that gave no id yet.
+ */
 export type CodexData = { threadId: string; nextStep: number }
 
 export function isCodexData(data: DriverData): data is CodexData {
   return (
-    typeof data["threadId"] === "string" &&
-    data["threadId"] !== "" &&
-    typeof data["nextStep"] === "number"
+    typeof data["threadId"] === "string" && typeof data["nextStep"] === "number"
   )
 }
 
@@ -119,6 +122,9 @@ const realTimers: Timers = {
   set: (run, ms) => setTimeout(run, ms),
   clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 }
+
+/** How a turn starts: in the thread as it is, in a new one, or as a resume. */
+type How = "go on" | "fresh" | "resume"
 
 export type CodexDriverOptions = {
   sink: DriverSink
@@ -147,12 +153,15 @@ export type CodexDriverOptions = {
    */
   inside?: () => boolean
   /**
-   * True when the thread has no folder, so Codex runs in the home folder.
-   * The auto mode then takes the read-only sandbox: workspace-write would let
-   * its agent write each file in the home folder but the `.git`, `.codex` and
-   * `.agents` at its top (runner issue 29, case 2). Absent: false.
+   * True when the working folder of the thread holds the data folder: the
+   * thread has no folder and runs in the home folder, or its folder is the
+   * data folder or one above it (`holdsDataFolder`). The auto mode then takes
+   * the read-only sandbox: workspace-write would let its agent write each
+   * file there but the `.git`, `.codex` and `.agents` at its top, the store
+   * of the runner too (runner issues 24 and 29). Read at each start and
+   * resume, as a link on the way can change. Absent: false.
    */
-  folderless?: boolean
+  holdsData?: () => boolean
   now?: () => number
   timers?: Timers
   idleMs?: number
@@ -169,6 +178,10 @@ type Proc = {
   /** When it started, on the wall clock, for the end of its group. */
   since: number
   threadId: string | null
+  /** The tool servers that Codex got as it opened the thread (`servedKey`). */
+  served: string
+  /** The commands that run, by item id. One can outlive its turn. */
+  commands: Set<string>
   model: string
   /** The settings that Codex holds for the thread. */
   applied: CodexOptions
@@ -304,12 +317,32 @@ const presets: Partial<Record<string, Preset>> = {
 }
 
 /**
- * A thread with no folder runs in the home folder, so the auto mode gives it
- * the read-only sandbox (runner issue 29, case 2).
+ * A thread whose working folder holds the data folder gets the read-only
+ * sandbox in the auto mode (runner issues 24 and 29).
  */
-function presetOf(mode: string, folderless: boolean) {
+function presetOf(mode: string, holdsData: boolean) {
   const preset = presets[mode] ?? autoPreset
-  return folderless && preset === autoPreset ? readOnlyPreset : preset
+  return holdsData && preset === autoPreset ? readOnlyPreset : preset
+}
+
+/**
+ * True when Codex would run in a folder that holds the real data folder: a
+ * thread with no folder runs in the home folder, and a folder of a thread
+ * counts by its real path. The workspace-write sandbox of Codex 0.180 has no
+ * path that it keeps closed inside a writable folder, so only the read-only
+ * sandbox keeps the data folder out of reach (runner spec 5.9).
+ */
+export function holdsDataFolder(
+  folder: string | undefined,
+  dataFolder: string,
+): boolean {
+  if (folder === undefined) return true
+  // Both sides as the disk spells them: a macOS disk takes a name in another
+  // case or Unicode form, and `realpathSync` keeps the spelling it gets.
+  return covers(
+    realFolder(folder) ?? resolve(folder),
+    realFolder(dataFolder) ?? resolve(dataFolder),
+  )
 }
 
 /** The time limit of a tool call, above the longest `thread.wait` of 60m. */
@@ -335,9 +368,9 @@ function mcpConfig(
     default_tools_approval_mode: "approve",
   })
   return Object.fromEntries(
-    TOOL_SERVERS.map((name) => [
+    servedTools(tools).map(({ name, url }) => [
       `mcp_servers.${codexServerName(name)}`,
-      server(tools.urls[name]),
+      server(url),
     ]),
   )
 }
@@ -551,7 +584,7 @@ export function makeCodexDriver(
   const write = config.log ?? ((line: string) => console.warn(line))
   const log = (line: string) => write(redact(line))
 
-  let threadId: string | null = config.data?.threadId ?? null
+  let threadId: string | null = config.data?.threadId || null
   const map = makeCodexMap({
     now,
     nextStep: config.data?.nextStep ?? 1,
@@ -922,6 +955,16 @@ export function makeCodexDriver(
     return true
   }
 
+  // A command in the background has no `item/completed` when its turn ends
+  // (measured on Codex CLI 0.180.0).
+  function noteCommand(p: Proc, method: string, params: unknown) {
+    if (method !== "item/started" && method !== "item/completed") return
+    const one = itemNotice.safeParse(params)
+    if (!one.success || one.data.item.type !== "commandExecution") return
+    if (method === "item/started") p.commands.add(one.data.item.id)
+    else p.commands.delete(one.data.item.id)
+  }
+
   function handle(
     p: Proc,
     message: { method: string; id?: string | number; params?: unknown },
@@ -929,6 +972,7 @@ export function makeCodexDriver(
     const { method, id, params } = message
     if (id !== undefined) return request(p, method, id, params)
     if (quiet.has(method)) return true
+    noteCommand(p, method, params)
     const turn = turnOn(p)
     const isTurn = method === "turn/started" || method === "turn/completed"
     if (isTurn || turnMethods.has(method)) {
@@ -1047,6 +1091,8 @@ export function makeCodexDriver(
       pid: rpc.pid,
       since: Date.now(),
       threadId: null,
+      served: servedKey(config.threadTools),
+      commands: new Set(),
       model: "",
       applied: { ...turn.options },
       owner: turn.id,
@@ -1063,7 +1109,7 @@ export function makeCodexDriver(
       const refused = await checkCodex(rpc)
       if (refused !== null) throw new Error(refused.reason)
       const { model, mode } = turn.options
-      const preset = presetOf(mode, config.folderless === true)
+      const preset = presetOf(mode, config.holdsData?.() === true)
       // Both are read at each process start, as Codex reads its config.
       const untrusted =
         (config.inside?.() ?? true) || ownerUntrusts(config.cwd, env)
@@ -1102,8 +1148,34 @@ export function makeCodexDriver(
     }
   }
 
-  async function run(turn: Turn, text: string, resumed: boolean) {
+  // A process holds one Codex thread, so a fresh one needs a new process.
+  // The save makes a turn after a restart start no older thread.
+  async function leaveThread() {
+    const p = proc
+    if (p !== null) {
+      await p.rpc.close()
+      await p.handled
+    }
+    threadId = null
+    sink.saved({ threadId: "", nextStep: map.nextStep() })
+  }
+
+  // Codex takes its tool servers only as it opens a thread, so a turn with
+  // other tools goes on in the same thread in a new process (automations
+  // spec 5.7). A command in the background would end with the process, so
+  // then the old tools stay: the tool server refuses a call of a wrong turn.
+  async function leaveOldTools() {
+    const p = proc
+    if (p === null || p.gone || p.commands.size > 0) return
+    if (p.served === servedKey(config.threadTools)) return
+    await p.rpc.close()
+    await p.handled
+  }
+
+  async function run(turn: Turn, text: string, how: How) {
+    const resumed = how === "resume"
     try {
+      await (how === "fresh" ? leaveThread() : leaveOldTools())
       if (turn.stopped) return finish(turn, stoppedEnd())
       // The turn goes on in a Codex thread of an earlier turn.
       const known = threadId !== null
@@ -1125,7 +1197,7 @@ export function makeCodexDriver(
       }
       const { model, effort, mode } = turn.options
       const applied = p.applied
-      const preset = presetOf(mode, config.folderless === true)
+      const preset = presetOf(mode, config.holdsData?.() === true)
       turn.requested = true
       const answer = await p.rpc.read(
         "turn/start",
@@ -1157,7 +1229,7 @@ export function makeCodexDriver(
   }
 
   // It throws before it changes any state, so a rejected request did nothing.
-  function begin(id: string, message: Draft, resumed: boolean) {
+  function begin(id: string, message: Draft, how: How) {
     noAttachments(message)
     if (disposed) throw new Error("The Codex driver is closed.")
     if (turns.has(id)) throw new Error(`The turn ${id} exists already.`)
@@ -1180,7 +1252,7 @@ export function makeCodexDriver(
     turns.set(id, turn)
     live = turn
     cancelIdle()
-    last = last.then(() => run(turn, message.text, resumed))
+    last = last.then(() => run(turn, message.text, how))
   }
 
   return {
@@ -1188,18 +1260,18 @@ export function makeCodexDriver(
     get models() {
       return config.models?.() ?? []
     },
-    async start(turn, message) {
-      begin(turn, message, false)
+    async start(turn, message, setup) {
+      begin(turn, message, setup?.session === "fresh" ? "fresh" : "go on")
     },
     async resume(turn, data, note) {
-      if (!isCodexData(data)) {
+      if (!isCodexData(data) || data.threadId === "") {
         throw new Error("The saved data names no Codex thread.")
       }
       if (live !== null) throw new Error(`The turn ${live.id} still runs.`)
       if (proc === null) {
         threadId = data.threadId
       }
-      begin(turn, { id: turn, text: note }, true)
+      begin(turn, { id: turn, text: note }, "resume")
     },
     // The steer joins the Codex turn that runs (`turn/steer`). A turn
     // whose id Codex has not given yet takes it once Codex gives it.

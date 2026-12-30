@@ -1,12 +1,16 @@
 // The old-name check of the tiller identifiers spec (section 3.0). It fails
-// on a name that rename slice 1 changed: the bundle id, the launch agent
-// label, the runner binary, the data and log folders, the link scheme and
-// the client name. Each later slice adds its own patterns here.
+// on a name that a rename slice changed. Slice 1: the bundle id, the launch
+// agent label, the runner binary, the data and log folders, the link scheme
+// and the client name. Slice 2: the package, the export condition, the
+// repository, the CLI, the Codex tool server names, the lint rules, the
+// project folder and the environment variables. Each later slice adds its
+// own patterns here.
 import process from "node:process"
 
-/** The old names of slice 1. */
+/** The old names of each slice. */
 export const OLD_NAME = new RegExp(
   [
+    // Slice 1.
     String.raw`agents-runner`,
     String.raw`com\.github\.jrnxf\.agents`,
     String.raw`Application\\? Support/[Aa]gents\b`,
@@ -16,6 +20,38 @@ export const OLD_NAME = new RegExp(
     String.raw`(share|state)/agents\b`,
     String.raw`XDG_(DATA|STATE)_HOME/agents\b`,
     String.raw`clientInfo:\s*\{\s*name:\s*"agents"`,
+    // Slice 2.
+    String.raw`@jrnxf/agents`,
+    String.raw`agents-source`,
+    String.raw`(?<![@\w])jrnxf/agents\b(?!-)`,
+    String.raw`\bAGENTS_[A-Z]`,
+    String.raw`(?<![\w~.])\.agents/(?!skills)`,
+    String.raw`\bagents/(chat-wall|desktop-wall|drizzle-run|no-raw-sql|podman-boundary)\b`,
+    String.raw`agents-plugin`,
+    String.raw`meta:\s*\{\s*name:\s*"agents"`,
+    String.raw`\bagents_(thread|pr|chat)\b`,
+    String.raw`agents-runs`,
+    String.raw`Usage: agents\b|\.bin/agents\b|\bbunx agents\b`,
+    String.raw`(?<![\w./-])(?<![a-z] )agents (start|check|migrate|store|pair|devices|runs|reminders|tickets|model-picks|blocked|reset|sandbox|dev|help|--help)\b`,
+    String.raw`\b[Tt]he agents (app|service|repository|project|package|platform|product)\b`,
+    // Slice 6: the Podman and the page layer names, the storage keys, the
+    // session cookie, the temporary folders and the names on the host.
+    String.raw`(?<![\w-])agents-(sandbox|profile|run-|scratch-|egress-|ws-|queue|access-removals|ticket-changes|page-layer|app\b|note\b|note-|starter|daily-digest|precompress|preload-fonts|pg-|hub\b|desktop-|fake-|host-token-|pack-check-|store-|bundle-)`,
+    String.raw`(?<![\w.])agents\.(claude|live-output|build|tools|instance|image)\b`,
+    String.raw`(?<![\w.])agents\.slice\b(?!\()`,
+    String.raw`\^agents\\\.|LABEL agents\.`,
+    String.raw`agents-(\*|<instance>|\$\{[^}]*\})\.slice`,
+    String.raw`agents-(\$\(date|<date>|\d{4}-)`,
+    String.raw`\bagents[:.](feed-display|sidebar|workspace-last|thread-panel|sent-commands|window-settings|source\.tree|threads\.marks|thread\.drafts|settings\.v1|trusted-folders|last-editor)`,
+    String.raw`\bagents_(access_removals|ticket_changes|restore)\b`,
+    String.raw`__Host-agents_session`,
+    String.raw`/srv/agents\b|\bagents\.(env|service)\b|backups/agents\b`,
+    String.raw`(?<![\w-])(createuser|createdb|User=|Group=|--owner|-[uog]|--[ug]id=|--role=|--dbname=|enable-linger|systemctl (start|stop|restart|enable|disable|status)( --now)?) ?agents\b`,
+    // The last names: the branch and the snapshot ref of a worktree, and the
+    // objects that the desktop app puts on the global scope.
+    String.raw`refs/agents/snapshots`,
+    String.raw`BRANCH_PREFIX\s*=\s*"agents/"|(?<![\w./-])agents/<slug>|\x60agents/\x60 prefix`,
+    String.raw`\bagents(Shell|MenuBar)\b`,
   ].join("|"),
 )
 
@@ -26,18 +62,31 @@ const SKIPPED = [
   "scripts/old-names.test.ts",
 ]
 
-/** The lines that must keep an old name, so an install can clear it. */
-const KEPT: Record<string, string> = {
-  "runner/launchd/plist.ts": `export const OLD_LABELS: readonly string[] = ["com.github.jrnxf.agents.runner"]`,
-  "runner/launchd/paths.ts": `export const OLD_BINARY_FILE = "agents-runner"`,
+/**
+ * The lines that must keep an old name: an install clears the old label and
+ * binary, and decision 0016 names what was renamed (spec section 5.11).
+ */
+const KEPT: Record<string, readonly string[]> = {
+  "runner/launchd/plist.ts": [
+    `export const OLD_LABELS: readonly string[] = ["com.github.jrnxf.agents.runner"]`,
+  ],
+  "runner/launchd/paths.ts": [`export const OLD_BINARY_FILE = "agents-runner"`],
+  "docs/decisions/0016-the-app-is-named-tiller.md": [
+    "| Repository | This repository is `jrnxf/tiller`. The old project that had the name first moved to a new name. GitHub redirects `jrnxf/agents` to `jrnxf/tiller` |",
+    "| npm | The app leaves npm. No release goes to npm, and no new package name goes there. The owner may deprecate `@jrnxf/agents` |",
+    "| `@jrnxf/tiller` is free on npm. The owner holds the `@jrnxf` scope, because the owner published `@jrnxf/agents` there | The npm registry, read on 2026-12-22 |",
+    '| "agents" for good | It is the plural of the thing the app runs, so the name of the screen "Agents" and the name of the app read the same. The `bunx agents` command already runs a different package (README) |',
+    "- The npm package `@jrnxf/agents` gets no new version. The owner picked its replacement on 2026-12-23: the app installs from the GitHub release file, and reads the agents and skills from `~/.config/tiller` (identifiers spec, section 4).",
+  ],
 }
 
 /** Each line of `text` with an old name, as `path:line: text`. */
 export function oldNames(path: string, text: string): string[] {
   if (SKIPPED.some((skip) => path.startsWith(skip))) return []
+  const kept = KEPT[path] ?? []
   const found: string[] = []
   for (const [index, line] of text.split("\n").entries()) {
-    if (!OLD_NAME.test(line) || KEPT[path] === line) continue
+    if (!OLD_NAME.test(line) || kept.includes(line)) continue
     found.push(`${path}:${index + 1}: ${line.trim()}`)
   }
   return found

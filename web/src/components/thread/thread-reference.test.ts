@@ -1,4 +1,4 @@
-import { threadReferenceParts as parts } from "@jrnxf/agents/chat/protocol"
+import { threadReferenceParts as parts } from "@jrnxf/tiller/chat/protocol"
 import { expect, test } from "bun:test"
 
 import { linkText, pastedText } from "./thread-reference"

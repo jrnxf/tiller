@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/item"
 import { cn } from "@/lib/utils"
 
-import type { StepApproval, StreamStep } from "@jrnxf/agents/chat/client"
+import type { StepApproval, StreamStep } from "@jrnxf/tiller/chat/client"
 
 import type { AnchorRef } from "./anchors"
 
@@ -205,33 +205,36 @@ export function ApprovalCard({
             // is none.
             ref={answer === undefined ? undefined : anchorRef}
             data-slot="approval-actions"
-            className="flex items-center justify-end gap-2 [&>button]:shrink-0"
+            className="flex flex-wrap items-center justify-end gap-2"
           >
             {answer === undefined ? (
-              <span className="mr-auto min-w-0 text-xs text-muted-foreground">
+              <span className="min-w-0 flex-1 basis-40 text-xs text-muted-foreground">
                 The run waits for an answer.{" "}
                 {controls.elsewhere ?? "Answer it where the session runs."}
               </span>
             ) : (
               <>
-                <span className="mr-auto min-w-0 text-xs text-muted-foreground">
+                <span className="min-w-0 flex-1 basis-40 text-xs text-muted-foreground">
                   The run waits until you answer.
                 </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => answer(id, "deny")}
-                >
-                  Deny
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => answer(id, "approve")}
-                >
-                  Approve
-                </Button>
+                {/* The buttons wrap as one, under the text, on a narrow card. */}
+                <div className="flex shrink-0 gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => answer(id, "deny")}
+                  >
+                    Deny
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => answer(id, "approve")}
+                  >
+                    Approve
+                  </Button>
+                </div>
               </>
             )}
           </div>

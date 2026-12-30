@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test"
+import { readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
 
-import { turnFailed, type Entry, type SessionState } from "../protocol"
+import {
+  needsYouOf,
+  threadSummarySchema,
+  turnFailed,
+  type Entry,
+  type SessionState,
+} from "../protocol"
 import { openCardOf } from "./open-card"
 import {
   countsAsNeedsYou,
@@ -17,6 +25,8 @@ import {
   SIX_PM,
   type Shown,
 } from "./owner-label.fixtures"
+import { ownerInputOf } from "./threads/needs-you"
+import { fixtureThreads, NOW } from "./threads/summaries.fixtures"
 
 // The texts and the actions of the owner label are a contract: the table of
 // thread screens spec 5.8 fixes them. The case inputs of the two tables
@@ -389,4 +399,55 @@ test("a choice of a one-question card answers it in place, and a card of more qu
     },
   })
   expect(two.actions.map((action) => action.command)).toEqual([null, null])
+})
+
+/** Each summary of the protocol fixtures, by its file and line. */
+function protocolSummaries() {
+  const dir = join(import.meta.dir, "../../tests/fixtures/protocol")
+  return readdirSync(dir)
+    .filter((file) => /^summaries\.(.*\.)?valid\.jsonl$/.test(file))
+    .flatMap((file) =>
+      readFileSync(join(dir, file), "utf8")
+        .split("\n")
+        .filter((line) => line.trim() !== "")
+        .map((line, index) => ({
+          name: `${file}:${index + 1}`,
+          file,
+          summary: threadSummarySchema.parse(JSON.parse(line)),
+        })),
+    )
+}
+
+// Bug: the needs-you mark of the wire and the row label differ, so the push
+// of the runner counts a thread that the row of the app
+// does not, or misses one that it does (protocol spec 5.18 and 5.24, item 6).
+test("the needs-you mark of the wire and the row label differ", () => {
+  const rows: { name: string; mark: boolean; you: boolean }[] = []
+  for (const [name, input] of [...OWNER_TABLE_CASES, ...OWNER_FALLBACK_CASES]) {
+    if (input.openCard != null) continue
+    const seen = {
+      seenSeq: input.seenSeq ?? 0,
+      ...(input.now === undefined ? {} : { now: input.now }),
+    }
+    const mark = needsYouOf({ ...input, seq: input.lastSeq ?? 0 }, seen)
+    rows.push({ name, mark, you: ownerOf(input).who === "you" })
+  }
+  for (const row of fixtureThreads()) {
+    const seen = { seenSeq: row.seenSeq ?? 0, now: NOW }
+    const you = ownerOf(ownerInputOf(row, seen)).who === "you"
+    rows.push({ name: row.title ?? row.id, mark: needsYouOf(row, seen), you })
+  }
+  for (const { name, file, summary } of protocolSummaries()) {
+    const you =
+      ownerOf(ownerInputOf(summary, { seenSeq: summary.seenSeq ?? 0 })).who ===
+      "you"
+    const mark = needsYouOf(summary)
+    rows.push({ name, mark, you })
+    // The needs-you file holds the mark that a runner sends.
+    if (file.includes("needs-you")) {
+      rows.push({ name: `${name} on the wire`, mark: summary.needsYou, you })
+    }
+  }
+  expect(rows.length).toBeGreaterThan(40)
+  expect(rows.filter((row) => row.mark !== row.you)).toEqual([])
 })

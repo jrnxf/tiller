@@ -1,14 +1,10 @@
-// The read loop of the live runs stream (`/api/events`): a `fetch` and its
-// SSE body, as the thread list reads its streams. A body that ends or fails
-// is read again after a wait that doubles from 1s up to 15s. The wait starts
-// at 1s again once a request gives a message, so after a body that ends at
-// once the wait still doubles. The stream sends no cursor: each new
-// request starts with a snapshot.
-import {
-  sseMessages,
-  type Connection,
-  type Fetch,
-} from "@jrnxf/agents/chat/client"
+// The read loop of a stream of the runner that sends no cursor: a `fetch` and
+// its SSE body, as the thread list reads its streams. A body that ends or fails is
+// read again after a wait that doubles from 1s up to 15s. The wait starts at
+// 1s again once a request gives a message, so after a body that ends at once
+// the wait still doubles. A caller reads its
+// data again at the first message of each request.
+import { sseMessages, type Fetch } from "@jrnxf/tiller/chat/client"
 
 const firstRetryMs = 1000
 const maxRetryMs = 15_000
@@ -27,16 +23,15 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /**
- * Follows the stream at `url` until the cleanup runs or `onFrame` gives
- * "stop". Gives the cleanup.
+ * Follows the stream at `url` until the cleanup runs. `onFrame` gets the name
+ * of each frame. Gives the cleanup.
  */
 export function followLive(options: {
   fetch: Fetch
   url: string
-  onFrame: (name: string, event: { data: string }) => "continue" | "stop"
-  onConnection: (connection: Connection) => void
+  onFrame: (name: string) => void
 }): () => void {
-  const { fetch, url, onFrame, onConnection } = options
+  const { fetch, url, onFrame } = options
   const controller = new AbortController()
   const { signal } = controller
 
@@ -50,15 +45,10 @@ export function followLive(options: {
           signal,
         })
         if (response.ok && response.body !== null) {
-          onConnection("open")
           for await (const message of sseMessages(response.body)) {
             if (signal.aborted) return
             delay = firstRetryMs
-            if (onFrame(message.event, { data: message.data }) === "stop") {
-              controller.abort()
-              onConnection("closed")
-              return
-            }
+            onFrame(message.event)
           }
         } else {
           await response.body?.cancel().catch(() => undefined)
@@ -67,7 +57,6 @@ export function followLive(options: {
         // A network error or a cut body: the next try reads it again.
       }
       if (signal.aborted) return
-      onConnection("connecting")
       await wait(delay, signal)
       delay = Math.min(delay * 2, maxRetryMs)
     }

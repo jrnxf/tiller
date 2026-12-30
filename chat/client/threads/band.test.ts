@@ -5,7 +5,7 @@ import {
   OWNER_FALLBACK_CASES,
   OWNER_TABLE_CASES,
 } from "../owner-label.fixtures"
-import { bandOf } from "./band"
+import { bandOf, hasNews } from "./band"
 import { needsYouSet } from "./needs-you"
 import { gapSummary, lastResult, NOW, summary } from "./summaries.fixtures"
 
@@ -217,7 +217,6 @@ test("a limit that stopped the turn holds until its reset time", () => {
     const band = bandOf({ summary: limited, seenSeq: 12, now })
     const thread = {
       source: "runner",
-      sourceKind: "runner",
       place: "mac",
       summary: limited,
     } as const
@@ -239,4 +238,35 @@ test("a limit that stopped the turn holds until its reset time", () => {
     true,
   ])
   expect(at(resetsAt)).toEqual(["Failed", "Failed 7h", "The run failed", false])
+})
+
+// Bug: a turn that the owner stopped, a quiet run of an automation or a
+// result that the owner read stays bright in the sidebar as a new result.
+test("only a request or an unread result is news", () => {
+  const passed = lastResult("success", "")
+  const unread = { state: "idle", seq: 9, workSeq: 9 } as const
+  const rows: [string, Parameters<typeof summary>[0], number, boolean][] = [
+    ["an unread result", { ...unread, lastResult: passed }, 4, true],
+    ["a read result", { ...unread, lastResult: passed }, 9, false],
+    [
+      "a stopped turn",
+      { ...unread, lastResult: { ...passed, cancelled: true } },
+      4,
+      false,
+    ],
+    [
+      "a quiet run",
+      { ...unread, needsYou: false, lastResult: { ...passed, quiet: true } },
+      4,
+      false,
+    ],
+    ["a running turn", { ...unread, state: "running" }, 4, false],
+    ["a request that the owner read", { ...unread, state: "waiting" }, 9, true],
+  ]
+  for (const [name, fields, seenSeq, news] of rows) {
+    expect({ name, news: hasNews(summary(fields), seenSeq) }).toEqual({
+      name,
+      news,
+    })
+  }
 })

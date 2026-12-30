@@ -7,8 +7,8 @@
 // under the selection, so the menu of the system above it stays clear. A
 // web page cannot add an item to that menu.
 import { Popover } from "@base-ui/react/popover"
-import { addDraftNote } from "@jrnxf/agents/chat/client"
-import { knownAnchor, type TextAnchor } from "@jrnxf/agents/chat/protocol"
+import { addDraftNote } from "@jrnxf/tiller/chat/client"
+import { knownAnchor, type TextAnchor } from "@jrnxf/tiller/chat/protocol"
 import { MessageSquarePlusIcon } from "lucide-react"
 import * as React from "react"
 import { flushSync } from "react-dom"
@@ -35,7 +35,7 @@ import { cn } from "@/lib/utils"
 // target. Tailwind reads the class names as written, so they spell out
 // NOTE_MARK and PENDING_MARK.
 const markStyles =
-  "[&_*::highlight(agents-note)]:bg-note [&_*::highlight(agents-note-pending)]:bg-note"
+  "[&_*::highlight(tiller-note)]:bg-note [&_*::highlight(tiller-note-pending)]:bg-note"
 
 export type NoteTargetProps = {
   /** The seq of the entry whose stored text this shows. */

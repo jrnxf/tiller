@@ -71,7 +71,7 @@ test("the window loads the app origin, and a reload at a route shows that route"
   await page.evaluate(() => {
     location.href = "app://app/settings"
   })
-  await page.waitForURL("app://app/settings")
+  await page.waitForURL("app://app/?settings=general")
   await page.reload()
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible()
 })
@@ -88,18 +88,16 @@ test("each screen loads with no refusal of the Content Security Policy", async (
     "/agents",
     "/threads/new",
     "/threads/x",
-    "/agents/x",
-    "/runs",
     "/runs/1",
     "/usage",
-    "/known-issues",
-    "/tickets",
-    "/schedule",
+    "/automations",
     "/machines",
     "/repositories",
     "/settings",
-    "/repositories/owner/name",
     "/approve/1",
+    "/?settings=machines/this-mac",
+    "/?settings=repositories",
+    "/?settings=usage",
   ]) {
     await page.goto(`app://app${route}`)
     await page.waitForLoadState("load")
@@ -112,7 +110,7 @@ test("the renderer can reach Node", async () => {
     require: typeof (globalThis as { require?: unknown }).require,
     process: typeof (globalThis as { process?: unknown }).process,
     shell: Object.keys(
-      (globalThis as unknown as { agentsShell: object }).agentsShell,
+      (globalThis as unknown as { tillerShell: object }).tillerShell,
     ).toSorted(),
   }))
   expect(reach).toEqual({
@@ -121,24 +119,22 @@ test("the renderer can reach Node", async () => {
     shell: [
       "addRemoteMachine",
       "chooseFolder",
-      "getHub",
       "getOpenAtLogin",
       "getRunnerUpdate",
       "getShowIn",
       "getUpdate",
-      "leaveHub",
       "listEditors",
       "notify",
       "onGo",
       "onMenu",
       "onRemoteAddStep",
+      "onRemoteLinks",
       "onRunnerUpdate",
       "onUpdate",
       "openExternal",
       "openInEditor",
-      "pairHub",
-      "readHub",
       "reconnectRemoteMachine",
+      "remoteLinks",
       "remoteMachines",
       "removeRemoteMachine",
       "removeRunner",
@@ -151,6 +147,7 @@ test("the renderer can reach Node", async () => {
       "setShowIn",
       "setTheme",
       "showRunnerLog",
+      "showThreadHome",
       "startRunner",
       "stopRunner",
       "trustRemoteHost",
@@ -170,10 +167,6 @@ function status(path: string) {
 
 test("an encoded path reads a file outside the build folder", async () => {
   expect(await status("/missing.js")).toMatchObject({ status: 404 })
-  expect(await status("/api/x")).toEqual({
-    status: 404,
-    type: "application/json",
-  })
   expect(await status("/..%2fpackage.json")).toMatchObject({ status: 404 })
   expect(await status("/%2e%2e/%2e%2e/package.json")).toMatchObject({
     status: 404,
@@ -210,9 +203,9 @@ test("a link with a file: scheme opens in another app", async () => {
   const opened = await page.evaluate(() =>
     (
       globalThis as unknown as {
-        agentsShell: { openExternal(url: string): Promise<boolean> }
+        tillerShell: { openExternal(url: string): Promise<boolean> }
       }
-    ).agentsShell.openExternal("file:///etc/hosts"),
+    ).tillerShell.openExternal("file:///etc/hosts"),
   )
   expect(opened).toBe(false)
   await logged("refused a link with the scheme file:")

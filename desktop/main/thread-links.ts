@@ -35,7 +35,9 @@ export function pathOfLink(raw: string): string | null {
   // The host of a scheme that is not `http:` or the like keeps its case.
   const host = url.host.toLowerCase()
   if (host === "settings") {
-    return url.pathname === "" || url.pathname === "/" ? "/settings" : null
+    return url.pathname === "" || url.pathname === "/"
+      ? "/?settings=general"
+      : null
   }
   if (host !== "threads") return null
   const encoded = THREAD.exec(url.pathname)?.[1]

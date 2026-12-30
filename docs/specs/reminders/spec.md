@@ -1,5 +1,7 @@
 # Spec: reminders
 
+Removed with the agents in code (decision [0022](../../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)). The reminders of today are automations of the kind `reminder` ([the automations spec](../automations/spec.md), section 5.6).
+
 Status: built. Each issue file names its pull request (PRs 272 to 285).
 Date: 2026-12-11.
 
@@ -20,7 +22,7 @@ Three uses drive the design:
 
 1. A pull request agent opens a pull request. It sets a wake for 2 days later. The new run checks the pull request: if it is merged, the run ends quietly. If not, it tells the owner why.
 2. An agent that watches events sees a failed deploy check. It reruns the check and sets a wake for 20 minutes later. The new run tells the owner only if the check failed again.
-3. The owner, in a Claude session, says "remind me to rotate the push keys in March". The session runs `agents reminders add`. In March the phone gets a push. No model runs.
+3. The owner, in a Claude session, says "remind me to rotate the push keys in March". The session runs `tiller reminders add`. In March the phone gets a push. No model runs.
 
 ## 2. Facts
 
@@ -105,7 +107,7 @@ reminder({ input: z.object({ pr: z.number(), check: z.string() }) })
 |---|---|---|
 | The `remind` tool, in run A | yes | its own agent only |
 | `POST /api/reminders` (owner UI, trusted peer, or runs token) | yes | any agent with a `reminder()` trigger |
-| `agents reminders add` (CLI, over the API) | yes | any agent with a `reminder()` trigger |
+| `tiller reminders add` (CLI, over the API) | yes | any agent with a `reminder()` trigger |
 
 The tool cannot wake another agent. This keeps one agent from spending the budget of another. The owner can still wake any agent.
 
@@ -121,7 +123,7 @@ The service does these steps in one transaction:
 6. Insert the row with `status = 'pending'`.
 7. Call `graphile_worker.add_job('reminder', json_build_object('id', <id>), run_at => fire_at, job_key => 'reminder:<id>', max_attempts => 5)`.
 
-The `add_job` call is raw SQL. It needs the `agents/no-raw-sql` disable comment with its reason: graphile-worker has no Drizzle API, and the job must be in the same transaction as the row.
+The `add_job` call is raw SQL. It needs the `tiller/no-raw-sql` disable comment with its reason: graphile-worker has no Drizzle API, and the job must be in the same transaction as the row.
 
 **Move:** in one transaction, update `fire_at` of a `pending` row and call `add_job` with the same `job_key`. The call replaces the job.
 
@@ -174,7 +176,7 @@ The limits are guesses with no data behind them. Each one is a constant in one f
 
 ### 4.7 The remind tool
 
-`remind`, exported from `@jrnxf/agents/tools`, `effect: "write"`. The default `ask` rule applies. An agent that wants no approval sets `policy: { remind: "auto" }`, as it can for any write tool.
+`remind`, exported from `@jrnxf/tiller/tools`, `effect: "write"`. The default `ask` rule applies. An agent that wants no approval sets `policy: { remind: "auto" }`, as it can for any write tool.
 
 Input:
 
@@ -207,7 +209,7 @@ Routes, each with `acceptsRunsToken: true`:
 
 A refused set answers 400 with the reason. An unknown id answers 404. A move or cancel of a reminder that is not pending answers 409.
 
-CLI: `agents reminders add|list|move|cancel`.
+CLI: `tiller reminders add|list|move|cancel`.
 
 - `add --at <time> --text <text> [--url <url>] [--agent <id> --repository <owner/name> --input <json> --note <text>]`. With `--agent` it is a wake, else a push.
 - `--at` takes the same forms as the tool. A time with no offset uses the time zone of the machine that runs the CLI. The CLI sends UTC.
@@ -285,7 +287,7 @@ No browser test is planned. The screen logic goes in a view model with a unit te
 ## 7. Done when
 
 1. The five code tasks are on `main`.
-2. `agents reminders add --at 2m --text test` makes the phone show the push about 2 minutes later.
+2. `tiller reminders add --at 2m --text test` makes the phone show the push about 2 minutes later.
 3. A wake set with a note starts run B at its time, and run B's first message holds the note block.
 4. A service restart between the set time and the fire time loses no reminder and starts no second run.
 5. SPEC.md 5.9 and 5.12 and `docs/agents.md` describe reminders.

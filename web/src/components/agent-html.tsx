@@ -13,7 +13,7 @@ import {
   BRIDGE_PATH,
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import { useQuery } from "@tanstack/react-query"
 
 import { keys } from "@/api/keys"

@@ -1,9 +1,9 @@
-import { parseHunks } from "@jrnxf/agents/chat/client"
+import { parseHunks } from "@jrnxf/tiller/chat/client"
 import { describe, expect, test } from "bun:test"
 
 import { diffAnchorOf } from "./diff-anchor"
 
-import type { DiffAnchor } from "@jrnxf/agents/chat/protocol"
+import type { DiffAnchor } from "@jrnxf/tiller/chat/protocol"
 
 describe("diffAnchorOf", () => {
   // The old file starts the part at line 10, and the new file at line 12.

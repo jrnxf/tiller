@@ -1,5 +1,7 @@
 # Spec: retry a ticket from its workspace
 
+Removed with the agents in code (decision [0022](../../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)).
+
 Status: built in part. The owner accepted the recommendations of section 6 on 2026-12-13. Each issue file names its pull request (PRs 305, 306, 339 and 425). Issue 02 lists what is left.
 Date: 2026-12-12. Updated 2026-12-13.
 
@@ -29,9 +31,9 @@ The builder agent has 31 runs. They cost 56.18 USD. The three failed ticket atte
 
 | Ticket | Failed run | Why it failed | Cost, time | Failed step | Fresh retry |
 |---|---|---|---|---|---|
-| jrnxf/agents#216 | 17 | "Claude Code process exited with code 137": a memory kill at 2048 MB, in `bun preflight` | 4.19 USD, 11.3m | 107 | Run 18: 6.58 USD, 39.4m |
-| jrnxf/agents#217 | 19 | "The run reached its model spend limit of 10 USD." | 10.07 USD, 10.9m | 238 | Run 25: 11.40 USD, 60.1m |
-| jrnxf/agents#218 | 26 | A platform failure: the approval index row size, fixed in migration 0062 | 5.82 USD, 31.5m | none | Run 27: 5.50 USD, 15.6m |
+| jrnxf/tiller#216 | 17 | "Claude Code process exited with code 137": a memory kill at 2048 MB, in `bun preflight` | 4.19 USD, 11.3m | 107 | Run 18: 6.58 USD, 39.4m |
+| jrnxf/tiller#217 | 19 | "The run reached its model spend limit of 10 USD." | 10.07 USD, 10.9m | 238 | Run 25: 11.40 USD, 60.1m |
+| jrnxf/tiller#218 | 26 | A platform failure: the approval index row size, fixed in migration 0062 | 5.82 USD, 31.5m | none | Run 27: 5.50 USD, 15.6m |
 
 - The workspace of each failed run is still `kept`, with `copy: ok`. The keep time ends on 2026-12-17 and 2026-12-18 (`SANDBOX_KEEP_DAYS`). So a copy was possible in all three cases.
 - After runs 17 and 19, the owner raised the builder caps in the agent file. Today the builder has `memoryMb: 4096` and `maxUsd: 25` (`GET /api/agents`).
@@ -202,5 +204,5 @@ Agent time for each task counts the writing, the review and CI: the continue 1h3
 
 - A per-run memory limit (3.4, section 6).
 - A follow-up of a ticket run.
-- A continue from the `agents runs retry` command. It still refuses a ticket run.
+- A continue from the `tiller runs retry` command. It still refuses a ticket run.
 - An automatic continue. A retry stays the owner's click (ticket loop 5.3).

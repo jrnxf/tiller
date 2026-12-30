@@ -5,7 +5,7 @@ import {
   replayQuestions,
   type Command,
   type QuestionView,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 import { nextStep, resultEvent } from "./reply"
 

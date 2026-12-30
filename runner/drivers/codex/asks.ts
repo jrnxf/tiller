@@ -2,7 +2,7 @@
 // (more drivers spec, section 5.5). The shapes come from
 // `codex app-server generate-ts`, Codex CLI 0.167.1. Each answer that the
 // owner did not give is a decline or a cancel, never an accept.
-import { HIDDEN_CHAR, questionItemsSchema } from "@jrnxf/agents/chat/protocol"
+import { HIDDEN_CHAR, questionItemsSchema } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
 import { innerCommand } from "./map"
@@ -14,7 +14,7 @@ import type {
   QuestionItem,
   QuestionReply,
   TextPart,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 import type {
   ApprovalAsk,

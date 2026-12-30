@@ -1,0 +1,4 @@
+- hosts: backup
+  roles: [restic]
+  vars:
+    restic_password: "{{ vault_restic_password }}"

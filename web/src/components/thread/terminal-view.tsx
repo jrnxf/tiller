@@ -8,15 +8,15 @@ import { type ITheme, Terminal } from "@xterm/xterm"
 import * as React from "react"
 
 import { keyTable, matchesChord, type KeyRow } from "@/lib/keys"
-import { inputQueue } from "@/lib/terminal"
+import { followTerminal, inputQueue, type Unreachable } from "@/lib/terminal"
 
 import type { TerminalClient } from "@/api/protocol-client"
 
 /** How long a resize waits before it tells the runner. */
 const RESIZE_WAIT_MS = 100
-/** How long a stream that broke waits before it reads again. */
-const RETRY_MS = 1000
 const FONT_SIZE = 12
+/** DECSTR, the main screen, home, erase the screen, erase the scrollback. */
+const RESTART = "\x1b[!p\x1b[?1049l\x1b[H\x1b[2J\x1b[3J"
 
 /**
  * The ANSI colors on a light page: those of the light theme of VS Code. The
@@ -77,6 +77,7 @@ export function TerminalView({
   active,
   onExit,
   onGone,
+  onReach,
 }: {
   client: TerminalClient
   thread: string
@@ -86,17 +87,25 @@ export function TerminalView({
   onExit: (code: number) => void
   /** The runner holds no such terminal any more. */
   onGone: () => void
+  /**
+   * A read failed, and the view reads again at `at` (`performance.now()`
+   * ms), or at once on `tryNow`. Null once a read gets its first frame
+   * again.
+   */
+  onReach: (unreachable: Unreachable | null) => void
 }) {
   const ref = React.useRef<HTMLDivElement>(null)
   const termRef = React.useRef<Terminal | null>(null)
   const exitRef = React.useRef(onExit)
   const goneRef = React.useRef(onGone)
+  const reachRef = React.useRef(onReach)
   const activeRef = React.useRef(active)
   React.useEffect(() => {
     exitRef.current = onExit
     goneRef.current = onGone
+    reachRef.current = onReach
     activeRef.current = active
-  }, [onExit, onGone, active])
+  }, [onExit, onGone, onReach, active])
 
   React.useEffect(() => {
     const element = ref.current
@@ -167,35 +176,19 @@ export function TerminalView({
     })()
 
     // The output. Each read starts with the kept output, so the screen
-    // starts again from it.
-    void (async () => {
-      while (!stop.signal.aborted) {
-        let ended = false
-        try {
-          let first = true
-          for await (const frame of client.attach(thread, id, stop.signal)) {
-            // A frame that comes after the cleanup has no terminal to go to.
-            if (stop.signal.aborted) break
-            if (frame.type === "exit") {
-              ended = true
-              exitRef.current(frame.code)
-              break
-            }
-            if (first) term.reset()
-            first = false
-            term.write(frame.data)
-          }
-        } catch (error) {
-          if (stop.signal.aborted) return
-          if ((error as { code?: unknown }).code === "terminal_unknown") {
-            goneRef.current()
-            return
-          }
-        }
-        if (ended || stop.signal.aborted) return
-        await new Promise((resolve) => setTimeout(resolve, RETRY_MS))
-      }
-    })()
+    // starts again from it: in the same write as the kept output. A reset
+    // (reset() or RIS) clears the screen at once, and the write paints a
+    // frame later, so the text blinked out for a frame. A soft reset
+    // (DECSTR), the main screen, home, and an erase of the screen and the
+    // scrollback paint with the text.
+    void followTerminal({
+      read: (signal) => client.attach(thread, id, signal),
+      signal: stop.signal,
+      onOutput: (data, first) => term.write(first ? `${RESTART}${data}` : data),
+      onExit: (code) => exitRef.current(code),
+      onGone: () => goneRef.current(),
+      onReach: (unreachable) => reachRef.current(unreachable),
+    })
 
     return () => {
       stop.abort()

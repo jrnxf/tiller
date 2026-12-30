@@ -65,7 +65,7 @@ test("a link runs a command", async () => {
   expect(sent).toEqual([
     ["shell:onGo", `/threads/${ID}`],
     ["shell:onGo", "/threads/new"],
-    ["shell:onGo", "/settings"],
+    ["shell:onGo", "/?settings=general"],
   ])
   expect(electron.opened).toEqual([])
 })
@@ -81,7 +81,7 @@ test("a link fills the composer", async () => {
     `/threads/${ID}`,
     `/threads/${ID}`,
     "/threads/new",
-    "/settings",
+    "/?settings=general",
   ])
 
   // A link that starts the app: the window loads the bare place first.

@@ -1,12 +1,12 @@
 // The tests of the restart rule (runner issue 04). Each test reads a log as
 // the runner finds it after a restart, and checks what the rule does.
-import { resultEventSchema, turnFailed } from "@jrnxf/agents/chat/protocol"
+import { resultEventSchema, turnFailed } from "@jrnxf/tiller/chat/protocol"
 import { describe, expect, test } from "bun:test"
 
 import { readLog } from "./read-log"
 import { RESTART_SUBTYPE, restartRule } from "./rule"
 
-import type { Entry } from "@jrnxf/agents/chat/protocol"
+import type { Entry } from "@jrnxf/tiller/chat/protocol"
 
 import type { RestartInput, RestartPlan } from "./rule"
 

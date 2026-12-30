@@ -23,7 +23,14 @@ const clock = (() => {
         }
       }
     },
-    now: () => now,
+    now: () => {
+      // With no reader, no timer moves `now`, so the first read of a view
+      // would get the time of the last tick, minutes old at phone width. It
+      // reads the time then, at most once a second, so two reads in a row
+      // agree, as React needs.
+      if (timer === null && Date.now() - now >= 1000) now = Date.now()
+      return now
+    },
   }
 })()
 

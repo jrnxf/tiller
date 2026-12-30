@@ -4,6 +4,11 @@
 // 0600 in a folder of mode 0700, so only the processes of the owner reach
 // it. It serves the paths of protocol 5.11 that a runner serves today.
 import {
+  AUTOMATIONS_VERSION_HEADER,
+  automationDraftRequestSchema,
+  COMMANDS_HEADER,
+  COMMANDS_ON_CHANGE,
+  commandsOnChange,
   commandErrorMessage,
   commandSchema,
   entryFrame,
@@ -13,17 +18,20 @@ import {
   readArchived,
   readPageTurns,
   readRequestVersion,
+  RUNNER_ID_HEADER,
   readSearchQuery,
   readTail,
+  refuseServiceCommand,
   refuseUnknownCommand,
+  gitCommandApproveSchema,
   repositoryAddSchema,
   repositoryPatchSchema,
-  runnerHubPairSchema,
   runnerSettingsPatchSchema,
   seenBodySchema,
   type SourceInfo,
-} from "@jrnxf/agents/chat/protocol"
-import { disposition } from "@jrnxf/agents/chat/server"
+  type IconType,
+} from "@jrnxf/tiller/chat/protocol"
+import { disposition } from "@jrnxf/tiller/chat/server"
 import {
   chmodSync,
   lstatSync,
@@ -35,22 +43,32 @@ import { join } from "node:path"
 
 import { AttachmentRefused, type RefusedCode } from "../attachments/store"
 import { HostStopped, SettingsInvalid, type Runner } from "../core/core"
+import { threadHomeAnswer } from "../drivers/claude/thread-home"
 import { openFileLists } from "../files/file-list"
-import {
-  HUB_FILE,
-  HubPairingError,
-  openHubPairing,
-  type HubPairing,
-} from "../hub/pairing"
 import { SOCKET_FILE } from "../launchd/paths"
 import { readLimits } from "../limits/read"
 import { providers } from "../providers"
-import { FolderMissing, FolderTooWide } from "../repositories/list"
+import { pushPath } from "../push/paths"
+import { startPush, type PushOptions } from "../push/push"
+import { ICON_FRESH_MS, openRepositoryIcons } from "../repositories/icons"
+import {
+  CommandBlocked,
+  CommandChanged,
+  FolderMissing,
+  FolderTooWide,
+  SetupChanged,
+} from "../repositories/list"
 import { openTerminals, type Terminals } from "../terminal/terminals"
+import { accessPaths } from "./access-paths"
+import { automationPaths } from "./automation-paths"
+import { doorSettingsPath, openDoor } from "./door"
+import { homePath } from "./home"
+import { newThreadAnswer } from "./new-thread"
 import { runnerCommand } from "./runner-commands"
 import { terminalPaths } from "./terminal-paths"
 
 import type { ListFrame } from "../core/list"
+import type { SandboxCheck } from "../drivers/claude/sandbox-check"
 import type { StreamFrame } from "../thread/follow"
 
 export { SOCKET_FILE }
@@ -63,21 +81,22 @@ export { SOCKET_FILE }
 export const MAX_SOCKET_PATH_BYTES = 103
 
 export type ServerOptions = {
+  /** Whether a Claude thread with no folder can start. None: it can. */
+  sandbox?: Pick<SandboxCheck, "reason"> | null
   /** The data folder of the runner. The core opened its store there first. */
   folder: string
   core: Runner
   /** The name of the runner: the computer name of the Mac. */
   name: string
   /**
-   * The hub pairing of the `/v1/hub` paths. By default `hub.json` in the
-   * data folder, with the id and the name of this runner.
-   */
-  hub?: HubPairing
-  /**
    * The terminals of the threads (runner spec 5.17). By default a set on
    * the core of this server. A test gives its own.
    */
   terminals?: Terminals
+  /** The send, the clock and the waits of the push, for a test. */
+  push?: Partial<Pick<PushOptions, "send" | "now" | "lookMs" | "retryMs">>
+  /** The folder of the web build, for a test of the door. */
+  web?: string
 }
 
 export type RunnerServer = {
@@ -173,6 +192,29 @@ function sse(name: string, data: unknown, id?: string): string {
   return `event: ${name}\n${line}data: ${JSON.stringify(data)}\n\n`
 }
 
+/**
+ * The SSE messages of one stream of a thread. For a reader that asks for it
+ * (`COMMANDS_HEADER`), a `session` frame holds the slash command list only
+ * when it changes (`commandsOnChange`). A reset starts again, as the reader
+ * drops its state. The first frame always holds the list: a reader that
+ * resumes from a cursor gets no reset, and keeps no list of an older runner.
+ * Each other reader gets the list in each frame.
+ */
+function threadMessages(
+  onChange: boolean,
+): (frame: StreamFrame) => string | null {
+  if (!onChange) return threadMessage
+  const commands = commandsOnChange()
+  return (frame) => {
+    if (frame.type === "reset") commands.forget()
+    return threadMessage(
+      frame.type === "state"
+        ? { ...frame, state: commands.next(frame.state) }
+        : frame,
+    )
+  }
+}
+
 /** The SSE message of a frame of the stream of a thread, or null at its end. */
 function threadMessage(frame: StreamFrame): string | null {
   switch (frame.type) {
@@ -222,11 +264,16 @@ function listMessage(frame: ListFrame): string {
         frame.cursor,
       )
     case "live":
-      return sse("live", { type: "live" })
+      return sse("live", { type: "live", automations: frame.automations })
     case "reset":
       return sse("reset", { type: "reset" })
     case "info":
       return sse("info", { type: "info" })
+    case "automations":
+      return sse("automations", {
+        type: "automations",
+        automations: frame.automations,
+      })
   }
 }
 
@@ -271,6 +318,8 @@ function stream<F>(
     headers: {
       "content-type": "text/event-stream",
       "cache-control": "no-store",
+      // A proxy in front of the door must not hold the frames back.
+      "x-accel-buffering": "no",
     },
   })
 }
@@ -291,8 +340,10 @@ function cursorOf(request: Request, url: URL): string | null {
  */
 const INFO_WAIT_MS = 3_000
 
-const THREAD_PATH = /^\/v1\/threads\/([^/]+)\/(events|commands|history|files)$/
+const THREAD_PATH =
+  /^\/v1\/threads\/([^/]+)\/(events|commands|history|files|home)$/
 const REPOSITORY_PATH = /^\/v1\/repositories\/([^/]+)$/
+const COMMAND_PATH = /^\/v1\/repository-commands\/([^/]+)$/
 
 function repositoryMissing(): Response {
   return problem(404, "repository_unknown", "The list holds no such folder.")
@@ -310,9 +361,8 @@ async function jsonOf(request: Request): Promise<unknown> {
 /** The seen path of a thread (protocol 5.16). */
 const SEEN_PATH = /^\/v1\/threads\/([^/]+)\/seen$/
 
-// Runner issue 09: the two attachment paths (runner spec 5.9). Only the
-// socket serves them, with no token: the file mode of the socket is the
-// check of the owner. They never reach the line to the hub.
+// Runner issue 09: the two attachment paths (runner spec 5.9). On the socket
+// they need no token: the file mode of the socket is the check of the owner.
 const ATTACHMENT_PATH = /^\/v1\/attachments\/([^/]+)$/
 
 // The bytes come from the owner, or from an agent. These headers keep an
@@ -324,10 +374,25 @@ const ATTACHMENT_READ_HEADERS = {
   "Cache-Control": "private, max-age=31536000, immutable",
 } as const
 
+// The icon is an SVG of a repository that no one checked. It never runs as a
+// page: a browser that opens the path saves a file, and the policy stops each
+// script and request of it. Inline styles stay, as an SVG can set its colors
+// in one.
+const ICON_NAMES: Record<IconType, string> = {
+  "image/svg+xml": "icon.svg",
+  "image/png": "icon.png",
+  "image/x-icon": "icon.ico",
+}
+const ICON_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "Content-Security-Policy":
+    "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  "Cache-Control": `private, max-age=${ICON_FRESH_MS / 1000}`,
+} as const
+
 const REFUSED_STATUS: Record<RefusedCode, number> = {
   name_invalid: 400,
   body_invalid: 400,
-  hash_mismatch: 400,
   file_too_large: 413,
   image_too_large: 413,
 }
@@ -407,44 +472,6 @@ function attachmentPath(
   return null
 }
 
-// Sign-in issue 09: the hub pairing of the runner (sign-in spec 5.8). Only
-// this socket serves these paths, never the hub: they live in the `handle`
-// of the Unix server, and the runner binds no other listener for them. The
-// line to the hub (hub copy spec) must never pass a request to them.
-async function hubPath(
-  hub: HubPairing,
-  request: Request,
-  url: URL,
-): Promise<Response | null> {
-  if (url.pathname !== "/v1/hub") return null
-  try {
-    if (request.method === "GET") return Response.json(await hub.state())
-    if (request.method === "DELETE") return Response.json(await hub.leave())
-    if (request.method !== "PUT") return null
-    const body = runnerHubPairSchema.safeParse(
-      await request.json().catch(() => null),
-    )
-    if (!body.success) {
-      return problem(
-        400,
-        "body_invalid",
-        "The body must be { url, code }, with an https URL, or http on 127.0.0.0/8 or [::1], and no user name or password.",
-      )
-    }
-    return Response.json(await hub.pair(body.data))
-  } catch (error) {
-    if (error instanceof HubPairingError) {
-      return problem(error.status, error.code, error.message)
-    }
-    // A data folder that the runner cannot read or write.
-    return problem(
-      500,
-      "runner_failed",
-      error instanceof Error ? error.message : String(error),
-    )
-  }
-}
-
 export function startServer(options: ServerOptions): RunnerServer {
   const { folder, core } = options
   const path = join(folder, SOCKET_FILE)
@@ -455,12 +482,6 @@ export function startServer(options: ServerOptions): RunnerServer {
   }
   guardFolder(folder)
   clearPath(path)
-  const hub =
-    options.hub ??
-    openHubPairing({
-      file: join(folder, HUB_FILE),
-      runner: { id: core.id, name: options.name },
-    })
   // It starts no shell and follows no list until the first create.
   const terminals = options.terminals ?? openTerminals({ core })
 
@@ -469,6 +490,7 @@ export function startServer(options: ServerOptions): RunnerServer {
     id: core.id,
     name: options.name,
     versions: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION },
+    checksRunnerId: true,
   }
 
   async function command(request: Request, thread: string) {
@@ -513,6 +535,24 @@ export function startServer(options: ServerOptions): RunnerServer {
         commandErrorMessage(body, parsed.error),
       )
     }
+    const ofService = refuseServiceCommand(parsed.data)
+    if (ofService !== null) {
+      return problem(403, ofService.code, ofService.message)
+    }
+    // The runner writes `place.worktree` itself, for a worktree that it
+    // made. The agent takes its hooks, its permissions and its MCP servers
+    // from the `main` of it, and the trust check reads `place.folder` only.
+    // A child thread of the tool server carries it, in process.
+    if (
+      parsed.data.type === "thread.create" &&
+      parsed.data.place.worktree !== undefined
+    ) {
+      return problem(
+        403,
+        "place_refused",
+        "A command from an app cannot name the main checkout of its place. Ask for a worktree with `worktree`.",
+      )
+    }
     try {
       return Response.json(await core.command(parsed.data))
     } catch (error) {
@@ -554,6 +594,29 @@ export function startServer(options: ServerOptions): RunnerServer {
   }
 
   const fileLists = openFileLists({ data: folder, core })
+  const icons = openRepositoryIcons({
+    threads: () => core.threads(),
+    repositories: () => core.repositories.list(),
+  })
+
+  /** `GET /v1/repository-icon?repository=owner/name`: the bytes of the icon. */
+  async function repositoryIcon(url: URL): Promise<Response> {
+    const repository = url.searchParams.get("repository")
+    if (repository === null || repository === "") {
+      return problem(400, "query_invalid", "repository must not be empty.")
+    }
+    const icon = await icons.find(repository)
+    if (icon === null) {
+      return problem(404, "icon_missing", "This runner has no such icon.")
+    }
+    return new Response(Buffer.from(icon.bytes), {
+      headers: {
+        ...ICON_HEADERS,
+        "Content-Type": icon.type,
+        "Content-Disposition": disposition("attachment", ICON_NAMES[icon.type]),
+      },
+    })
+  }
 
   /** The file list of a thread for the @ list (thread protocol 5.25). */
   async function files(url: URL, thread: string): Promise<Response> {
@@ -565,6 +628,56 @@ export function startServer(options: ServerOptions): RunnerServer {
       return problem(400, "query_invalid", found.message)
     }
     return Response.json(found.answer)
+  }
+
+  /**
+   * What the composer of the new thread page needs of a folder before a
+   * thread runs in it (thread protocol 5.27): the files of the @ list and
+   * the slash commands. On the socket only. A folder that the owner does not
+   * trust gives none, as no thread can run there.
+   */
+  async function folderPaths(
+    request: Request,
+    url: URL,
+  ): Promise<Response | null> {
+    const files = url.pathname === "/v1/folder-files"
+    if (!files && url.pathname !== "/v1/folder-commands") return null
+    if (request.method !== "GET") return null
+    const asked = url.searchParams.get("folder")
+    if (asked === "" || (files && asked === null)) {
+      return problem(400, "query_invalid", "folder must not be empty.")
+    }
+    const trust = asked === null ? null : core.repositories.trusted(asked)
+    const folder = trust?.kind === "trusted" ? trust.folder : null
+    if (files) {
+      const found = await fileLists.findIn(folder, url.searchParams.get("q"))
+      if (found.kind !== "list") {
+        return problem(
+          400,
+          "query_invalid",
+          found.kind === "invalid" ? found.message : "q is not valid.",
+        )
+      }
+      return Response.json(found.answer)
+    }
+    const provider = url.searchParams.get("provider")
+    if (provider === null || provider === "") {
+      return problem(400, "query_invalid", "provider must not be empty.")
+    }
+    const commands =
+      asked !== null && folder === null
+        ? []
+        : core.slashCommands(provider, folder ?? undefined)
+    return Response.json({ commands })
+  }
+
+  /** The own folder of a thread (no-folder threads spec 4.3). */
+  async function home(thread: string): Promise<Response> {
+    const summary = core.thread(thread)
+    if (summary === null) {
+      return problem(404, "thread_unknown", "This runner holds no such thread.")
+    }
+    return Response.json(await threadHomeAnswer(folder, summary))
   }
 
   function events(request: Request, url: URL, thread: string) {
@@ -584,12 +697,18 @@ export function startServer(options: ServerOptions): RunnerServer {
       return problem(404, "thread_unknown", "This runner holds no such thread.")
     }
     const clock = sse("clock", { type: "clock", now: Date.now() })
-    return stream(request, source, threadMessage, clock)
+    return stream(
+      request,
+      source,
+      threadMessages(
+        request.headers.get(COMMANDS_HEADER) === COMMANDS_ON_CHANGE,
+      ),
+      clock,
+    )
   }
 
   // The repository list and the trust marks (runner spec 5.11), on the
-  // socket only. Only these paths set a mark (rule 9): no command and no
-  // hub frame does.
+  // socket only. Only these paths set a mark (rule 9): no command does.
   async function repositoryPaths(
     request: Request,
     url: URL,
@@ -634,12 +753,28 @@ export function startServer(options: ServerOptions): RunnerServer {
     if (method === "PATCH") {
       const parsed = repositoryPatchSchema.safeParse(await jsonOf(request))
       if (!parsed.success) {
-        return problem(400, "body_invalid", "The body needs `trust`.")
+        return problem(
+          400,
+          "body_invalid",
+          "The body needs `trust`, `setup` or both.",
+        )
       }
+      const { trust, setup } = parsed.data
       try {
-        const row = core.repositories.trust(id, parsed.data.trust)
+        // The mark first: a refused mark sets no hash. A hash that changed
+        // after a mark answers 409 with the mark set, and the owner reads
+        // the new steps.
+        let row =
+          trust === undefined ? null : core.repositories.trust(id, trust)
+        if (trust !== undefined && row === null) return repositoryMissing()
+        if (setup !== undefined) {
+          row = core.repositories.approveSetup(id, setup)
+        }
         return row === null ? repositoryMissing() : Response.json(row)
       } catch (error) {
+        if (error instanceof SetupChanged) {
+          return problem(409, "setup_changed", error.message)
+        }
         if (error instanceof FolderMissing) {
           return problem(400, "folder_missing", error.message)
         }
@@ -655,6 +790,73 @@ export function startServer(options: ServerOptions): RunnerServer {
         : repositoryMissing()
     }
     return null
+  }
+
+  // The approvals of the git shell settings (runner spec 5.11), on the
+  // socket only, as the marks are: no command approves one (rule 9). The
+  // answer holds the command texts, so only the app reads them.
+  async function commandPaths(
+    request: Request,
+    url: URL,
+  ): Promise<Response | null> {
+    const method = request.method
+    if (url.pathname === "/v1/repository-commands") {
+      if (method === "GET") {
+        const folder = url.searchParams.get("folder")
+        if (folder === null) {
+          const approvals = core.repositories
+            .approvals()
+            .map(({ id, file, key, value, approvedAt }) => ({
+              id,
+              file,
+              key,
+              value,
+              approvedAt,
+            }))
+          return Response.json({ approvals })
+        }
+        if (folder === "") {
+          return problem(400, "query_invalid", "folder must not be empty.")
+        }
+        return Response.json(core.repositories.commands(folder))
+      }
+      if (method !== "POST") return null
+      const parsed = gitCommandApproveSchema.safeParse(await jsonOf(request))
+      if (!parsed.success) {
+        return problem(
+          400,
+          "body_invalid",
+          "The body needs `folder` and `commands`, each with `key`, `file` and `value`.",
+        )
+      }
+      try {
+        return Response.json(
+          core.repositories.approveCommands(
+            parsed.data.folder,
+            parsed.data.commands,
+          ),
+        )
+      } catch (error) {
+        if (error instanceof CommandChanged) {
+          return problem(409, "command_changed", error.message)
+        }
+        if (error instanceof CommandBlocked) {
+          return problem(400, "command_blocked", error.message)
+        }
+        throw error
+      }
+    }
+    const match = COMMAND_PATH.exec(url.pathname)
+    if (match === null || method !== "DELETE") return null
+    let id: string
+    try {
+      id = decodeURIComponent(match[1] ?? "")
+    } catch {
+      return problem(404, "path_unknown", "No such path.")
+    }
+    return core.repositories.removeApproval(id)
+      ? new Response(null, { status: 204 })
+      : problem(404, "approval_missing", "No approval has this id.")
   }
 
   /** `PUT /v1/threads/:thread/seen`: raises the seen mark (protocol 5.16). */
@@ -683,6 +885,14 @@ export function startServer(options: ServerOptions): RunnerServer {
   async function handle(request: Request): Promise<Response> {
     const url = new URL(request.url)
     const method = request.method
+    const wanted = request.headers.get(RUNNER_ID_HEADER)
+    if (wanted !== null && wanted !== core.id) {
+      return problem(
+        410,
+        "machine_replaced",
+        "Another runner answers at this address now.",
+      )
+    }
     // The app reads the versions here, so this path takes any version.
     if (url.pathname === "/v1/info" && method === "GET") {
       // The GitHub sign-in of the watch (tools for threads spec 5.9). The
@@ -702,10 +912,43 @@ export function startServer(options: ServerOptions): RunnerServer {
       return problem(400, `version_${version.update}`, version.message)
     }
     if (url.pathname === "/v1/providers" && method === "GET") {
-      return Response.json({ providers: await providers(core.acpAgents) })
+      return Response.json({
+        providers: await providers(
+          core.acpAgents,
+          options.sandbox?.reason() ?? null,
+        ),
+      })
+    }
+    // The facts for a phone: no command of an ACP agent and no step of a
+    // setup script.
+    if (url.pathname === "/v1/new-thread" && method === "GET") {
+      return Response.json(
+        newThreadAnswer(
+          await providers(core.acpAgents, options.sandbox?.reason() ?? null),
+          core.repositories.list(),
+        ),
+      )
     }
     if (url.pathname === "/v1/commands" && method === "POST") {
       return runnerCommand(core.acpAgents, request)
+    }
+    // A sentence into a draft of an automation (automations spec 5.13).
+    if (url.pathname === "/v1/automations/draft" && method === "POST") {
+      const body = automationDraftRequestSchema.safeParse(
+        await request.json().catch(() => null),
+      )
+      if (!body.success) {
+        return problem(400, "draft_invalid", "The body is not a sentence.")
+      }
+      // The app that goes away ends the read.
+      return Response.json(await core.drafts.read(body.data, request.signal))
+    }
+    // The version comes before the read, so the answer is never older than it.
+    const automationsVersion = core.automationsVersion()
+    const automation = await automationPaths(core.clock.api, request, url)
+    if (automation !== null) {
+      automation.headers.set(AUTOMATIONS_VERSION_HEADER, automationsVersion)
+      return automation
     }
     if (url.pathname === "/v1/limits" && method === "GET") {
       return Response.json({ limits: await readLimits() })
@@ -766,14 +1009,33 @@ export function startServer(options: ServerOptions): RunnerServer {
       }
       return Response.json(core.search(query))
     }
+    if (url.pathname === "/v1/repository-icon" && method === "GET") {
+      return repositoryIcon(url)
+    }
     const repositories = await repositoryPaths(request, url)
     if (repositories !== null) return repositories
+    const commands = await commandPaths(request, url)
+    if (commands !== null) return commands
+    const folderAnswer = await folderPaths(request, url)
+    if (folderAnswer !== null) return folderAnswer
     const attachment = attachmentPath(core, request, url)
     if (attachment !== null) return attachment
-    const paired = await hubPath(hub, request, url)
-    if (paired !== null) return paired
-    // The terminals of a thread (runner spec 5.17), on the socket only: no
-    // hub frame names them.
+    // The paired devices (no server spec 5.2), on the socket only.
+    const access = await accessPaths(
+      core.access,
+      door.state().origin,
+      push.lastReports,
+      request,
+      url,
+    )
+    if (access !== null) return access
+    // The settings of the door (no server spec 5.1), on the socket only.
+    const doorAnswer = await doorSettingsPath(door, request, url)
+    if (doorAnswer !== null) return doorAnswer
+    // The home and the push key (no server spec 5.7), on the socket only.
+    const homeAnswer = await homePath(door, push, request, url)
+    if (homeAnswer !== null) return homeAnswer
+    // The terminals of a thread (runner spec 5.17), on the socket only.
     const terminal = await terminalPaths(terminals, request, url)
     if (terminal !== null) return terminal
     const match = THREAD_PATH.exec(url.pathname)
@@ -796,6 +1058,9 @@ export function startServer(options: ServerOptions): RunnerServer {
       }
       if (match[2] === "files" && method === "GET") {
         return files(url, thread)
+      }
+      if (match[2] === "home" && method === "GET") {
+        return home(thread)
       }
     }
     // Thread protocol issue 09: the seen mark.
@@ -827,11 +1092,31 @@ export function startServer(options: ServerOptions): RunnerServer {
     void server.stop(true)
     throw error
   }
+  // The second listener, for the paired devices. It is off until the owner
+  // turns it on, and it passes only the paths of its own list to `handle`.
+  const door = openDoor({
+    folder,
+    access: core.access,
+    handle,
+    push: (asked) => pushPath(push, asked),
+    web: options.web,
+  })
+  // Before the core has its threads and the clock its first news, so none of
+  // them is missed.
+  const push = startPush({
+    folder,
+    core,
+    isOn: () => door.state().on,
+    origin: () => door.state().origin,
+    ...options.push,
+  })
 
   return {
     path,
     // Each shell ends first, so no shell outlives the runner (spec 5.17).
     stop: async () => {
+      await door.stop()
+      await push.stop()
       await terminals.stopAll()
       await server.stop(true)
     },

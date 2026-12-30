@@ -15,7 +15,7 @@ import {
   quotedLine,
   type ImageBlock,
   type UserContent,
-} from "@jrnxf/agents/chat/server"
+} from "@jrnxf/tiller/chat/server"
 
 import type {
   SDKMessage,
@@ -92,8 +92,8 @@ const MIB = 1024 * 1024
  */
 export const imageBlockLimits = {
   /**
-   * One image, as the host takes it (`platform/attachments/limits.ts`):
-   * about 6.7 MiB of base64, under the 10 MB of base64 that the API takes.
+   * One image: about 6.7 MiB of base64, under the 10 MB of base64 that the
+   * API takes.
    */
   bytes: 5 * MIB,
   /** Each side of one image: the most that the API takes. */

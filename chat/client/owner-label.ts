@@ -3,8 +3,11 @@
 // so the thread panel, the phone rows and the rows of the shell never
 // disagree (spec rule 5). Later screens import it and copy no table.
 import {
+  limitHolds,
+  needsYouCaseOf,
+  pullRequestStatus,
   summaryFactsOf,
-  turnFailed,
+  summaryTurnFailed,
   type CardAnswer,
   type Entry,
   type LastResult,
@@ -26,14 +29,10 @@ import { openCardOf, partsAt, type OpenCard } from "./open-card"
 
 export type { PullRequestCheck, PullRequestCheckState, PullRequestView }
 
-/** The state of a pull request, from its checks: the worst one wins. */
-export function pullRequestStatus(
-  pr: PullRequestView,
-): "failed" | "running" | "ready" {
-  if (pr.checks.some((check) => check.state === "failed")) return "failed"
-  if (pr.checks.some((check) => check.state === "running")) return "running"
-  return "ready"
-}
+// The rule of the state of a pull request and of the end of a limit moved to
+// the "needs you" mark of the protocol (spec 5.18). This file gives them
+// again, so each caller keeps its import.
+export { limitHolds, pullRequestStatus }
 
 // --- The input --------------------------------------------------------------
 
@@ -51,7 +50,7 @@ export type OwnerResult = Pick<LastResult, "status" | "subtype" | "cancelled">
  */
 export type OwnerInput = {
   state: SessionState
-  /** The last `seq` of the thread. */
+  /** The last `seq` of the thread that is not the line of a reminder. */
   lastSeq?: number
   /** The seen mark: the last `seq` that the owner saw. Absent: 0. */
   seenSeq?: number
@@ -166,8 +165,8 @@ export type OwnerLabel = {
 
 // --- The cut turn and the limit ---------------------------------------------
 
-/** The cut turns that wait for the owner to type (spec 5.9). */
-const CUT_WAITS = new Map([
+/** The line of each cut turn that waits for the owner to type (spec 5.9). */
+const CUT_WAIT_LINES = new Map([
   [
     "runner_restart_approval",
     "The runner restarted while this turn waited for you.",
@@ -193,7 +192,7 @@ export function cutTurnLine(subtype: string): string | null {
   if (subtype === "runner_restart_no_session") {
     return "The runner restarted and could not continue this turn."
   }
-  return CUT_WAITS.get(subtype) ?? null
+  return CUT_WAIT_LINES.get(subtype) ?? null
 }
 
 /**
@@ -226,19 +225,6 @@ export function resetClockTime(unixSeconds: number, timeZone?: string): string {
     // An unknown zone throws a RangeError: fall back to the local zone.
     return format(undefined)
   }
-}
-
-/**
- * Whether a limit still holds at `now` (spec 5.8): until its reset time. A
- * limit with no reset time, or a reader with no time, holds.
- */
-export function limitHolds(
-  limit: Pick<LimitStop, "resetsAt">,
-  now: number | undefined,
-): boolean {
-  return limit.resetsAt === null || now === undefined
-    ? true
-    : now < limit.resetsAt * 1000
 }
 
 function limitText(limit: LimitStop, timeZone: string | undefined): string {
@@ -381,6 +367,18 @@ function needsYou(
 
 // --- The function -----------------------------------------------------------
 
+/** The summary part of the input, as the "needs you" mark reads it. */
+function summaryPartOf(input: OwnerInput) {
+  return {
+    state: input.state,
+    seq: input.lastSeq ?? 0,
+    lastResult: input.lastResult ?? null,
+    limit: input.limit ?? null,
+    lastCardAnswer: input.lastCardAnswer ?? null,
+    pullRequests: input.pullRequests ?? [],
+  }
+}
+
 /**
  * Whether the last turn failed, by the rules of spec 5.8 at `now`: the state
  * `failed`, or, while no turn runs, a failed last `result` with no cut turn
@@ -390,36 +388,14 @@ function needsYou(
  * sets `failed`.
  */
 export function lastTurnFailed(input: OwnerInput): boolean {
-  const { state } = input
-  const result = input.lastResult ?? null
-  const noTurnRuns = state === "idle" || state === "failed"
-  const cutWaits =
-    noTurnRuns && result !== null && CUT_WAITS.has(result.subtype)
-  const limited =
-    noTurnRuns && input.limit != null && limitHolds(input.limit, input.now)
-  const denied =
-    input.lastCardAnswer?.answer === "deny" && result?.status === "error"
-  const resultFailed =
-    result !== null &&
-    turnFailed({
-      status: result.status,
-      subtype: result.subtype,
-      cancelled: result.cancelled === true,
-      denied,
-      // The limit is checked below.
-      limited: false,
-    })
-  // A cancel or a deny of an older turn never hides a real `failed` state.
-  return (
-    !cutWaits &&
-    !limited &&
-    (state === "failed" || (noTurnRuns && resultFailed))
-  )
+  return summaryTurnFailed(summaryPartOf(input), input.now)
 }
 
 /**
  * Who owns the next step of a thread: the first case of the table of spec
- * 5.8 that holds wins. It never throws.
+ * 5.8 that holds wins. It never throws. The "you" rows that read only the
+ * summary come from `needsYouCaseOf` of the protocol (protocol spec 5.18),
+ * so for one seen mark the row and the mark on the wire agree.
  */
 export function ownerOf(input: OwnerInput): OwnerLabel {
   const { state } = input
@@ -427,18 +403,6 @@ export function ownerOf(input: OwnerInput): OwnerLabel {
   const card = input.openCard ?? null
   const answer = input.lastCardAnswer ?? null
   const prs = (input.pullRequests ?? []).filter((pr) => pr.state === "open")
-  const unseen = (input.lastSeq ?? 0) > (input.seenSeq ?? 0)
-  // `ended` takes no more messages, so it gets only the Done row.
-  const noTurnRuns = state === "idle" || state === "failed"
-
-  const cutLine =
-    noTurnRuns && result !== null ? CUT_WAITS.get(result.subtype) : undefined
-  // A limit holds until its reset (spec 5.8). After it, the label is the
-  // one with no limit.
-  const limit =
-    noTurnRuns && input.limit != null && limitHolds(input.limit, input.now)
-      ? input.limit
-      : null
   const denied = answer?.answer === "deny" && result?.status === "error"
   const failed = lastTurnFailed(input)
 
@@ -456,20 +420,42 @@ export function ownerOf(input: OwnerInput): OwnerLabel {
   if (state === "waiting" && card?.kind === "question") {
     return needsYou(card.question, cardActions(card), "question")
   }
-  if (state === "waiting") return needsYou("Waits for you", [OPEN], "waiting")
-  if (cutLine !== undefined) return needsYou(cutLine, [OPEN], "cut-turn")
-  if (limit !== null) {
-    return needsYou(limitText(limit, input.timeZone), [OPEN], "limit")
+  const need = needsYouCaseOf(summaryPartOf(input), {
+    seenSeq: input.seenSeq ?? 0,
+    ...(input.now === undefined ? {} : { now: input.now }),
+  })
+  switch (need) {
+    case "waiting":
+      return needsYou("Waits for you", [OPEN], "waiting")
+    case "cut-turn":
+      return needsYou(
+        cutTurnLine(result?.subtype ?? "") ?? "",
+        [OPEN],
+        "cut-turn",
+      )
+    case "limit":
+      return needsYou(
+        input.limit == null ? "" : limitText(input.limit, input.timeZone),
+        [OPEN],
+        "limit",
+      )
+    case "failed-unseen":
+      return stuck === undefined
+        ? needsYou("The run failed", [RETRY], "failed-unseen")
+        : needsYou(
+            stuckText(stuck),
+            [askToFix(stuck), OPEN],
+            "failed-check-unseen",
+          )
+    case "failed-check":
+      // The mark found a failed check that no agent fixes, so `stuck` is set.
+      if (stuck !== undefined) {
+        return needsYou(stuckText(stuck), [askToFix(stuck)], "failed-check")
+      }
+      break
+    case null:
+      break
   }
-  if (failed && unseen && stuck !== undefined) {
-    return needsYou(
-      stuckText(stuck),
-      [askToFix(stuck), OPEN],
-      "failed-check-unseen",
-    )
-  }
-  if (failed && unseen)
-    return needsYou("The run failed", [RETRY], "failed-unseen")
   if (failed && stuck === undefined) {
     return {
       who: "none",
@@ -509,9 +495,6 @@ export function ownerOf(input: OwnerInput): OwnerLabel {
       actions: [],
       case: "stopped",
     }
-  }
-  if (stuck !== undefined && state !== "ended") {
-    return needsYou(stuckText(stuck), [askToFix(stuck)], "failed-check")
   }
   if (ready !== undefined) {
     return {
@@ -559,10 +542,10 @@ export function ownerOf(input: OwnerInput): OwnerLabel {
 
 /**
  * The "needs you" rule of spec 5.8: `ownerOf` gives `you`, and the thread is
- * not snoozed. The shared core holds the snooze; `ownerOf` does not read it.
+ * neither snoozed nor settled. `ownerOf` reads none of the two.
  */
-export function countsAsNeedsYou(owner: OwnerLabel, snoozed: boolean): boolean {
-  return owner.who === "you" && !snoozed
+export function countsAsNeedsYou(owner: OwnerLabel, held: boolean): boolean {
+  return owner.who === "you" && !held
 }
 
 // --- The input from the stream ----------------------------------------------
@@ -585,7 +568,7 @@ export function ownerFactsOf(
   const { lastResult, limit, lastCardAnswer } = summaryFactsOf(entries)
   return {
     openCard: openCardOf(entries),
-    lastSeq: entries.at(-1)?.seq ?? 0,
+    lastSeq: entries.findLast((e) => e.event.type !== "reminder")?.seq ?? 0,
     lastResult,
     limit,
     lastCardAnswer,

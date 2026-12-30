@@ -7,7 +7,7 @@
 //
 // Only a package drives the launch agent: it carries the runner binary
 // (desktop/scripts/package.ts). A dev build, and any check that points the
-// bridge at a fake runner (AGENTS_DESKTOP_RUNNER_SOCKET), call none of these
+// bridge at a fake runner (TILLER_DESKTOP_RUNNER_SOCKET), call none of these
 // functions, so no check can load the launch agent of the Mac.
 
 import {
@@ -19,7 +19,7 @@ import {
   type LaunchAgent,
   type RemovedFlag,
   type UpdateResult,
-} from "@jrnxf/agents/runner/launchd"
+} from "@jrnxf/tiller/runner/launchd"
 import { app, shell } from "electron"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -292,8 +292,8 @@ function launchAgentOf(removed: RemovedFlag): LaunchAgent | null {
   if (!app.isPackaged || runnerSocket() !== RUNNER_SOCKET) return null
   // A hidden check, or a run on a data folder of its own, must not drive the
   // launch agent of the Mac: it would not see the owner's removed mark.
-  if (process.env.AGENTS_DESKTOP_HIDDEN === "1") return null
-  if (process.env.AGENTS_DESKTOP_DATA !== undefined) return null
+  if (process.env.TILLER_DESKTOP_HIDDEN === "1") return null
+  if (process.env.TILLER_DESKTOP_DATA !== undefined) return null
   const bundled = join(process.resourcesPath, ...BUNDLED_RUNNER)
   if (!existsSync(bundled)) return null
   return makeLaunchAgent({ bundled, removed, bundleId: APP_ID })

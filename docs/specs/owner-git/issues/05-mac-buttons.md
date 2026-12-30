@@ -1,6 +1,6 @@
 # The buttons and dialogs on the Mac
 
-Status: not built.
+Status: built.
 
 Wave 3. Spec: [the owner's git buttons](../spec.md), sections 5.1 to 5.5, and decisions 6.2.1 and 6.2.2. Thread screens: [the screens of a thread](../../thread-screens/spec.md), section 5.7.
 

@@ -1,0 +1,66 @@
+import { expect, test } from "bun:test"
+
+import { groupByPlace, moveGroup, orderGroups, shortNames } from "./groups"
+import { summary } from "./summaries.fixtures"
+
+import type { ListThread } from "./join"
+
+/** The groups of one thread for each repository, newest first. */
+function groups(...repositories: string[]) {
+  const threads: ListThread[] = repositories.map((repository) => ({
+    source: "runner",
+    place: "mac",
+    summary: summary({ place: { repository } }),
+  }))
+  return groupByPlace(threads)
+}
+
+const keys = (list: readonly { key: string }[]) => list.map((g) => g.key)
+
+// Bug: a new repository lands under the groups that the owner sorted, out
+// of sight, and a repository that left leaves a hole in the order.
+test("a new repository enters at the top, and one that left leaves no hole", () => {
+  const order = ["example/b", "example/gone", "example/a"]
+  expect(
+    keys(orderGroups(groups("example/a", "example/new", "example/b"), order)),
+  ).toEqual(["example/new", "example/b", "example/a"])
+})
+
+// Bug: a move while the "Needs you" filter hides a repository drops that
+// repository's place, so it jumps when the filter turns off.
+test("a move keeps the place of a group that does not show", () => {
+  const order = ["example/a", "example/hidden", "example/b", "example/c"]
+  const shown = ["example/a", "example/b", "example/c"]
+  const next = moveGroup(order, order, shown, "example/c", 0)
+  expect(next).toEqual([
+    "example/c",
+    "example/hidden",
+    "example/a",
+    "example/b",
+  ])
+  expect(
+    keys(orderGroups(groups("example/a", "example/b", "example/c"), next)),
+  ).toEqual(["example/c", "example/a", "example/b"])
+})
+
+// Bug: with no saved order, a move under the "Needs you" filter pushes the
+// groups that it hides to the top, so a group that the owner did not move
+// falls from 2nd to 4th when the filter turns off.
+test("a move under a filter keeps the hidden groups in place", () => {
+  const all = ["example/a", "example/b", "example/c", "example/d"]
+  const next = moveGroup([], all, ["example/b", "example/d"], "example/d", 0)
+  expect(keys(orderGroups(groups(...all), next))).toEqual([
+    "example/a",
+    "example/d",
+    "example/c",
+    "example/b",
+  ])
+})
+
+// Bug: two projects with the same repository name read as one project in the
+// list, because each short name drops its owner.
+test("a short name keeps its owner when another project has the same name", () => {
+  expect([
+    ...shortNames(groups("example/a", "other/A", "example/b")).values(),
+  ]).toEqual(["example/a", "other/A", "b"])
+})

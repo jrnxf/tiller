@@ -38,11 +38,11 @@ case "$1" in
 esac
 line=$(printf '%s\\n' "$1" | grep 'key fingerprint is:\\{0,1\\} SHA256:' | head -n 1)
 fingerprint=$(printf '%s\\n' "$line" | sed 's/.*key fingerprint is:\\{0,1\\} \\(SHA256:[A-Za-z0-9+/=]*\\).*/\\1/')
-if [ -n "\${AGENTS_TRUST_OUT:-}" ]; then
-  printf '%s\\n' "$line" > "$AGENTS_TRUST_OUT"
+if [ -n "\${TILLER_TRUST_OUT:-}" ]; then
+  printf '%s\\n' "$line" > "$TILLER_TRUST_OUT"
   exit 1
 fi
-if [ -z "$fingerprint" ] || [ "$fingerprint" != "\${AGENTS_TRUST_FINGERPRINT:-}" ]; then
+if [ -z "$fingerprint" ] || [ "$fingerprint" != "\${TILLER_TRUST_FINGERPRINT:-}" ]; then
   exit 1
 fi
 printf '%s\\n' "$fingerprint"
@@ -122,7 +122,7 @@ export async function readHostKey(call: TrustCall): Promise<ReadKeyResult> {
       host: call.host,
       command: ["true"],
       extra: [...TRUST_OPTIONS, ...(call.extra ?? [])],
-      env: askpassEnv(askpass, { AGENTS_TRUST_OUT: out }),
+      env: askpassEnv(askpass, { TILLER_TRUST_OUT: out }),
       timeoutMs: call.timeoutMs,
     })
     if (result.status === 0) return { ok: true, key: null }
@@ -175,7 +175,7 @@ export async function trustHostKey(
     host: call.host,
     command: ["true"],
     extra: [...TRUST_OPTIONS, ...(call.extra ?? [])],
-    env: askpassEnv(askpass, { AGENTS_TRUST_FINGERPRINT: call.fingerprint }),
+    env: askpassEnv(askpass, { TILLER_TRUST_FINGERPRINT: call.fingerprint }),
     timeoutMs: call.timeoutMs,
   })
   if (result.status === 0) return { ok: true }

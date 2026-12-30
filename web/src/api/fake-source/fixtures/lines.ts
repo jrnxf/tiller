@@ -5,7 +5,7 @@ import type {
   Capabilities,
   PlaceChanges,
   ThreadState,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 import type { FakeGaps } from "../store"
 

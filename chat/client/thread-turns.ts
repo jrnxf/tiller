@@ -11,8 +11,11 @@ import {
   fromSdkName,
   prLinkEventSchema,
   prMergeCancelledEventSchema,
+  reminderEventSchema,
   replayQuestions,
   runCancelEventSchema,
+  taskStoppedEventSchema,
+  tasksEndedEventSchema,
   turnEndFacts,
   turnEndsOf,
   threadStartEventSchema,
@@ -22,10 +25,15 @@ import {
   type SessionState,
   type ThreadPlace,
   type PrLinkEvent,
+  type TasksEndedEvent,
   type ThreadStartEvent,
   type TurnFold,
   type UserMessageEvent,
 } from "../protocol"
+import {
+  automationReceiptOf,
+  type AutomationReceipt,
+} from "./automation-receipts"
 import { cutLineOf, type CutLine } from "./cut-turn"
 import { failedLineOf, type FailedLine } from "./failed-line"
 import {
@@ -37,6 +45,7 @@ import {
 import { classifyCall, shortPath, workFolder } from "./outline"
 import { limitHolds, limitWindowName, resetClockTime } from "./owner-label"
 import { closedQuestionOf, type AnsweredQuestion } from "./question-card"
+import { noticeFromOf, type NoticeFrom } from "./sender"
 import {
   activeMs,
   buildTurns,
@@ -100,20 +109,13 @@ export type LiveRow = {
   ms: number
 }
 
-/**
- * Who sent a message that is not the owner's words (spec 5.8): a thread of
- * this runner, the watch of a pull request, or a sender of a newer runner.
- */
-export type NoticeFrom =
-  | { kind: "thread"; thread: string }
-  | { kind: "watch"; repository: string; number: number }
-  | { kind: "other" }
-
 /** A `user.message` with `from`: a notice row, never a message of the owner. */
 export type ThreadNotice = {
   from: NoticeFrom
   /** The stored text, as it is. */
   text: string
+  /** When it came to the thread. */
+  at: number | null
 }
 
 /** "Opened #421": a pull request that the turn linked (spec 5.9). */
@@ -143,7 +145,28 @@ export type ThreadLine = {
     | "unanswered"
     /** The owner skipped a question of the agent. */
     | "skipped"
+    /** The owner stopped a task in the background (`task.stopped`). */
+    | "taskStop"
+    /** A new agent process ended tasks in the background (`tasks.ended`). */
+    | "taskEnd"
   text: string
+}
+
+/**
+ * The line of a reminder (automations spec 5.6). It joins the turn before it
+ * and shows under it: no model ran for it, and it is no part of the work.
+ */
+export type ReminderLine = {
+  /** The `seq` of its entry. */
+  seq: number
+  text: string
+  /** When it was due. */
+  dueAt: number
+  /**
+   * When it came to the thread, for a line that came more than 1m after its
+   * due time, as when the Mac was asleep. Null for a line on time.
+   */
+  shownAt: number | null
 }
 
 /** What a closed card leaves in its turn: a line, or an answered question. */
@@ -152,6 +175,19 @@ export type ThreadAnswer = ThreadLine | AnsweredQuestion
 export type ThreadTurn = {
   /** The turn id of the runner. */
   id: string
+  /**
+   * Who started the turn when no message did (runner spec 5.13): `task`
+   * for a turn that the agent started at the end of a task in the
+   * background. Such a turn shows its marker line in place of a bubble.
+   * Null for a turn of a message, and for an origin that the app does not
+   * know.
+   */
+  origin: "task" | null
+  /**
+   * The lines under the message, before the work: a new process that the
+   * message started ended tasks in the background (`tasks.ended`).
+   */
+  startLines: ThreadLine[]
   /** The messages of the owner in the turn, in order. */
   messages: UserMessageEvent[]
   /**
@@ -177,9 +213,10 @@ export type ThreadTurn = {
   /**
    * The line at the top of the work of the turn: "Working 12s" while `live`,
    * then "Worked for 13s · 2 child threads" in the same place, so the end of
-   * the turn moves nothing (the T3 Code model of the streaming survey). Null
-   * for a turn that did no work and said nothing. `children` counts the
-   * `thread.start` calls of the turn.
+   * the turn moves nothing (the T3 Code model of the streaming survey). It
+   * shows from the send. A turn of text alone loses it at its first word,
+   * so it has no fold once it ends.
+   * `children` counts the `thread.start` calls of the turn.
    */
   fold: {
     workMs: number
@@ -231,6 +268,14 @@ export type ThreadTurn = {
   lineEnds: boolean
   /** The pull requests that the turn opened or linked, in log order. */
   pullRequests: PullRequestLine[]
+  /** The reminders that came during the turn or after it, in log order. */
+  reminders: ReminderLine[]
+  /**
+   * What the turn did to reminders and automations, in log order. Each one
+   * shows as a card in the place of its step, so `steps` leaves that out. A
+   * call that failed has no entry, and its step stays.
+   */
+  receipts: AutomationReceipt[]
   /**
    * The line of each answered card of the turn, in the order of the cards
    * (spec 5.4). An open card has none: it shows as a card.
@@ -282,26 +327,6 @@ function isUserMessage(event: SessionEvent): event is UserMessageEvent {
   return event.type === "user.message"
 }
 
-/**
- * Who sent a message, or null for the owner. A message with any `from` is
- * a notice: a kind that this app does not know never reads as the owner's.
- */
-export function noticeFromOf(message: UserMessageEvent): NoticeFrom | null {
-  const from = message.from
-  if (from === undefined) return null
-  if (from.kind === "thread" && "thread" in from) {
-    return { kind: "thread", thread: String(from.thread) }
-  }
-  if (from.kind === "watch" && "number" in from && "repository" in from) {
-    return {
-      kind: "watch",
-      repository: String(from.repository),
-      number: Number(from.number),
-    }
-  }
-  return { kind: "other" }
-}
-
 /** The name of a tool as its definition names it: `thread.start`. */
 function toolNameOf(name: string | null): string | null {
   if (name === null || !name.startsWith("mcp__")) return name
@@ -310,6 +335,11 @@ function toolNameOf(name: string | null): string | null {
   } catch {
     return name
   }
+}
+
+/** Whether a step is a call that sends a message to a thread. */
+export function isThreadSend(step: StreamStep): boolean {
+  return step.kind === "tool" && toolNameOf(step.toolName) === "thread.send"
 }
 
 /** A list of strings, or none. */
@@ -841,6 +871,25 @@ function httpsUrl(url: string): string | null {
   }
 }
 
+/** A line that comes later than this after its due time shows both times. */
+const REMINDER_LATE_MS = 60_000
+
+/** The line of a `reminder` entry, or null for an entry that does not parse. */
+function reminderLineOf({ seq, at, event }: ThreadEntry): ReminderLine | null {
+  if ((event.type as string) !== "reminder") return null
+  const parsed = reminderEventSchema.safeParse(event)
+  if (!parsed.success) return null
+  const { text, dueAt } = parsed.data
+  const late = at !== null && at - dueAt > REMINDER_LATE_MS
+  return { seq, text, dueAt, shownAt: late ? at : null }
+}
+
+/**
+ * The id of the group of the reminders before the first turn of a log. It is
+ * no turn: it never runs, and it shows only its lines.
+ */
+const NO_TURN = "no-turn"
+
 /** The entries of each turn, in the order of the first entry of each. */
 function byTurn(entries: readonly ThreadEntry[]): Map<string, ThreadEntry[]> {
   const turns = new Map<string, ThreadEntry[]>()
@@ -852,11 +901,15 @@ function byTurn(entries: readonly ThreadEntry[]): Map<string, ThreadEntry[]> {
       entry.turn ??
       (type === "pr.link" ||
       type === "pr.merge.cancelled" ||
-      type === "restart.failed"
+      type === "restart.failed" ||
+      type === "task.stopped" ||
+      type === "tasks.ended"
         ? last
-        : null)
+        : type === "reminder"
+          ? (last ?? NO_TURN)
+          : null)
     if (turn === null) continue
-    last = turn
+    if (turn !== NO_TURN) last = turn
     const own = turns.get(turn)
     if (own === undefined) turns.set(turn, [entry])
     else own.push(entry)
@@ -874,6 +927,89 @@ function startsTurn(entry: ThreadEntry | undefined): boolean {
   return type === "user.message" || type === "run.start"
 }
 
+/** The `run.start` of a turn that the agent started at the end of a task. */
+function isTaskStart(event: { type: string }): boolean {
+  return event.type === "run.start" && field(event, "origin") === "task"
+}
+
+/** The most tasks that one line names. The rest go into a count. */
+const NAMED_TASKS = 3
+
+/** A task description as a code span: one line, no backtick, cut long. */
+function codeSpan(text: string): string {
+  const line = text.replaceAll("`", "'").replace(/\s+/g, " ").trim()
+  const cut = line.length > 60 ? `${line.slice(0, 59)}…` : line
+  return `\`${cut === "" ? "a task" : cut}\``
+}
+
+/** "You stopped `bun run dev`.": the line of a `task.stopped` entry. */
+export function taskStopLine(event: { type: string }): ThreadLine | null {
+  const parsed = taskStoppedEventSchema.safeParse(event)
+  if (!parsed.success) return null
+  return {
+    kind: "taskStop",
+    text: `You stopped ${codeSpan(parsed.data.description)}.`,
+  }
+}
+
+const OPTION_WORDS: Readonly<Record<string, string>> = {
+  model: "model",
+  mode: "mode",
+  effort: "effort",
+}
+
+/** The first sentence of a `tasks.ended` line: why a new process started. */
+function tasksEndedWhy(event: TasksEndedEvent): string {
+  switch (event.reason) {
+    case "option": {
+      const words = (event.options ?? []).flatMap((option) => {
+        const word = OPTION_WORDS[option]
+        return word === undefined ? [] : [word]
+      })
+      if (words.length === 0) return "An option change needed a new process."
+      const named =
+        words.length === 1
+          ? words[0]
+          : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`
+      return `The new ${named} needed a new process.`
+    }
+    case "refused":
+      return "The agent refused an option change, so it needed a new process."
+    case "folder":
+      return "A link took the place of the folder of the copies, so the agent needed a new process."
+    case "trust":
+      return "You took back the trust of the folder, so the agent needed a new process."
+    case "resume":
+      return "A resume of another session needed a new process."
+    case "session":
+      return "A message started a fresh session, so the agent needed a new process."
+    default:
+      return "The agent needed a new process."
+  }
+}
+
+/**
+ * "The new model needed a new process. It ended 1 background task: `bun
+ * run dev`.": the line of a `tasks.ended` entry (thread screens issue 13).
+ */
+export function tasksEndedLine(event: { type: string }): ThreadLine | null {
+  const parsed = tasksEndedEventSchema.safeParse(event)
+  if (!parsed.success || parsed.data.tasks.length === 0) return null
+  const { tasks } = parsed.data
+  const named = tasks.slice(0, NAMED_TASKS).map((t) => codeSpan(t.description))
+  const more = tasks.length - named.length
+  const list =
+    more > 0 ? `${named.join(", ")} and ${more} more` : named.join(", ")
+  const count =
+    tasks.length === 1
+      ? "1 background task"
+      : `${tasks.length} background tasks`
+  return {
+    kind: "taskEnd",
+    text: `${tasksEndedWhy(parsed.data)} It ended ${count}: ${list}.`,
+  }
+}
+
 /** The event ends its turn: a stop, or a result that the runner did not defer. */
 function endsTurn(event: { type: string }): boolean {
   return (
@@ -887,11 +1023,12 @@ function isEnded(entries: readonly ThreadEntry[]): boolean {
 }
 
 /**
- * The turn that runs now: the turn of the last `user.message`, while no
- * stop and no result that was not deferred ended it. Null when none runs.
- * A cut turn can write entries (a cost, an approval update) after the
- * next message, so only a message starts a turn. The fake source and the
- * thread panel share this rule.
+ * The turn that runs now: the turn of the last `user.message` or task
+ * turn start, while no stop and no result that was not deferred ended it.
+ * Null when none runs. A cut turn can write entries (a cost, an approval
+ * update) after the next message, so only a message or the `run.start` of
+ * a task turn starts a turn. The fake source and the thread panel share
+ * this rule.
  */
 export function runningTurnOf(
   entries: Iterable<{ turn?: string | null; event: { type: string } }>,
@@ -900,7 +1037,7 @@ export function runningTurnOf(
   let last: string | null = null
   for (const { event, turn } of entries) {
     if (turn === undefined || turn === null) continue
-    if (event.type === "user.message") last = turn
+    if (event.type === "user.message" || isTaskStart(event)) last = turn
     if (endsTurn(event)) ended.add(turn)
   }
   return last !== null && !ended.has(last) ? last : null
@@ -1003,7 +1140,7 @@ export function threadTurns(
   const queued = log.state?.queued.length ?? 0
   const tail = (log.before ?? null) !== null
   const grouped = [...byTurn(log.entries)].filter(
-    ([, entries]) => !tail || startsTurn(entries[0]),
+    ([id, entries]) => !tail || id === NO_TURN || startsTurn(entries[0]),
   )
   const shared =
     cache === undefined ? "" : sharedKey(log.entries[0], updates, questions)
@@ -1072,19 +1209,28 @@ export function threadTurns(
     callsCache: TurnsCache | undefined,
   ): { turn: ThreadTurn; usesNow: boolean } {
     const view = log.turns.get(id)
-    const running = working && !isEnded(entries)
+    const running = working && id !== NO_TURN && !isEnded(entries)
     const waiting = running && waitsForOwner(entries, updates, questions)
     const waits = [...(view?.waits ?? []), ...approvalWaits(entries)]
     const { main, subagentOf } = placeSteps(view?.steps ?? emptyRun)
     // A stop ends the work at its `run.cancel`. The `result` comes later:
     // after the driver ends, and after the next message for "Send now".
     const stopAt = entries.find((e) => e.event.type === "run.cancel")?.at
+    // The work of a turn counts from the message that started it, as Claude
+    // Code and Codex count from the send. The `run.start` of the agent
+    // comes up to about 3s later, while its process starts, so the header
+    // and the "Working" line counted 2s behind the thread list.
+    const askedAt =
+      entries.find((e) => isUserMessage(e.event) && e.at !== null)?.at ?? null
+    const ranAt = view?.startedAt ?? null
+    const startedAt =
+      askedAt !== null && (ranAt === null || askedAt < ranAt) ? askedAt : ranAt
     const calls = buildTurns(
       {
         view: {
           steps: main,
           waits,
-          startedAt: view?.startedAt ?? null,
+          startedAt,
           endedAt: stopAt ?? view?.endedAt ?? null,
         },
         subagentOf,
@@ -1094,11 +1240,17 @@ export function threadTurns(
       },
       callsCache,
     )
-    const workMs = workedMs(
-      calls.map((turn) => ({ turn, failedStep: null })),
-      now,
-      running,
-    )
+    // A turn with no step yet has no call to time, but it works from its
+    // start: the header and the "Working" line stood at 0s until the first
+    // step, about 3s with Claude.
+    const workMs =
+      calls.length === 0 && running && startedAt !== null
+        ? activeMs(startedAt, now, waits)
+        : workedMs(
+            calls.map((turn) => ({ turn, failedStep: null })),
+            now,
+            running,
+          )
     const folder = placeFolder ?? workFolder(main)
     const cut = cutLineOf(
       entries.map((e) => e.event),
@@ -1151,19 +1303,36 @@ export function threadTurns(
         !(repeats && s === last),
     )
     const inNotes = new Set(notes)
+    const receipts = entries.flatMap((entry) => {
+      const receipt = automationReceiptOf(entry)
+      return receipt === null ? [] : [receipt]
+    })
+    const inReceipts = new Set(receipts.map((receipt) => receipt.toolUseId))
+    const hasCard = (s: StreamStep) =>
+      s.kind === "tool" && s.toolUseId !== null && inReceipts.has(s.toolUseId)
+    // A text with no word yet is no step: else a reply of text alone shows
+    // a fold for the moment between its start and its first word.
     const shown = own.filter(
       (s) =>
         s !== answerStep &&
         !inNotes.has(s) &&
+        !hasCard(s) &&
+        !(s.kind === "text" && s.text.trim() === "") &&
         !(s.kind !== "tool" && s.text.trim() === "" && s.status !== "running"),
     )
     // A stopped turn leaves its call open: its time ends with the stop.
-    // An entry with no turn that `byTurn` put here (a `pr.link` or a
-    // `restart.failed`) does not end the time of the turn.
+    // An entry with no turn that `byTurn` put here (a `pr.link`, a
+    // `restart.failed` or a `reminder`) does not end the time of the turn.
     const end = running
       ? now
       : (stopAt ??
-        entries.findLast((e) => e.at !== null && e.turn !== null)?.at ??
+        entries.findLast(
+          (e) =>
+            e.at !== null &&
+            e.turn !== null &&
+            // It can come after the end of its turn.
+            (e.event.type as string) !== "automation.link",
+        )?.at ??
         now)
     const steps = shown.map((s) => threadStep(s, folder, waits, end))
     // The end of the turn, by the fold that the runner sets `failed` with,
@@ -1173,9 +1342,10 @@ export function threadTurns(
     const refusals = refusalLines(entries)
     const limit = limitLine(turnEnd, clock)
     const said = entries.map((e) => e.event).filter(isUserMessage)
-    const notices = said.flatMap((message): ThreadNotice[] => {
-      const from = noticeFromOf(message)
-      return from === null ? [] : [{ from, text: message.text }]
+    const notices = entries.flatMap(({ event, at }): ThreadNotice[] => {
+      if (!isUserMessage(event)) return []
+      const from = noticeFromOf(event)
+      return from === null ? [] : [{ from, text: event.text, at }]
     })
     const stopped = stoppedLine(entries, log.entries, notices)
     // The stored text of each step, so a text finds it in one lookup.
@@ -1186,8 +1356,29 @@ export function threadTurns(
         stepEnds.set(step, entry)
       }
     }
+    // A `tasks.ended` before the end of the turn came with its message: it
+    // shows under the message. One after the end shows at the end, as a
+    // task turn that could not run ended the live query then.
+    const endSeq =
+      entries.find(({ event }) => endsTurn(event))?.seq ??
+      Number.POSITIVE_INFINITY
+    const startLines: ThreadLine[] = []
+    const taskLines: ThreadLine[] = []
+    for (const entry of entries) {
+      const type = entry.event.type as string
+      if (type === "task.stopped") {
+        const line = taskStopLine(entry.event)
+        if (line !== null) taskLines.push(line)
+      } else if (type === "tasks.ended") {
+        const line = tasksEndedLine(entry.event)
+        if (line === null) continue
+        if (entry.seq < endSeq) startLines.push(line)
+        else taskLines.push(line)
+      }
+    }
     const lines = [
       ...refusals,
+      ...taskLines,
       ...entries.flatMap(({ event }): ThreadLine[] => {
         if ((event.type as string) !== "pr.merge.cancelled") return []
         const parsed = prMergeCancelledEventSchema.safeParse(event)
@@ -1208,7 +1399,7 @@ export function threadTurns(
       updates,
       questions,
       shownQuestions,
-      // A call with no step (a hub tool) runs while its turn runs. The
+      // A call with no step (a tool of the host) runs while its turn runs. The
       // call of a subagent is no step of `main`, so look in all steps.
       (toolUseId) => {
         const call = view?.steps.find((s) => s.toolUseId === toolUseId)
@@ -1244,6 +1435,8 @@ export function threadTurns(
           )
     const turn: ThreadTurn = {
       id,
+      origin: entries.some((e) => isTaskStart(e.event)) ? "task" : null,
+      startLines,
       messages: said.filter((message) => noticeFromOf(message) === null),
       notices,
       calls,
@@ -1251,11 +1444,16 @@ export function threadTurns(
       running,
       waiting,
       workMs,
+      // The line says "Working" from the send, so the turn has a live mark
+      // before its first step (the streaming survey: 8 of 10 show a word at
+      // once). The first step takes the line in place. A turn of text alone
+      // has nothing to open: its first word takes the place of the line,
+      // and it has no fold once it ends.
       fold:
-        !running &&
         steps.length === 0 &&
-        notes.length === 0 &&
-        answerStep === null
+        // The card took the place of the only step: the time stays.
+        !own.some(hasCard) &&
+        !(running && answerStep === null && notes.length === 0)
           ? null
           : {
               workMs,
@@ -1285,6 +1483,11 @@ export function threadTurns(
         const line = pullRequestLineOf(event)
         return line === null ? [] : [line]
       }),
+      reminders: entries.flatMap((entry) => {
+        const line = reminderLineOf(entry)
+        return line === null ? [] : [line]
+      }),
+      receipts,
       answers,
       cut,
       failed,
@@ -1368,6 +1571,8 @@ export type ThreadStatus =
   | { kind: "working"; ms: number | null }
   | { kind: "approval" }
   | { kind: "question" }
+  /** The session waits for the owner, and the log holds no open card. */
+  | { kind: "waiting" }
   | { kind: "done" }
   | { kind: "failed" }
 
@@ -1407,8 +1612,9 @@ export function summaryStatus(
 }
 
 /**
- * The state pill: "Approval" or "Question" while a card waits, "Working"
- * while the session state is `running` or `waiting`, else "Done" or
+ * The state pill: "Approval" or "Question" while a card waits, "Waiting"
+ * while the session state is `waiting` with no open card in the log (as the
+ * thin row says "Waiting"), "Working" while it is `running`, else "Done" or
  * "Failed". The live state decides, not the entries: the state can say
  * `running` before the entry of the turn comes, or after its `result`.
  * With no state yet, a turn with no end gives "Working".
@@ -1421,12 +1627,13 @@ export function threadStatus(
   const card = openCardOf(log.entries)
   if (card !== null) return cardStatus(card)
   const state = log.state?.state
+  // The runner sends a card entry before the state that waits on it, so a
+  // wait with no card here is one whose card the log does not hold.
+  if (state === "waiting") return { kind: "waiting" }
   const running = turns.findLast((t) => t.running)
   // With no state yet, the entries are all the view has.
   const working =
-    state === undefined
-      ? running !== undefined
-      : state === "running" || state === "waiting"
+    state === undefined ? running !== undefined : state === "running"
   // With no live turn (the state runs before the entry of the turn, or after
   // its `result`), the pill shows no time: a "0s" would be false.
   if (working) return { kind: "working", ms: running?.workMs ?? null }

@@ -8,7 +8,7 @@
 // real one. The reasons that only issue 15 gives (`stopping`, `removed`)
 // come from a fake 503 of the fake runner, in the shape of the bridge.
 
-import { PROTOCOL_VERSION } from "@jrnxf/agents/chat/protocol"
+import { PROTOCOL_VERSION } from "@jrnxf/tiller/chat/protocol"
 import { expect, test, type Page } from "@playwright/test"
 
 import {
@@ -45,7 +45,7 @@ test.beforeAll(async () => {
   // The runner is down when the app starts.
   await runner.down()
   hidden = await startHiddenApp({
-    env: { AGENTS_DESKTOP_RUNNER_SOCKET: runner.path },
+    env: { TILLER_DESKTOP_RUNNER_SOCKET: runner.path },
   })
   ;({ page } = hidden)
 })

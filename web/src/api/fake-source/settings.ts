@@ -4,11 +4,11 @@
 import {
   applySettingsPatch,
   DEFAULT_RUNNER_SETTINGS,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 import {
   runnerSettingsPatchSchema,
   type RunnerSettings,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 import { problem, type FakeModule } from "./http"
 

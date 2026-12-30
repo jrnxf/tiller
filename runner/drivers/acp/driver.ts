@@ -31,7 +31,7 @@ import {
   trustedFile,
 } from "../../system/tools"
 import { cleanChoices } from "../../thread/choices"
-import { TOOL_SERVERS } from "../../tools/tool"
+import { servedTools } from "../../tools/tool"
 import { endProcessGroup, killGroup } from "../claude/process"
 import { scrubSecrets } from "../scrub"
 import { makeAcpMap, noTokens, type MapOut } from "./map"
@@ -41,7 +41,7 @@ import type {
   Draft,
   ResultEvent,
   TokenCounts,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 import type { ThreadSettings } from "../../thread/host"
 
@@ -124,11 +124,21 @@ export function acpThreadOptions({
  * it, so the session frame shows them again after a restart.
  */
 export type AcpData = {
+  /** Empty after the start of a fresh session that gave no id yet. */
   sessionId: string
   nextStep: number
+  /**
+   * The folder that the session started in. An agent keeps its sessions by
+   * folder, so a resume needs the same one. Absent in data saved before
+   * runner issue 24.
+   */
+  cwd?: string
   modes?: DriverChoice[]
   models?: DriverChoice[]
 }
+
+/** How a turn starts: in the session as it is, in a new one, or as a resume. */
+type How = "go on" | "fresh" | "resume"
 
 function isChoices(value: unknown): value is DriverChoice[] {
   return (
@@ -146,8 +156,8 @@ function isChoices(value: unknown): value is DriverChoice[] {
 export function isAcpData(data: DriverData): data is AcpData {
   return (
     typeof data["sessionId"] === "string" &&
-    data["sessionId"] !== "" &&
     typeof data["nextStep"] === "number" &&
+    (data["cwd"] === undefined || typeof data["cwd"] === "string") &&
     (data["modes"] === undefined || isChoices(data["modes"])) &&
     (data["models"] === undefined || isChoices(data["models"]))
   )
@@ -169,6 +179,11 @@ export type AcpDriverOptions = {
   agent: AcpAgent
   /** The place of the thread. */
   cwd: string
+  /**
+   * Runs before each start of the agent process, such as the call that makes
+   * `cwd`. A throw ends the turn with its cause.
+   */
+  beforeStart?: () => void
   /** The picks of the thread, read at the start of each turn. */
   options: () => AcpOptions
   /** The saved data of the thread, for a driver made after a restart. */
@@ -387,7 +402,7 @@ export function makeAcpDriver(
   const write = config.log ?? ((line: string) => console.warn(line))
   const log = (line: string) => write(redact(line))
 
-  let sessionId: string | null = config.data?.sessionId ?? null
+  let sessionId: string | null = config.data?.sessionId || null
   const map = makeAcpMap({
     now,
     nextStep: config.data?.nextStep ?? 1,
@@ -428,7 +443,10 @@ export function makeAcpDriver(
   }
 
   function save() {
-    if (sessionId === null) return
+    if (sessionId !== null) saveAs(sessionId)
+  }
+
+  function saveAs(sessionId: string) {
     // Only a change of the lists goes on: `save` runs a few times a turn.
     const lists = JSON.stringify([modes, models])
     if (lists !== toldLists) {
@@ -438,6 +456,7 @@ export function makeAcpDriver(
     sink.saved({
       sessionId,
       nextStep: map.nextStep(),
+      cwd: config.cwd,
       ...(modes.length > 0 ? { modes } : {}),
       ...(models.length > 0 ? { models } : {}),
     })
@@ -708,10 +727,10 @@ export function makeAcpDriver(
     if (tools === undefined) return []
     const value = `Bearer ${tools.token}`
     if (p.http) {
-      return TOOL_SERVERS.map((name) => ({
+      return servedTools(tools).map(({ name, url }) => ({
         type: "http",
         name,
-        url: tools.urls[name],
+        url,
         headers: [{ name: "Authorization", value }],
       }))
     }
@@ -722,13 +741,13 @@ export function makeAcpDriver(
       )
       return []
     }
-    return TOOL_SERVERS.map((name) => ({
+    return servedTools(tools).map(({ name, url }) => ({
       name,
       command: bridge.command,
       args: [...bridge.args],
       env: [
-        { name: "AGENTS_MCP_URL", value: tools.urls[name] },
-        { name: "AGENTS_MCP_TOKEN", value: tools.token },
+        { name: "TILLER_MCP_URL", value: url },
+        { name: "TILLER_MCP_TOKEN", value: tools.token },
       ],
     }))
   }
@@ -838,6 +857,7 @@ export function makeAcpDriver(
     // A refused command says why, as the check of the agent does.
     let argv: string[]
     try {
+      config.beforeStart?.()
       argv = agentCommand(agent.command, { ...process.env, ...agent.env }.PATH)
     } catch (error) {
       throw new Error(`${agent.name} did not start: ${messageOf(error)}`, {
@@ -1022,8 +1042,18 @@ export function makeAcpDriver(
     }
   }
 
-  async function run(turn: Turn, text: string, resumed: boolean) {
+  // A process holds one session, so a fresh one needs a new process. The
+  // save makes a turn after a restart start no older session.
+  async function leaveSession() {
+    if (proc !== null) await close(proc)
+    sessionId = null
+    saveAs("")
+  }
+
+  async function run(turn: Turn, text: string, how: How) {
+    const resumed = how === "resume"
     try {
+      if (how === "fresh") await leaveSession()
       if (turn.stopped) return finish(turn, stoppedEnd())
       const known = sessionId
       const p = await ensure(turn)
@@ -1079,7 +1109,7 @@ export function makeAcpDriver(
   }
 
   // It throws before it changes any state, so a rejected request did nothing.
-  function begin(id: string, message: Draft, resumed: boolean) {
+  function begin(id: string, message: Draft, how: How) {
     noAttachments(message)
     if (disposed) throw new Error("The ACP driver is closed.")
     if (turns.has(id)) throw new Error(`The turn ${id} exists already.`)
@@ -1098,7 +1128,7 @@ export function makeAcpDriver(
     turns.set(id, turn)
     live = turn
     cancelIdle()
-    last = last.then(() => run(turn, message.text, resumed))
+    last = last.then(() => run(turn, message.text, how))
   }
 
   return {
@@ -1110,19 +1140,20 @@ export function makeAcpDriver(
         ranks: {},
       }
     },
+    agent: agent.name,
     get models() {
       return [defaultChoice, ...models]
     },
-    async start(turn, message) {
-      begin(turn, message, false)
+    async start(turn, message, setup) {
+      begin(turn, message, setup?.session === "fresh" ? "fresh" : "go on")
     },
     async resume(turn, data, note) {
-      if (!isAcpData(data)) {
+      if (!isAcpData(data) || data.sessionId === "") {
         throw new Error("The saved data names no ACP session.")
       }
       if (live !== null) throw new Error(`The turn ${live.id} still runs.`)
       if (proc === null) sessionId = data.sessionId
-      begin(turn, { id: turn, text: note }, true)
+      begin(turn, { id: turn, text: note }, "resume")
     },
     async steer(id) {
       throw new Error(

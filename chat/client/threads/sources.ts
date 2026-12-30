@@ -1,25 +1,19 @@
 // The source list (desktop shell spec 5.22): the sources that the app reads,
-// each with its base URL, its kind, its info from `GET /v1/info` and its
-// connection state. The shell has the runner of this Mac, and a hub once
-// one is paired. The browser build has the host threads (spec 5.4) and the
-// hub at its own origin (hub copy spec 5.1).
+// each with its base URL, its info from `GET /v1/info` and its connection
+// state. Each source is the runner of one machine: the first is the machine
+// of the page, and each other one a machine that the owner added.
 import { BRIDGE_PATH, type RunnerReason, type SourceInfo } from "../../protocol"
 
-/**
- * - `runner`: the runner of this Mac, through the bridge.
- * - `hub`: the copy of the threads of each runner on a hub (hub copy spec
- *   5.1). The shell reads it through the main process at `app://app/hub`,
- *   and the browser at its own origin with the cookie.
- * - `host`: the host threads of the browser build, from the host API.
- */
-export type SourceKind = "runner" | "hub" | "host"
-
 export type SourceConfig = {
-  /** A name that is unique in the list, such as `runner` or `host`. */
+  /** A name that is unique in the list, such as `runner`. */
   key: string
-  kind: SourceKind
   /** The base URL of the paths, such as `app://app/runner`. */
   baseUrl: string
+  /**
+   * The id of the runner of a machine that the owner added. The app takes no
+   * other id from its answers, and refuses the source when they give one.
+   */
+  runner?: string
   /**
    * The source serves `PUT /v1/threads/:thread/seen` (protocol 5.16). The
    * app keeps its local seen mark as well, and takes the larger.
@@ -46,11 +40,16 @@ export type SourceConnection = "connecting" | "open" | "retrying" | "refused"
 
 export type SourceState = {
   config: SourceConfig
-  /** Null until `GET /v1/info` answers. The host source has none. */
+  /** Null until `GET /v1/info` answers. */
   info: SourceInfo | null
   connection: SourceConnection
   /** The source gave its whole list once: the rows can leave their skeleton. */
   loaded: boolean
+  /**
+   * The rows and the info are of the saved copy of the device: the source
+   * has not given its list since the page opened.
+   */
+  saved: boolean
   /** The words of the last failure, or null. */
   problem: string | null
   /**
@@ -69,12 +68,20 @@ export type SourceState = {
   update: "app" | "source" | null
   /**
    * The source answered 401 with the code `signin_required`: this device
-   * holds no valid credential for it, as after a removal from the hub
+   * holds no valid credential for it, as after the owner removed it there
    * (sign-in spec 5.11). Another 401 does not set it. The connection is
-   * `refused`, and each screen that reads the source says "This device was
-   * removed from the hub. Pair again."
+   * `refused`.
    */
   signinRequired: boolean
+  /**
+   * How often the automations of the source can have changed: one more at
+   * each frame of a change, and at each new stream, because a change while the
+   * stream was down reaches no reader. When it moves, a screen reads them again,
+   * unless its reads are as new as `automationVersion`.
+   */
+  automationChanges: number
+  /** The version of the automations at the last of these, or null. */
+  automationVersion: string | null
 }
 
 export function initialSourceState(config: SourceConfig): SourceState {
@@ -83,51 +90,23 @@ export function initialSourceState(config: SourceConfig): SourceState {
     info: null,
     connection: "connecting",
     loaded: false,
+    saved: false,
     problem: null,
     reason: null,
     answered: false,
     downSince: null,
     update: null,
     signinRequired: false,
+    automationChanges: 0,
+    automationVersion: null,
   }
 }
 
-/**
- * The sources of the shell: the runner through the bridge of the app
- * origin, then the hub at `hub`, its base URL, once one is paired.
- */
-export function shellSources(origin: string, hub?: string): SourceConfig[] {
-  const runner: SourceConfig = {
+/** The source of the shell for this Mac: its runner, through the bridge. */
+export function shellSource(origin: string): SourceConfig {
+  return {
     key: "runner",
-    kind: "runner",
     baseUrl: `${origin}${BRIDGE_PATH}`,
     seenPath: true,
   }
-  if (hub === undefined) return [runner]
-  return [runner, { key: "hub", kind: "hub", baseUrl: hub, seenPath: true }]
-}
-
-/**
- * The sources of the browser build: the host threads of the service, and
- * the copy of the hub at the same origin. The page sends its cookie only to
- * its own origin. `hub.tailCap` caps the thread streams of the hub.
- */
-export function browserSources(
-  origin: string,
-  hub: { tailCap?: number } = {},
-): SourceConfig[] {
-  return [
-    { key: "host", kind: "host", baseUrl: origin },
-    { key: "hub", kind: "hub", baseUrl: origin, seenPath: true, ...hub },
-  ]
-}
-
-/** A source of the hub refused this device: it must pair again. */
-export function hubRefusedDevice(sources: readonly SourceState[]): boolean {
-  return sources.some(
-    (source) =>
-      source.config.kind !== "runner" &&
-      source.connection === "refused" &&
-      source.signinRequired,
-  )
 }

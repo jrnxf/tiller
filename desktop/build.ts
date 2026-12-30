@@ -15,7 +15,7 @@ const shared = {
   target: "node",
   external: ["electron"],
   sourcemap: "linked",
-  define: { AGENTS_VERSION: JSON.stringify(version) },
+  define: { TILLER_VERSION: JSON.stringify(version) },
 } satisfies Partial<Bun.BuildConfig>
 
 const builds = await Promise.all([

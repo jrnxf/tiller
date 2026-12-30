@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "The address of this JSON Schema, for the editor.",
+      "type": "string"
+    },
+    "version": {
+      "type": "number",
+      "const": 1,
+      "description": "The version of the file."
+    },
+    "setup": {
+      "maxItems": 50,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The name of the step, for the log and the dialog."
+          },
+          "run": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The argv of the step. No shell runs, unless the step names one: [\"sh\", \"-c\", \"...\"]."
+          }
+        },
+        "required": ["name", "run"],
+        "additionalProperties": false
+      },
+      "description": "The steps run in order, in the new worktree. A step that fails stops the rest."
+    },
+    "setupSec": {
+      "description": "The time limit of all steps together, in s. From 1 to 600. With none, 600.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 600
+    }
+  },
+  "required": ["version", "setup"],
+  "additionalProperties": false
+}

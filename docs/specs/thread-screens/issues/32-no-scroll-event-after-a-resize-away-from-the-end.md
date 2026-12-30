@@ -1,6 +1,22 @@
 # Some resizes away from the end give the scroller no scroll event
 
-Status: open. Found in a follow-up list. Measure first. Not built.
+Status: fixed for a resize of the view. Found in a follow-up list.
+
+Measured in the hidden Electron shell (a probe spec, not committed: a 20-turn log, the view scrolled up, the first older page held, then the change, then the page let go), 3 runs each:
+
+| Change | Scroll events | main: first visible message moved | fix |
+| --- | --- | --- | --- |
+| None (control) | 0 | 0px | 0px |
+| Window width 1280px to 760px, across `md` | 0 | 8px | 0px |
+| Top padding of the content set to 64px, same width | 0 | -40px | -40px |
+
+Fix: one call in the patch of the scroller (`patches/@shadcn%2Freact@0.3.1.patch`). `handleResize` now records the place with the same call that `syncAfterScroll` makes, in both of its branches: the plain one and the one for a view anchored to a message. It covers the run page too.
+
+Left open: a change of the content that does not resize the view, such as the padding row above. The app changes that padding only with the width, so the fix covers it there. The library records no place for such a change.
+
+Upstream: not filed. A draft for `shadcn-ui/ui`: "message-scroller 0.3.1: `handleResize` does not record the scroll place, so the next prepend moves the first visible message (8px after a width change in Chromium). Fix: call the place record in `handleResize` away from the end, as `syncAfterScroll` does."
+
+Browser test: scored 50 by `docs/testing.md` (an 8px move on a rare path, and nothing is lost), so none is added.
 
 Spec: [the screens of a thread](../spec.md), section 5.3, the conversation.
 

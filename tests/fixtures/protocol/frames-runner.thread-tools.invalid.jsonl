@@ -1,1 +1,0 @@
-{"type":"state","thread":"0b9f5c1e-8c0e-4f43-9a51-3f1f1d6c2a10","seq":5,"state":{"state":"running","can":{"send":{"whileBusy":"queue","interrupt":true},"cancel":true,"approvals":true,"attachments":false},"options":[],"queued":[{"id":"q1","text":"Child thread finished.","from":{"kind":"thread","thread":"7a2d4e6f-1b3c-4d5e-8f90-a1b2c3d4e5f6"}}]}}

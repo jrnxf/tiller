@@ -10,7 +10,7 @@ Wave 3. Spec: [credential health](../spec.md), section 4.7.
 2. A banner in `web/src/components/shell.tsx`, above `main`, for each paused pool, with the text of spec section 4.7 and a "Check now" button. Use a Base UI primitive for the button, and the danger tone of the design system.
 3. The banner shows the times in the short form of `AGENTS.md` (`14h`, `2m`).
 4. While "Check now" runs, the button keeps its width and shows a spinner. No "Loading..." text.
-5. `agents runs list` prints one line above the runs while a pool is paused.
+5. `tiller runs list` prints one line above the runs while a pool is paused.
 
 ## Design
 

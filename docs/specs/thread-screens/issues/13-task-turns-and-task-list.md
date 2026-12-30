@@ -1,6 +1,6 @@
 # The task turn, the task list and its stop
 
-Status: open. The runner side is built in PR 600 (runner issue 16).
+Status: built in PR 929. The "1 task" chip sits beside the status of the row in the thread lists, as Claude Code puts its count of background work in a status area, and the pending option shows as one line under the composer, not one line under each control. The stop line is written only when the stop took effect, also when the agent takes it late, a stop sent again writes no second line, a stop that the summary does not take in 15s shows "Running" in the age cell of the row and lets the owner send it again, a stop sent again always reaches Claude Code, the screen reader hears "Stopped" only at that line, a resume that ends tasks writes `tasks.ended` (reason `resume`), and a stop or a `tasks.ended` does not move the thread up the list. On the phone list the chip sits on the owner line.
 
 Later wave. Spec: [the screens of a thread](../spec.md), sections 5.3, 5.7 and 5.14. Runner spec sections 5.13 and 5.15.
 

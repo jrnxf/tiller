@@ -1,5 +1,7 @@
 # Spec: findings
 
+Removed with the agents in code (decision [0022](../../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)).
+
 Status: built. Each issue file names its pull request (PRs 326 to 333). Two parts left Home in the Overview redesign (PR 376): see issues 02 and 06.
 Date: 2026-12-12.
 
@@ -18,7 +20,7 @@ The same build makes the handoff of a run visible where the owner looks: in the 
 The owner read the live run history from 2026-11-30 to 2026-12-12.
 
 1. `ci-triage` said "likely flake" 13 times and "still failing" 8 times. Two tests make up 7 of the 13 flakes:
-   - `platform/tickets/watch.test.ts` in `jrnxf/agents`, 4 times.
+   - `platform/tickets/watch.test.ts` in `jrnxf/tiller`, 4 times.
    - one test in a private repository of the owner, 3 times.
 2. `dependabot-triage` flagged one cause, `serde_json` 1.0.154 in `jrnxf/okfs`, on 5 separate pull requests (#122 to #126). All 5 are still open.
 3. `ci-triage` keeps its failure signatures by hand in its own store. SPEC.md lists a wrong signature as a risk.
@@ -67,8 +69,8 @@ Its identity is three parts:
 | Part | Rule | Example |
 |---|---|---|
 | `kind` | Kebab-case, 1 to 40 characters. The agent picks it. The platform gives it no meaning, but a trigger filters on it (5.6) | `flake`, `ci-failure`, `dependency` |
-| `repository` | `owner/name`, or none | `jrnxf/agents` |
-| `signature` | 1 to 200 characters, one line. What stays the same when the fact comes back | `platform/tickets/watch.test.ts` (a test file of `jrnxf/agents`) |
+| `repository` | `owner/name`, or none | `jrnxf/tiller` |
+| `signature` | 1 to 200 characters, one line. What stays the same when the fact comes back | `platform/tickets/watch.test.ts` (a test file of `jrnxf/tiller`) |
 
 The platform makes the key from the three parts. It trims the signature, folds each run of white space to one space, and compares it with no change of case. It removes nothing else: a version number such as `1.0.154` is part of the fact.
 
@@ -164,7 +166,7 @@ The push of a reopened finding says so: the body starts with "Back after a fix: 
 A later agent starts when a finding repeats. A new trigger does it:
 
 ```ts
-finding({ kind: "flake", atCount: 3, repositories: ["jrnxf/agents"] })
+finding({ kind: "flake", atCount: 3, repositories: ["jrnxf/tiller"] })
 ```
 
 - `kind` is one kind, or a list of kinds.
@@ -189,7 +191,7 @@ How the two consumers use it:
 
 ### 5.7 The tools
 
-Three built-in tools, exported from `@jrnxf/agents/tools` as `findings`, like `kv`. They reach the service through a new `findings` field of the tool context, which the executor binds to the run and its agent (fact 9). The input of no tool names a run or an agent.
+Three built-in tools, exported from `@jrnxf/tiller/tools` as `findings`, like `kv`. They reach the service through a new `findings` field of the tool context, which the executor binds to the run and its agent (fact 9). The input of no tool names a run or an agent.
 
 | Tool | Effect | Input | What it does |
 |---|---|---|---|

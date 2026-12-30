@@ -1,20 +1,15 @@
-# Publishes a release: a version tag on main, a GitHub release that carries
-# the packed app as a .tgz file with the runner binaries and their
-# SHA256SUMS, and the same .tgz file on npm as @jrnxf/agents.
-# docs/release.md has the steps around it.
+# Publishes a release: a version tag on main and a GitHub release that
+# carries the packed app as a .tgz file with the runner binaries and their
+# SHA256SUMS. The items of registry.json name the URL of that .tgz file for
+# the chat doors.
+# Nothing goes to npm. docs/release.md has the steps around it.
 #
-# A pushed v* tag starts it. A manual run (workflow_dispatch) publishes a tag
+# A pushed v* tag starts it. A manual run (workflow_dispatch) checks a tag
 # that already exists, or runs it with dry_run to change nothing.
 #
-# npm and the GitHub release always hold the same bytes. If the release
-# already has the .tgz file, the job publishes that file. Otherwise it packs
-# the tag, builds the runner binaries and makes the release first. It never
-# replaces a release file.
-#
-# The npm publish uses trusted publishing (OIDC), so no npm token is stored.
-# The trusted publisher on npmjs.com names this file (release.yml) and the
-# environment npm, and allows npm publish and npm dist-tag. Bun has no OIDC login and makes no
-# provenance, so the publish uses the npm CLI.
+# If the release already has the .tgz file, the job checks that file and
+# makes nothing. Otherwise it packs the tag, builds the runner binaries and
+# makes the release. It never replaces a release file.
 name: Release
 
 on:
@@ -23,11 +18,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "The tag to publish, for example v0.1.0-pre.9. It must exist on main."
+        description: "The tag to release, for example v0.1.0-pre.9. It must exist on main."
         required: true
         type: string
       dry_run:
-        description: "Change nothing: make no release, and run npm publish with --dry-run."
+        description: "Change nothing: pack and check the tag, and make no release."
         required: false
         type: boolean
         default: false
@@ -44,15 +39,9 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # The npm environment of the repository lets in only a run from main or
-    # from a v* tag, and the npm trusted publisher names it. So a workflow
-    # changed on another branch cannot publish.
-    environment: npm
     permissions:
       # Make the GitHub release and upload its file.
       contents: write
-      # Get the OIDC token for the npm trusted publisher.
-      id-token: write
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
       DRY_RUN: ${{ inputs.dry_run == true }}
@@ -78,10 +67,9 @@ jobs:
             echo "::error::package.json at $TAG has the version $version, not ${TAG#v}."
             exit 1
           fi
-          # bun pm pack names @jrnxf/agents 0.1.0 jrnxf-agents-0.1.0.tgz.
+          # bun pm pack names @jrnxf/tiller 0.1.0 jrnxf-tiller-0.1.0.tgz.
           {
             echo "version=$version"
-            echo "name=$(jq -r .name package.json)"
             echo "file=$(jq -r '.name | ltrimstr("@") | gsub("/"; "-")' package.json)-$version.tgz"
           } >> "$GITHUB_OUTPUT"
 
@@ -95,7 +83,7 @@ jobs:
               echo "::error::The release $TAG exists without $FILE. Add the file by hand, or delete the release and run again."
               exit 1
             fi
-            echo "The release $TAG has $FILE. The job publishes that file."
+            echo "The release $TAG has $FILE. The job checks that file."
             echo "packed=false" >> "$GITHUB_OUTPUT"
           elif grep -q "release not found" "$RUNNER_TEMP/view.err"; then
             echo "The release $TAG does not exist yet. The job packs the tag."
@@ -129,7 +117,7 @@ jobs:
         if: steps.release.outputs.packed == 'true'
         run: bun scripts/build-runner.ts --out "$RUNNER_TEMP/runner" --target linux-x64 --target linux-arm64 --target arm64 --sums
 
-      # npm publishes the version inside the file, not the one in its name.
+      # A project reads the version inside the file, not the one in its name.
       - name: Check the file
         id: file
         env:
@@ -143,10 +131,7 @@ jobs:
             exit 1
           fi
           echo "sha256 $(sha256sum "$path" | cut -d' ' -f1)  $FILE"
-          {
-            echo "path=$path"
-            echo "integrity=sha512-$(openssl dgst -sha512 -binary "$path" | base64 -w0)"
-          } >> "$GITHUB_OUTPUT"
+          echo "path=$path" >> "$GITHUB_OUTPUT"
 
       - name: Make the GitHub release
         if: steps.release.outputs.packed == 'true' && env.DRY_RUN != 'true'
@@ -160,54 +145,3 @@ jobs:
           fi
           gh release create "$TAG" "$FILE_PATH" "$RUNNER_TEMP"/runner/* --verify-tag "${prerelease[@]}" --title "$VERSION" \
             --notes "Packed from $TAG by the release workflow. Edit these notes to say what changed for a user."
-
-      # Trusted publishing needs npm 11.5.1 or later, and a dist-tag change
-      # with OIDC needs npm 11.21.0 or later. Node 24.23.0 ships npm 11.21.3.
-      # The runner caches an older Node 24, so name the exact version.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24.23.0
-          package-manager-cache: false
-
-      # Every version before 0.1.0 is a pre-release, and npm needs a --tag for
-      # one. A rerun skips the publish when npm has the same bytes.
-      #
-      # A provenance statement says that this run built the file. That holds
-      # only when this run packed it, so a file from the release goes out
-      # with no provenance.
-      - name: Publish to npm
-        env:
-          NAME: ${{ steps.meta.outputs.name }}
-          VERSION: ${{ steps.meta.outputs.version }}
-          FILE_PATH: ${{ steps.file.outputs.path }}
-          INTEGRITY: ${{ steps.file.outputs.integrity }}
-          NPM_CONFIG_PROVENANCE: ${{ steps.release.outputs.packed }}
-        run: |
-          published="$(npm view "$NAME@$VERSION" dist.integrity 2>/dev/null || true)"
-          if [[ -n "$published" ]]; then
-            if [[ "$published" != "$INTEGRITY" ]]; then
-              echo "::error::npm already has $NAME@$VERSION with other bytes ($published). Never publish a version twice. A fix is a new version."
-              exit 1
-            fi
-            echo "npm already has $NAME@$VERSION with the same bytes. No publish."
-            exit 0
-          fi
-          if [[ "$DRY_RUN" == "true" ]]; then
-            npm publish "$FILE_PATH" --access public --tag next --dry-run
-          else
-            npm publish "$FILE_PATH" --access public --tag next
-          fi
-
-      - name: Point latest at the version
-        if: env.DRY_RUN != 'true'
-        env:
-          NAME: ${{ steps.meta.outputs.name }}
-          VERSION: ${{ steps.meta.outputs.version }}
-        run: |
-          npm dist-tag add "$NAME@$VERSION" latest
-          {
-            echo "### $NAME@$VERSION"
-            echo '```'
-            npm view "$NAME" dist-tags
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"

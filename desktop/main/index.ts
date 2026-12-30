@@ -1,10 +1,10 @@
 // The entry of the main process. It reads the environment and starts the
 // shell. A feature goes in features.ts, not here.
 //
-// AGENTS_DESKTOP_HIDDEN=1 is the test mode: the window never shows and the
+// TILLER_DESKTOP_HIDDEN=1 is the test mode: the window never shows and the
 // app has no Dock icon, so a check can drive the app with no window on the
-// screen. AGENTS_DESKTOP_DATA sets the data folder, so a check starts clean.
-// AGENTS_DESKTOP_DEBUG_PORT sets the debug port of a build that is not
+// screen. TILLER_DESKTOP_DATA sets the data folder, so a check starts clean.
+// TILLER_DESKTOP_DEBUG_PORT sets the debug port of a build that is not
 // packaged (default 0: Chromium picks a free one). Chromium logs the port
 // ("DevTools listening on ws://127.0.0.1:<port>/…") and writes it to the
 // DevToolsActivePort file of the data folder.
@@ -18,12 +18,12 @@ import { registerScheme, start } from "./shell"
 import { listenForLinks } from "./thread-links"
 
 // The name of the menu and the Dock. Without it, Electron takes the name of
-// desktop/package.json ("@jrnxf/agents-desktop"). The data folder keeps its
+// desktop/package.json ("@jrnxf/tiller-desktop"). The data folder keeps its
 // own name (DATA_FOLDER), set before any path read.
 app.setName(APP_NAME)
 
-const hidden = process.env.AGENTS_DESKTOP_HIDDEN === "1"
-const dataOverride = process.env.AGENTS_DESKTOP_DATA
+const hidden = process.env.TILLER_DESKTOP_HIDDEN === "1"
+const dataOverride = process.env.TILLER_DESKTOP_DATA
 app.setPath(
   "userData",
   dataOverride !== undefined && dataOverride !== ""
@@ -36,7 +36,7 @@ const debug = !app.isPackaged
 if (debug && !app.commandLine.hasSwitch("remote-debugging-port")) {
   app.commandLine.appendSwitch(
     "remote-debugging-port",
-    process.env.AGENTS_DESKTOP_DEBUG_PORT ?? "0",
+    process.env.TILLER_DESKTOP_DEBUG_PORT ?? "0",
   )
 }
 

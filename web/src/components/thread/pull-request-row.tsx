@@ -1,6 +1,6 @@
 // The row of a pull request that a turn linked (tools for threads, issue
 // 08): "Opened #421" or "Linked #421", at the place of the `pr.link` entry.
-import { type PullRequestLine } from "@jrnxf/agents/chat/client"
+import { type PullRequestLine } from "@jrnxf/tiller/chat/client"
 import { GitPullRequestIcon } from "lucide-react"
 
 /** "Opened #421" or "Linked #421": a pull request that the turn linked. */

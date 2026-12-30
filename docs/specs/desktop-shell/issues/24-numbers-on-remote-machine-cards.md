@@ -1,6 +1,6 @@
 # A machine over SSH shows its state and no numbers
 
-Status: open. Comes from the plan of the remote runner build. Measure first. Not built.
+Status: open. Comes from the plan of the remote runner build. Measure first. Not built. Blocked on 2026-12-26: the tunnel to the remote socket is not on main (e79e35b04). `desktop/main/remote.ts` runs one ssh call for each step and holds no forward, so no route reaches `GET /v1/info` of a remote runner yet.
 
 Spec: [the desktop shell](../spec.md), section 5.24, the gaps (the row "The numbers of a machine over SSH"), and section 5.26, a machine over SSH.
 

@@ -1,6 +1,6 @@
 # Pass core.untrackedCache=keep on change reads
 
-Status: open. Found in the review of PR 769. Not built.
+Status: closed, no change needed. Step 1 shows no write. Measured on main 28ed344b1, git 2.54.0, macOS: a change read with `core.untrackedCache` unset, `true` or `keep`, with and without an untracked cache already in the index, left `.git/index` with the same bytes and the same mtime each time. A `git status` run after each read as a control did rewrite the index, and with `true` it added the untracked cache. So the read writes no untracked cache, and `keep` adds nothing.
 
 Spec: [the thread protocol](../spec.md), section 5.3, the changes of the place.
 

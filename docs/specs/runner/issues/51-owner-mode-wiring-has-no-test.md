@@ -1,6 +1,16 @@
 # The line that passes the owner mode to the driver has no test
 
-Status: open. Found in the review of PR 772. Not built.
+Status: closed with no test. The test scores 40 of 100, under the bar of 60. Found in the review of PR 772.
+
+## The score
+
+The bug: "an owner plan mode does not reach the driver from the runner start". Score: 40 of 100. The bar of 60 comes from this issue (section "Tests"), which borrows it from the browser test rule of `docs/testing.md`.
+
+- The risk is one line of wiring: the `ownerMode` option that `runner/main.ts` passes to `makeClaudeDriver`. A rename of the `ownerMode` field of the settings already fails typecheck. Only a deletion of the line, or a wrong constant, goes past it.
+- A test at the level that proves it needs one of two things. The first is an export of the driver options of `main.ts` that only the test uses: production code that exists for a test. The second is a full runner start with a fake Claude Code that calls `ExitPlanMode` in a plan-mode thread. That test costs seconds per run and adds the timing of a process start.
+- The driver rule itself has its test: the driver refuses `ExitPlanMode` when `ownerMode` gives the plan mode (`runner/mcp/server.test.ts`).
+
+A cheaper guard is open, if the owner wants one: make `ownerMode` a required field of the Claude driver config. Then a deletion of the line fails typecheck. Each `makeClaudeDriver` call in the tests must then pass it.
 
 Spec: [the runner](../spec.md), section 5.3, the driver.
 

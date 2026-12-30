@@ -12,6 +12,7 @@ import {
 } from "../protocol"
 import { CLAUDE_PROVIDER, modeName, modelLabelOf } from "./providers"
 import { isSentDraft } from "./session-stream"
+import { deviceZone } from "./time-zone"
 
 import type {
   Anchor,
@@ -206,6 +207,33 @@ export function modelPick(
   )
 }
 
+/** The names of the options that can wait for a new process. */
+const PENDING_NAMES: Readonly<Record<string, string>> = {
+  model: "model",
+  mode: "mode",
+  permissionMode: "mode",
+  effort: "effort",
+}
+
+/**
+ * The quiet line under the composer for the options of the summary that
+ * wait for a new process (task turns issue 13, item 7), or null when none
+ * waits. An option that the app does not know reads as "option".
+ */
+export function pendingLine(
+  pending: readonly string[] | undefined,
+): string | null {
+  if (pending === undefined || pending.length === 0) return null
+  const names = [
+    ...new Set(pending.map((option) => PENDING_NAMES[option] ?? "option")),
+  ]
+  const last = names.at(-1) ?? "option"
+  const list =
+    names.length === 1 ? last : `${names.slice(0, -1).join(", ")} and ${last}`
+  const verb = names.length === 1 ? "applies" : "apply"
+  return `The new ${list} ${verb} with your next message.`
+}
+
 /** Makes an id: a UUID, as each command and draft takes. */
 export type MakeId = () => string
 
@@ -288,6 +316,7 @@ export function draftOf(parts: DraftParts, makeId: MakeId = uuid): Draft {
       ? { attachments: [...parts.attachments] }
       : {}),
     ...(notes.length > 0 ? { notes: [...notes] } : {}),
+    ...deviceZone(),
   }
 }
 
@@ -545,12 +574,22 @@ export type Outgoing = {
   command: Command & { type: "message.send" }
   /**
    * `sending`: no receipt yet. `accepted`: the stream did not return it yet.
-   * `held`: the hub keeps it in its mailbox, and the delivery line follows
-   * it there (spec 5.10). `refused`: the source refused it.
+   * `held`: it waits on this device for the machine (`./saved/outbox.ts`),
+   * and the delivery line says so. `refused`: the source refused it.
    */
   state: "sending" | "accepted" | "held" | "refused"
   /** The reason of a refusal, for the line under the message. */
   reason: string | null
+  /**
+   * The code of a refusal of the source. `git_command_unapproved` gives the
+   * line "Review" on the Mac (runner spec 5.11).
+   */
+  code?: string | null
+  /**
+   * Where it shows until the stream returns it: as the next turn, or in the
+   * queue (`sendPlace`). Unset: as pending, over the composer.
+   */
+  place?: "turn" | "queue" | undefined
 }
 
 /**
@@ -565,6 +604,7 @@ export function retryOutgoing(
     command: { ...outgoing.command, id: makeId() },
     state: "sending",
     reason: null,
+    code: null,
   }
 }
 

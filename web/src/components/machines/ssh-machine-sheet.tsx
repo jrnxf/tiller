@@ -1,14 +1,15 @@
-// "Add a machine over SSH" (desktop shell spec 5.26, issue 19). The sheet
-// asks for a host, then shows the four steps of the add as the main process
+// "Add a machine over SSH" (desktop shell spec 5.26, issue 19), a step in
+// the pane of the settings dialog (settings dialog spec 5.3). It asks for a
+// host, then shows the four steps of the add as the main process
 // runs them: connect, check, download and start. A host that ssh does not
 // know stops at the connect step with its fingerprint, and ssh writes
 // `known_hosts` only on "Trust and connect". A changed key, a refused
 // sign-in and a host that does not answer stop with what to do. The app
-// signs in with the owner's keys and agent only, so the sheet never asks for
+// signs in with the owner's keys and agent only, so the step never asks for
 // a password.
 //
-// Cancel closes the sheet. An add that runs goes on in the main process, and
-// its card shows on Machines when it ends.
+// Cancel returns to Machines. An add that runs goes on in the main process,
+// and its card shows on Machines when it ends.
 import { Field } from "@base-ui/react/field"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
@@ -25,14 +26,6 @@ import { appVersionQuery, refreshRemoteMachines } from "@/api/remote-machines"
 import { Button } from "@/components/ui/button"
 import { CodeBlockCopyButton } from "@/components/ui/code-block"
 import { Input } from "@/components/ui/input"
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet"
 import { Spinner } from "@/components/ui/spinner"
 import { shell } from "@/lib/shell"
 import { cn } from "@/lib/utils"
@@ -365,6 +358,8 @@ function faultTitle(fault: RemoteFault, host: string): string {
       return "The download does not match SHA256SUMS"
     case "download":
       return "The download failed"
+    case "duplicate":
+      return `This Mac has the runner on ${host} already`
     case "start":
       return "The runner did not start"
     default:
@@ -372,9 +367,16 @@ function faultTitle(fault: RemoteFault, host: string): string {
   }
 }
 
+/** The user of an ssh host such as `dev@build-box`, or a placeholder. */
+function loginUser(host: string): string {
+  const at = host.lastIndexOf("@")
+  return at > 0 ? host.slice(0, at) : "<user>"
+}
+
 /**
  * The notices of a machine: a runner that the app did not start, a runner of
- * another version than the app, a host that ends it at logout.
+ * another version than the app, one that sends no push to the phone of this
+ * Mac, a host that ends it at logout, and automations that stop at a reboot.
  */
 export function machineNotices(
   machine: RemoteMachine,
@@ -390,12 +392,48 @@ export function machineNotices(
       `${machine.host} runs runner ${machine.version}, and this app is ${appVersion}. To run ${appVersion}, remove the runner from the host, then add the machine again.`,
     )
   }
-  if (machine.stopsAtLogout) {
+  if (machine.pushKey === "own") {
     notices.push(
-      `${machine.host} ends your processes at logout, so the runner stops when the SSH session ends. Linger does not keep it. To keep it, ask the host admin to set KillUserProcesses=no in a file under /etc/systemd/logind.conf.d/ and reload systemd-logind. This changes every user on the host.`,
+      `${machine.host} sends no notifications to a phone that uses tiller through this Mac. A device of ${machine.host} has notifications with the key of that host. Turn them off on that device, then reconnect ${machine.host}.`,
+    )
+  } else if (
+    machine.pushKey === null &&
+    machine.state === "up" &&
+    machine.version === appVersion
+  ) {
+    notices.push(
+      `${machine.host} sends no notifications to a phone that uses tiller through this Mac yet. Reconnect ${machine.host}.`,
+    )
+  }
+  // A service runs outside each session, so a logout does not end it.
+  if (machine.atReboot === "starts") return notices
+  if (machine.atReboot === "stops") {
+    notices.push(
+      `The automations on ${machine.host} stop at a reboot, until this app connects again.`,
+    )
+    if (machine.lostEnv.length > 0) {
+      notices.push(
+        `tiller does not run as a service on ${machine.host}, because the runner would not have ${machine.lostEnv.join(", ")}. Export it in the profile of your login shell there, such as ~/.profile. The next change of an automation tries again.`,
+      )
+    }
+  }
+  if (machine.stopsAtLogout && machine.logoutScope === "no-linger") {
+    notices.push(
+      `${machine.host} ends your processes at logout, and linger is off for your user, so the runner stops at logout. To keep it, run loginctl enable-linger on the host. At its next start, the runner moves to a user scope that lives past a logout. With no polkit on the host, the host admin runs sudo loginctl enable-linger ${loginUser(machine.host)}.`,
+    )
+  } else if (machine.stopsAtLogout && machine.logoutScope === null) {
+    notices.push(
+      `${machine.host} ends your processes at logout, so the runner stops when the SSH session ends. It runs in your session, so linger alone does not keep it. To keep it, ask the host admin to set KillUserProcesses=no in a file whose name ends in .conf under /etc/systemd/logind.conf.d/, such as 90-keep-processes.conf, and reload systemd-logind. This changes every user on the host.`,
     )
   }
   return notices
+}
+
+/** What the app says when the runner made itself a service there, or null. */
+export function serviceNote(machine: RemoteMachine): string | null {
+  return machine.atReboot === "starts"
+    ? `tiller runs there as a service. It starts again after ${machine.host} reboots.`
+    : null
 }
 
 function AddBody({
@@ -480,7 +518,7 @@ function AddBody({
   return (
     <>
       <form
-        className="flex flex-col gap-4 px-4"
+        className="flex flex-col gap-4"
         onSubmit={(event) => {
           event.preventDefault()
           void add()
@@ -593,7 +631,7 @@ function AddBody({
               {phase.machine.host.replace(/^.*@/, "")} is ready
             </div>
             <div className="text-xs leading-4 text-muted-foreground">
-              Runner up in the background.
+              {serviceNote(phase.machine) ?? "Runner up in the background."}
             </div>
             {machineNotices(phase.machine, version).map((notice) => (
               <p
@@ -607,14 +645,14 @@ function AddBody({
         )}
         <button type="submit" hidden aria-hidden tabIndex={-1} />
       </form>
-      <SheetFooter className="flex-row justify-end">
+      <div className="flex justify-end gap-2 pt-5">
         <Footer
           phase={phase}
           canConnect={trimmed !== "" && shell !== undefined}
           onConnect={() => void add()}
           onClose={onClose}
         />
-      </SheetFooter>
+      </div>
     </>
   )
 }
@@ -655,50 +693,17 @@ function Footer({
   }
 }
 
-/** The sheet. Each open starts a new add, and the body stays while the sheet slides out. */
-export function SshMachineSheet({
-  open,
-  onOpenChange,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}) {
-  const [session, setSession] = React.useState(0)
-  const [shown, setShown] = React.useState(open)
-  const [wasOpen, setWasOpen] = React.useState(open)
-  if (wasOpen !== open) {
-    setWasOpen(open)
-    if (open) {
-      setSession((count) => count + 1)
-      setShown(true)
-    }
-  }
+/**
+ * Add over SSH as a step in the pane of the settings dialog (settings
+ * dialog spec 5.3). Cancel, Done and Close return to Machines.
+ */
+export function SshMachineStep({ onClose }: { onClose: () => void }) {
   return (
-    <Sheet
-      open={open}
-      onOpenChange={onOpenChange}
-      onOpenChangeComplete={(next) => {
-        if (!next) setShown(false)
-      }}
-    >
-      <SheetContent
-        data-slot="ssh-machine-sheet"
-        className="w-full overflow-y-auto sm:max-w-sm"
-      >
-        <SheetHeader>
-          <SheetTitle>Add a machine over SSH</SheetTitle>
-          <SheetDescription>
-            Run threads on a Linux box, a home server or another Mac.
-          </SheetDescription>
-        </SheetHeader>
-        {shown && (
-          <AddBody
-            key={session}
-            active={open}
-            onClose={() => onOpenChange(false)}
-          />
-        )}
-      </SheetContent>
-    </Sheet>
+    <div data-slot="ssh-machine-step" className="flex flex-col gap-4">
+      <p className="text-ui leading-5 text-muted-foreground">
+        Run threads on a Linux box, a home server or another Mac.
+      </p>
+      <AddBody active onClose={onClose} />
+    </div>
   )
 }

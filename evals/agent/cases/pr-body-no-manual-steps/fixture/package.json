@@ -1,0 +1,9 @@
+{
+  "name": "slugkit",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "slug": "bun src/cli.ts"
+  }
+}

@@ -23,7 +23,7 @@
 //    a file of another folder, and a FIFO or a device is not a file.
 // The bytes come from the open file only, never from the path again.
 
-import { plainName } from "@jrnxf/agents/chat/server"
+import { plainName } from "@jrnxf/tiller/chat/server"
 import { execFile } from "node:child_process"
 import { constants } from "node:fs"
 import { open, readlink, realpath, type FileHandle } from "node:fs/promises"
@@ -36,7 +36,7 @@ import { attachmentLimits, MIB } from "../attachments/limits"
 import { AttachmentRefused } from "../attachments/store"
 import { defineTool, fail, ok, type ThreadTool } from "./tool"
 
-import type { ChatShowEvent, Entry } from "@jrnxf/agents/chat/protocol"
+import type { ChatShowEvent, Entry } from "@jrnxf/tiller/chat/protocol"
 
 /** The longest caption, in characters, as on the host. */
 export const CAPTION_LENGTH = 200
@@ -389,8 +389,8 @@ export const chatShow = defineTool({
   name: "show",
   description: `Show a file of the folder of this thread to the owner in the chat. An image (PNG, JPEG, GIF or WebP, from its bytes) shows inline with the caption, and any other file as a download: an .html file shows as a page. Only the owner sees it: you get one line back, not the file. An image can be at most ${attachmentLimits.imageBytes / MIB} MiB, another file at most ${attachmentLimits.fileBytes / MIB} MiB, and the files that a thread shows at most ${attachmentLimits.chatFileBytes / MIB} MiB in all.`,
   input,
-  // The file goes to the owner: into the store of this Mac, and to the hub
-  // with the copy of the thread (runner spec 5.9 and 5.10).
+  // The file goes to the owner: into the store of this runner (runner spec
+  // 5.9 and 5.10).
   changes: false,
   async handler({ path, caption }, { caller, runner, toolUseId }) {
     const folders = await runner.shows.folders(caller.thread)

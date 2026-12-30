@@ -21,7 +21,7 @@ The owner wants threads to run on other machines (decision 0020). A runner on a 
 ## Acceptance check
 
 - In the hidden check, a new host shows its fingerprint and `known_hosts` stays empty. After "Trust and connect", `known_hosts` holds the host, the four steps are done, the check step names the system, the runner runs, and the card reads "Runner up". After a restart of the app, the card reads "Runner up" again.
-- Over a real `sshd` (`AGENTS_SSH_TEST=1`), an unknown key gives `unknown-key`, the app reads the fingerprint that `ssh-keygen -l` gives, a wrong fingerprint is refused, and the right one makes ssh write `known_hosts`. Then a connect with `BatchMode=yes` works.
+- Over a real `sshd` (`TILLER_SSH_TEST=1`), an unknown key gives `unknown-key`, the app reads the fingerprint that `ssh-keygen -l` gives, a wrong fingerprint is refused, and the right one makes ssh write `known_hosts`. Then a connect with `BatchMode=yes` works.
 - A changed host key gives `changed-key`, which has no trust button.
 - `start --json` gives one JSON line and leaves a detached runner. `stop --json` stops only a runner of its own binary.
 - `bun preflight` and `bun run test:desktop` pass.
@@ -30,7 +30,7 @@ The owner wants threads to run on other machines (decision 0020). A runner on a 
 
 - `desktop/e2e/ssh-machine.spec.ts`: the add, with a fake ssh that runs the real scripts in a temp home.
 - `desktop/main/remote/ssh.test.ts`, `trust.test.ts`, `install.test.ts`: the arguments of ssh, the askpass, the probe and the scripts.
-- `desktop/main/remote/ssh.real.test.ts`: behind `AGENTS_SSH_TEST=1`.
+- `desktop/main/remote/ssh.real.test.ts`: behind `TILLER_SSH_TEST=1`.
 - `runner/remote/start.test.ts`: the start, the stop and the run file.
 
 ## Later

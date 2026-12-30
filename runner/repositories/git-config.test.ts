@@ -120,7 +120,7 @@ test("each config file, included file, hooks folder and program of a config coun
     "",
   ].join("\0")
   const paths = configPaths(text, "/home/user")
-  expect(paths).toEqual({
+  expect({ ...paths, programs: allPaths(paths).toSorted() }).toEqual({
     files: [
       ".git/config",
       ".git/../../inc/a.cfg",
@@ -148,6 +148,7 @@ test("each config file, included file, hooks folder and program of a config coun
       "/srv/w/my clean.sh",
       "/srv/w/ssh.sh",
       "UserKnownHostsFile=/dev/null",
+      "UserKnownHostsFile",
       "/dev/null",
       "/srv/w/tee.sh",
       "/srv/w/sub.sh",
@@ -170,7 +171,16 @@ test("each config file, included file, hooks folder and program of a config coun
       "/srv/w/authors.sh",
       "/srv/w/remote.sh",
       "/srv/w/Rewrite.sh",
-    ],
+      // An alias with no `!` runs git, and the path it names counts too.
+      "src/main.ts",
+      // Each word after a program that is not a data program may be a file
+      // it runs, and so may each word of a quoted script name.
+      "clean.sh",
+      "example.com",
+      "for",
+      "get",
+      "key",
+    ].toSorted(),
     asks: expect.any(Array),
     tools: new Map(),
     unsafe: false,
@@ -253,6 +263,8 @@ test("a config path that the rule cannot read is unsafe", () => {
     ["core.hooksPath", ":(optional)hooks"],
     ["core.hooksPath", ":(optional)~root/hooks"],
     ["include.path", ":(optional)more.cfg"],
+    // Git runs `git credential-foo/x`, which reads `./git-credential-foo/x`.
+    ["credential.helper", "foo/x"],
   ]
   for (const [key, value] of cases) {
     expect({ key, value, unsafe: unsafe(key ?? "", value ?? "") }).toEqual({
@@ -301,8 +313,14 @@ test("a config path that the rule cannot read is unsafe", () => {
 // or the hook of `git gc`, nor the path after an option letter
 // (`env -S/srv/x`), so git ran a script that another user could write.
 test("a hook of the config, a path after an option letter, and a quoted script count", () => {
-  const programs = (key: string, value: string) =>
-    configPaths(["file:.git/config", `${key}\n${value}`, ""].join("\0"), "/h")
+  const programs = (key: string, value: string) => ({
+    programs: allPaths(
+      configPaths(
+        ["file:.git/config", `${key}\n${value}`, ""].join("\0"),
+        "/h",
+      ),
+    ),
+  })
   expect(programs("hook.lint.command", "/srv/w/lint.sh").programs).toEqual([
     "/srv/w/lint.sh",
   ])
@@ -421,7 +439,7 @@ test("each known tool value passes", () => {
     for (const value of ["~/bin/git-crypt clean", `"~/bin/git-crypt" clean`]) {
       const key = "filter.git-crypt.clean"
       expect(read(key, value).asks).toEqual([
-        { key, file: "/r/.git/config", value },
+        expect.objectContaining({ key, file: "/r/.git/config", value }),
       ])
     }
   })
@@ -541,7 +559,7 @@ test("each other command is a shell setting", () => {
       expect({ key, value, asks, unsafe, commands }).toEqual({
         key,
         value,
-        asks: [{ key, file: "/r/.git/config", value }],
+        asks: [expect.objectContaining({ key, file: "/r/.git/config", value })],
         unsafe: false,
         commands: true,
       })
@@ -550,6 +568,11 @@ test("each other command is a shell setting", () => {
   // A submodule update with no `!` runs no command.
   expect(read("submodule.lib.update", "rebase").asks).toEqual([])
 })
+
+/** Each path of a config check: its programs, then the paths of its asks. */
+function allPaths(paths: ReturnType<typeof configPaths>): string[] {
+  return [...paths.programs, ...paths.asks.flatMap((one) => one.paths)]
+}
 
 /** The config of `/r` with the one setting `key` = `value`. */
 function readOne(key: string, value: string) {
@@ -570,7 +593,7 @@ test("the lfs keys count as shell settings", () => {
     const { asks, commands } = readOne(key, value)
     expect({ key, asks, commands }).toEqual({
       key,
-      asks: [{ key, file: "/r/.git/config", value }],
+      asks: [expect.objectContaining({ key, file: "/r/.git/config", value })],
       commands: true,
     })
   }
@@ -582,7 +605,13 @@ test("a large fsmonitor number is a command", () => {
     const { asks, commands } = readOne("core.fsmonitor", value)
     expect({ value, asks, commands }).toEqual({
       value,
-      asks: [{ key: "core.fsmonitor", file: "/r/.git/config", value }],
+      asks: [
+        expect.objectContaining({
+          key: "core.fsmonitor",
+          file: "/r/.git/config",
+          value,
+        }),
+      ],
       commands: true,
     })
   }
@@ -621,7 +650,7 @@ test("a git-crypt program inside a git folder is refused", () => {
     const value = `"${program}" clean`
     const { asks, commands } = readOne(key, value)
     expect({ asks, commands }).toEqual({
-      asks: [{ key, file: "/r/.git/config", value }],
+      asks: [expect.objectContaining({ key, file: "/r/.git/config", value })],
       commands: true,
     })
   } finally {
@@ -637,7 +666,7 @@ test("an assignment word as the program is a shell setting", () => {
     const value = "NAME=/usr/local/bin/git-crypt clean"
     const { asks, commands } = readOne(key, value)
     expect({ asks, commands }).toEqual({
-      asks: [{ key, file: "/r/.git/config", value }],
+      asks: [expect.objectContaining({ key, file: "/r/.git/config", value })],
       commands: true,
     })
   })
@@ -651,7 +680,7 @@ test("each folder of a search path counts", () => {
       ["file:.git/config", `core.editor\n${value}`, ""].join("\0"),
       "/h",
     )
-  expect(paths("PATH=/usr/bin:/srv/w edit").programs).toContain("/srv/w")
+  expect(allPaths(paths("PATH=/usr/bin:/srv/w edit"))).toContain("/srv/w")
   expect(paths("PATH=/usr/bin:bin edit").asks).toHaveLength(1)
 })
 
@@ -665,7 +694,7 @@ test("a value that git runs with no shell counts as git splits it", () => {
   ]
   for (const [key, value, path] of cases) {
     const text = ["file:.git/config", `${key}\n${value}`, ""].join("\0")
-    expect(configPaths(text, "/h").programs).toContain(path ?? "")
+    expect(allPaths(configPaths(text, "/h"))).toContain(path ?? "")
   }
 })
 
@@ -674,7 +703,7 @@ test("a value that git runs with no shell counts as git splits it", () => {
 test("a git in the command drops the mark of its own alias", () => {
   const value = "git -c alias.y=!/srv/w/a y"
   const text = ["file:.git/config", `core.editor\n${value}`, ""].join("\0")
-  expect(configPaths(text, "/h").programs).toContain("/srv/w/a")
+  expect(allPaths(configPaths(text, "/h"))).toContain("/srv/w/a")
 })
 
 // Bug: the rule read each path that starts with a `~` as a path of the home
@@ -682,12 +711,448 @@ test("a git in the command drops the mark of its own alias", () => {
 test("a home path that a shell keeps as it is counts from the work tree", () => {
   const value = "~'/a'"
   const text = ["file:.git/config", `core.editor\n${value}`, ""].join("\0")
-  expect(configPaths(text, "/h").programs).toContain("~/a")
+  expect(allPaths(configPaths(text, "/h"))).toContain("~/a")
 })
 
 // Bug: the rule read a credential helper with no mark as the path it names,
 // but git runs it as a command of its own, from another path.
 test("a credential helper counts as the command that git runs", () => {
   const text = ["file:.git/config", "credential.helper\nlnk/a", ""].join("\0")
-  expect(configPaths(text, "/h").programs).toContain("git-credential-lnk/a")
+  expect(allPaths(configPaths(text, "/h"))).toContain("git-credential-lnk/a")
+})
+
+// Git runs a placeholder in the program place as the file of the work tree
+// that it names, so no approval can take it. A placeholder after the
+// program is the data of the command.
+test("a placeholder as the program blocks a shell setting", () => {
+  const ask = (key: string, value: string) => readOne(key, value).asks[0]
+  expect(ask("filter.x.clean", "%f")).toMatchObject({
+    blocked: true,
+    placeholders: ["%f"],
+  })
+  expect(ask("merge.x.driver", "true; %A")).toMatchObject({ blocked: true })
+  expect(ask("filter.x.clean", "env A=1 %f")).toMatchObject({ blocked: true })
+  expect(ask("filter.x.clean", "sh ./clean.sh %f")).toMatchObject({
+    blocked: false,
+    placeholders: ["%f"],
+    paths: ["./clean.sh"],
+  })
+  // `%%` is a plain `%`, and an alias has no placeholders.
+  expect(ask("filter.x.clean", "%%f")).toMatchObject({ blocked: false })
+  expect(ask("alias.x", "!%f")).toMatchObject({
+    blocked: false,
+    placeholders: [],
+  })
+})
+
+// Each case is a way a thread could make an approved text run new code
+// (the security review of the approval).
+test("a shell setting that moves or feeds a placeholder to a shell is blocked", () => {
+  const ask = (key: string, value: string) => readOne(key, value).asks[0]
+  // The script of an interpreter is a run path, with or without a `/`.
+  expect(ask("alias.x", "!sh run.sh")).toMatchObject({
+    blocked: false,
+    paths: ["run.sh"],
+    runs: ["run.sh"],
+  })
+  expect(ask("alias.x", "!python3 -m tools.lint")).toMatchObject({
+    blocked: false,
+    paths: ["tools/lint.py", "tools/lint"],
+  })
+  // A `cd` or a `-C` makes each later path resolve from another folder.
+  expect(ask("alias.x", "!cd tools && ./run")).toMatchObject({ blocked: true })
+  expect(ask("alias.x", "!git -C tools log")).toMatchObject({ blocked: true })
+  // A placeholder an interpreter reads is code from the work tree.
+  expect(ask("filter.x.clean", "sh %f")).toMatchObject({ blocked: true })
+  expect(ask("filter.x.clean", "sh < %f")).toMatchObject({ blocked: true })
+  // git adds the file to a textconv command.
+  expect(ask("diff.x.textconv", "sh")).toMatchObject({ blocked: true })
+  expect(ask("diff.x.textconv", "cat")).toMatchObject({ blocked: false })
+})
+
+// The second security review: ways past the first reader.
+test("a wrapper, an option or a pipe does not hide what a shell setting runs", () => {
+  const ask = (key: string, value: string) => readOne(key, value).asks[0]
+  // A wrapper runs the command in its later words.
+  for (const value of [
+    "!env LANG=C sh run.sh",
+    "!nice -n 5 sh run.sh",
+    "!timeout 5 sh run.sh",
+    "!exec -a x sh run.sh",
+    "!busybox sh run.sh",
+  ]) {
+    expect(ask("alias.x", value)).toMatchObject({ blocked: false })
+    expect(ask("alias.x", value)?.runs).toContain("run.sh")
+  }
+  expect(ask("filter.x.clean", "nice %f")).toMatchObject({ blocked: true })
+  expect(ask("merge.x.driver", "timeout 9 %A")).toMatchObject({
+    blocked: true,
+  })
+  // An option can take the next word, so each later word may be the script.
+  expect(ask("alias.x", "!bash -o pipefail run.sh")?.runs).toContain("run.sh")
+  expect(ask("alias.x", "!sh 0<run.sh")?.runs).toContain("run.sh")
+  // Code from a pipe, from a variable or from a command's input.
+  for (const value of [
+    "!cat run.sh | sh",
+    "!echo run.sh | xargs sh",
+    '!f=run.sh; sh "$f"',
+    "!sudo -u me sh run.sh",
+    "!perl -Ilib x.pl",
+    '!sh -c "cd sub; ./run"',
+  ]) {
+    expect(ask("alias.x", value)).toMatchObject({ blocked: true })
+  }
+  expect(ask("filter.x.clean", "sh -c 'sh \"$1\"' _ %f")).toMatchObject({
+    blocked: true,
+  })
+  // A tool that reads code from the folder where it runs.
+  expect(ask("alias.x", "!make lint")).toMatchObject({ cwdCode: true })
+  expect(ask("alias.x", "!python3 -c 'import json'")).toMatchObject({
+    cwdCode: true,
+  })
+  // Plain aliases stay open to an approval.
+  for (const value of [
+    '!f() { git log "$@"; }; f',
+    "!exec git log -- src/main.ts",
+    "!git log | awk -F: '{print $1}'",
+    "!sh -c 'git log | less'",
+  ]) {
+    expect(ask("alias.x", value)).toMatchObject({
+      blocked: false,
+      cwdCode: false,
+    })
+  }
+})
+
+// The rule is an allow list: only a data program reads its words as data
+// (the second security review of the approval).
+test("each word of a program that is not a data program may be a file it runs", () => {
+  const ask = (key: string, value: string) => readOne(key, value).asks[0]
+  const runs = (value: string) => ask("alias.x", value)?.runs ?? []
+  // A program the rule does not know can run a file that any word names.
+  expect(runs("!vim -S session.vim")).toContain("session.vim")
+  expect(runs("!ssh -F ssh.cfg host")).toContain("ssh.cfg")
+  expect(runs('!sqlite3 db ".read x.sql"')).toContain("x.sql")
+  expect(runs("!tool --config=tool.cfg")).toContain("tool.cfg")
+  expect(runs('!sh < "a b.sh"')).toContain("a b.sh")
+  expect(runs('!sh -c -- "sh run.sh"')).toContain("run.sh")
+  expect(runs('!echo "x\\"" ; sh run.sh')).toContain("run.sh")
+  expect(runs("!awk -f prog.awk")).toContain("prog.awk")
+  expect(runs("!less --lesskey-src=keys")).toContain("keys")
+  // A home path runs as the home path git and the shell read.
+  expect(runs("!sh ~/run.sh")).toContain("/h/run.sh")
+  // A data program reads its words as data.
+  expect(runs("!git log -- src/main.ts | grep -v -f skip")).toEqual([])
+  // Each of these runs a command or a file the rule cannot see.
+  for (const value of [
+    "!BASH_ENV=env.sh bash -c true",
+    "!PYTHONPATH=lib python3 x.py",
+    "!env NODE_OPTIONS=--require=./x node y.js",
+    "!PAGER=./pager.sh git log",
+    "!git -c core.pager='sh run.sh' log",
+    "!git --exec-path=. status",
+    "!git rebase -x 'sh run.sh' main",
+    "!git submodule foreach sh run.sh",
+    "!diff <(cat a) b",
+    "!cat <<x",
+    "!sh run*.sh",
+    "!sh x{,}.sh",
+    "!sh ~root/run.sh",
+    "!bash --rcfile rc.sh",
+    "!awk 'BEGIN { system(\"sh run.sh\") }'",
+    "!sed 's/x/sh run.sh/e' a",
+    "!rg --pre ./pre.sh x",
+    "!git log $(cat a)",
+    "!sh $1",
+    // The third security review and code review of the approval.
+    "!sed --expression='1e touch x' f",
+    "!sed -e'1e id' f",
+    "!sed '/x/e id' f",
+    "!sed '1~2e id' f",
+    "!sed 's/x/y/w out' f",
+    "!awk --source='BEGIN{system(\"id\")}'",
+    "!sort --compress-prog=./z f",
+    "!sort -o out f",
+    "!git rebase --exe=./x main",
+    "!git fetch --upload-pac=./x",
+    "!git --namespace foo rebase -x ./x",
+    "!git clone --template=tpl ../a b",
+    "!git clone --config core.hooksPath=hooks ../a b",
+    "!git remote-ext x 'sh -c id'",
+    "!git show HEAD:x.awk | awk -f - data",
+    "!export PATH=bin:/usr/bin; git status",
+    "!export GIT_DIR=vendor/x/.git; git log",
+    "!LESS=-kkeys git log",
+    "!cat tools/pre-commit > .git/hooks/pre-commit",
+    "!git show HEAD:hook | tee .git/hooks/pre-commit",
+    "!hash -p ./x git; git log",
+  ]) {
+    expect({ value, ...ask("alias.x", value) }).toMatchObject({
+      value,
+      blocked: true,
+    })
+  }
+  // An alias with no `!` runs git.
+  for (const value of [
+    "rebase -x make",
+    "rebase -i --exec 'make test'",
+    "bisect run make",
+    "submodule foreach make",
+    "difftool -x 'make diff'",
+    "-c core.hooksPath=hooks commit",
+  ]) {
+    expect({ value, ...ask("alias.x", value) }).toMatchObject({
+      value,
+      blocked: true,
+    })
+  }
+  // A program the rule does not know can run a later word as a command.
+  for (const value of ["!op run -- npm test", "!dotenv -- make build"]) {
+    expect({ value, ...ask("alias.x", value) }).toMatchObject({
+      value,
+      cwdCode: true,
+    })
+  }
+  expect(ask("alias.x", "!env -P bin make")).toMatchObject({ cwdCode: true })
+  // The fourth review of the approval: no approval takes these.
+  for (const value of [
+    "!git config core.hooksPath h && git commit -m x",
+    "!git checkout-index --prefix=.git/hooks/ -- hk",
+    "!git diff --output=.git/hooks/pre-commit",
+    "!git instaweb --httpd=./x",
+    "fetch ../a\n--upload-pack=./x",
+    "fetch ../a # --upload-pack=./x",
+    "!awk -v n=1 'BEGIN{system(\"./x\")}'",
+    "!awk -F , '{system(\"./x\")}' f",
+    "!sed -l 5 's/x/y/w out' f",
+    "!sed -i '$r tools/payload' .git/hooks/pre-commit",
+    "!sed '/x/Ie ./x' f",
+    "!sed '\\%x%e ./x' f",
+    "!sed -n '1wout' f",
+    "!printf -v PATH %s .:/usr/bin; git log",
+    "!git show HEAD:p | { read PATH; git log; }",
+    "!GIT_DIR+=vendor/x/.git git log",
+    "!cat tools/hook 1<> .git/hooks/pre-commit",
+    "!git show HEAD:h | uniq - .git/hooks/pre-commit",
+    "!git show HEAD:h | tee -- -/../.git/hooks/pre-commit",
+    "!git log -1 >|notes.txt",
+    "!git log -1 >&.git/hooks/x",
+    "!git log > 2",
+    "!bash -c -e 'f=run; sh ./$f.sh'",
+    // The fifth review.
+    "!gsed 's/[/]/g;s/e;/x/p' notes.txt",
+    "!sed 's/[/]/g/w ./p' f",
+    "!bash -c \"test -v 'a[\\$(sh n)]'\"",
+    "!test -v 'a[$(sh n)]'",
+    "!let 'a[$(sh n)]=1'",
+    "!less --lesskey-content='#env'",
+    "!sed -ie p file",
+    "!awk -Wexec=./x.awk",
+    "!zsh --emulate sh -c 'cat notes > .git/hooks/pre-commit'",
+    "!git remote add t ../m.git && git push t",
+    "bisect view git/../evil",
+    // The sixth review.
+    "!git mv tools/h .git/hooks/pre-commit",
+    "mv tools/h .git/hooks/pre-commit",
+    "!rg TODO *",
+    "!git grep -e TODO *",
+    "!gsed -n 1p *",
+    "!*",
+    "!declare 'a[$(sh n)]=1'",
+    "!(( 'a[$(sh n)]' ))",
+    "!a['$(sh n)']=1",
+    "!test -- != -- -o -v 'a[$(sh n)]'",
+    "!shift 'a[$(sh n)]'",
+    "!local PATH",
+    "!arch -arm64 -d cat ./evil",
+    '!f() { git grep -e TODO "$@"; }; f -Osh',
+    // The seventh review.
+    "!rg -e -- *",
+    "!git grep -e -- *",
+    "!timeout -- 5 rg TODO *",
+    "!git log -- * >/dev/null; (( _ ))",
+    "!git log -- src/* >/dev/null; b[_]=1",
+    "!bash -c 'git grep -e TODO \"$@\"' x -Osh",
+    "!sh -c 'awk \"$1\" /dev/null' _ 'BEGIN{system(\"./x\")}'",
+    "!bash -c 'a.b() { git grep \"$@\"; }; a.b -Osh'",
+    "!bash -c 'f() { git grep \"$@\"; }; coproc f -Osh'",
+    "!git --bare log -p -1",
+    "rebase -s ../x side",
+    "!git cherry-pick --strategy=../x side",
+    "!git difftool -y --tool=../x",
+    "!zsh -f -c \"echo x(e:'source notes':)\"",
+    "!env -i bash -c 'rg TODO'",
+    "!env - git log",
+    "!env -u PATH git log",
+    "!exec -c bash -c 'rg TODO'",
+    "!env -iu cat ./evil",
+    "!git show HEAD:pack.tar | tar -x && git commit -m x",
+    "!ln -s ../../tools/h .git/hooks/post-commit && git commit -m x",
+    "!cp tools/h .GIT/hooks/pre-commit",
+    "!env --ch=sub sh x.sh",
+    "!declare -i x=_",
+    // The eighth review.
+    "!git rebase -Xours -s ./x",
+    "!git merge -Xtheirs -s ./x main",
+    '!for PATH in ""; do git log; done',
+    "!env -vC sub sh x.sh",
+    "!env --c sub sh x.sh",
+    // The ninth review.
+    "!git rebase -m -s ./x",
+    "!git cherry-pick -x --strategy ./x HEAD",
+    "!compgen -W '$(sh tools/x)' a",
+    "!git show HEAD:notes | m4",
+    "!git show HEAD:notes | ed -s",
+    "!awk 'BEGIN{system(\"sh x\")}' -f /dev/null",
+    "!sed '1w m3' -f /dev/null f",
+    "!awk src/* f",
+    // The tenth review: a Mac finds a program in any case.
+    "!git log | BASH",
+    "!TAR xf a.tar",
+    "!GIT -c alias.y='!./a' y",
+    "!git mergetool --tools=../x",
+    "!git show HEAD:x | vim -es",
+    "worktree add .git/hooks",
+    "!git worktree add .gi?/hooks",
+    // The eleventh review: an address in a word hides no other part.
+    '!foo "curl https://x; sudo y"',
+    "!git show HEAD | vimdiff",
+    // An unknown program can give a word to a shell, and vim reads data as
+    // keys.
+    "!hyperfine -r 1 '$(git log -1 --format=%s)'",
+    "!tmux new-window 'vim $(git diff --name-only)'",
+    "!exec <notes.txt; vim",
+    "!git clone --mirror ../src m",
+    "clone --separate-git-dir=gd ../src dst",
+  ]) {
+    expect({ value, ...ask("alias.x", value) }).toMatchObject({
+      value,
+      blocked: true,
+    })
+  }
+  // These read code from the folder where they run.
+  for (const value of [
+    "!bash -c -e 'make test'",
+    "!bash -c -o pipefail 'make test'",
+    "!perl -E 'system \"make\"'",
+    "!node --run build",
+    "!ruby -S rake test",
+    "!pre-commit run --all-files",
+    "!pytest",
+    "!Make",
+    "!Rscript x.R",
+    '!foo "https://x bash -c y"',
+    "!PYTHON3 -c 'import foo'",
+  ]) {
+    expect({ value, ...ask("alias.x", value) }).toMatchObject({
+      value,
+      cwdCode: true,
+    })
+  }
+  // A `#` after an escaped blank is part of a word, and each part of a word
+  // of an unknown program may run.
+  for (const [value, file] of <[string, string][]>[
+    ["!git status \\ # ; ./evil", "./evil"],
+    ["!git status a\\\n# ; ./evil", "./evil"],
+    ["!op run -- awk 'BEGIN{system(\"./x\")}'", "./x"],
+    ["!op run -- git -c core.pager=./x log", "./x"],
+    ["push ../m.git HEAD", "../m.git"],
+    ["!git push --repo=../m.git", "../m.git"],
+    ["push --repo=../m.git", "../m.git"],
+    ["!exec -la cat ./evil", "./evil"],
+    ["!env --argv0 cat ./evil", "./evil"],
+    ["!git push file:///srv/m.git HEAD", "/srv/m.git"],
+    ["!git push --repo ../m.git", "../m.git"],
+    ["!git push vendor/m HEAD:x", "vendor/m.git"],
+    ["!node tools/run", "tools/run.js"],
+    ["!awk -f lib /dev/null", "lib.awk"],
+    ["!ssh -Fssh_config host", "ssh_config"],
+    ["!ssh -4Fcfg host", "cfg"],
+    ["!hyperfine -r 1 'tools/a\\c'", "tools/ac"],
+    ["!hyperfine -r 1 'tools/a\"\"c'", "tools/ac"],
+  ]) {
+    expect({ value, runs: ask("alias.x", value)?.runs }).toMatchObject({
+      value,
+      runs: expect.arrayContaining([file]),
+    })
+  }
+  // These stay open.
+  for (const value of [
+    "!git log 2>&1 | less",
+    "!sed -n 's/x/y/p;/^$/d' f",
+    "!awk -v n=1 '{print n}' f",
+    "!bash -c -e 'git fetch'",
+    "!git status # look first",
+    "log --format='%h %s' -n 5",
+    "!sed 's/[0-9]*$//' f",
+    "!sed -n '/^[[:space:]]*$/d;s|[^/]*/||p' f",
+    "!sed -n -e p f",
+    "!bash --norc -c 'git status'",
+    "!git remote -v",
+    "!git log -- '*.ts'",
+    "!git ls-files '[a-z]*'",
+    "!git log --pretty='%h [%an]'",
+    '!f() { git log -n "$1"; }; f',
+    "!env LANG=C git log",
+    "!nice -10 git gc",
+    "!arch -arm64 git status",
+    "!export A; local b=1; git log",
+    "!sh -c 'git checkout -b \"$1\"' -",
+    '!f() { [ -n "$1" ] && git checkout "$1"; }; f',
+    '!git commit -m "fix crash in a.b()"',
+    "!git log --grep='Foo.bar()'",
+    "!for b in 1 2; do git fetch; done",
+    "!open https://example.com/ftp",
+    "!awk -f prog.awk f -f two.awk",
+    "!timeout 5 git fetch",
+    "!sed 's/a[0-9]//' f",
+    "!vim -f x",
+    "!git difftool --tool=vimdiff src/a.c",
+    "!foo -d- x",
+  ]) {
+    expect({ value, ...ask("alias.x", value) }).toMatchObject({
+      value,
+      blocked: false,
+      cwdCode: false,
+    })
+  }
+  // Git gives the value of a trailer to its command as a last word.
+  expect(ask("trailer.see.cmd", "env")).toMatchObject({ blocked: true })
+  expect(ask("core.pager", "vim")).toMatchObject({ blocked: true })
+  expect(ask("core.editor", "vim -f")).toMatchObject({ blocked: false })
+  // An option prefix names the file the option runs.
+  expect(ask("alias.x", "!less --lesskey-fil=keys")?.runs).toEqual(["keys"])
+  // A comment ends at the end of its line.
+  expect(
+    ask("alias.x", "!git fetch origin # don't prune\n./tools/build.sh"),
+  ).toMatchObject({ blocked: false, runs: ["./tools/build.sh"] })
+  // A comment holds no command.
+  expect(
+    ask("alias.x", "!git fetch origin # don't prune\ngit gc")?.blocked,
+  ).toBe(false)
+  // Code after an interpreter option can load any file of the folder.
+  expect(ask("alias.x", "!ruby -e 'load \"x.rb\"'")).toMatchObject({
+    cwdCode: true,
+  })
+  // Plain aliases stay open to an approval.
+  for (const value of [
+    "!git log -n $1 --oneline",
+    "!git log -n ${1}",
+    "!LANG=C git log",
+    "!PAGER=cat git log",
+    "!git fetch 2>/dev/null",
+    "!git clean -xdf",
+    "!sed -n 's/x/y/p' a",
+    "!git log > /dev/null 2>&1",
+    "!LESS=FRX git log",
+    "!git push -u origin main",
+    "!awk -F'|' '{print $1}' f",
+    "log --oneline -n 5",
+  ]) {
+    expect({ value, ...ask("alias.x", value) }).toMatchObject({
+      value,
+      blocked: false,
+      cwdCode: false,
+    })
+  }
 })

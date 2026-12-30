@@ -21,7 +21,7 @@ Wave 1. Spec: [the hub copy and the mailbox](../spec.md), sections 5.5 and 5.6, 
 ## What the build changed
 
 - **The gap fields came in a later PR.** PR 552 left the `gaps` column null, because protocol issue 10 had not landed yet. PR 673 fills it: `copyEntries` of `platform/db/copy.ts` calls `foldGaps` at each batch that changes the copy.
-- **The contract test moved** to `platform/db/copy.contract.test.ts`. A file under `chat/` cannot import `platform/` (the `agents/chat-wall` lint rule). One scenario runs on two targets: the pure rules in memory, with no Postgres, and the copy store and the mailbox store on Postgres, in their own describe. Protocol issue 09 names the old path.
+- **The contract test moved** to `platform/db/copy.contract.test.ts`. A file under `chat/` cannot import `platform/` (the `tiller/chat-wall` lint rule). One scenario runs on two targets: the pure rules in memory, with no Postgres, and the copy store and the mailbox store on Postgres, in their own describe. Protocol issue 09 names the old path.
 - **`thread_entries` has one more column, `extra`** (json, null when empty): the fields of an entry that the hub does not know, from a newer runner (protocol rule 7). Without it, a repeated entry with such a field would differ from the copy and drop it.
 - **A gone row goes after 30 days** in the next `gone` write of any thread. No timer is needed.
 - **The 30-day purge picks its rows with `FOR UPDATE SKIP LOCKED`**, so two `gone` frames at once never deadlock. A row that one purge skips goes in the next one.

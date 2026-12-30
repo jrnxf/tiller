@@ -1,6 +1,6 @@
 # A commit message with a NUL passes the schema, and the commit fails later
 
-Status: open. Found in the review of PR 796. Not built.
+Status: done in PR 931. Measured before the fix: the schema took `sub\0ject`, and the owner commit gave "git commit-tree failed."
 
 Spec: [the owner's git buttons](../spec.md), section 5.2, the commit, and section 5.7, what this spec asks of the protocol spec.
 

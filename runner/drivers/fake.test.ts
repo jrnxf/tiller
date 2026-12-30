@@ -4,7 +4,7 @@ import { spawn } from "node:child_process"
 import { driverContract, type DriverScenario } from "./contract"
 import { makeFakeDriver, type FakeStep, type FakeTurn } from "./fake"
 
-import type { ResultEvent } from "@jrnxf/agents/chat/protocol"
+import type { ResultEvent } from "@jrnxf/tiller/chat/protocol"
 
 const success: ResultEvent = {
   type: "result",

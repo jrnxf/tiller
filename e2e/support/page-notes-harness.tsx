@@ -6,7 +6,7 @@
 // The web typecheck reads this file (web/tsconfig.json), so it imports the
 // web code by relative paths: the alias `@/` of web/ means another folder
 // in e2e/.
-import { knownAnchor, type Note } from "@jrnxf/agents/chat/protocol"
+import { knownAnchor, type Note } from "@jrnxf/tiller/chat/protocol"
 import { createRoot } from "react-dom/client"
 
 import {

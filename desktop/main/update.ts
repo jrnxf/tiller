@@ -7,7 +7,7 @@
 //
 // The feed is a port. The real feed, its signature and the notarization are
 // out of the UI build (spec section 10), so the only feeds are "none" and
-// the fake. AGENTS_DESKTOP_UPDATE_FEED picks the fake:
+// the fake. TILLER_DESKTOP_UPDATE_FEED picks the fake:
 //
 //   fake:ready        downloads for a moment, then has an update ready
 //   fake:downloading  stays at downloading
@@ -65,7 +65,7 @@ export function fakeFeed(end: UpdateState["state"]): UpdateFeed {
     },
     install(context) {
       // The new process must not inherit the fake feed, or the row comes back.
-      delete process.env.AGENTS_DESKTOP_UPDATE_FEED
+      delete process.env.TILLER_DESKTOP_UPDATE_FEED
       if (!context.hidden) app.relaunch()
       app.quit()
     },
@@ -86,7 +86,7 @@ export function feedOf(value: string | undefined): UpdateFeed {
   }
 }
 
-const feed = feedOf(process.env.AGENTS_DESKTOP_UPDATE_FEED)
+const feed = feedOf(process.env.TILLER_DESKTOP_UPDATE_FEED)
 let state: UpdateState = { state: "none" }
 let context: ShellContext | null = null
 const watchers = new Set<(state: UpdateState) => void>()

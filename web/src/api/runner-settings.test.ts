@@ -2,7 +2,7 @@ import {
   applySettingsPatch,
   DEFAULT_RUNNER_SETTINGS,
   type RunnerSettingsPath,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 import { QueryClient } from "@tanstack/react-query"
 import { expect, test } from "bun:test"
 
@@ -11,7 +11,7 @@ import { changeRunnerSettings, runnerSettingsQuery } from "./runner-settings"
 import type {
   RunnerSettings,
   RunnerSettingsPatch,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 /** A runner with a settings path, or with none (`path: false`). */
 function runner({ path = true } = {}) {

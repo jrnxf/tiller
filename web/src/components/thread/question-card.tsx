@@ -13,7 +13,7 @@ import {
   type AnsweredQuestion,
   type OpenQuestionCard,
   type QuestionDraft,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 import {
   CheckIcon,
   CircleHelpIcon,
@@ -23,11 +23,12 @@ import {
 import * as React from "react"
 
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Spinner } from "@/components/ui/spinner"
 import { isTextTarget, openLayer } from "@/lib/shortcut"
 import { cn } from "@/lib/utils"
 
-import type { QuestionItem, QuestionReply } from "@jrnxf/agents/chat/protocol"
+import type { QuestionItem, QuestionReply } from "@jrnxf/tiller/chat/protocol"
 
 /** The answer of `question.answer`. */
 export type QuestionAnswer = "skip" | { answers: QuestionReply[] }
@@ -37,6 +38,58 @@ function tabLabel(header: string, index: number): string {
   const text = header.trim()
   if (text === "") return `Question ${index + 1}`
   return text.length > 14 ? `${text.slice(0, 13)}…` : text
+}
+
+/**
+ * The place of a tab that takes focus when the owner's control leaves with
+ * the old tab. One Enter or Space there must not answer a question or
+ * replace an answer. On a question, the picked option of a single choice
+ * (Enter picks it again), or else the field when it holds the owner's own
+ * words, or else the card, where Enter goes to the next tab (spec 5.4). A
+ * checkbox is never the target: Space would clear it. On the review, Send,
+ * or the first question with no answer while Send is off. A control that is
+ * off while an answer is on its way cannot take focus, so the card does.
+ */
+function tabTarget(card: HTMLElement): HTMLElement {
+  const find = (selector: string) => card.querySelector<HTMLElement>(selector)
+  const own = find("[data-slot=question-own] input:enabled")
+  const typed =
+    own instanceof HTMLInputElement && own.value.trim() !== "" ? own : null
+  return (
+    find("[data-slot=question-option][data-on]:not([role=checkbox]):enabled") ??
+    typed ??
+    find("[data-question-send]:enabled") ??
+    find("[data-question-review]:not([data-done]):enabled") ??
+    card
+  )
+}
+
+/**
+ * Bring a focused control of the card into the card's own scroll when it
+ * sits under the buttons or above the top. A control taller than the room
+ * shows its top. A control in view leaves the scroll as it is, so the card
+ * stays at its top. The buttons row is sticky and always in view: a scroll
+ * cannot move it, so a control there never scrolls the card.
+ */
+function revealInCard(target: HTMLElement, card: HTMLElement) {
+  const viewport = card.querySelector<HTMLElement>(
+    "[data-slot=scroll-area-viewport]",
+  )
+  if (
+    viewport === null ||
+    target === card ||
+    target.closest("[data-slot=question-actions]") !== null
+  )
+    return
+  const room = viewport.getBoundingClientRect()
+  const box = target.getBoundingClientRect()
+  const style = getComputedStyle(viewport)
+  const top = room.top + (Number.parseFloat(style.scrollPaddingTop) || 0)
+  const bottom =
+    room.bottom - (Number.parseFloat(style.scrollPaddingBottom) || 0)
+  if (box.top < top) viewport.scrollTop -= top - box.top
+  else if (box.bottom > bottom)
+    viewport.scrollTop += Math.min(box.bottom - bottom, box.top - top)
 }
 
 /** A key of the card, as round 12 draws one: a raised hairline cap. */
@@ -246,15 +299,19 @@ export function QuestionCardView({
   )
   // The tab: a question, or `questions.length` for the review.
   const [tab, setTab] = React.useState(0)
+  const titleId = React.useId()
   const busy = pending !== null
   const inputRef = React.useRef<HTMLInputElement>(null)
   const cardRef = React.useRef<HTMLElement>(null)
+  const scrollRef = React.useRef<HTMLDivElement>(null)
   const review = many && tab === questions.length
   const item = review ? undefined : questions[tab]
   const draft = drafts[tab] ?? EMPTY_DRAFT
   const answer = answerOf(drafts)
 
   const textOnly = item?.options.length === 0
+  // The row of Back, Next and Send.
+  const actions = many || item?.multiSelect === true || textOnly
   const textTab = textOnly ? tab : null
 
   // Keep focus outside the card if the owner is using another control.
@@ -272,6 +329,61 @@ export function QuestionCardView({
     }
   }, [textTab])
 
+  // Back on the second tab, a picked option and an arrow key from an
+  // option each take the focused control away with the old tab, and Next
+  // on the last question turns into a Send that may be off. Focus would
+  // then fall to the page, and Enter would do nothing. So the target of
+  // the new tab takes it (`tabTarget`). A control that stays (Next, Back
+  // past the second tab, a tab) keeps focus, and focus outside the card
+  // stays.
+  const shownTab = React.useRef(tab)
+  React.useEffect(() => {
+    if (shownTab.current === tab) return
+    shownTab.current = tab
+    const card = cardRef.current
+    const active = document.activeElement
+    if (card === null) return
+    const lost =
+      active === null ||
+      active === document.body ||
+      (card.contains(active) &&
+        (active.matches(":disabled") ||
+          (active instanceof HTMLElement && !active.checkVisibility())))
+    if (!lost) return
+    // The browser scroll could move the whole page, so the card scrolls by
+    // itself. The scroll gutter comes some frames after a tab that
+    // overflows, and the text wraps again, so the card looks again each
+    // time the target changes size while it keeps focus.
+    const target = tabTarget(card)
+    target.focus({ preventScroll: true })
+    revealInCard(target, card)
+    if (target === card) return
+    const observer = new ResizeObserver(() => {
+      if (document.activeElement === target) revealInCard(target, card)
+      else observer.disconnect()
+    })
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [tab])
+
+  // The buttons cover the end of the scroll, so a focused option stops
+  // above them and their 1rem fade: the scroll padding takes their height,
+  // which grows when the row wraps.
+  const observeActions = React.useCallback((row: HTMLDivElement | null) => {
+    const viewport = row?.closest<HTMLElement>(
+      "[data-slot=scroll-area-viewport]",
+    )
+    if (row === null || viewport === null || viewport === undefined) return
+    const observer = new ResizeObserver(() => {
+      viewport.style.setProperty("--actions-height", `${row.offsetHeight}px`)
+    })
+    observer.observe(row)
+    return () => {
+      observer.disconnect()
+      viewport.style.removeProperty("--actions-height")
+    }
+  }, [])
+
   const setDraft = (index: number, next: QuestionDraft) =>
     setDrafts((all) => all.map((d, i) => (i === index ? next : d)))
 
@@ -282,7 +394,15 @@ export function QuestionCardView({
 
   const go = (next: number) => {
     const last = many ? questions.length : 0
-    setTab(Math.max(0, Math.min(last, next)))
+    const to = Math.max(0, Math.min(last, next))
+    if (to === tab) return
+    // A new tab starts at its top, so its title and the tabs show: the old
+    // tab's scroll would hold them above the card.
+    const viewport = scrollRef.current?.querySelector<HTMLElement>(
+      "[data-slot=scroll-area-viewport]",
+    )
+    if (viewport) viewport.scrollTop = 0
+    setTab(to)
   }
 
   const pick = (label: string) => {
@@ -382,131 +502,186 @@ export function QuestionCardView({
       : null
 
   return (
-    <div data-slot="question" className="flex flex-col">
+    // It shrinks to the room above the plan line, as the approval card does:
+    // the card text scrolls, and the skip row stays under it.
+    <div data-slot="question" className="flex min-h-0 flex-col">
       <section
         ref={cardRef}
         tabIndex={-1}
         data-slot="question-card"
         data-question-id={card.id}
         aria-busy={busy}
-        aria-label="Question"
-        className="overflow-hidden rounded-xl border bg-card shadow-xs outline-none"
+        // A screen reader reads the place and the question when the card
+        // takes focus after a tab change.
+        aria-label={
+          !many
+            ? "Question"
+            : review
+              ? "Review your answers"
+              : `Question ${tab + 1} of ${questions.length}`
+        }
+        aria-describedby={review ? undefined : titleId}
+        // The card takes at most half of a tall window, and not less than
+        // 29rem. The clip holds the scroll thumb, which is a frame late to
+        // size when the text starts to overflow. The clip also hides the
+        // ring of the scroller, a Tab stop when the text overflows, so the
+        // card draws that ring.
+        className="flex max-h-[max(50dvh,29rem)] min-h-0 flex-col overflow-hidden rounded-xl border bg-card shadow-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/50 has-[[data-slot=scroll-area-viewport]:focus-visible]:ring-3 has-[[data-slot=scroll-area-viewport]:focus-visible]:ring-ring/50"
       >
-        <header className="flex items-center gap-2.5 px-3.5 pt-3 pb-1">
-          <span
-            aria-hidden
-            className="grid size-7 shrink-0 place-items-center rounded-lg bg-attn-soft text-attn"
-          >
-            <CircleHelpIcon className="size-4" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-xs text-muted-foreground">
-              {many ? `${questions.length} questions` : "Question"}
+        {/* One scroller for the head, the tabs and the body. The gutter
+            keeps the bar off the buttons. */}
+        <ScrollArea
+          ref={scrollRef}
+          className="group/question h-auto [&>[data-slot=scroll-area-viewport]]:scroll-pb-[calc(var(--actions-height)+1rem)]"
+          data-slot="question-scroll"
+          scrollbarGutter
+        >
+          {/* On a narrow card the keys go under the title, so the title
+              keeps room for its words. */}
+          <header className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3.5 pt-3 pb-1">
+            <span
+              aria-hidden
+              className="grid size-7 shrink-0 place-items-center rounded-lg bg-attn-soft text-attn"
+            >
+              <CircleHelpIcon className="size-4" />
             </span>
-            <h2 className="text-sm font-semibold wrap-break-word text-foreground">
-              {title}
-              {item?.multiSelect === true && (
-                <span className="font-normal text-muted-foreground">
-                  {" "}
-                  Pick any.
+            <span
+              // The keys wrap under the title before the title drops below
+              // 10rem, but on a card narrower than that the title stays
+              // beside the icon (1.75rem and the 0.625rem gap).
+              className="min-w-0 flex-1 basis-[min(10rem,calc(100%-2.375rem))]"
+            >
+              <span className="block text-xs text-muted-foreground">
+                {many ? `${questions.length} questions` : "Question"}
+              </span>
+              <h2
+                id={titleId}
+                className="text-sm font-semibold wrap-break-word text-foreground"
+              >
+                {title}
+                {item?.multiSelect === true && (
+                  <span className="font-normal text-muted-foreground">
+                    {" "}
+                    Pick any.
+                  </span>
+                )}
+              </h2>
+            </span>
+            <span
+              // oxlint-disable-next-line shadcn/no-arbitrary-values -- the mock of the question card sets this size, between two steps of the scale
+              className="flex max-w-full min-w-0 flex-wrap items-center gap-1 self-start pt-1 text-[11.5px] text-muted-foreground"
+            >
+              {many && (
+                <>
+                  <Key>←</Key>
+                  <Key>→</Key>
+                  <span className="mr-1.5">tabs</span>
+                </>
+              )}
+              <Key>Esc</Key> to skip
+            </span>
+          </header>
+          {many && (
+            <div
+              role="tablist"
+              aria-label="Questions"
+              className="flex flex-wrap gap-1 px-3.5 pt-2"
+            >
+              {[...questions, null].map((q, index) => {
+                const done =
+                  q !== null && draftText(drafts[index] ?? EMPTY_DRAFT) !== null
+                return (
+                  <button
+                    key={q?.question ?? "review"}
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === index}
+                    disabled={busy}
+                    onClick={() => go(index)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-ui text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
+                      tab === index && "bg-fg7 font-medium text-foreground",
+                    )}
+                  >
+                    {done && tab !== index && (
+                      <CheckIcon aria-hidden className="size-3.5 text-pass" />
+                    )}
+                    {q === null ? "Review" : tabLabel(q.header, index)}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          <div
+            className={cn(
+              "flex flex-col gap-1.5 px-3.5 pt-2",
+              !actions && "pb-3.5",
+            )}
+          >
+            {item !== undefined && (
+              <QuestionBody
+                key={tab}
+                item={item}
+                draft={draft}
+                busy={busy}
+                pendingLabel={pendingLabel}
+                inputRef={inputRef}
+                onPick={pick}
+                onType={(text) => setDraft(tab, typeAnswer(draft, text))}
+                onEnter={enter}
+              />
+            )}
+            {review && (
+              <ul className="flex flex-col gap-1.5">
+                {questions.map((q, index) => (
+                  <li key={q.question}>
+                    <button
+                      type="button"
+                      data-question-review
+                      data-done={
+                        draftText(drafts[index] ?? EMPTY_DRAFT) !== null ||
+                        undefined
+                      }
+                      onClick={() => go(index)}
+                      disabled={busy}
+                      className="flex w-full flex-col rounded-lg border px-3 py-2 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+                    >
+                      <span className="text-xs text-muted-foreground">
+                        {q.question}
+                      </span>
+                      <span
+                        className={cn(
+                          "text-sm",
+                          draftText(drafts[index] ?? EMPTY_DRAFT) === null
+                            ? "text-muted-foreground"
+                            : "font-medium text-foreground",
+                        )}
+                      >
+                        {draftText(drafts[index] ?? EMPTY_DRAFT) ??
+                          "No answer yet"}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          {actions && (
+            <div
+              ref={observeActions}
+              data-slot="question-actions"
+              // The buttons stay at the end of the card while its text
+              // scrolls, with the card padding under them for their ring. A
+              // fade above them shows that more text is under them. On a
+              // narrow card Send goes under Back.
+              className="sticky bottom-0 flex flex-wrap items-center justify-end gap-2 bg-card px-3.5 pt-3 pb-3.5 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-linear-to-t before:from-card before:opacity-0 group-data-overflow-y-end/question:before:opacity-100"
+            >
+              {many && !review && (
+                // oxlint-disable-next-line shadcn/no-arbitrary-values -- the mock of the question card sets this size, between two steps of the scale
+                <span className="mr-auto text-[12.5px] text-muted-foreground num">
+                  {`${tab + 1} of ${questions.length}`}
                 </span>
               )}
-            </h2>
-          </span>
-          <span
-            // oxlint-disable-next-line shadcn/no-arbitrary-values -- the mock of the question card sets this size, between two steps of the scale
-            className="flex shrink-0 items-center gap-1 self-start pt-1 text-[11.5px] whitespace-nowrap text-muted-foreground"
-          >
-            {many && (
-              <>
-                <Key>←</Key>
-                <Key>→</Key>
-                <span className="mr-1.5">tabs</span>
-              </>
-            )}
-            <Key>Esc</Key> to skip
-          </span>
-        </header>
-        {many && (
-          <div
-            role="tablist"
-            aria-label="Questions"
-            className="flex flex-wrap gap-1 px-3.5 pt-2"
-          >
-            {[...questions, null].map((q, index) => {
-              const done =
-                q !== null && draftText(drafts[index] ?? EMPTY_DRAFT) !== null
-              return (
-                <button
-                  key={q?.question ?? "review"}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === index}
-                  disabled={busy}
-                  onClick={() => go(index)}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-ui text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
-                    tab === index && "bg-fg7 font-medium text-foreground",
-                  )}
-                >
-                  {done && tab !== index && (
-                    <CheckIcon aria-hidden className="size-3.5 text-pass" />
-                  )}
-                  {q === null ? "Review" : tabLabel(q.header, index)}
-                </button>
-              )
-            })}
-          </div>
-        )}
-        <div className="flex max-h-[360px] flex-col gap-1.5 overflow-auto px-3.5 pt-2 pb-3.5">
-          {item !== undefined && (
-            <QuestionBody
-              key={tab}
-              item={item}
-              draft={draft}
-              busy={busy}
-              pendingLabel={pendingLabel}
-              inputRef={inputRef}
-              onPick={pick}
-              onType={(text) => setDraft(tab, typeAnswer(draft, text))}
-              onEnter={enter}
-            />
-          )}
-          {review && (
-            <ul className="flex flex-col gap-1.5">
-              {questions.map((q, index) => (
-                <li key={q.question}>
-                  <button
-                    type="button"
-                    onClick={() => go(index)}
-                    disabled={busy}
-                    className="flex w-full flex-col rounded-lg border px-3 py-2 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
-                  >
-                    <span className="text-xs text-muted-foreground">
-                      {q.question}
-                    </span>
-                    <span
-                      className={cn(
-                        "text-sm",
-                        draftText(drafts[index] ?? EMPTY_DRAFT) === null
-                          ? "text-muted-foreground"
-                          : "font-medium text-foreground",
-                      )}
-                    >
-                      {draftText(drafts[index] ?? EMPTY_DRAFT) ??
-                        "No answer yet"}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {(many || item?.multiSelect === true || textOnly) && (
-            <div className="flex items-center gap-2 pt-1.5">
-              {/* oxlint-disable-next-line shadcn/no-arbitrary-values -- the mock of the question card sets this size, between two steps of the scale */}
-              <span className="flex-1 text-[12.5px] text-muted-foreground num">
-                {many && !review ? `${tab + 1} of ${questions.length}` : ""}
-              </span>
               {many && tab > 0 && (
                 <Button
                   variant="outline"
@@ -522,6 +697,7 @@ export function QuestionCardView({
                 </Button>
               ) : (
                 <Button
+                  data-question-send
                   disabled={busy || answer === null}
                   onClick={() => send(drafts)}
                 >
@@ -533,10 +709,11 @@ export function QuestionCardView({
               )}
             </div>
           )}
-        </div>
+        </ScrollArea>
       </section>
-      <div className="flex items-center justify-between gap-3 px-1 pt-1.5 text-xs text-muted-foreground">
-        <span>
+      {/* On a narrow column the skip button goes under the hint. */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 pt-1.5 text-xs text-muted-foreground">
+        <span className="min-w-0 flex-1 basis-40">
           {many
             ? "Answer each question, or type your own answer."
             : textOnly
@@ -548,7 +725,7 @@ export function QuestionCardView({
           data-slot="question-skip"
           disabled={busy}
           onClick={skip}
-          className="inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
+          className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
         >
           {pending === "skip" && (
             <Spinner aria-label="Sending" className="size-3" />
@@ -559,7 +736,7 @@ export function QuestionCardView({
       {error !== null && (
         <p
           role="alert"
-          className="px-1 pt-1 text-xs leading-5 text-destructive"
+          className="shrink-0 px-1 pt-1 text-xs leading-5 text-destructive"
         >
           {error}
         </p>

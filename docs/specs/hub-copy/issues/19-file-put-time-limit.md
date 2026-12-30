@@ -1,6 +1,6 @@
 # Give the put of a file from the runner a time limit
 
-Status: not built.
+Status: built in PR 981.
 
 Spec: [the hub copy and the mailbox](../spec.md), section 5.10. Issue 11 gave the hub a time limit for the body of a put. Issue 17 wired the sender of the runner.
 

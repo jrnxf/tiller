@@ -110,6 +110,8 @@ function turn(
 ): ThreadTurn {
   return {
     id,
+    origin: null,
+    startLines: [],
     messages: [],
     notices: [],
     calls: [],
@@ -132,6 +134,8 @@ function turn(
     lines: [],
     lineEnds: false,
     pullRequests: [],
+    reminders: [],
+    receipts: [],
     answers: [],
     cut: null,
     failed: null,

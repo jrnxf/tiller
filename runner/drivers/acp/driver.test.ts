@@ -5,7 +5,7 @@ import { join } from "node:path"
 
 import { makeTokenRegistry } from "../../mcp/registry"
 import { AskRefused, type DriverSink } from "../../queue/types"
-import { TOOL_SERVERS } from "../../tools/tool"
+import { servedTools } from "../../tools/tool"
 import {
   driverContract,
   recordingSink,
@@ -335,6 +335,25 @@ test("a stop leaves an ACP prompt running", async () => {
   ).toEqual([])
 })
 
+// Bug: a fresh turn goes into the session that the kept process holds, so the
+// run of an automation reads each run before it.
+test("a fresh ACP session run sees the turns of the run before it", async () => {
+  const record = recordingSink()
+  const { driver, dir } = make(
+    [...boot(), prompt([say("One.")]), ...boot(), prompt([say("Two.")])],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Check the deploy."))
+  await record.ended("turn-1")
+  await driver.start("turn-2", draft("d2", "Check the deploy."), {
+    session: "fresh",
+  })
+  expect((await record.ended("turn-2")).result.status).toBe("success")
+  const sent = receivedBy(dir).map((one) => one.method)
+  expect(sent.filter((method) => method === "session/new")).toHaveLength(2)
+  expect(sent).not.toContain("session/load")
+})
+
 // Bug: the process of an agent with no `loadSession` ends after 2m like one
 // that can load, so the next turn opens a new session with no context.
 test("an ACP agent that cannot load a session loses its context between two turns", async () => {
@@ -556,6 +575,7 @@ test("a token prefix in one ACP update and the whole token in a changed update r
           thread: "http://127.0.0.1:9/mcp/thread",
           pr: "http://127.0.0.1:9/mcp/pr",
           chat: "http://127.0.0.1:9/mcp/chat",
+          automations: "http://127.0.0.1:9/mcp/automations",
         },
         token,
         redact: registry.redact,
@@ -808,7 +828,7 @@ test.each(["http", "stdio"] as const)(
         | { mcpServers?: unknown[] }
         | undefined
       const servers = params?.mcpServers ?? []
-      expect(servers).toHaveLength(TOOL_SERVERS.length)
+      expect(servers).toHaveLength(servedTools(access).length)
       for (const one of servers as { args?: string[] }[]) {
         expect(JSON.stringify(one.args ?? [])).not.toContain(access.token)
       }
@@ -859,6 +879,7 @@ test.each([
           thread: "http://127.0.0.1:9/mcp/thread",
           pr: "http://127.0.0.1:9/mcp/pr",
           chat: "http://127.0.0.1:9/mcp/chat",
+          automations: "http://127.0.0.1:9/mcp/automations",
         },
         token,
         redact: registry.redact,
@@ -889,8 +910,8 @@ const LIST_BYTES_MAX = 128 * 1024
 const points = (text: string) => [...text].length
 
 // Bug: an OpenCode with a 5 MB model name in a repository `opencode.json`
-// gave a list that went whole into the store and into the state, and the
-// state frame closed the hub line with 1009 again and again.
+// gave a list that went whole into the store and into each
+// state frame.
 test("an ACP agent with a 5 MB model name gives a clean list", async () => {
   const record = recordingSink()
   const told: unknown[] = []

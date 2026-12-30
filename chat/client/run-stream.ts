@@ -64,7 +64,7 @@ export type StreamStep = {
   partialCommand: string | null
   /**
    * When the command of a Bash call first had text to show while the model
-   * wrote it (`partialCommandLine`), on the clock of the service. The row
+   * wrote it (`partialCommandLine`), on the clock of the runner. The row
    * of the call counts its reveal and its display time from here. Null
    * until then, and when no delta came.
    */
@@ -97,13 +97,13 @@ export type StreamStep = {
   /**
    * The start of the step, for the duration of a step that runs now. Each
    * time of a step is the time that the log took its event, on the clock of
-   * the service (see `RunView.clockOffsetMs`). Null when the frame had no
+   * the runner (see `RunView.clockOffsetMs`). Null when the frame had no
    * time. A resume after a wait moves it.
    */
   startedAt: number | null
   /**
    * The first step of the model call that holds this step: one model turn.
-   * Null for an event from before the service named it.
+   * Null for an event from before the runner named it.
    */
   turn: number | null
   /** When the step began. A resume does not move it. */
@@ -315,7 +315,7 @@ export type RunView = {
   container: "starting" | "running" | "stopped" | null
   /** True after the `end` frame. The stream is closed and stays closed. */
   ended: boolean
-  /** When the first query began, on the clock of the service. */
+  /** When the first query began, on the clock of the runner. */
   startedAt: number | null
   /**
    * When the run stopped work: the final result of a query, or the end of
@@ -338,16 +338,16 @@ export type RunView = {
   waits: { from: number; to: number | null }[]
   /**
    * True from the last answer of a wait to the next `run.start` or wait.
-   * The state is then `running` before the service starts the resume, so
+   * The state is then `running` before the runner starts the resume, so
    * the page changes with the answer. A replay that ends here means the
    * resume did not start yet (session-stream.ts).
    */
   resumeAsked: boolean
   /**
-   * The clock of the service less the clock of the browser, from the clock
+   * The clock of the runner less the clock of the browser, from the clock
    * frame of the newest connection. A clock that runs now counts to
    * `Date.now() + clockOffsetMs`. A time between two events needs none: both
-   * are times of the service. 0 before the first clock frame.
+   * are times of the runner. 0 before the first clock frame.
    */
   clockOffsetMs: number
 }
@@ -395,7 +395,7 @@ export function initialRunView(): RunView {
 ------------------------------------------------------------------ */
 
 /**
- * A stored event as the stream sends it. The service adds the output format
+ * A stored event as the stream sends it. The runner adds the output format
  * to the step.start frame of a tool call, the time limit to a tool.input
  * frame, and the time that the log took it to each.
  */
@@ -420,7 +420,7 @@ export type RunStreamFrame = {
   data: RunStreamData
   /**
    * The browser clock when the frame came, in milliseconds. The clock frame
-   * reads it, and a command delta, which has no time of the service.
+   * reads it, and a command delta, which has no time of the runner.
    */
   at?: number
 }
@@ -578,6 +578,9 @@ export function callPhase(step: StreamStep): CallPhase {
 // shows the name of the agent definition (spec 12). A name that is not an SDK
 // name, as of a tool of the SDK itself, stays as it is.
 function definitionToolName(sdkName: string): string {
+  // fromSdkName throws for a name with no SDK prefix, and the error and its
+  // stack cost more than the rest of the event in a long replay.
+  if (!sdkName.startsWith("mcp__")) return sdkName
   try {
     return fromSdkName(sdkName)
   } catch {
@@ -592,7 +595,10 @@ function indexOfStep(
   toolUseId?: string,
 ): number {
   if (step !== null) {
-    const byNumber = steps.findIndex((s) => s.step === step)
+    // From the end: an event is of a recent step, and a number names one
+    // step of a view (step.start keeps the first). A search from the start
+    // made a long turn quadratic.
+    const byNumber = steps.findLastIndex((s) => s.step === step)
     if (byNumber !== -1) return byNumber
   }
   return toolUseId === undefined
@@ -669,7 +675,7 @@ function applyStored(
         model: event.model,
         startedAt: view.startedAt ?? at,
         // A new `claude` has no subagent of the last one. A stream that the
-        // end of the service cut gave no count of 0.
+        // end of the runner cut gave no count of 0.
         backgroundAgents: 0,
       }
     }
@@ -812,11 +818,11 @@ function applyStored(
               approval: { ...current, state: event.state, note: event.note },
             })
       if (event.state !== "approved" && event.state !== "denied") return patched
-      // The last answer ends the wait: the service resumes the run now. The
+      // The last answer ends the wait: the runner resumes the run now. The
       // run.start of the resume comes tens of milliseconds later, so the
       // header and the composer change in the same frame as the call row,
       // not one or two frames after it.
-      // The service cancels the run instead when the owner denied a budget
+      // The runner cancels the run instead when the owner denied a budget
       // approval of the wait (budgetDenied). A budget approval sits on the
       // row of the call that asked, so the row alone does not tell. A step
       // that a retry copied keeps the deny of the run before. A request with
@@ -833,7 +839,7 @@ function applyStored(
               s.approval?.toolName === "budget" &&
               s.approval.state === "denied"),
         )
-      // An answer takes the notes that came before it, as the server does.
+      // An answer takes the notes that came before it, as the runner does.
       return {
         ...patched,
         notes: [],
@@ -899,7 +905,7 @@ function applyStored(
                 endedAt: view.backgroundAgents > 0 ? null : at,
                 resultEnded: true,
               }),
-        // The notes before a result went with an earlier answer. The server
+        // The notes before a result went with an earlier answer. The runner
         // reads the pending notes in the same way.
         notes: [],
       }
@@ -1060,7 +1066,7 @@ function applyDelta(view: RunView, delta: ApiRunDelta): RunView {
 
 /**
  * The most characters of live output that a step keeps. It is the cap of the
- * service for the output of one call, so a long command cannot fill the
+ * runner for the output of one call, so a long command cannot fill the
  * memory of the page.
  */
 export const LIVE_OUTPUT_CHARS = 30_000
@@ -1073,7 +1079,7 @@ function applyToolOutput(view: RunView, frame: ApiToolOutput): RunView {
   if (step.status !== "running" || step.output !== null) return view
   // A snapshot is the output so far, for a client that connects during the
   // call. It replaces what the step has. So does a delta after a skip of the
-  // service: the output between the two is gone.
+  // runner: the output between the two is gone.
   const replaces = frame.snapshot === true || frame.cut === true
   const text = replaces ? frame.text : (step.liveOutput ?? "") + frame.text
   const cut =
@@ -1102,7 +1108,7 @@ function applyCommandDelta(
   const before = step.partialCommand ?? ""
   if (frame.at !== before.length) return view
   const command = before + frame.text
-  // A delta has no time of the service: the time it came stands in for it.
+  // A delta has no time of the runner: the time it came stands in for it.
   const shows =
     step.commandShownAt === null &&
     receivedAt !== undefined &&
@@ -1133,7 +1139,7 @@ export function reduceRunView(view: RunView, frame: RunStreamFrame): RunView {
       : { ...view, clockOffsetMs: data.now - frame.at }
   }
   if (data.type === "end") {
-    // An ended run has no live step. The service stops each open step at the
+    // An ended run has no live step. The runner stops each open step at the
     // end, but the log of a run that ended before that rule has none.
     const steps = view.steps.some((s) => s.status === "running")
       ? view.steps.map((s) =>
@@ -1148,7 +1154,7 @@ export function reduceRunView(view: RunView, frame: RunStreamFrame): RunView {
   }
   if (isDelta(data)) return applyDelta(view, data)
   if (data.seq <= view.lastSeq) return view
-  // When the event happened, on the clock of the service. The time the frame
+  // When the event happened, on the clock of the runner. The time the frame
   // came is not used: it differs on each load by the delay of the network.
   return {
     ...applyStored(view, data, data.loggedAt ?? null),
@@ -1160,5 +1166,5 @@ export function reduceRunView(view: RunView, frame: RunStreamFrame): RunView {
    Hooks
 ------------------------------------------------------------------ */
 
-/** `not_found`: the service answered a 4xx that a new try will not change. */
+/** `not_found`: the runner answered a 4xx that a new try will not change. */
 export type Connection = "connecting" | "open" | "closed" | "not_found"

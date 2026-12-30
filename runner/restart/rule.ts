@@ -5,7 +5,7 @@ import type {
   ApprovalUpdateEvent,
   QuestionUpdateEvent,
   ResultEvent,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 /** A turn of the log with no `result`. */
 export type CutTurn = {

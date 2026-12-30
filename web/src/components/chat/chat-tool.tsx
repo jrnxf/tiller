@@ -12,7 +12,7 @@ import {
   type StepApproval,
   type StreamStep,
   type SubagentEntry,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 import { LoaderCircleIcon } from "lucide-react"
 import * as React from "react"
 

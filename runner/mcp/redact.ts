@@ -5,7 +5,7 @@
 
 import { type Scan, tokenScan } from "./token-scan"
 
-import type { DeltaEvent } from "@jrnxf/agents/chat/protocol"
+import type { DeltaEvent } from "@jrnxf/tiller/chat/protocol"
 
 import type { DriverSink, ToolServerAccess } from "../queue/types"
 
@@ -260,6 +260,9 @@ export function redactedSink(
     saved: (data) => sink.saved(clean(data)),
     begin: (turn, model) => sink.begin(turn, model),
     tasks: (list) => sink.tasks(cleanStored(list)),
+    tasksEnded: (ended) => sink.tasksEnded(cleanStored(ended)),
+    pending: (list) => sink.pending(list),
+    taskStopped: (stopped) => sink.taskStopped(cleanStored(stopped)),
     process: (turn, pid) => sink.process(turn, pid),
     exited: (turn, pid, end) => sink.exited(turn, pid, end),
     mode: (turn, mode) => sink.mode(turn, mode),

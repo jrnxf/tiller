@@ -1,5 +1,5 @@
-import { type ThreadEntry } from "@jrnxf/agents/chat/client"
-import { userMessageEventSchema } from "@jrnxf/agents/chat/protocol"
+import { type ThreadEntry } from "@jrnxf/tiller/chat/client"
+import { userMessageEventSchema } from "@jrnxf/tiller/chat/protocol"
 import { expect, test } from "bun:test"
 
 import { bubbleNotes } from "./note-list"

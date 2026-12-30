@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 
 import { PullRequestRow } from "./pull-request-row"
 
-import type { PullRequestLine } from "@jrnxf/agents/chat/client"
+import type { PullRequestLine } from "@jrnxf/tiller/chat/client"
 
 const line: PullRequestLine = {
   how: "opened",

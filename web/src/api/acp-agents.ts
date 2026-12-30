@@ -1,11 +1,11 @@
 // The ACP agents of the owner (more drivers issue 11): the shell reaches the
 // runner through the bridge, and a dev build in the browser reads the fake
-// source. The browser app has no runner, so it has no agents.
+// source. A page at a door has no agents of its own.
 import {
   acpAgentsPath,
   noAcpAgentsPath,
   type AcpAgentsPath,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query"
 
 import { readsMacRunner, runnerRequest } from "./runner-settings"
@@ -16,7 +16,7 @@ import type {
   ProviderInfo,
   Receipt,
   RunnerCommand,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 export const appAcpAgentsPath: AcpAgentsPath = shell
   ? acpAgentsPath(runnerRequest(toBridge))

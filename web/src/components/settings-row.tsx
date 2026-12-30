@@ -93,12 +93,15 @@ export function ChoiceControl<T extends string>({
   choices,
   onChange,
   disabled,
+  wide = false,
 }: {
   label: string
   value: T
   choices: readonly Choice<T>[]
   onChange: (value: T) => void
   disabled?: boolean
+  /** The control fills its row, each item in an equal part. */
+  wide?: boolean
 }) {
   return (
     <RadioGroup
@@ -109,7 +112,7 @@ export function ChoiceControl<T extends string>({
         const picked = choices.find((choice) => choice.value === next)
         if (picked) onChange(picked.value)
       }}
-      render={<SegmentedControl size="sm" />}
+      render={<SegmentedControl size="sm" className={cn(wide && "w-full")} />}
     >
       {choices.map((choice) => (
         <Radio.Root
@@ -124,7 +127,11 @@ export function ChoiceControl<T extends string>({
           nativeButton
           // 24px items in a 2px frame: 28px, as the buttons and selects of
           // the rows.
-          render={<SegmentedControlItem className="h-6 sm:h-6" />}
+          render={
+            <SegmentedControlItem
+              className={cn("h-6 sm:h-6", wide && "h-8 flex-1 sm:h-8")}
+            />
+          }
         >
           {choice.icon ?? choice.label}
         </Radio.Root>
@@ -144,4 +151,24 @@ export function ChoiceSkeleton({ className }: { className: string }) {
 /** The place of a switch while its value loads. */
 export function SwitchSkeleton() {
   return <Skeleton aria-hidden className="h-[18.4px] w-8" />
+}
+
+/**
+ * The place of a whole row while its value loads: the title, the line under
+ * it and a button, in the size of a row with a description.
+ */
+export function SettingRowSkeleton() {
+  return (
+    <div className="flex min-h-13 items-center gap-4 py-2 not-first:border-t">
+      <div className="flex grow flex-col gap-0.5">
+        <div className="flex h-5 items-center">
+          <Skeleton className="h-3.5 w-32" />
+        </div>
+        <div className="flex h-4.5 items-center">
+          <Skeleton className="h-3 w-56" />
+        </div>
+      </div>
+      <Skeleton className="h-7 w-24" />
+    </div>
+  )
 }

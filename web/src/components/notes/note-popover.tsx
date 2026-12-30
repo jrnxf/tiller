@@ -5,7 +5,7 @@
 // no note.
 // The same popover edits the comment of a note from its chip.
 import { Popover } from "@base-ui/react/popover"
-import { NOTE_LIMITS } from "@jrnxf/agents/chat/protocol"
+import { NOTE_LIMITS } from "@jrnxf/tiller/chat/protocol"
 import * as React from "react"
 
 import { NOTE_UI } from "./text-anchor"

@@ -136,7 +136,7 @@ These steps leave your threads and logs in place. To delete them too, run the ne
 rm -rf ~/Library/Application\ Support/tiller ~/Library/Logs/tiller
 ```
 
-The app keeps its own settings in the same folder as the runner data. On a Mac with the default case-insensitive disk, `Agents` and `agents` name one folder.
+The app keeps its own settings in the same folder as the runner data.
 
 ## Check the app without a window
 
@@ -146,7 +146,7 @@ bun run test:desktop
 
 This builds the web UI and the shell. Then it runs the hidden Electron check against a fake runner. No window shows, and the check never touches your launch agent. Run it after each change in `desktop/` or in the web UI that the shell loads. CI runs the same check in the `desktop` job.
 
-With `AGENTS_DESKTOP_APP` set to a package, each hidden app has the process name `tiller` and the bundle id of the installed app. So `killall tiller` or `pkill tiller` also ends a check that runs. During such a check, quit the installed app by its process ID.
+With `TILLER_DESKTOP_APP` set to a package, each hidden app has the process name `tiller` and the bundle id of the installed app. So `killall tiller` or `pkill tiller` also ends a check that runs. During such a check, quit the installed app by its process ID.
 
 ## What is not done yet
 

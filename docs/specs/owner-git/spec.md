@@ -1,6 +1,6 @@
 # Spec: the owner's git buttons
 
-Status: approved. The owner decided the five choices of section 6.1 on 2026-12-23. Issue 02 is built. The other issues are not built. 10 issue files are in `issues/`.
+Status: approved. The owner decided the five choices of section 6.1 on 2026-12-23. Issues 01 to 06 are built. 10 issue files are in `issues/`.
 Date: 2026-12-24.
 
 The layout is in [the issue tracker note](../../agents/issue-tracker.md). It builds on the [thread protocol spec](../thread-protocol/spec.md), the [thread screens spec](../thread-screens/spec.md) section 5.7 and the [hub copy spec](../hub-copy/spec.md) section 5.8.
@@ -83,16 +83,18 @@ The end slot of the Changes head shows one step, in the style of the "Open PR" l
 
 | State of the place | The step |
 |---|---|
-| Changed files | Commit |
-| No changed file, commits that wait for a push | Push |
+| Changed files that the commit dialog lists | Commit |
+| No such file, commits that wait for a push | Push |
 | Pushed, no open pull request, commits ahead of the base | Create PR |
 | An open pull request | The "Open PR" link, as today |
 
 A thread with no place, or on the default branch, shows no step. The agent push refuses the default branch already.
 
+A changed file that the commit dialog leaves out (section 5.2) does not keep the step on "Commit": a place whose only changed files are in a closed folder goes on to Push or Create PR, so no dialog opens with 0 files.
+
 ### 5.2 The commit
 
-1. The dialog lists each changed file with a ticked checkbox. The title says "Commit 4 files". When the owner unticks one, it says "4 of 5 files".
+1. The dialog lists each changed file with a ticked checkbox. The title says "Commit 4 files". When the owner unticks one, it says "4 of 5 files". A file whose name is not valid text (`unreadable`) or that sits in a folder git cannot search (`unsearchable`: `git update-index` exits 128, "lstat: Permission denied", and refuses the whole commit) is not in the list. A staged removal in a closed folder (`stagedRemoval`, such as the source of `git mv sub/g.txt g.txt`) is in the list: the runner takes it out of the commit with `git update-index --force-remove`, which needs no stat, as `git commit` and `git commit -- g.txt sub/g.txt` do (git 2.54, measured). Without it, a commit of `g.txt` alone holds half of the rename, as `git commit -- g.txt` does. A note under the list counts each kind: "1 more file is not in this list. Commit it from a terminal." for a name that is not valid text (and for the files past the cap), and "1 more file is not in this list: its folder is not readable." for a file in a closed folder. In a terminal, `git commit` with no paths commits a staged change of such a file. A path commit (`git commit -- <path>`) of a staged edit records a deletion of the file (git 2.54). GitHub Desktop and VS Code offer no path that git cannot stat. The uncommitted view has no row for an unchanged file in a closed folder (thread protocol spec, `unsearchable`), so the note does not count it.
 2. The dialog asks for a draft at once (section 5.4). A skeleton in the shape of the message shows while the draft runs.
 3. The owner edits the message and presses "Commit". The app sends `git.commit` with the ticked paths, the message and `head`.
 4. The runner checks `head`, then checks each path with `git check-attr filter`. A path whose filter names a driver with a `clean` or `process` command refuses the command (section 6.2.2).

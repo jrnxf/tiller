@@ -6,7 +6,7 @@ import {
   reduceThreadLog,
   threadTurns,
   type ThreadLog,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 import { expect, test } from "bun:test"
 
 import { createFakeSource } from "./fake-source"

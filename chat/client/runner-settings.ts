@@ -17,6 +17,9 @@ export const DEFAULT_RUNNER_SETTINGS = {
   keepAwake: "power",
   resumeCutTurn: true,
   paused: false,
+  settleAfterDays: 7,
+  settleOnPullRequestEnd: true,
+  keepOpenPullRequests: false,
   repositories: {},
 } as const satisfies Required<RunnerSettings>
 
@@ -43,6 +46,15 @@ export function applySettingsPatch(
     keepAwake: patch.keepAwake ?? settings.keepAwake,
     resumeCutTurn: patch.resumeCutTurn ?? settings.resumeCutTurn,
     paused: patch.paused ?? settings.paused,
+    // Null is a value here: off.
+    settleAfterDays:
+      patch.settleAfterDays === undefined
+        ? settings.settleAfterDays
+        : patch.settleAfterDays,
+    settleOnPullRequestEnd:
+      patch.settleOnPullRequestEnd ?? settings.settleOnPullRequestEnd,
+    keepOpenPullRequests:
+      patch.keepOpenPullRequests ?? settings.keepOpenPullRequests,
     repositories,
   }
 }

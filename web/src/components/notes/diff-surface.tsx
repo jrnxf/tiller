@@ -10,7 +10,7 @@ import {
   notePlace,
   removeDraftNote,
   type StreamStep,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 import { FileDiffIcon, Maximize2Icon, Minimize2Icon, XIcon } from "lucide-react"
 import * as React from "react"
 
@@ -24,7 +24,7 @@ import { Button } from "@/components/ui/button"
 import { useIsPhone } from "@/hooks/use-media-query"
 import { cn } from "@/lib/utils"
 
-import type { DiffView } from "@jrnxf/agents/chat/client"
+import type { DiffView } from "@jrnxf/tiller/chat/client"
 
 /** The expand control of a diff block, and the dialog that it opens. */
 export function DiffSurface({ step }: { step: StreamStep }) {

@@ -1,5 +1,4 @@
-# Checks every pull request and every push to main. This repository holds the
-# app only. An installer deploys their own project, which depends on the app.
+# Checks every pull request and every push to main.
 #
 # A change that touches only docs skips the run: no check reads these files
 # (oxfmt ignores *.md, and no test, build or pack step loads them). A change
@@ -39,9 +38,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-    env:
-      # The pack check starts `agents dev`, which runs a throwaway Postgres 17.
-      PG_BIN: /usr/lib/postgresql/17/bin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,11 +46,6 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-
-      - name: Install Postgres 17
-        run: |
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y --no-install-recommends postgresql-17
 
       - run: bun install --frozen-lockfile
 
@@ -67,9 +58,6 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-    env:
-      # The tests start throwaway Postgres 17 clusters (platform/testing/postgres.ts).
-      PG_BIN: /usr/lib/postgresql/17/bin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,11 +66,6 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-
-      - name: Install Postgres 17
-        run: |
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y --no-install-recommends postgresql-17
 
       - run: bun install --frozen-lockfile
 
@@ -99,9 +82,6 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2]
-    env:
-      # The fake service starts a throwaway Postgres 17 cluster.
-      PG_BIN: /usr/lib/postgresql/17/bin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -110,11 +90,6 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-
-      - name: Install Postgres 17
-        run: |
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y --no-install-recommends postgresql-17
 
       - run: bun install --frozen-lockfile
 
@@ -192,11 +167,14 @@ jobs:
           HOME="$WORK/home" "$bin" service status --json | jq -e '.ok and (.installed | not)'
           HOME="$WORK/home" CLAUDE_CODE_TMPDIR="$WORK/cli" "$bin" & pid=$!
           sock="$WORK/home/.local/share/tiller/runner/runner.sock"
+          version="$WORK/home/.local/share/tiller/runner/served-version"
           served=no
-          for _ in $(seq 120); do [ -S "$sock" ] && served=yes && break; sleep 0.5; done
+          # The runner writes served-version after the socket opens, so a stop
+          # at the first sight of the socket can come before the file.
+          for _ in $(seq 120); do [ -S "$sock" ] && [ -f "$version" ] && served=yes && break; sleep 0.5; done
           kill "$pid"; wait "$pid" || true
-          [ "$served" = yes ] || { echo "The runner never served $sock."; exit 1; }
-          [ "$(cat "$WORK/home/.local/share/tiller/runner/served-version")" = "$(jq -r .version package.json)" ] || { echo "served-version does not hold the version of package.json."; exit 1; }
+          [ "$served" = yes ] || { echo "The runner never served $sock, or never wrote $version."; exit 1; }
+          [ "$(cat "$version")" = "$(jq -r .version package.json)" ] || { echo "served-version does not hold the version of package.json."; exit 1; }
           "$WORK"/cli/claude-agent-sdk-*/tiller-runner-cli-*/claude --version
 
   # The hidden Electron check of the desktop shell (desktop/e2e), beside the

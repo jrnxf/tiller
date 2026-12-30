@@ -1,7 +1,7 @@
 // The page frame boundary (notes spec, section 5.5, and issue 06). Value
 // score: 95. It guards the one security boundary of the notes spec, and
 // only a real browser engine can prove a sandbox and a CSP. It runs in
-// Chromium in CI, against the real headers of the service. The hidden
+// Chromium in CI, against the real headers of the runner. The hidden
 // Electron check covers the same frame in the shell
 // (desktop/e2e/bridge.spec.ts). WebKit passed it once by hand (notes issue
 // 06), and does not run in CI.
@@ -17,15 +17,16 @@ import {
   pageDocument,
 } from "../web/src/components/notes/page-document"
 
-// The global setup publishes the address of the service (e2e/support).
+// The global setup publishes the address of the runner (e2e/support).
 const baseURL = process.env.E2E_BASE_URL
 test.use({ baseURL })
 
 type Message = { source: string; type: string }
 
 // A page of another origin. The test serves it with a route, so no request
-// leaves the machine.
-const OUTSIDE = "http://outside.example/"
+// leaves the machine. It is HTTPS, as the page is: the browser stops an HTTP
+// frame before it reads the CSP, which this test must prove.
+const OUTSIDE = "https://outside.example/"
 
 // An agent page that tries each way to run a script: an inline script, an
 // event handler, and a script file of the app origin with no nonce. That
@@ -84,7 +85,7 @@ test("a script of an agent page runs in the page frame", async ({ page }) => {
     .poll(async () => (await messages()).some((m) => m.type === "done"))
     .toBe(true)
   expect(await messages()).toEqual([
-    { source: "agents-page-layer", type: "ready" },
+    { source: "tiller-page-layer", type: "ready" },
     { source: "test", type: "done" },
   ])
 

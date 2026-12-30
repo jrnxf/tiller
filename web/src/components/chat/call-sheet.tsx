@@ -4,7 +4,7 @@ import {
   type CallGroup,
   type StreamStep,
   type Turn,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 import * as React from "react"
 

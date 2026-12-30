@@ -1,6 +1,6 @@
 # A Claude thread can write the files that run code at the next login
 
-Status: not built. A follow-up of issue 21 (PR 642).
+Status: partly done. Items 1 and 4 are done in PR 681: `denyLaterRun` of `runner/drivers/claude/later-run.ts` gives the deny rules, and spec 5.9 names each place and limit. Items 2 and 3, the live runs, are not done. Item 3 tries to load a login item and a `launchd` job, which start outside the sandbox at once if they work, so it needs a throwaway macOS user or machine, not the owner's own session. Until it runs, the spec does not say whether `osascript` or `launchctl` gets past the sandbox. A follow-up of issue 21 (PR 642).
 
 Issue 21 closes the data folder to each write of a Claude thread. A thread with no place folder runs in the home folder, and so does a thread whose place folder is the home folder. There the agent can still write the files that macOS or the shell runs by itself later. A file written there runs code at the next login or the next shell, outside the sandbox of Claude Code and outside the runner. So a prompt-injected agent can stay on the Mac after its thread ends. Spec: [the runner](../spec.md), section 5.9 ("The data folder stays outside every folder the agent can write"). Code: `denyWrite` and `queryOptions` in `runner/drivers/claude/driver.ts`, `runner/launchd/paths.ts`.
 

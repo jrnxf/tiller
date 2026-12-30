@@ -1,11 +1,11 @@
-import { NOTE_LIMITS, type DiffAnchor } from "@jrnxf/agents/chat/protocol"
+import { NOTE_LIMITS, type DiffAnchor } from "@jrnxf/tiller/chat/protocol"
 
 // The diff anchor (notes spec 5.4): a range of lines of a diff, named by
 // true line numbers of the files, with a side for each end, as GitHub
 // (`start_side`, `side`) and GitLab (a `type` for each end) do. The range
 // comes from rows of the `DiffLine` model, not from rows of a view, so a
 // unified and a split view give the same anchor.
-import type { DiffLine } from "@jrnxf/agents/chat/client"
+import type { DiffLine } from "@jrnxf/tiller/chat/client"
 
 type Side = "old" | "new"
 

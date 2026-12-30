@@ -2,6 +2,8 @@
 
 Status: the owner picked the option on 2026-12-19, in a review of four options. The owner approved the record for the repository on 2026-12-20.
 
+Amended on 2026-12-28. The phone app is still the installed web app. It now keeps a saved copy of threads and an outbox on the device (decision [0024](0024-tiller-needs-no-server.md)).
+
 ## Question
 
 When does the phone get a native app, and in which technology?

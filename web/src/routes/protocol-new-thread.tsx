@@ -1,55 +1,116 @@
 import { Radio } from "@base-ui/react/radio"
 import { RadioGroup } from "@base-ui/react/radio-group"
 // The new thread page of the protocol source (thread screens spec 5.13,
-// issue 06): "What should the agent do?", and the composer with the
-// repository and place chips, the mode and model picks, and Send. Send makes
+// issue 06): "What should tiller do?" over the composer, which sits in the
+// middle of the page until the send, with the repository and place chips
+// under it, and the mode and model picks and Send in its foot. Send makes
 // `thread.create`, after the trust step for a folder that the owner has not
 // trusted, and opens the new thread with its first message as pending.
 import {
+  MESSAGE_FILE,
+  NO_FOLDER,
+  draftOf,
+  fileDraft,
+  largeDraft,
   folderItem,
+  noFolderOff,
   newThreadModelPick,
   newThreadModePick,
   lastModel,
-  placeDefault,
   placeOf,
   newThreadProviderPick,
   repositoryItems,
   repositoryMode,
+  RUNNER_OK,
   createOrRetry,
+  heldMessageOf,
+  needsTrust,
+  sendStep,
+  primeThreadLog,
+  approveSetupHash,
+  setupOf,
+  startersOf,
+  trustedFolders,
+  trustFolder,
   type RepositoryItem,
-  type RunsOn,
   type SettingsPort,
+  type Starter,
   type ThreadCreate,
-  type TrustMarks,
   withLastModel,
-} from "@jrnxf/agents/chat/client"
-import { useQuery } from "@tanstack/react-query"
-import { useNavigate } from "@tanstack/react-router"
-import { ShieldAlertIcon, ShieldIcon, SquarePenIcon } from "lucide-react"
+} from "@jrnxf/tiller/chat/client"
+import {
+  REFUSAL,
+  type AttachmentRef,
+  type Draft,
+  type Repository,
+  type RepositorySetup,
+} from "@jrnxf/tiller/chat/protocol"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router"
+import {
+  CircleXIcon,
+  LaptopIcon,
+  GitPullRequestIcon,
+  MessageCircleIcon,
+  ShieldAlertIcon,
+  ShieldIcon,
+  WifiOffIcon,
+} from "lucide-react"
 import * as React from "react"
 
-import { whileChecking } from "@/api/acp-agents"
-import { HOST_SPEAKS, type ChooseFolder } from "@/api/new-thread-ports"
+import { usePlanLimits } from "@/api/limits"
+import { limitLine } from "@/api/limits-view"
 import {
-  protocolInfoQuery,
-  protocolProvidersQuery,
-  protocolThreadsQuery,
-} from "@/api/protocol-source"
+  useDoorFacts,
+  useRunnerFacts,
+  type RunnerFacts,
+} from "@/api/new-thread-facts"
+import { type ChooseFolder } from "@/api/new-thread-ports"
+import { HOME, isOther } from "@/api/other-machines"
+import { keepsCommands, outboxAt } from "@/api/outbox"
+import { MachineProvider, useMachineKey } from "@/app/machine"
+import { useThreadListSnapshot } from "@/app/thread-list"
+import { Leaf } from "@/components/brand"
 import {
   ComposerShell,
   type ComposerShellProps,
 } from "@/components/chat/composer"
-import { PageHeader } from "@/components/page"
+import {
+  GitCommandApproval,
+  useGitCommandReview,
+} from "@/components/git-command-approval"
+import { depart } from "@/components/new-thread/send-motion"
+import { SidebarButton } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
+import { isAway, useRunnerViews } from "@/components/runner-state"
 import { PHONE_BOX, PHONE_COMPOSER } from "@/components/thread/composer-frame"
-import { PlaceChip, RepositoryChip } from "@/components/thread/new-thread-chips"
-import { Pick, handOffFirstMessage } from "@/components/thread/thread-composer"
+import {
+  DraftFileRow,
+  LargeDraftError,
+  PUT_AGAIN_AFTER_MS,
+  PlanLimitLine,
+  useDraftFiles,
+} from "@/components/thread/draft-files"
+import {
+  NoFolderMark,
+  PlaceChip,
+  RepositoryChip,
+  THIS_MAC,
+  type PlaceChoice,
+} from "@/components/thread/new-thread-chips"
+import { newThreadDraft } from "@/components/thread/new-thread-draft"
+import {
+  Pick,
+  handOffFirstMessage,
+  handOffPrimedLog,
+} from "@/components/thread/thread-composer"
 import { ThreadEditor } from "@/components/thread/thread-editor"
 import {
   PhoneHeader,
   PhoneHeaderSkeleton,
   PlusSheet,
 } from "@/components/thread/thread-phone"
+import { SetupSteps, TrustDialog } from "@/components/trust-dialog"
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -60,43 +121,213 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { Kbd } from "@/components/ui/kbd"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useIsPhone } from "@/hooks/use-media-query"
+import { useMinute } from "@/hooks/use-minute"
+import { savedHeight, useSavedBox } from "@/hooks/use-saved-box"
+import { useClockValue } from "@/lib/clock"
+import { recall, remember } from "@/lib/remember"
+import { atDoor, shell } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
+import type { RunnerOption } from "@/api/automation-options"
 import type { ProtocolClient } from "@/api/protocol-client"
 
-/** The draft of the page. It stays when the owner leaves and comes back. */
-let draft = ""
+/**
+ * The files of a provider that does not say what it takes: it still loads,
+ * or its runner is older than the field. The runner then checks each file.
+ */
+const UNKNOWN_FILES = {
+  kinds: ["image", "file"] as ("image" | "file")[],
+  maxBytes: Number.POSITIVE_INFINITY,
+}
 
-// oxlint-disable-next-line shadcn/no-arbitrary-values -- 15px, the prompt of the round 12 mock, between two steps of the scale
-const promptClass = "text-[15px] font-semibold text-foreground"
+/** The words of a message over the entry limit, up at the runner as a file. */
+type WordsFile = { text: string; ref: AttachmentRef; at: number }
 
 const composerColumn =
   "mx-auto flex w-full max-w-2xl flex-col gap-2 px-5 pb-4.5"
 
-/** "What should the agent do?", in the middle of the page. */
-function NewThreadPrompt() {
+/**
+ * The bar at the top of the desktop page: no title, as the heading names
+ * the page. It keeps the 52px drag area of the window and the sidebar
+ * button.
+ */
+function NewThreadBar() {
   return (
-    <div className="flex flex-1 items-center justify-center px-6">
-      <div className="flex flex-col items-center gap-1.5 text-center text-ui text-muted-foreground">
-        <SquarePenIcon aria-hidden className="size-5.5" />
-        <h2 className={promptClass}>What should the agent do?</h2>
-        <p>Pick a repository and where it runs, under the field.</p>
-      </div>
+    <header className="flex min-h-13 shrink-0 items-center gap-3 px-6">
+      <SidebarButton />
+      <h2 className="sr-only">New thread</h2>
+    </header>
+  )
+}
+
+/**
+ * The column of the desktop page, a little over the middle: the heading,
+ * the box and the row under it. It scrolls in a short window.
+ */
+const LIFTED =
+  "m-auto flex w-full max-w-2xl flex-col px-5 pt-6 pb-36 group/lift"
+
+/** The leaf on its tile, and "What should tiller do?". */
+function NewThreadHero() {
+  return (
+    <div className="mb-7 flex flex-col items-center gap-4 text-center">
+      <span
+        aria-hidden
+        className="flex size-11 items-center justify-center rounded-xl bg-linear-to-b from-muted to-card shadow-md ring-1 ring-foreground/8"
+      >
+        <Leaf className="size-6" />
+      </span>
+      <h1 className={heroClass}>What should tiller do?</h1>
     </div>
   )
 }
 
-/** The chips, the mode and model picks, and Send, as bars. */
-const CHIP_BARS = [
-  "w-24 rounded-md",
-  "w-20 rounded-md",
-  "ml-auto w-16 rounded-md",
-  "w-16 rounded-md",
-  "w-20 rounded-md",
-  "w-7 rounded-full",
-]
+// oxlint-disable-next-line shadcn/no-arbitrary-values -- 28px, the heading of the empty state mock, between two steps of the scale
+const heroClass = "text-[28px] font-semibold tracking-tight text-balance"
+
+/**
+ * The box of the lifted composer: a larger radius, a soft shadow under it,
+ * and a faint halo while the field has the focus.
+ */
+const LIFTED_BOX = cn(
+  "**:data-[size=pick]:shrink",
+  "*:data-[slot=input-group]:rounded-2xl *:data-[slot=input-group]:bg-card *:data-[slot=input-group]:shadow-lg *:data-[slot=input-group]:shadow-black/10 dark:*:data-[slot=input-group]:shadow-black/40",
+  "*:data-[slot=input-group]:transition *:data-[slot=input-group]:duration-150",
+  "*:data-[slot=input-group]:focus-within:border-foreground/25 *:data-[slot=input-group]:focus-within:ring-4 *:data-[slot=input-group]:focus-within:ring-foreground/5",
+)
+
+/** The row under the box: the repository and the place chips, then the keys. */
+const CONTEXT_ROW = "mt-2 flex min-h-8 items-center gap-1 px-1"
+
+/** The thin rule between the two chips. */
+function ChipRule() {
+  return <span aria-hidden className="mx-0.5 h-3.5 w-px shrink-0 bg-border" />
+}
+
+const STARTER_ICONS: Record<Starter["kind"], React.ReactNode> = {
+  fix: <CircleXIcon aria-hidden className="size-4 shrink-0 text-destructive" />,
+  you: (
+    <MessageCircleIcon
+      aria-hidden
+      className="size-4 shrink-0 text-muted-foreground"
+    />
+  ),
+  review: (
+    <GitPullRequestIcon
+      aria-hidden
+      className="size-4 shrink-0 text-muted-foreground"
+    />
+  ),
+}
+
+/**
+ * The starters under the row of chips: the threads of the picked repository
+ * whose next step is the owner's.
+ */
+function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
+  const snapshot = useThreadListSnapshot()
+  // The ages read in minutes, so the cards draw again once a minute.
+  const minute = useClockValue((now) => Math.floor(now / 60_000) * 60_000)
+  const starters = React.useMemo(
+    () =>
+      item === null
+        ? []
+        : startersOf(
+            snapshot.threads,
+            {
+              marks: snapshot.marks,
+              openCards: snapshot.openCards,
+              now: minute,
+            },
+            (summary) =>
+              item.repository === undefined
+                ? summary.place.folder === item.folder
+                : summary.place.repository === item.repository,
+          ),
+    [item, snapshot.threads, snapshot.marks, snapshot.openCards, minute],
+  )
+  if (starters.length === 0) return null
+  return (
+    <nav
+      aria-label="Starters"
+      data-slot="new-thread-starters"
+      className="grid grid-cols-3 gap-2.5"
+    >
+      {starters.map((starter) => (
+        <Link
+          key={starter.thread}
+          to="/threads/$threadId"
+          params={{ threadId: starter.thread }}
+          data-kind={starter.kind}
+          className="flex min-w-0 flex-col gap-1 rounded-xl border bg-card/40 px-3.5 py-3 transition outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-98"
+        >
+          <span className="flex min-w-0 items-center gap-2 text-sm text-foreground">
+            {STARTER_ICONS[starter.kind]}
+            <span className="truncate">{starter.title}</span>
+          </span>
+          <span className="truncate pl-6 text-xs text-muted-foreground">
+            {starter.line}
+          </span>
+        </Link>
+      ))}
+    </nav>
+  )
+}
+
+/** The keys of the field. They show while the field has the focus. */
+function KeyHints({ files }: { files: boolean }) {
+  return (
+    <p
+      aria-hidden
+      data-slot="new-thread-keys"
+      className="ml-auto flex shrink-0 items-center gap-3 text-xs text-muted-foreground opacity-0 transition-opacity duration-150 group-has-[[data-slot=composer]:focus-within]/lift:opacity-100 max-md:hidden"
+    >
+      <span className="flex items-center gap-1">
+        <Kbd>⏎</Kbd> send
+      </span>
+      <span className="flex items-center gap-1">
+        <Kbd>⇧⏎</Kbd> new line
+      </span>
+      <span className="flex items-center gap-1">
+        <Kbd>@</Kbd> {files ? "thread or file" : "thread"}
+      </span>
+    </p>
+  )
+}
+
+/** The repository and place chips, as bars, in the row under the box. */
+const TOOL_BARS = ["w-24 rounded-md", "w-20 rounded-md"]
+
+/** The provider, mode and model picks, as bars. */
+const PICK_BARS = ["w-16 rounded-md", "w-16 rounded-md", "w-20 rounded-md"]
+
+/** The picks and Send, as bars. */
+const OPTION_BARS = [...PICK_BARS, "w-7 rounded-full"]
+
+/** The plus button, as a bar. */
+const PLUS_BARS = ["w-7 rounded-md"]
+
+/** The chip bars, from a 28px bar in the 32px row. */
+const TOOL_BAR_ROW = "flex items-center gap-2 py-0.5"
+
+function Bars({ bars }: { bars: string[] }) {
+  return bars.map((bar, place) => (
+    // A fixed list: two bars can share a class.
+    <div key={place} className={cn("h-7 overflow-hidden", bar)}>
+      <Skeleton className="size-full" />
+    </div>
+  ))
+}
+
+/**
+ * Where the browser keeps the box of the desktop composer at rest from the
+ * last visit: its width and height. Picks that do not fit wrap the foot to
+ * a second row, so the skeleton takes that height at the same width.
+ */
+const DESKTOP_BOX = "new-thread-protocol-composer-box"
 
 /**
  * The page while the runner loads: the prompt as it will show, and the box
@@ -105,26 +336,68 @@ const CHIP_BARS = [
 export function ProtocolNewThreadSkeleton() {
   const phone = useIsPhone()
   if (phone) return <PhoneNewThreadSkeleton />
+  return <DesktopNewThreadSkeleton />
+}
+
+function DesktopNewThreadSkeleton() {
+  const box = React.useRef<HTMLDivElement>(null)
+  // A taller box has a foot of two rows: the picks and Send wrap to the
+  // second, at the right.
+  const [twoRows, setTwoRows] = React.useState(false)
+  // The saved height, before paint, at the same width. The composer root has
+  // no border, so its client width is its whole width. This box has a
+  // border: its whole width is the one to match.
+  React.useLayoutEffect(() => {
+    const node = box.current
+    if (node === null) return
+    const height = savedHeight(DESKTOP_BOX, node.offsetWidth)
+    if (height === null) return
+    // The box at its class height has a foot of one row. (An effect that
+    // runs again must not read the height it set.)
+    node.style.height = ""
+    const oneRow = node.offsetHeight
+    node.style.height = `${height}px`
+    setTwoRows(height > oneRow)
+  }, [])
   return (
     <div
       data-screen="new-thread"
       aria-busy
       className="flex h-full min-h-0 flex-col"
     >
-      <PageHeader title="New thread" />
-      <div className="flex min-h-0 flex-1 flex-col">
-        <NewThreadPrompt />
-        <div className={composerColumn}>
-          <div className="flex h-27.75 flex-col justify-between rounded-lg border bg-card p-2.5">
+      <NewThreadBar />
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className={LIFTED}>
+          <NewThreadHero />
+          <div
+            ref={box}
+            className="flex h-27.75 flex-col justify-between rounded-2xl border bg-card p-2.5 pb-3 shadow-lg shadow-black/10 dark:shadow-black/40"
+          >
             <span className="flex h-5 items-center px-1">
               <Skeleton className="h-3 w-32" />
             </span>
-            <div className="flex items-center gap-2">
-              {CHIP_BARS.map((bar) => (
-                <div key={bar} className={cn("h-7 overflow-hidden", bar)}>
-                  <Skeleton className="size-full" />
+            {/* A 28px bar sits in the middle of a 32px row of the foot,
+                so the box keeps 12px under the bars. */}
+            {twoRows ? (
+              <div className="flex flex-col gap-2">
+                <div className="flex h-8 items-center">
+                  <Bars bars={PLUS_BARS} />
                 </div>
-              ))}
+                <div className="flex items-center justify-end gap-2">
+                  <Bars bars={OPTION_BARS} />
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <Bars bars={PLUS_BARS} />
+                <span className="flex-1" />
+                <Bars bars={OPTION_BARS} />
+              </div>
+            )}
+          </div>
+          <div className={CONTEXT_ROW}>
+            <div className={TOOL_BAR_ROW}>
+              <Bars bars={TOOL_BARS} />
             </div>
           </div>
         </div>
@@ -133,15 +406,123 @@ export function ProtocolNewThreadSkeleton() {
   )
 }
 
-/** The repository chips of the phone page, as bars. */
+/** The repository chips of the phone page, as bars, for a first visit. */
 const CHIP_SKELETONS = [
   "h-8.5 w-28 overflow-hidden rounded-lg",
   "h-8.5 w-24 overflow-hidden rounded-lg",
   "h-8.5 w-32 overflow-hidden rounded-lg",
 ]
 
+/** The box of a repository chip of the phone page, and of its skeleton. */
+const CHIP_BOX =
+  "inline-flex h-8.5 max-w-full items-center gap-1.5 rounded-lg border px-3 text-sm"
+
+/** The Mac chips and the row of a Mac that is off, over the repository. */
+const MAC_PART = "mb-2 empty:hidden"
+const MAC_CHIPS = "flex flex-wrap gap-1.5"
+
+/** A chip of the phone page that picks a Mac or a repository. */
+const PICK_CHIP = cn(
+  CHIP_BOX,
+  "outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-checked:border-foreground data-checked:bg-muted data-disabled:opacity-50",
+)
+
+/** The "Trust it on the Mac first" row, and its skeleton. */
+const TRUST_ROW = "mt-3 flex items-center gap-1.5 text-sm"
+
+/**
+ * Where the browser keeps the shape of the phone page from the last visit:
+ * the label of each Mac and repository chip, and the text of each row under
+ * them that showed. The skeleton draws the same chips and rows with clear
+ * text, so they wrap to the same lines at any width, and the page does not
+ * move at the swap.
+ */
+const PHONE_SHAPE = "new-thread-phone-shape"
+type PhoneShape = {
+  /** Empty when the page shows no pick of a Mac. */
+  macs: string[]
+  /** "Studio is off. …", or null. */
+  away: string | null
+  chips: string[]
+  /** "Trust it on the Mac first", or null. */
+  line: string | null
+  /** The plan limit under the box, or null. */
+  limit: string | null
+}
+
+const isLabels = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((one) => typeof one === "string")
+const isLine = (value: unknown): value is string | null =>
+  value === null || typeof value === "string"
+
+/** The phone shape of the last visit, if it is whole. */
+function recallPhoneShape(): PhoneShape | null {
+  const shape = recall<Partial<PhoneShape>>(PHONE_SHAPE)
+  if (shape === null) return null
+  const { macs, away, chips, line, limit } = shape
+  return isLabels(macs) &&
+    isLine(away) &&
+    isLabels(chips) &&
+    isLine(line) &&
+    isLine(limit)
+    ? { macs, away, chips, line, limit }
+    : null
+}
+
+/**
+ * Saves the shape that the next visit opens with: the chips of the lists, and
+ * the row of the first folder, which the page picks when it opens. Only
+ * a shape that differs from the saved one is written.
+ */
+function useSavedPhoneShape(shape: PhoneShape | null) {
+  const text = React.useMemo(
+    () => (shape === null ? null : JSON.stringify(shape)),
+    [shape],
+  )
+  React.useEffect(() => {
+    if (text === null) return
+    if (JSON.stringify(recallPhoneShape()) === text) return
+    remember(PHONE_SHAPE, JSON.parse(text))
+  }, [text])
+}
+
+/**
+ * A chip as a bar: the fill runs under its clear border, so the bar has the
+ * size of the chip. A plain box, as Skeleton owns its shape: the fill is the
+ * one of Skeleton.
+ */
+function ChipBar({ label }: { label: string }) {
+  return (
+    <div
+      aria-hidden
+      className={cn(
+        CHIP_BOX,
+        "animate-pulse border-transparent bg-muted text-transparent motion-reduce:animate-none",
+      )}
+    >
+      <span className="size-4 shrink-0" />
+      <span className="truncate">{label}</span>
+    </div>
+  )
+}
+
+/** A row under the chips as a bar. Its clear text wraps as the row wraps. */
+function LineBar({ text }: { text: string }) {
+  return (
+    <p aria-hidden className={TRUST_ROW}>
+      <Skeleton render={<span />} className="size-4 shrink-0" />
+      <span className="relative min-w-0 text-transparent">
+        {text}
+        <Skeleton render={<span />} className="absolute inset-0" />
+      </span>
+    </p>
+  )
+}
+
 /** The phone page while the runner loads, in the shape of the phone page. */
 function PhoneNewThreadSkeleton() {
+  const [shape] = React.useState(recallPhoneShape)
+  const chips = shape !== null && shape.chips.length > 0 ? shape.chips : null
   return (
     <div
       data-screen="new-thread"
@@ -150,20 +531,55 @@ function PhoneNewThreadSkeleton() {
     >
       <PhoneHeaderSkeleton />
       <div className="flex min-h-0 flex-1 flex-col px-4">
+        <div className={MAC_PART}>
+          {shape !== null && shape.macs.length > 0 && (
+            <>
+              <span className={SECTION}>
+                <Skeleton className="h-3 w-14" />
+              </span>
+              <div className={MAC_CHIPS}>
+                {shape.macs.map((label, index) => (
+                  <ChipBar key={index} label={label} />
+                ))}
+              </div>
+            </>
+          )}
+          {typeof shape?.away === "string" && <LineBar text={shape.away} />}
+        </div>
         <span className={SECTION}>
           <Skeleton className="h-3 w-20" />
         </span>
         <div className="flex flex-wrap gap-1.5">
-          {CHIP_SKELETONS.map((bar) => (
-            <div key={bar} className={bar}>
-              <Skeleton className="size-full" />
-            </div>
-          ))}
+          {chips === null
+            ? CHIP_SKELETONS.map((bar) => (
+                <div key={bar} className={bar}>
+                  <Skeleton className="size-full" />
+                </div>
+              ))
+            : chips.map((label, index) => (
+                // Two folders can share a label, and the list keeps its order.
+                <ChipBar key={index} label={label} />
+              ))}
         </div>
+        {chips !== null && typeof shape?.line === "string" && (
+          <LineBar text={shape.line} />
+        )}
       </div>
       <div className={cn(composerColumn, PHONE_COMPOSER)}>
-        <div className="h-23 overflow-hidden rounded-2xl">
-          <Skeleton className="size-full" />
+        <div className="flex flex-col gap-1.5">
+          <div className="h-23 overflow-hidden rounded-2xl">
+            <Skeleton className="size-full" />
+          </div>
+          {typeof shape?.limit === "string" && (
+            <p aria-hidden className="px-3 text-xs">
+              <Skeleton
+                render={<span />}
+                className="box-decoration-clone text-transparent"
+              >
+                {shape.limit}
+              </Skeleton>
+            </p>
+          )}
         </div>
       </div>
     </div>
@@ -175,98 +591,310 @@ const SECTION =
   // oxlint-disable-next-line shadcn/no-arbitrary-values -- 12.5px, the section label of the round 12 phone, between two steps of the scale
   "mt-0.5 flex h-7 items-center text-[12.5px] font-semibold text-muted-foreground"
 
-/** The phone page with no folder: a thread in a new folder starts on the Mac. */
-const NO_REPOSITORY = "No repository yet. Start the first thread on the Mac."
+/**
+ * The longest wait for the stream of a new thread before the page opens it
+ * anyway. The view then shows its skeleton until the stream answers.
+ */
+const PRIME_TIMEOUT_MS = 1500
 
-/** The phone has no trust dialog: the Mac trusts a folder first. */
-const TRUST_ON_MAC = "Trust it on the Mac first"
+/**
+ * The machine of a new thread. From a door, and in the shell for a machine that
+ * the owner added, it can be any machine. `key`: the key of its source.
+ */
+const machineWords = (key: string) =>
+  atDoor || isOther(key) ? "that machine" : "the Mac"
+
+/** The phone cannot add a folder, and "No project" cannot start there. */
+const noStart = (why: string, machine: string) =>
+  `No repository yet, and ${why}. Start the first thread on ${machine}.`
+
+/**
+ * This page has no trust dialog for the folder. The app trusts one of an added
+ * machine in its settings. A phone cannot: the machine trusts it first.
+ */
+const trustOn = (key: string) =>
+  shell !== undefined && isOther(key)
+    ? "Trust it in Settings, Repositories first"
+    : `Trust it on ${machineWords(key)} first`
+
+/**
+ * The phone has no setup dialog: a thread starts with no setup, and the
+ * Mac approves the script (runner issue 30).
+ */
+const setupOn = (key: string) =>
+  `Approve the setup script on ${machineWords(key)} first`
 
 /** The text of a refusal or a failed request. */
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : "The thread did not start."
 }
 
-/** The error line while the runner does not answer. */
-const RUNNER_DOWN = "The runner did not answer. Send works when it answers."
+/**
+ * The first message waits for a machine that does not answer (no server spec
+ * 5.5). The keys of the field stand beside it, so it is short.
+ */
+const waitsFor = (name: string) => `The message waits for ${name}.`
 
-/** While a read fails, it asks the runner again each 5s. */
-function retryDown(query: { state: { status: string } }): number | false {
-  return query.state.status === "error" ? 5000 : false
+/**
+ * The app keeps no message for a machine that the owner added over SSH, so Send
+ * is off. The chip above the line has the name.
+ */
+const NO_ANSWER = "It does not answer."
+
+const NO_PROVIDERS: never[] = []
+
+/** What the Mac must do first, or that it is off. */
+type MacLine = { slot: string; text: string; Icon: typeof WifiOffIcon }
+
+/** What the Mac must do before a phone starts a thread in a folder. */
+function macLineOf(
+  item: RepositoryItem,
+  trusted: readonly string[],
+  setup: { setup: RepositorySetup } | null,
+  /** The key of its source. */
+  machine: string,
+): MacLine | null {
+  const step = sendStep(item, trusted, setup)
+  if (step === "start") return null
+  return step === "trust"
+    ? {
+        slot: "new-thread-trust-on-mac",
+        text: trustOn(machine),
+        Icon: ShieldAlertIcon,
+      }
+    : {
+        // The thread starts with no setup: the line says where to approve it.
+        slot: "new-thread-setup-on-mac",
+        text: setupOn(machine),
+        Icon: ShieldAlertIcon,
+      }
 }
 
-/** No thread yet: the list of a runner that did not answer. */
-const NO_SUMMARIES: never[] = []
+function MacRow({ line }: { line: MacLine }) {
+  const { Icon } = line
+  return (
+    <p data-slot={line.slot} className={cn(TRUST_ROW, "text-muted-foreground")}>
+      <Icon aria-hidden className="size-4 shrink-0" />
+      {line.text}
+    </p>
+  )
+}
 
-export function ProtocolNewThreadPage({
-  client,
-  settings,
-  trust,
-  chooseFolder,
-  down,
-}: {
+/**
+ * The same line under the chips of a wide window. The chips leave too little
+ * room beside them, so it has a row of its own and wraps.
+ */
+function MacNote({ line }: { line: MacLine }) {
+  const { Icon } = line
+  return (
+    <p
+      data-slot={line.slot}
+      className="flex items-start gap-1.5 px-3 text-xs text-muted-foreground"
+    >
+      <Icon aria-hidden className="mt-px size-3.5 shrink-0" />
+      <span className="min-w-0">{line.text}</span>
+    </p>
+  )
+}
+
+/** A machine in the place chip. */
+const macChoice = ({ id, name, state }: RunnerOption): PlaceChoice => ({
+  value: id,
+  label: name,
+  icon: <LaptopIcon aria-hidden />,
+  ...(state === "offline" && { note: "Offline" }),
+})
+
+type PageProps = {
   client: ProtocolClient
   settings: SettingsPort
-  trust: TrustMarks
   /** The folder dialog. Null: the window has none. */
   chooseFolder: ChooseFolder | null
-  /** True when the runner did not answer the loader. */
+  /** True when the source did not answer the loader. */
   down: boolean
+}
+
+/**
+ * The new thread page. The runner of the page answers. The page can be at its
+ * door, on another device.
+ */
+export function ProtocolNewThreadPage(page: PageProps) {
+  return atDoor || shell !== undefined ? (
+    <OnMachines {...page} />
+  ) : (
+    <OnRunner {...page} />
+  )
+}
+
+function OnRunner({ down, ...page }: PageProps) {
+  const facts = useRunnerFacts({ ...page, down, away: false })
+  return <NewThreadPage {...page} facts={facts} />
+}
+
+/** At a door and in the shell, a thread can start on each machine it follows. */
+function OnMachines({ down, client: home, chooseFolder, ...page }: PageProps) {
+  const startsIn = useRouterState({ select: (s) => s.location.state.startsIn })
+  const views = useRunnerViews()
+  const { machine, client, facts } = useDoorFacts({
+    client: home,
+    settings: page.settings,
+    down,
+    isAway: (key) => isAway(views.get(key) ?? RUNNER_OK, key),
+    opensOn: startsIn?.runner,
+  })
+  const remote = atDoor || isOther(machine)
+  return (
+    <MachineProvider value={machine}>
+      <NewThreadPage
+        {...page}
+        client={client}
+        // The dialog shows the folders of this Mac.
+        chooseFolder={remote ? null : chooseFolder}
+        remote={remote}
+        facts={facts}
+      />
+    </MachineProvider>
+  )
+}
+
+function NewThreadPage({
+  client,
+  settings,
+  chooseFolder,
+  facts,
+  remote = false,
+}: Omit<PageProps, "down"> & {
+  facts: RunnerFacts
+  /**
+   * The thread starts on a Mac that this page is not on: the runner whose
+   * door serves the page, or one that the owner added. Only the socket of
+   * that machine trusts a folder and approves a script (runner rule 9). The
+   * owner trusts a folder of an added machine in Settings, Repositories, so no
+   * dialog opens here.
+   */
+  remote?: boolean
 }) {
-  // The loader filled both, unless the runner was down. Then the page shows
-  // with no folder and the reason, and fills when a refetch answers.
-  const infoQuery = useQuery({
-    ...protocolInfoQuery,
-    refetchInterval: retryDown,
-  })
-  const threadsQuery = useQuery({
-    ...protocolThreadsQuery,
-    refetchInterval: retryDown,
-  })
-  const providersQuery = useQuery({
-    ...protocolProvidersQuery,
-    queryFn: () => client.providers(),
-    refetchOnMount: "always",
-    refetchInterval: (query) =>
-      whileChecking(query.state.data) || retryDown(query),
-  })
-  const providers = providersQuery.data ?? []
-  const info = infoQuery.data ?? null
-  const summaries = threadsQuery.data ?? NO_SUMMARIES
-  const missing =
-    info === null ||
-    threadsQuery.data === undefined ||
-    providersQuery.data === undefined
-  const failed =
-    down || providersQuery.isError || infoQuery.isError || threadsQuery.isError
-  const unreachable = failed && missing ? RUNNER_DOWN : null
+  const { missing, providersFailed, rows } = facts
+  const machine = useMachineKey()
+  const queries = useQueryClient()
+  const providers = facts.providers ?? NO_PROVIDERS
+  // The loader does not wait for the providers, so the page can show first.
+  // A read again after a failure resets the query to pending, so this keys on
+  // a past error, as `repositoriesFailed` does: no bars while the reads fail.
+  const providersLoading = facts.providers === undefined && !providersFailed
+  const runner = facts.runner?.id ?? null
+  const away = facts.runner?.away === true
+  const summaries = facts.summariesOf(runner)
   const navigate = useNavigate()
   const saved = React.useSyncExternalStore(settings.subscribe, settings.read)
 
-  const [text, setTextState] = React.useState(draft)
+  const [text, setTextState] = React.useState(newThreadDraft.read)
+  // A draft over the entry limit, with "Send as a file". A new word in the
+  // field takes it away.
+  const [large, setLarge] = React.useState<{
+    message: string
+    asFile: boolean
+  } | null>(null)
   const setText = (next: string) => {
-    draft = next
+    newThreadDraft.write(next)
     setTextState(next)
+    setLarge(null)
   }
-  const listed = React.useMemo(() => repositoryItems(summaries), [summaries])
+  const listed = React.useMemo(
+    () => repositoryItems(summaries, rows ?? []),
+    [summaries, rows],
+  )
+  const trusted = React.useMemo(
+    () =>
+      trustedFolders(
+        rows,
+        repositoryItems(summaries).map((one) => one.folder),
+      ),
+    [rows, summaries],
+  )
+  // ⌥⌘N opens the page with "No project" picked, and ⌘N with the folder
+  // used last. The key of the entry tells a second press from the first.
+  const phone = useIsPhone()
+  // The phone page and a remote page have no trust, setup or approval dialog.
+  const noDialogs = phone || remote
+  const opened = {
+    key: useRouterState({ select: (s) => s.location.state.key }),
+    startFocus: useRouterState({
+      select: (s) => s.location.state.startFocus === true,
+    }),
+    noFolder: useRouterState({
+      select: (s) => s.location.state.noFolder === true,
+    }),
+    folder: useRouterState({
+      select: (s) => s.location.state.startsIn?.folder,
+    }),
+  }
   // The folder of the chip: the folder used last when the page opens, then
   // the pick of the owner. A refetch that reorders the list does not move
   // it. A folder that the dialog gave shows before a thread has it.
-  const [picked, setPicked] = React.useState<RepositoryItem | null>(
-    () => listed[0] ?? null,
+  const [picked, setPicked] = React.useState<RepositoryItem | null>(() =>
+    opened.noFolder
+      ? NO_FOLDER
+      : (listed.find((one) => one.folder === opened.folder) ??
+        listed[0] ??
+        null),
   )
   if (picked === null && listed[0] !== undefined) setPicked(listed[0])
+  // "No project" was the pick, and it cannot start.
+  const [wentBack, setWentBack] = React.useState(false)
+  const [openedKey, setOpenedKey] = React.useState(opened.key)
+  if (opened.key !== openedKey) {
+    setOpenedKey(opened.key)
+    setWentBack(false)
+    if (opened.noFolder) setPicked(NO_FOLDER)
+    else if (picked?.none === true) setPicked(listed[0] ?? null)
+  }
   const items =
-    picked === null || listed.some((i) => i.folder === picked.folder)
+    picked === null ||
+    picked.none === true ||
+    listed.some((i) => i.folder === picked.folder)
       ? listed
       : [picked, ...listed]
   const item =
-    picked === null
-      ? null
+    picked === null || picked.none === true
+      ? picked
       : (listed.find((i) => i.folder === picked.folder) ?? picked)
   const [providerId, setProviderId] = React.useState<string | null>(null)
   const provider = providers.find((p) => p.id === providerId) ?? providers[0]
   const [pickedMode, setPickedMode] = React.useState<string | null>(null)
+  // "No project" where it cannot start goes back to the folder used last, and
+  // the line under the composer says why (no-folder threads spec 4.4).
+  const noFolder = noFolderOff(provider)
+  // The owner removed the picked folder from an added machine in Settings. The
+  // home keeps the pick: a folder of its dialog is on no list yet.
+  if (
+    facts.namesFolders &&
+    picked !== null &&
+    picked.none !== true &&
+    !listed.some((one) => one.folder === picked.folder)
+  ) {
+    setPicked(listed[0] ?? null)
+    setPickedMode(null)
+  }
+  if (picked?.none === true && noFolder !== null) {
+    setPicked(listed[0] ?? null)
+    setWentBack(true)
+  }
+  // The phone has no folder dialog, so with no folder yet it opens on "No
+  // project". It waits for the list of the machine, which can name one.
+  if (
+    phone &&
+    picked === null &&
+    !missing &&
+    rows !== undefined &&
+    provider !== undefined &&
+    listed.length === 0 &&
+    noFolder === null
+  ) {
+    setPicked(NO_FOLDER)
+  }
   function pickProvider(id: string) {
+    setWentBack(false)
     setProviderId(id)
     setPickedMode(null)
   }
@@ -277,7 +905,11 @@ export function ProtocolNewThreadPage({
     ? newThreadProviderPick(providers, provider)
     : null
   const chosenModel = provider ? lastModel(saved, provider) : null
-  const modePick = provider ? newThreadModePick(provider, mode) : null
+  // The modes of an agent of a Mac that is off are not known: no pick.
+  const modePick =
+    provider && provider.modes.length > 0
+      ? newThreadModePick(provider, mode)
+      : null
   const modelPick = provider
     ? newThreadModelPick(
         provider,
@@ -300,30 +932,181 @@ export function ProtocolNewThreadPage({
       ? (provider.reason ?? "This provider is not ready.")
       : null
   const noProviders =
-    providersQuery.data?.length === 0 ? "This runner has no providers." : null
-  const [pickedPlace, setPickedPlace] = React.useState<RunsOn | null>(null)
-  const place =
-    pickedPlace ?? placeDefault(saved, item?.repository, HOST_SPEAKS)
-  const places: RunsOn[] = HOST_SPEAKS ? ["mac", "host"] : ["mac"]
+    facts.providers?.length === 0 ? "This runner has no providers." : null
 
   const [asking, setAsking] = React.useState(false)
+  // The trust step: the `POST` of the mark, and the line of a refusal that
+  // keeps the dialog open.
+  const [trusting, setTrusting] = React.useState(false)
+  const [trustError, setTrustError] = React.useState<string | null>(null)
+  // The setup step (runner issue 30): "Run this setup script?" before a
+  // thread in a folder whose setup script the owner has not approved.
+  const [settingUp, setSettingUp] = React.useState<{
+    id: string
+    setup: RepositorySetup
+  } | null>(null)
+  const [setupError, setSetupError] = React.useState<string | null>(null)
+  const [approving, setApproving] = React.useState(false)
+  const setup =
+    item === null || item.none === true ? null : setupOf(rows, item.folder)
+  const untrusted =
+    item !== null && item.none !== true && needsTrust(item.folder, trusted)
+  const macLine =
+    item === null ? null : macLineOf(item, trusted, setup, machine)
+  // Nothing keeps a message for the machine.
+  const keepsNone = isOther(machine) && outboxAt(machine) === null
+  const awayLine: MacLine | null =
+    away && facts.runner !== null
+      ? {
+          slot: "new-thread-mac-off",
+          text: keepsNone ? NO_ANSWER : waitsFor(facts.runner.name),
+          Icon: WifiOffIcon,
+        }
+      : null
+  // With no trusted folder, "No project" is all that the machine offers.
+  const folderLine: MacLine | null =
+    isOther(machine) && !missing && !away && rows && listed.length === 0
+      ? {
+          slot: "new-thread-no-folder",
+          text:
+            shell === undefined
+              ? "It has no trusted folder yet."
+              : "No trusted folder yet. Add one in Settings, Repositories.",
+          Icon: ShieldAlertIcon,
+        }
+      : null
+  const phoneLine = macLine ?? folderLine
+  const remoteLine = macLine ?? awayLine ?? folderLine
   const [sending, setSending] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  // A refusal for a git shell setting with no approval (runner spec 5.11):
+  // its line gets "Review", which opens the approval screen of the folder.
+  const [unapproved, setUnapproved] = React.useState<{
+    folder: string
+    text: string
+  } | null>(null)
+  const [reviewing, setReviewing] = React.useState(false)
   const field = React.useRef<HTMLDivElement>(null)
+  // A second ⌘N or ⌥⌘N on the page puts the focus back in the field, as the
+  // first one does (`autoFocus`). The first entry keeps the focus where the
+  // field put it.
+  const focusedKey = React.useRef(opened.key)
+  React.useEffect(() => {
+    if (focusedKey.current === opened.key) return
+    focusedKey.current = opened.key
+    if (opened.startFocus) field.current?.focus()
+  }, [opened.key, opened.startFocus])
   // The `thread.create` of a send that failed: it may have reached the
   // runner, so a Send of the same draft sends it again.
   const kept = React.useRef<ThreadCreate | null>(null)
 
-  const runner = info?.id ?? null
-  const empty = text.trim() === ""
-  const ready =
-    item !== null && runner !== null && provider?.ready === true && !sending
+  // The files of the first message, as in the composer of a thread.
+  const fileLimits = provider?.attachments ?? UNKNOWN_FILES
+  const draftFiles = useDraftFiles({
+    client,
+    limits: fileLimits,
+    onError: setError,
+  })
+  const { files } = draftFiles
+  // A provider that takes no files, picked after the files.
+  const filesOff =
+    files.length > 0 && provider !== undefined && fileLimits === false
+      ? `${provider.label} takes no files. Remove them, or pick another provider.`
+      : null
+  // The words that "Send as a file" put up. They stay for the steps between
+  // Send and the start (the trust and the setup dialog), and for a retry.
+  const [words, setWords] = React.useState<WordsFile | null>(null)
+  // An upload before a send takes time, and an edit in that time must not
+  // go lost. A page that closes stops it.
+  const draftNow = React.useRef({ text, files })
+  React.useEffect(() => {
+    draftNow.current = { text, files }
+  }, [text, files])
+  const upload = React.useRef<AbortController | null>(null)
+  React.useEffect(() => () => upload.current?.abort(), [])
 
-  async function start() {
+  /** The first message of now. Its long words are a file, once one is up. */
+  function firstMessage(up: WordsFile | null): Draft {
+    const message = draftOf({ text, attachments: draftFiles.refs, notes: [] })
+    return up !== null &&
+      up.text === message.text &&
+      Date.now() - up.at < PUT_AGAIN_AFTER_MS
+      ? fileDraft(message, up.ref)
+      : message
+  }
+
+  /** True when the message is over the entry limit: the line says so. */
+  function tooLarge(message: Draft): boolean {
+    const over = largeDraft(message, fileLimits)
+    if (over !== null) setError(null)
+    setLarge(over)
+    return over !== null
+  }
+
+  /**
+   * Runs an upload before a send, with Send in its sending state. False: it
+   * failed, the draft changed meanwhile, or the page closed.
+   */
+  async function putFirst(
+    put: (signal: AbortSignal) => Promise<string | null>,
+  ): Promise<boolean> {
+    const abort = new AbortController()
+    upload.current = abort
+    const before = draftNow.current
+    setSending(true)
+    setError(null)
+    const failed = await put(abort.signal)
+    if (abort.signal.aborted) return false
+    setSending(false)
+    const after = draftNow.current
+    const reason =
+      failed ??
+      (after.text !== before.text || after.files !== before.files
+        ? "The message changed during the upload. Send it again."
+        : null)
+    if (reason !== null) setError(reason)
+    return reason === null
+  }
+
+  /** "Send as a file": the words go up as a text file, then the send. */
+  async function sendAsFile() {
+    if (sending) return
+    const message = firstMessage(null)
+    const made: { words: WordsFile | null } = { words: null }
+    setLarge(null)
+    const went = await putFirst(async (signal) => {
+      try {
+        const file = new File([message.text], MESSAGE_FILE, {
+          type: "text/plain",
+        })
+        const ref = await client.upload(file, MESSAGE_FILE, signal)
+        made.words = { text: message.text, ref, at: Date.now() }
+        return null
+      } catch (failure) {
+        return `${MESSAGE_FILE}: ${reasonOf(failure)}`
+      }
+    })
+    if (!went) return
+    setWords(made.words)
+    submit(made.words)
+  }
+
+  const empty = text.trim() === "" && files.length === 0
+  const ready =
+    item !== null &&
+    runner !== null &&
+    provider?.ready === true &&
+    !(away && keepsNone) &&
+    !draftFiles.uploading &&
+    filesOff === null &&
+    !sending
+
+  async function start(up: WordsFile | null = words) {
     if (item === null || runner === null || !provider || empty || sending)
       return
-    // TODO(desktop shell issue 10): send the place chip with the command.
-    // Each thread runs on this Mac until a host runner speaks the protocol.
+    if (draftFiles.old() && !(await putFirst(draftFiles.putAgain))) return
+    const message = firstMessage(up)
+    if (tooLarge(message)) return
     const command = createOrRetry(kept.current, {
       runner,
       place: placeOf(item),
@@ -331,52 +1114,202 @@ export function ProtocolNewThreadPage({
       model: chosenModel ?? provider.defaultModel,
       ...(modelPick?.effort?.value ? { effort: modelPick.effort.value } : {}),
       mode,
-      text,
+      text: message.text,
+      attachments: message.attachments ?? [],
     })
     if (command === null) return
     setSending(true)
     setError(null)
+    setUnapproved(null)
+    // No list names the new thread yet, so the link names its machine.
+    const at = machine === HOME ? {} : { machine: runner }
+    let waits = false
     try {
       const receipt = await client.command(command)
+      waits = receipt.state === "waiting"
       // A refusal is an answer: the runner made no thread, and keeps the
       // refusal for this id, so the next Send makes a new command.
       kept.current = null
       if (receipt.state === "refused") {
+        setSending(false)
+        // The mark is gone, or the runner read another path than the page.
+        // The Mac asks again. The phone has no dialog: it shows the reason.
+        if (receipt.reason.code === REFUSAL.folderUntrusted && !noDialogs) {
+          facts.readAgain(queries)
+          setTrustError(null)
+          setAsking(true)
+          return
+        }
+        if (
+          receipt.reason.code === REFUSAL.gitCommandUnapproved &&
+          item.none !== true
+        ) {
+          setUnapproved({ folder: item.folder, text: receipt.reason.message })
+        }
         setError(receipt.reason.message)
         return
       }
     } catch (failure) {
       kept.current = command
       setError(reasonOf(failure))
-      return
-    } finally {
       setSending(false)
+      return
     }
-    handOffFirstMessage(command.thread, {
-      command: {
-        type: "message.send",
-        id: command.id,
-        thread: command.thread,
-        draft: command.message,
-        how: "auto",
-      },
-      state: "accepted",
-      reason: null,
-    })
+    if (waits && keepsCommands) {
+      // The machine did not make the thread, so no stream is there. The
+      // message waits on this device, and the page of the thread shows it.
+      setSending(false)
+      setText("")
+      draftFiles.clear()
+      void navigate({
+        to: "/threads/$threadId",
+        params: { threadId: command.thread },
+        search: at,
+      })
+      return
+    }
+    // The page reads the stream of the new thread up to `live` before it
+    // opens it, so the thread view draws the thread in its first frame and
+    // no skeleton shows between the send and the stream. The send stays in
+    // its sending state while it waits: about 30ms on this Mac.
+    const primed = await primeThreadLog(
+      client.thread(command.thread),
+      PRIME_TIMEOUT_MS,
+    )
+    if (primed !== null) handOffPrimedLog(command.thread, primed)
+    setSending(false)
+    const sent = heldMessageOf(command)
+    if (sent !== null) {
+      handOffFirstMessage(command.thread, {
+        command: sent,
+        state: waits ? "held" : "accepted",
+        reason: null,
+        place: "turn",
+      })
+    }
     setText("")
+    draftFiles.clear()
+    // The thread page glides the box from here to its foot (send-motion).
+    if (!phone && pageRoot.current !== null) {
+      depart(pageRoot.current, command.thread)
+    }
     void navigate({
       to: "/threads/$threadId",
       params: { threadId: command.thread },
+      search: at,
     })
   }
 
-  function submit() {
+  function submit(up: WordsFile | null = words) {
     if (item === null || empty || !ready) return
-    if (trust.needsTrust(item.folder)) {
+    // Before the dialogs, so none asks for a message that cannot go.
+    if (tooLarge(firstMessage(up))) return
+    if (remote) {
+      if (!untrusted) void start(up)
+      return
+    }
+    const step = sendStep(item, trusted, setup)
+    if (step === "trust") {
+      setTrustError(null)
       setAsking(true)
       return
     }
+    if (step === "setup" && setup !== null) {
+      setSetupError(null)
+      setSettingUp(setup)
+      return
+    }
+    void start(up)
+  }
+
+  /** "Approve and start": the hash that the dialog showed, then the thread. */
+  async function approveAndStart(id: string, hash: string) {
+    if (approving) return
+    setApproving(true)
+    setSetupError(null)
+    const outcome = await approveSetupHash(() => client.approveSetup(id, hash))
+    setApproving(false)
+    facts.readAgain(queries)
+    if (outcome.kind === "stay") {
+      setSetupError(outcome.message)
+      return
+    }
+    setSettingUp(null)
+    if (outcome.kind === "close") {
+      setError(outcome.message)
+      field.current?.focus()
+      return
+    }
     void start()
+  }
+
+  /**
+   * "Trust and start": the mark on the runner first, with the setup steps
+   * that the dialog showed, then the thread. A folder whose steps the
+   * dialog did not show gets the setup dialog next, so the owner reads them
+   * first.
+   */
+  async function trustAndStart(folder: string, shown: RepositorySetup | null) {
+    if (trusting) return
+    setTrusting(true)
+    setTrustError(null)
+    const answer: { row: Repository | null } = { row: null }
+    let outcome = await trustFolder(folder, async (path) => {
+      answer.row = await client.addRepository(path, true)
+    })
+    const { row } = answer
+    const now = row?.setup ?? null
+    if (
+      outcome.kind === "start" &&
+      row !== null &&
+      shown !== null &&
+      !shown.approved
+    ) {
+      const { id } = row
+      outcome = await approveSetupHash(() =>
+        client.approveSetup(id, shown.hash),
+      )
+    }
+    setTrusting(false)
+    facts.readAgain(queries)
+    if (outcome.kind === "stay") {
+      setTrustError(outcome.message)
+      return
+    }
+    setAsking(false)
+    if (outcome.kind === "close") {
+      setError(outcome.message)
+      field.current?.focus()
+      return
+    }
+    // Steps that the dialog did not show, or that changed after it showed
+    // them, get the setup dialog, so the owner reads them first.
+    const approvedNow =
+      shown !== null && !shown.approved && shown.hash === now?.hash
+    if (row !== null && now !== null && !now.approved && !approvedNow) {
+      setSetupError(null)
+      setSettingUp({ id: row.id, setup: now })
+      return
+    }
+    void start()
+  }
+
+  /** Another Mac: the draft stays on the same repository, if it is there. */
+  function pickMac(id: string) {
+    if (id === runner) return
+    const there = repositoryItems(facts.summariesOf(id))
+    const same =
+      item?.repository === undefined
+        ? undefined
+        : there.find((one) => one.repository === item.repository)
+    facts.pickRunner(id)
+    // The file of the words is at the other machine.
+    setWords(null)
+    setWentBack(false)
+    setPicked(item?.none === true ? item : (same ?? there[0] ?? null))
+    setProviderId(null)
+    setPickedMode(null)
+    setError(null)
   }
 
   async function choose() {
@@ -388,8 +1321,8 @@ export function ProtocolNewThreadPage({
       setError(reasonOf(failure))
     }
     if (folder !== null) {
+      setWentBack(false)
       setPicked(folderItem(folder))
-      setPickedPlace(null)
       setPickedMode(null)
     }
     field.current?.focus()
@@ -398,9 +1331,139 @@ export function ProtocolNewThreadPage({
   // The phone (spec 5.12): the repository as chips over the composer, and
   // the mode and the model in the plus sheet. It has no folder dialog and no
   // trust dialog: a new folder and its trust start on the Mac.
-  const phone = useIsPhone()
+  const first = listed[0]
+  // A runner that is down says nothing of the list, so the last shape stays.
+  // The row under the chips: the trust line, or the setup line of a folder
+  // with a setup script that the Mac has not approved. The skeleton keeps
+  // the row, so the chips do not jump.
+  const firstLine =
+    first === undefined
+      ? (folderLine?.text ?? null)
+      : (macLineOf(first, trusted, setupOf(rows, first.folder), machine)
+          ?.text ?? null)
+  // A plan limit of the provider that is close or reached.
+  const planLimits = usePlanLimits()
+  const minute = useMinute()
+  const limit =
+    provider === undefined || planLimits === undefined
+      ? null
+      : limitLine(planLimits, provider.id, minute)
+  const limitText = limit?.text ?? null
+  const awayText = awayLine?.text ?? null
+  const macs = facts.runners
+    .map(({ name, state }) => (state === "offline" ? `${name} Offline` : name))
+    .join("\n")
+  const phoneShape = React.useMemo<PhoneShape | null>(
+    () =>
+      !phone || missing
+        ? null
+        : {
+            macs: macs.includes("\n") ? macs.split("\n") : [],
+            away: awayText,
+            chips: [NO_FOLDER, ...listed].map((one) => one.label),
+            line: firstLine,
+            limit: limitText,
+          },
+    [phone, missing, macs, awayText, listed, firstLine, limitText],
+  )
+  useSavedPhoneShape(phoneShape)
+  const composerSlot = React.useRef<HTMLDivElement>(null)
+  const pageRoot = React.useRef<HTMLDivElement>(null)
+  // Only the socket of the Mac answers the approvals: the phone keeps the
+  // refusal text alone.
+  const canReview = useGitCommandReview(
+    client,
+    unapproved?.folder,
+    !noDialogs && unapproved !== null && unapproved.text === error,
+  )
+  const errorLine =
+    reason ??
+    noProviders ??
+    filesOff ??
+    (large !== null ? (
+      <LargeDraftError
+        large={large}
+        pending={sending}
+        onSendAsFile={() => void sendAsFile()}
+      />
+    ) : null) ??
+    (error !== null && canReview ? (
+      <>
+        <span className="min-w-0 flex-1 basis-64">{error}</span>
+        {/* The line is red, and the outline button takes the color of
+            its parent: this span gives it the text color, as Retry has. */}
+        <span className="shrink-0 text-foreground">
+          <Button
+            size="xs"
+            variant="outline"
+            data-slot="git-command-review"
+            onClick={() => setReviewing(true)}
+          >
+            Review
+          </Button>
+        </span>
+      </>
+    ) : (
+      error
+    )) ??
+    facts.problem ??
+    (wentBack && noFolder !== null
+      ? `${noFolder}, so “No project” is off.`
+      : null)
+  // The next visit opens on the first folder of the list, the first
+  // provider, and the default mode, so a hand pick of any of them
+  // saves no box. The model pick is in the settings, so the next visit
+  // opens with it.
+  const handPicked =
+    (picked !== null && picked.folder !== first?.folder) ||
+    (providerId !== null && providerId !== providers[0]?.id) ||
+    pickedMode !== null
+  useSavedBox(
+    DESKTOP_BOX,
+    () =>
+      composerSlot.current?.querySelector<HTMLElement>("[data-slot=composer]"),
+    !phone &&
+      !missing &&
+      !handPicked &&
+      errorLine === null &&
+      text === "" &&
+      files.length === 0 &&
+      limit === null,
+  )
   const [plusOpen, setPlusOpen] = React.useState(false)
   const plusButton = React.useRef<HTMLButtonElement>(null)
+  // The slash commands and the files of the picked folder, which a thread
+  // gets from its own state (thread protocol 5.27).
+  const folder = item === null || item.none === true ? null : item.folder
+  const providerKey = provider?.id
+  const { data: commands } = useQuery({
+    queryKey: [
+      "protocol",
+      "folder-commands",
+      machine,
+      providerKey ?? null,
+      folder,
+    ],
+    queryFn: ({ signal }) =>
+      providerKey === undefined
+        ? []
+        : client.folderCommands(providerKey, folder, signal),
+    enabled: !remote && providerKey !== undefined && item !== null,
+    refetchOnMount: "always",
+  })
+  const composerFiles = {
+    ...(fileLimits === false ? {} : { files: { add: draftFiles.add } }),
+    attachments: files.length > 0 && (
+      <DraftFileRow
+        files={files}
+        onRemove={(key) => {
+          draftFiles.remove(key)
+          field.current?.focus()
+        }}
+      />
+    ),
+    note: limit !== null && <PlanLimitLine limit={limit} />,
+  }
   const renderField: NonNullable<ComposerShellProps["field"]> = (shell) => (
     <ThreadEditor
       {...shell}
@@ -409,24 +1472,80 @@ export function ProtocolNewThreadPage({
       onChange={setText}
       phone={phone}
       autoFocus={!phone}
+      addFiles={draftFiles.add}
+      {...(commands === undefined ? {} : { commands })}
+      {...(folder === null || remote
+        ? {}
+        : {
+            filesFolder: folder,
+            findFiles: (q: string, signal: AbortSignal) =>
+              client
+                .folderFiles(folder, q, signal)
+                .then((answer) => answer.files),
+          })}
       label="Task"
       placeholder={phone ? "What should the agent do?" : "Describe the task"}
     />
   )
 
   if (phone) {
-    const untrusted = item !== null && trust.needsTrust(item.folder)
-    const noRepository = listed.length === 0 && unreachable === null
+    // The machine can still name folders that no thread ran in.
+    const settled = facts.problem === null && !missing
+    const choices = [NO_FOLDER, ...listed]
     return (
       <div data-screen="new-thread" className="flex h-full min-h-0 flex-col">
-        <PhoneHeader title="New thread" line="Runs on this Mac" />
+        <PhoneHeader
+          title="New thread"
+          line={
+            facts.runner === null ? undefined : (
+              <span className="min-w-0 truncate">
+                Runs on {facts.runner.name}
+              </span>
+            )
+          }
+        />
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
-          {noRepository ? (
+          <div className={MAC_PART}>
+            {facts.runners.length > 1 && (
+              <>
+                <h2 className={SECTION}>Runs on</h2>
+                <RadioGroup
+                  value={runner}
+                  aria-label="Runs on"
+                  data-slot="new-thread-macs"
+                  className={MAC_CHIPS}
+                  onValueChange={(id) => pickMac(id as string)}
+                >
+                  {facts.runners.map((mac) => (
+                    <Radio.Root
+                      key={mac.id}
+                      value={mac.id}
+                      nativeButton
+                      render={<button type="button" aria-label={mac.name} />}
+                      className={PICK_CHIP}
+                    >
+                      <LaptopIcon aria-hidden className="size-4" />
+                      <span className="truncate">{mac.name}</span>
+                      {mac.state === "offline" && (
+                        <span className="text-muted-foreground">Offline</span>
+                      )}
+                    </Radio.Root>
+                  ))}
+                </RadioGroup>
+              </>
+            )}
+            {awayLine !== null && <MacRow line={awayLine} />}
+          </div>
+          {listed.length === 0 && !settled ? null : listed.length === 0 &&
+            noFolder !== null ? (
             <p
               data-slot="new-thread-no-repository"
               className="m-auto max-w-64 text-center text-sm text-muted-foreground"
             >
-              {NO_REPOSITORY}
+              {noStart(
+                `“No project” is off: ${noFolder}`,
+                machineWords(machine),
+              )}
             </p>
           ) : (
             <>
@@ -437,40 +1556,37 @@ export function ProtocolNewThreadPage({
                 data-slot="new-thread-repositories"
                 className="flex flex-wrap gap-1.5"
                 onValueChange={(folder) => {
-                  const choice = listed.find((one) => one.folder === folder)
+                  const choice = choices.find((one) => one.folder === folder)
                   if (choice === undefined) return
+                  setWentBack(false)
                   setPicked(choice)
-                  setPickedPlace(null)
                   setPickedMode(null)
                 }}
               >
-                {listed.map((choice) => (
+                {choices.map((choice) => (
                   <Radio.Root
                     key={choice.folder}
                     value={choice.folder}
                     nativeButton
+                    disabled={choice.none === true && noFolder !== null}
                     render={<button type="button" aria-label={choice.label} />}
-                    title={choice.folder}
-                    className="inline-flex h-8.5 max-w-full items-center gap-1.5 rounded-lg border px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-checked:border-foreground data-checked:bg-muted"
+                    title={choice.none === true ? undefined : choice.folder}
+                    className={PICK_CHIP}
                   >
-                    <RepoMark
-                      label={choice.label}
-                      repository={choice.repository}
-                      className="size-4"
-                    />
+                    {choice.none === true ? (
+                      <NoFolderMark />
+                    ) : (
+                      <RepoMark
+                        label={choice.label}
+                        repository={choice.repository}
+                        className="size-4"
+                      />
+                    )}
                     <span className="truncate">{choice.label}</span>
                   </Radio.Root>
                 ))}
               </RadioGroup>
-              {untrusted && (
-                <p
-                  data-slot="new-thread-trust-on-mac"
-                  className="mt-3 flex items-center gap-1.5 text-sm text-muted-foreground"
-                >
-                  <ShieldAlertIcon aria-hidden className="size-4" />
-                  {TRUST_ON_MAC}
-                </p>
-              )}
+              {phoneLine !== null && <MacRow line={phoneLine} />}
             </>
           )}
         </div>
@@ -490,7 +1606,8 @@ export function ProtocolNewThreadPage({
             plus={() => setPlusOpen(true)}
             plusRef={plusButton}
             className={PHONE_BOX}
-            error={reason ?? noProviders ?? error ?? unreachable}
+            {...composerFiles}
+            error={errorLine}
           />
           <PlusSheet
             open={plusOpen}
@@ -503,7 +1620,7 @@ export function ProtocolNewThreadPage({
               else if (option === modePick?.option) setPickedMode(value)
               else pickModel(value, option)
             }}
-            addFiles={null}
+            addFiles={fileLimits === false ? null : draftFiles.add}
             opener={plusButton}
           />
         </div>
@@ -512,71 +1629,149 @@ export function ProtocolNewThreadPage({
   }
 
   return (
-    <div data-screen="new-thread" className="flex h-full min-h-0 flex-col">
-      <PageHeader title="New thread" />
-      <div className="flex min-h-0 flex-1 flex-col">
-        <NewThreadPrompt />
-        <div data-slot="new-thread-composer" className={composerColumn}>
-          <ComposerShell
-            field={renderField}
-            onSubmit={submit}
-            placeholder="Describe the task"
-            label="Task"
-            empty={empty}
-            send={{ pending: sending, ready }}
-            className="**:data-[size=pick]:shrink *:data-[slot=input-group]:rounded-lg"
-            tools={
-              <>
-                <RepositoryChip
-                  items={items}
-                  value={item}
-                  onPick={(next) => {
-                    setPicked(next)
-                    setPickedPlace(null)
-                    setPickedMode(null)
-                  }}
-                  onChoose={chooseFolder === null ? null : () => void choose()}
-                />
+    <div
+      ref={pageRoot}
+      data-screen="new-thread"
+      className="flex h-full min-h-0 flex-col"
+    >
+      <NewThreadBar />
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className={LIFTED}>
+          <NewThreadHero />
+          <div ref={composerSlot} data-slot="new-thread-composer">
+            <ComposerShell
+              field={renderField}
+              onSubmit={() => submit()}
+              placeholder="Describe the task"
+              label="Task"
+              empty={empty}
+              send={{
+                pending: sending,
+                ready: ready && !(remote && untrusted),
+              }}
+              className={LIFTED_BOX}
+              {...composerFiles}
+              options={
+                providersLoading ? (
+                  // The picks as bars while the providers load, so the foot
+                  // wraps as it will with them, and the box keeps its height.
+                  <Bars bars={PICK_BARS} />
+                ) : (
+                  providerPick &&
+                  modelPick && (
+                    <>
+                      <Pick
+                        pick={providerPick}
+                        label="Provider"
+                        onPick={pickProvider}
+                      />
+                      {modePick && (
+                        <Pick
+                          pick={modePick}
+                          label="Mode"
+                          icon={<ShieldIcon className="size-3.5" />}
+                          onPick={setPickedMode}
+                        />
+                      )}
+                      <Pick pick={modelPick} label="Model" onPick={pickModel} />
+                    </>
+                  )
+                )
+              }
+              error={errorLine}
+            />
+          </div>
+          <div className="relative">
+            <div data-slot="new-thread-context" className={CONTEXT_ROW}>
+              <RepositoryChip
+                items={items}
+                value={item}
+                noFolderOff={noFolder}
+                onPick={(next) => {
+                  setWentBack(false)
+                  setPicked(next)
+                  setPickedMode(null)
+                }}
+                onChoose={chooseFolder === null ? null : () => void choose()}
+              />
+              <ChipRule />
+              {(remote || facts.runners.length > 1) && (
                 <PlaceChip
-                  value={place}
-                  choices={places}
-                  onPick={setPickedPlace}
+                  value={runner}
+                  choices={facts.runners.map(macChoice)}
+                  onPick={pickMac}
                 />
-              </>
-            }
-            options={
-              providerPick &&
-              modePick &&
-              modelPick && (
-                <>
-                  <Pick
-                    pick={providerPick}
-                    label="Provider"
-                    onPick={pickProvider}
-                  />
-                  <Pick
-                    pick={modePick}
-                    label="Mode"
-                    icon={<ShieldIcon className="size-3.5" />}
-                    onPick={setPickedMode}
-                  />
-                  <Pick pick={modelPick} label="Model" onPick={pickModel} />
-                </>
-              )
-            }
-            error={reason ?? noProviders ?? error ?? unreachable}
-          />
+              )}
+              {!remote && facts.runners.length < 2 && (
+                <PlaceChip
+                  value={THIS_MAC.value}
+                  choices={[THIS_MAC]}
+                  onPick={() => undefined}
+                />
+              )}
+              <KeyHints files={!remote} />
+            </div>
+            {/* It hangs under the column, so the box stays where the skeleton
+                drew it. One line of the note fits the gap over the starters,
+                so they do not move when it comes. */}
+            <div className="absolute inset-x-0 top-full">
+              <div className="min-h-6">
+                {remote && remoteLine !== null && <MacNote line={remoteLine} />}
+              </div>
+              <NewThreadStarters item={item} />
+            </div>
+          </div>
         </div>
       </div>
       <TrustDialog
         folder={asking ? (item?.folder ?? null) : null}
+        setup={setup?.setup ?? null}
+        action="Trust and start"
+        slot="new-thread-trust"
+        pending={trusting}
+        error={trustError}
         onCancel={() => {
           setAsking(false)
           field.current?.focus()
         }}
-        onTrust={(folder) => {
-          trust.trust(folder)
-          setAsking(false)
+        onTrust={(folder, shown) => void trustAndStart(folder, shown)}
+      />
+      <GitCommandApproval
+        client={client}
+        folder={reviewing ? (unapproved?.folder ?? null) : null}
+        thread={
+          <>
+            New thread
+            {text.trim() !== "" && (
+              <span className="text-muted-foreground">
+                {" "}
+                · “{text.trim().split("\n")[0]}”
+              </span>
+            )}
+          </>
+        }
+        onApproved={() => {
+          setReviewing(false)
+          void start()
+        }}
+        onCancel={() => {
+          setReviewing(false)
+          field.current?.focus()
+        }}
+      />
+      <SetupDialog
+        setup={settingUp?.setup ?? null}
+        pending={approving}
+        error={setupError}
+        onCancel={() => {
+          setSettingUp(null)
+          field.current?.focus()
+        }}
+        onApprove={(hash) => {
+          if (settingUp !== null) void approveAndStart(settingUp.id, hash)
+        }}
+        onSkip={() => {
+          setSettingUp(null)
           void start()
         }}
       />
@@ -585,48 +1780,74 @@ export function ProtocolNewThreadPage({
 }
 
 /**
- * "Trust this folder?": before the first thread in a folder that the owner
- * has not trusted. "Cancel" keeps the draft.
+/**
+ * "Run this setup script?": before a thread in a folder whose setup script
+ * the owner never approved, or that changed after the approval (runner
+ * issue 30). "Start without it" starts the thread with no setup.
  */
-function TrustDialog({
-  folder,
+function SetupDialog({
+  setup,
+  pending,
+  error,
   onCancel,
-  onTrust,
+  onApprove,
+  onSkip,
 }: {
-  folder: string | null
+  setup: RepositorySetup | null
+  /** The approval is on its way to the runner. */
+  pending: boolean
+  /** The refusal of the runner that keeps the dialog open. */
+  error: string | null
   onCancel: () => void
-  onTrust: (folder: string) => void
+  onApprove: (hash: string) => void
+  onSkip: () => void
 }) {
-  // The path stays while the dialog closes, so its text does not jump.
-  const [shown, setShown] = React.useState(folder)
-  if (folder !== null && folder !== shown) setShown(folder)
+  // The steps stay while the dialog closes, so its text does not jump.
+  const [shown, setShown] = React.useState(setup)
+  if (setup !== null && setup !== shown) setShown(setup)
   return (
     <AlertDialog
-      open={folder !== null}
+      open={setup !== null}
       onOpenChange={(open) => {
-        if (!open) onCancel()
+        // An approval on its way starts the thread: no cancel races it.
+        if (!open && !pending) onCancel()
       }}
     >
-      <AlertDialogContent data-slot="new-thread-trust">
+      {/* Three buttons need more room than the default width. */}
+      <AlertDialogContent
+        data-slot="new-thread-setup"
+        className="data-[size=default]:sm:max-w-md"
+      >
         <AlertDialogHeader>
-          <AlertDialogTitle>Trust this folder?</AlertDialogTitle>
-          <code className="block rounded-md bg-muted px-2 py-1.5 text-left font-mono text-xs break-all">
-            {shown}
-          </code>
+          <AlertDialogTitle>Run this setup script?</AlertDialogTitle>
           <AlertDialogDescription>
-            The agent runs the hooks and the MCP servers of this repository on
-            its first turn. Only trust a folder whose code you know.
+            A new worktree of this repository runs these steps on this Mac,
+            outside the sandbox. Approve them again after each change.
           </AlertDialogDescription>
+          {shown !== null && <SetupSteps setup={shown} />}
+          {error !== null && (
+            <p
+              role="alert"
+              data-slot="new-thread-setup-error"
+              className="text-sm text-destructive"
+            >
+              {error}
+            </p>
+          )}
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
+          <Button variant="outline" disabled={pending} onClick={onSkip}>
+            Start without it
+          </Button>
           <Button
             autoFocus
+            disabled={pending}
             onClick={() => {
-              if (folder !== null) onTrust(folder)
+              if (setup !== null) onApprove(setup.hash)
             }}
           >
-            Trust and start
+            Approve and start
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

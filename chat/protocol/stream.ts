@@ -1,7 +1,5 @@
-// The frames of the run stream (GET /api/runs/:id/events in agents, spec
-// 5.4) on top of the stored events.
+// The frames of the run stream, on top of the stored events.
 import type { StepStartEvent, ToolInputEvent } from "./events"
-import type { Cursor, OpenState, SessionInfo } from "./session"
 
 // The states of a run. A run ends in `succeeded`, `failed` or `cancelled`.
 export type RunState =
@@ -16,48 +14,36 @@ export type RunState =
 // The UI picks the block from this field, never from the name of the tool.
 export type ApiOutputFormat = "text" | "terminal" | "diff"
 
-// GET /api/runs/:id/events. The frames are named by `type` and have these
-// data shapes:
+// The frames of a run, named by `type`. The client makes them from the
+// entries and the live frames of a thread (`chat/client/run-stream.ts`):
 // - a stored event (`run.start`, `step.start`, `step.end`, `tool.input`, ...):
-//   the event with its `seq`, and `id:` is the seq.
-//   A `step.start` of a tool step also has `output` (see ApiStepStart), and
-//   a `tool.input` can have `limitSec` (see ApiToolInput). The event log
-//   stores neither.
-//   Each stored event also has `loggedAt` (see ApiLogged).
-// - `clock`: the first frame of each connection, with the time of the
-//   service (see ApiClock). No `id:`.
-// - `session`: the state of the session (see ApiSession), before the replay
-//   and again at each change. No `id:`.
-// - `snapshot`: what is open after the replay, when a client connects in the
-//   middle of a block or a tool call (see ApiSnapshot). No `id:`.
-// - `live`: the replay is complete. No `id:`.
-// - `reset`: the log no longer holds the seq of the client. The client starts
-//   again from 0. No `id:`.
-// - `text.delta` and `thinking.delta`: a delta, with no `id:`.
-// - `tool.output`: the output of a running tool call, with no `id:` (see
-//   ApiToolOutput).
+//   the event with its `seq`. A `step.start` of a tool step can have `output`
+//   (see ApiStepStart), and a `tool.input` can have `limitSec` (see
+//   ApiToolInput). A stored event can have `loggedAt` (see ApiLogged).
+// - `clock`: the time of the runner (see ApiClock).
+// - `text.delta` and `thinking.delta`: the next text of an open block.
+// - `tool.output`: the output of a running tool call (see ApiToolOutput).
 // - `command.delta`: the next characters of the command of a Bash call, or
-//   the whole path of a file call, while the model writes the input, with
-//   no `id:` (see ApiCommandDelta).
+//   the whole path of a file call, while the model writes the input (see
+//   ApiCommandDelta).
 // - `end`: the last frame. The run reached `succeeded`, `failed` or
-//   `cancelled`, and the server closes the stream after it. A client that
-//   sees `end` must not connect again.
+//   `cancelled`.
 export type ApiRunDelta = {
   type: "text.delta" | "thinking.delta"
   step: number
   text: string
   // True on a frame that the client made from a `snapshot` frame. Its text
   // is the whole text of the block so far, so the client replaces what it
-  // has for this step and does not append. The service never sets it.
+  // has for this step and does not append. The runner never sets it.
   snapshot?: true
 }
 
 // When the log took a stored event, in milliseconds on the clock of the
-// service. A replay and a live frame of one event give the same time, so a
+// runner. A replay and a live frame of one event give the same time, so a
 // duration between two events is the same on every load.
 export type ApiLogged = { loggedAt: number }
 
-// The first frame of each connection: the time of the service when it sent
+// The first frame of each connection: the time of the runner when it sent
 // the frame. The UI takes one offset from it, to count the clock of a step
 // that runs now on the clock of the browser, which does not have to match.
 export type ApiClock = { type: "clock"; now: number }
@@ -88,11 +74,11 @@ export type ApiToolOutput = {
   text: string
   // True on a frame that the client made from a `snapshot` frame. Its text
   // is the output so far (at most the last 30 000 characters), so the client
-  // replaces what it has for this step. The service never sets it.
+  // replaces what it has for this step. The runner never sets it.
   snapshot?: true
   // True when the start of the output is gone. On a snapshot: the output
   // went over the cap. Without it, an output of exactly 30 000 characters
-  // cannot be told from one that lost its start. On a delta: the service
+  // cannot be told from one that lost its start. On a delta: the runner
   // skipped output to catch up, so the text replaces what the client has.
   cut?: true
 }
@@ -116,24 +102,3 @@ export type ApiRunEnd = {
   type: "end"
   state: "succeeded" | "failed" | "cancelled"
 }
-
-// What is open when a client connects in the middle of it: the text of the
-// open block so far, and the output so far of each running call (at most the
-// last 30 000 characters). The client replaces what it has for those steps.
-export type ApiSnapshot = { type: "snapshot"; open: OpenState }
-
-// The replay is complete. Each frame after it is live.
-export type ApiLive = { type: "live" }
-
-// The state of the session, and what it can do now.
-export type ApiSession = { type: "session" } & SessionInfo
-
-// The history changed below the client. It clears and starts from 0.
-export type ApiReset = { type: "reset" }
-
-// The tail read (thread protocol spec 5.13). `gap` is the first frame of a
-// stream with `tail=`, with no `id:`. `before` is the cursor of the entry
-// before the first entry that the stream sends: the app gives it to the
-// first history page (spec 5.14). `turns` is the count of turn starts before
-// that entry. A stream that reaches `seq` 1 sends no `gap`.
-export type ApiGap = { type: "gap"; before: Cursor; turns: number }

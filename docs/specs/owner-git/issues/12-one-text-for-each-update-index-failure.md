@@ -1,6 +1,6 @@
 # The owner commit gives one text for every update-index failure
 
-Status: open. Found in the review of PR 796. Not built.
+Status: done in PR 939. Measured before the fix (git 2.54.0, macOS): a path beyond a linked folder and a path in a submodule both gave the folder text. The stderr of each cause: a folder prints `is a directory - add files inside instead`, a link `is beyond a symbolic link`, a submodule `appears as both a file and as a directory`, an unreadable file `open("<path>"): Permission denied`. A ticked submodule itself commits.
 
 Spec: [the owner's git buttons](../spec.md), section 5.2, the commit.
 

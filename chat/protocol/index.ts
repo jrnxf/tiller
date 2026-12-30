@@ -1,21 +1,20 @@
 // The chat protocol: the events of a run, the rules of the stream (spec
-// 5.4), the commands that change a thread with their receipts, the mailbox
-// of the hub, the log of a thread with its entries, and the frames of the
-// line of a runner with the rules of the copy, and where an app finds the
-// runner of a Mac. Plain types, a few
-// pure functions, and the run-time schemas. The only import from outside
-// `chat/` is `zod`, a peer dependency, for the schemas.
+// 5.4), the commands that change a thread with their receipts, the
+// log of a thread with its entries, the rules of the saved copy of a device,
+// and where an app finds the runner of a machine. Plain types, a few pure
+// functions, and the run-time schemas. The only import from outside `chat/`
+// is `zod`, a peer dependency, for the schemas.
+export * from "./child-notice"
 export * from "./commands"
 export * from "./copy"
 export * from "./events"
 export * from "./failed-turn"
-export * from "./line"
-export * from "./mailbox"
 export * from "./plan-mode"
 export * from "./question"
 export * from "./runner"
 export * from "./schema"
 export * from "./session"
+export * from "./session-commands"
 export * from "./stream"
 export * from "./thread"
 export * from "./title"
@@ -43,13 +42,22 @@ export * from "./repositories"
 // Thread protocol issue 09: the seen mark.
 export * from "./seen"
 
+// The rule of a quiet run (automations spec 5.7).
+export * from "./quiet-run"
+
 // Thread protocol issue 10: the summary facts.
 export * from "./summary-facts"
+
+// Thread protocol issue 11: the "needs you" mark.
+export * from "./needs-you"
+
+// Thread sections issue 01: the section of a thread in the list.
+export * from "./sections"
 
 // Thread protocol issue 14: the search of log text.
 export * from "./search"
 
-// Hub copy issue 10: the files of a thread.
+// The files of a thread.
 export * from "./files"
 
 // Chips follow-up: the rule of the hidden characters.
@@ -60,3 +68,29 @@ export * from "./terminal"
 
 // Thread screens issue 18: the files of the @ list.
 export * from "./file-list"
+
+// No-folder threads issue 03: the own folder of a thread with no folder.
+export * from "./thread-home"
+
+// Remove the agents in code issue 02: what a runner takes for a new thread.
+export * from "./new-thread"
+
+// Remove the agents in code issue 10: the icon of a repository.
+export * from "./icons"
+
+// Automations issue 01: the trigger of an automation.
+export * from "./automation"
+
+// Event triggers issue 02: the events of GitHub, and the name of a
+// repository.
+export * from "./automation-events"
+export * from "./trigger-list"
+export * from "./repository-name"
+
+// Automations issue 03: the ranks of the modes, and the API.
+export * from "./modes"
+export * from "./automation-api"
+export * from "./automation-draft"
+
+// No server issue 06: the push of a runner to its devices.
+export * from "./push"

@@ -3,7 +3,7 @@ import {
   threadReferenceParts as parts,
   type SlashCommand,
   type ThreadReference as Reference,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import { useNavigate } from "@tanstack/react-router"
 import { Editor, Node, type JSONContent } from "@tiptap/core"
 import { history, redo, undo } from "@tiptap/pm/history"
@@ -142,6 +142,8 @@ type Props = {
   commands?: readonly SlashCommand[]
   /** The files of the thread's folder for the @ list. With none, only threads show. */
   findFiles?(q: string, signal: AbortSignal): Promise<FileMatch[]>
+  /** The folder of `findFiles`, for an editor whose folder can change. */
+  filesFolder?: string
 }
 
 export function ThreadEditor(props: Props) {
@@ -183,6 +185,7 @@ export function ThreadEditor(props: Props) {
   const files = useFileMatches(
     match?.kind === "reference" && !disabled ? match.query : null,
     props.findFiles,
+    props.filesFolder,
   )
   const count = choices.length + files.length + commands.length
   const active = index < count ? index : 0

@@ -7,7 +7,7 @@
     "allowArbitraryExtensions": true,
     "paths": {
       "@/*": ["./src/*"],
-      "@platform/*": ["../platform/*"]
+      "@shared/*": ["../shared/*"]
     }
   },
   "files": [],
@@ -15,6 +15,8 @@
     "./src",
     "./vite.config.ts",
     "../e2e/support/page-notes-harness.tsx",
-    "../e2e/support/diff-notes-harness.tsx"
+    "../e2e/support/diff-notes-harness.tsx",
+    "../e2e/support/owner-commit-harness.tsx",
+    "../e2e/support/automation-preview-harness.tsx"
   ]
 }

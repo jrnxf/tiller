@@ -6,24 +6,24 @@
 // request. The view model (`threadTurns` of
 // `chat/client`) gives the data. This file only draws it.
 import {
-  deliveryOf,
+  deviceOf,
+  fromLine,
   formatDuration,
   formatLiveDuration,
   formatStepDuration,
   isFileId,
+  shortAge,
   splitAnswer,
+  type ChildChats,
   type ChildStep,
   type LiveRow,
-  type NoticeFrom,
   type ThreadEntry,
   type ThreadLine,
-  type ThreadNotice,
   type ThreadRow,
   type ThreadStep,
   type ThreadTurn,
-} from "@jrnxf/agents/chat/client"
-import { cutsOf } from "@jrnxf/agents/chat/protocol"
-import { Link } from "@tanstack/react-router"
+} from "@jrnxf/tiller/chat/client"
+import { cutsOf } from "@jrnxf/tiller/chat/protocol"
 import {
   BanIcon,
   BrainIcon,
@@ -32,15 +32,16 @@ import {
   CircleSlashIcon,
   CircleStopIcon,
   CircleHelpIcon,
+  ClockIcon,
   FilePenIcon,
   FileTextIcon,
   FolderIcon,
   GaugeIcon,
   GitForkIcon,
-  GitPullRequestIcon,
   HourglassIcon,
   ListChecksIcon,
   MessageSquareTextIcon,
+  RefreshCwIcon,
   SearchIcon,
   SparklesIcon,
   TerminalIcon,
@@ -51,6 +52,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { ChildChatCard } from "./child-chat"
 import { ChildMark } from "./child-mark"
 import { holdLive, type LiveHold } from "./live-hold"
 import {
@@ -60,19 +62,19 @@ import {
   sameWords,
   type LiveDraw,
 } from "./live-want"
+import { NoticeRow, useSummaries } from "./notice-row"
 import { PullRequestRow } from "./pull-request-row"
 import { AnsweredQuestionCard } from "./question-card"
-import { useSentCommands } from "./sent-commands"
-import { useThreadActions } from "./thread-actions"
+import { ReminderRow } from "./reminder-row"
 import { ChildCard } from "./thread-cards"
 import { ThreadFiles } from "./thread-files"
-import { CutTurnLine, DeliveryLine, FailedTurnLine } from "./thread-lines"
-import { useThreadViewLog } from "./thread-log-context"
+import { CutTurnLine, FailedTurnLine } from "./thread-lines"
 import { ThreadMessage } from "./thread-reference"
 import { ThreadCallDetail, useWholeText } from "./whole-text"
-import { useThreadListSnapshot } from "@/app/thread-list"
 import { MarkdownText } from "@/components/ai/markdown"
 import { Shimmer } from "@/components/ai/shimmer"
+import { Receipts } from "@/components/automations/receipt-card"
+import { Leaf } from "@/components/brand"
 import { CodeSpans } from "@/components/chat/code-spans"
 import { NoteTarget } from "@/components/notes/add-note-button"
 import { NoteList } from "@/components/notes/note-list"
@@ -89,6 +91,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
 import { reducedMotion } from "@/hooks/use-media-query"
+import { useClockValue } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
 import type { StepToggle } from "@/components/notes/step-diff"
@@ -119,6 +122,8 @@ const lineIcons: Record<ThreadLine["kind"], LucideIcon> = {
   denied: XCircleIcon,
   unanswered: CircleSlashIcon,
   skipped: CircleHelpIcon,
+  taskStop: CircleStopIcon,
+  taskEnd: RefreshCwIcon,
 }
 
 /**
@@ -132,6 +137,7 @@ function StepRow({
   argument,
   ms,
   live = false,
+  quiet = false,
   source,
   toggle,
 }: {
@@ -139,6 +145,8 @@ function StepRow({
   argument: string
   ms: number
   live?: boolean
+  /** A live row whose step ended: no shimmer and no clock. */
+  quiet?: boolean
   /**
    * The parts of the argument with their places in the stored text of its
    * step, for a text note on a thought. Unset when they have no place.
@@ -190,7 +198,9 @@ function StepRow({
           </span>
         ))}
       <span className="min-w-0 truncate text-left text-muted-foreground">
-        {live ? (
+        {live && quiet ? (
+          <b className="mr-1 font-medium text-muted-foreground">{verb}</b>
+        ) : live ? (
           <Shimmer
             as="b"
             duration={1.5}
@@ -207,7 +217,7 @@ function StepRow({
         {argument !== "" && (
           <span
             className={cn(
-              "text-foreground/80",
+              quiet ? "text-muted-foreground" : "text-foreground/80",
               prose.has(verb) ? "text-ui" : "font-mono meta-size",
             )}
           >
@@ -231,12 +241,14 @@ function StepRow({
       </span>
       <span className="flex items-center gap-2.5 meta-size whitespace-nowrap text-muted-foreground num">
         {toggle?.counts}
-        {live
-          ? formatLiveDuration(ms)
-          : // Tenths under 1s, as round 12 ("0.1s"). Whole seconds from 1s.
-            ms < 950
-            ? formatStepDuration(ms)
-            : formatDuration(ms / 1000)}
+        {live && quiet
+          ? null
+          : live
+            ? formatLiveDuration(ms)
+            : // Tenths under 1s, as round 12 ("0.1s"). Whole seconds from 1s.
+              ms < 950
+              ? formatStepDuration(ms)
+              : formatDuration(ms / 1000)}
       </span>
     </Row>
   )
@@ -245,19 +257,38 @@ function StepRow({
 /**
  * The steps of a turn, folded into one line that opens them. While the turn
  * runs the line says "Working 12s" and shimmers. When it ends the same line
- * says "Worked for 13s", so nothing moves (the T3 Code model).
+ * says "Worked for 13s", so nothing moves (the T3 Code model). Under a child
+ * chat the line also holds the turns before this one: "2 earlier notes".
  */
 function Fold({
   turn,
   fold,
+  earlier,
   steps,
+  holding,
 }: {
   turn: ThreadTurn
-  fold: NonNullable<ThreadTurn["fold"]>
+  /** Null for a turn of text alone, whose line only opens `earlier`. */
+  fold: ThreadTurn["fold"]
+  /** The turns of the child chat before this one. */
+  earlier: readonly ThreadTurn[]
   steps: readonly ThreadStep[]
+  /** The live row holds its label: the line says "Working" until it goes. */
+  holding: boolean
 }) {
+  const live = fold?.live ?? false
+  const before = earlierWords(earlier)
+  const empty = steps.length === 0 && before === null
+  // While a label holds (up to 600ms after a card shows), the live row
+  // still shimmers under the line, so the line shimmers too.
+  const waiting = live && turn.waiting && !holding
+  // Screen readers hear the change of the line once: the text of a button
+  // that changes is not read out. Nothing is said before a first wait.
+  const [waited, setWaited] = React.useState(waiting)
+  if (waiting && !waited) setWaited(true)
+  const said = waiting ? "Waiting for you" : waited && live ? "Working" : ""
   return (
-    <Collapsible className="flex flex-col" disabled={steps.length === 0}>
+    <Collapsible className="flex flex-col" disabled={empty}>
       <CollapsibleTrigger
         data-slot="thread-fold"
         render={
@@ -265,15 +296,61 @@ function Fold({
           <button
             type="button"
             // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
-            className="group/fold -mx-2.5 flex h-[30px] items-center gap-2 rounded-lg px-2.5 text-left text-[12.5px] text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="group/fold -mx-2.5 flex h-[30px] items-center gap-2 rounded-lg px-2.5 text-left text-[12.5px] text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-disabled:hover:bg-transparent data-disabled:hover:text-muted-foreground"
           />
         }
       >
-        <ChevronRightIcon
-          aria-hidden
-          className="size-3.5 transition-transform duration-120 ease-out group-data-[panel-open]/fold:rotate-90 motion-reduce:transition-none"
-        />
-        {fold.live ? (
+        {live ? (
+          // While the turn runs, the tiller leaf takes the place of the
+          // chevron: it pulses while the agent works and holds still while
+          // the turn waits for the owner. The chevron comes back on hover,
+          // on focus and while the steps are open, as a step row swaps its
+          // icon for a chevron, unless nothing opens. Under reduced motion
+          // the leaf holds still.
+          <span className="relative flex size-3.5">
+            {/* The pulse sets the opacity of the leaf, so the hover fade sits on its own box. */}
+            <span
+              className={cn(
+                "flex size-3.5",
+                !empty &&
+                  "transition-opacity duration-120 group-hover/fold:opacity-0 group-focus-visible/fold:opacity-0 group-data-[panel-open]/fold:opacity-0 motion-reduce:transition-none",
+              )}
+            >
+              <Leaf
+                className={cn(
+                  "size-3.5",
+                  !waiting && "animate-leaf-pulse motion-reduce:animate-none",
+                )}
+              />
+            </span>
+            {!empty && (
+              <ChevronRightIcon
+                aria-hidden
+                className="absolute inset-0 size-3.5 opacity-0 transition duration-120 ease-out group-hover/fold:opacity-100 group-focus-visible/fold:opacity-100 group-data-[panel-open]/fold:rotate-90 group-data-[panel-open]/fold:opacity-100 motion-reduce:transition-none"
+              />
+            )}
+          </span>
+        ) : empty ? (
+          // A receipt took the place of the only step, so nothing opens.
+          <ClockIcon aria-hidden className="size-3.5" />
+        ) : (
+          <ChevronRightIcon
+            aria-hidden
+            className="size-3.5 transition-transform duration-120 ease-out group-data-[panel-open]/fold:rotate-90 motion-reduce:transition-none"
+          />
+        )}
+        {fold === null ? null : waiting ? (
+          // A card waits for the owner: the turn is stopped, so the line is
+          // still, and its time holds (the model leaves the wait out of
+          // `workMs`). Codex CLI pauses its timer, Gemini CLI holds a still
+          // glyph and the time, Claude Code and Cursor change the words.
+          <span>
+            Waiting for you
+            <span className="ml-1.5 meta-size num">
+              {formatLiveDuration(fold.workMs)}
+            </span>
+          </span>
+        ) : fold.live ? (
           <span>
             <Shimmer duration={1.5} strong className="text-muted-foreground">
               Working
@@ -286,7 +363,7 @@ function Fold({
           // "Worked for 13s", as Codex, T3 Code and Claude Code write it.
           <span>
             Worked
-            {/* Whole seconds, as the home list and the panel: no "Worked for 0s". The run page keeps tenths. */}
+            {/* Whole seconds, as the home list and the panel: no "Worked for 0s". */}
             {fold.workMs >= 500 && (
               <>
                 {" for "}
@@ -297,62 +374,146 @@ function Fold({
             )}
           </span>
         )}
-        {fold.children > 0 && (
+        {fold !== null && fold.children > 0 && (
           <>
-            <span
-              aria-hidden
-              className="size-[3px] rounded-full bg-current/50"
-            />
+            <FoldDot />
             <span>
               {fold.children}{" "}
               {fold.children === 1 ? "child thread" : "child threads"}
             </span>
           </>
         )}
+        {before !== null && (
+          <>
+            {fold !== null && <FoldDot />}
+            <span>{before}</span>
+          </>
+        )}
       </CollapsibleTrigger>
       <CollapsibleContent className="-mx-2">
-        <div className="flex flex-col gap-px pt-1.5">
-          {steps.map((step) => {
-            const row = (
-              <StepRow verb={step.verb} argument={step.argument} ms={step.ms} />
-            )
-            // The diff first, since the call detail also matches an Edit or a Write.
-            const diff = stepDiff(step.step)
-            if (diff !== null) {
-              return (
-                <StepDiff
-                  key={step.step.step}
-                  step={step.step}
-                  diff={diff}
-                  row={(toggle) => React.cloneElement(row, { toggle })}
-                />
-              )
-            }
-            if (opensDetail(step)) {
-              return <CallStep key={step.step.step} step={step} row={row} />
-            }
-            const thought =
-              step.step.kind === "thinking"
-                ? thoughtSource(
-                    turn.stepEnds.get(step.step.step),
-                    step.argument,
-                  )
-                : null
-            return thought === null ? (
-              <React.Fragment key={step.step.step}>{row}</React.Fragment>
-            ) : (
-              <NoteTarget
-                key={step.step.step}
-                seq={thought.seq}
-                source={thought.text}
-              >
-                {React.cloneElement(row, { source: thought.pieces })}
-              </NoteTarget>
-            )
-          })}
-        </div>
+        {earlier.map((each) => (
+          <EarlierTurn key={each.id} turn={each} />
+        ))}
+        {steps.length > 0 && <FoldSteps turn={turn} steps={steps} />}
       </CollapsibleContent>
+      <span role="status" className="sr-only">
+        {said}
+      </span>
     </Collapsible>
+  )
+}
+
+function FoldDot() {
+  return <span aria-hidden className="size-[3px] rounded-full bg-current/50" />
+}
+
+/** The texts of a turn, in order: the notes, then the answer. */
+function textsOf(
+  turn: ThreadTurn,
+): { step: number; text: string; answer: boolean }[] {
+  return [
+    ...turn.notes.map((note) => ({ ...note, answer: false })),
+    ...(turn.answer === null || turn.answerStep === null
+      ? []
+      : [
+          {
+            step: turn.answerStep,
+            text: answerText(turn.answer),
+            answer: true,
+          },
+        ]),
+  ]
+}
+
+/** "2 earlier notes", or null when the earlier turns left nothing to open. */
+function earlierWords(earlier: readonly ThreadTurn[]): string | null {
+  const notes = earlier.flatMap(textsOf).length
+  if (notes > 0) return `${notes} earlier ${notes === 1 ? "note" : "notes"}`
+  const steps = earlier.flatMap((turn) => turn.steps).length
+  if (steps > 0) return `${steps} earlier ${steps === 1 ? "step" : "steps"}`
+  return null
+}
+
+/** A turn before the last one of a child chat: its steps and its texts. */
+function EarlierTurn({ turn }: { turn: ThreadTurn }) {
+  return (
+    <>
+      {turn.steps.length > 0 && <FoldSteps turn={turn} steps={turn.steps} />}
+      {textsOf(turn).map(({ step, text, answer }) => (
+        <div key={step} className="flex gap-3 pt-0.75 pr-2 pb-1.25 pl-7.5">
+          <div className="min-w-0 flex-1">
+            <ReplyText
+              entry={turn.stepEnds.get(step)}
+              answer={answer}
+              text={text}
+              streaming={false}
+              small
+            />
+          </div>
+          <NoteAge at={turn.stepEnds.get(step)?.at ?? null} />
+        </div>
+      ))}
+    </>
+  )
+}
+
+/** How long ago the parent wrote an earlier note. */
+function NoteAge({ at }: { at: number | null }) {
+  const age = useClockValue((now) => (at === null ? null : shortAge(now - at)))
+  return age === null ? null : (
+    <time className="meta-size text-muted-foreground num">{age}</time>
+  )
+}
+
+/**
+ * The rows of an open fold. The panel of a closed fold draws no children,
+ * so a closed fold reads no diff.
+ */
+function FoldSteps({
+  turn,
+  steps,
+}: {
+  turn: ThreadTurn
+  steps: readonly ThreadStep[]
+}) {
+  return (
+    <div className="flex flex-col gap-px pt-1.5">
+      {steps.map((step) => {
+        const row = (
+          <StepRow verb={step.verb} argument={step.argument} ms={step.ms} />
+        )
+        // The diff first, since the call detail also matches an Edit or a Write.
+        const diff = stepDiff(step.step)
+        if (diff !== null) {
+          return (
+            <StepDiff
+              key={step.step.step}
+              step={step.step}
+              diff={diff}
+              row={(toggle) => React.cloneElement(row, { toggle })}
+            />
+          )
+        }
+        if (opensDetail(step)) {
+          return <CallStep key={step.step.step} step={step} row={row} />
+        }
+        const thought =
+          step.step.kind === "thinking"
+            ? thoughtSource(turn.stepEnds.get(step.step.step), step.argument)
+            : null
+        return thought === null ? (
+          <React.Fragment key={step.step.step}>{row}</React.Fragment>
+        ) : (
+          <NoteTarget
+            key={step.step.step}
+            seq={thought.seq}
+            source={thought.text}
+          >
+            {React.cloneElement(row, { source: thought.pieces })}
+          </NoteTarget>
+        )
+      })}
+    </div>
   )
 }
 
@@ -412,6 +573,23 @@ function SystemLine({ line }: { line: ThreadLine }) {
       <span className="min-w-0 wrap-break-word">
         <CodeSpans text={line.text} />
       </span>
+    </p>
+  )
+}
+
+/**
+ * The marker of a turn that the agent started at the end of a task in the
+ * background (thread screens issue 13): one quiet line in place of the
+ * bubble, as the turn has no message of the owner.
+ */
+function TaskTurnMarker() {
+  return (
+    <p
+      data-slot="thread-task-marker"
+      className="flex items-start gap-1.5 text-xs text-muted-foreground"
+    >
+      <TerminalIcon aria-hidden className="mt-px size-3.5 shrink-0" />
+      <span className="min-w-0">A background task ended.</span>
     </p>
   )
 }
@@ -532,18 +710,16 @@ function LiveStep({ draw, close }: { draw: LiveDraw; close: boolean }) {
         closing ? "-mt-2 grid-rows-[0fr] opacity-0" : "grid-rows-[1fr]",
       )}
     >
-      <div
-        className={cn(
-          "min-h-0 overflow-hidden",
-          (mode === "slot" || closing === "slot") &&
-            "opacity-0 transition-opacity duration-180 ease-out-strong motion-reduce:transition-none",
-        )}
-      >
+      <div className="min-h-0 overflow-hidden">
         <StepRow
           verb={shown.verb}
           argument={shown.argument}
           ms={shown.ms}
           live
+          // In a gap the call that ended stays in its slot, still and with
+          // no clock, as Codex keeps a call that ran. The "Working" line
+          // above it keeps the shimmer and the clock of the turn.
+          quiet={mode === "slot" || closing === "slot"}
         />
       </div>
     </div>
@@ -551,106 +727,20 @@ function LiveStep({ draw, close }: { draw: LiveDraw; close: boolean }) {
 }
 
 /**
- * The delivery line of a message that this device sent through the hub:
- * "Taken by the Mac 14:21" (spec 5.10). Another device sent the rest, or
- * no hub held them, so they show none.
+ * "From your phone" over a message of another device of the owner. Each
+ * device shows it, the Mac too. A message of the Mac has no `from`, so it
+ * shows none.
  */
-function TakenLine({ draft }: { draft: string | undefined }) {
-  const actions = useThreadActions()
-  const sent = useSentCommands(actions?.threadId ?? null)
-  const log = useThreadViewLog()
-  const own =
-    draft === undefined ? undefined : sent.find((s) => s.draft === draft)
-  if (own === undefined || log === null) return null
+function DeviceLine({ message }: { message: { from?: unknown } }) {
+  const device = deviceOf(message)
+  if (device === null) return null
   return (
-    <DeliveryLine
-      // Close under the message, as round 12 draws it.
-      className="-mt-2"
-      delivery={deliveryOf(own, {
-        mailbox: [],
-        queued: [],
-        entries: log.entries,
-      })}
-    />
-  )
-}
-
-/** The summaries of the thread list by id, for the live marks of children. */
-function useSummaries(): ReadonlyMap<string, ThreadRow> {
-  const { all } = useThreadListSnapshot()
-  return React.useMemo(
-    () => new Map(all.map(({ summary }) => [summary.id, summary])),
-    [all],
-  )
-}
-
-/**
- * "From <thread title>" with a link, or "From the watch of #421", over the
- * stored text (spec 5.8). It sits on the left with a rule, not in the
- * bubble of the owner, so it never reads as the owner's words.
- */
-function NoticeRow({
-  notice,
-  summaries,
-}: {
-  notice: ThreadNotice
-  summaries: ReadonlyMap<string, ThreadRow>
-}) {
-  return (
-    <div
-      data-slot="thread-notice"
-      data-from={notice.from.kind}
-      className="flex flex-col gap-1 border-l-2 border-border pl-3"
+    <span
+      data-slot="thread-message-from"
+      className="-mb-1 self-end meta-size text-muted-foreground"
     >
-      <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-        <NoticeHead from={notice.from} summaries={summaries} />
-      </p>
-      <p
-        // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
-        className="text-[13.5px]/[21px] wrap-break-word whitespace-pre-wrap text-soft-foreground"
-      >
-        {notice.text}
-      </p>
-    </div>
-  )
-}
-
-function NoticeHead({
-  from,
-  summaries,
-}: {
-  from: NoticeFrom
-  summaries: ReadonlyMap<string, ThreadRow>
-}) {
-  if (from.kind === "watch") {
-    return (
-      <>
-        <GitPullRequestIcon aria-hidden className="size-3.5 shrink-0" />
-        <span className="truncate">From the watch of #{from.number}</span>
-      </>
-    )
-  }
-  if (from.kind === "thread") {
-    const title = summaries.get(from.thread)?.title ?? "a thread"
-    return (
-      <>
-        <GitForkIcon aria-hidden className="size-3.5 shrink-0" />
-        <span className="shrink-0">From</span>
-        <Link
-          to="/threads/$threadId"
-          params={{ threadId: from.thread }}
-          className="min-w-0 truncate font-medium text-foreground underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none"
-        >
-          {title}
-        </Link>
-      </>
-    )
-  }
-  return (
-    <>
-      <WrenchIcon aria-hidden className="size-3.5 shrink-0" />
-      <span className="truncate">From another sender, not you</span>
-    </>
+      {fromLine(device)}
+    </span>
   )
 }
 
@@ -849,6 +939,7 @@ const ReplyText = React.memo(function ReplyText({
   text,
   streaming,
   slot = "thread-note",
+  small = false,
 }: {
   /** The `step.end` entry of the step of the text, with its stored text. */
   entry: ThreadEntry | undefined
@@ -857,6 +948,8 @@ const ReplyText = React.memo(function ReplyText({
   text: string
   streaming: boolean
   slot?: string
+  /** A step smaller and softer, for an earlier note in the fold. */
+  small?: boolean
 }) {
   // A streaming text has no stored text yet.
   const source = React.useMemo(() => {
@@ -878,9 +971,11 @@ const ReplyText = React.memo(function ReplyText({
   // no text note.
   const noted = wholeText === undefined ? source : null
   const map = useSourceMap(noted?.shown ?? text, noted?.start)
-  const className =
+  const className = cn(
     // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
-    "flex flex-col gap-2 text-[13.5px]/[22px] text-foreground [&_p]:my-0"
+    "flex flex-col gap-2 text-[13.5px]/[22px] text-foreground [&_p]:my-0",
+    small && "text-ui leading-5 text-soft-foreground",
+  )
   const markdown = (
     <MarkdownText
       text={wholeText?.trim() ?? source?.shown ?? text}
@@ -952,6 +1047,8 @@ function EndLine({
   )
 }
 
+const NONE: readonly ThreadTurn[] = []
+
 /**
  * One turn of the thread. It draws again only for a new turn object:
  * `threadTurns` keeps the object of a turn that did not change, so a new
@@ -959,13 +1056,17 @@ function EndLine({
  */
 export const ThreadTurnView = React.memo(function ThreadTurnView({
   turn,
+  child = null,
   last = false,
 }: {
   turn: ThreadTurn
+  /** The child chat that the turn ends, or null for any other turn. */
+  child?: ChildChats | null
   /** The turn is the last of the thread. */
   last?: boolean
 }) {
   const summaries = useSummaries()
+  const earlier = child?.earlier ?? NONE
   const live = useLiveRow(turn)
   // A label that holds past the end of the turn keeps the turn live: the
   // fold says "Worked for" and the end lines show once it goes.
@@ -978,19 +1079,31 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
   return (
     // 8px between the blocks of the agent, as T3 Code spaces its rows.
     <div data-slot="thread-turn" className="flex flex-col gap-2">
-      {turn.notices.map((notice, index) => (
-        <NoticeRow
-          // A notice has no id of its own, and the notices never reorder.
-          key={index}
-          notice={notice}
-          summaries={summaries}
-        />
-      ))}
+      {turn.origin === "task" && turn.messages.length === 0 && (
+        <TaskTurnMarker />
+      )}
+      {child === null
+        ? turn.notices.map((notice, index) => (
+            <NoticeRow
+              // A notice has no id of its own, and the notices never reorder.
+              key={index}
+              notice={notice}
+              summaries={summaries}
+            />
+          ))
+        : child.chats.map((chat) => (
+            <ChildChatCard
+              key={chat.thread}
+              chat={chat}
+              summary={summaries.get(chat.thread) ?? null}
+            />
+          ))}
       {turn.messages.map((message, index) => (
         <React.Fragment
           // A message has no id of its own, and the messages never reorder.
           key={index}
         >
+          <DeviceLine message={message} />
           {message.attachments !== undefined &&
             message.attachments.length > 0 && (
               <ThreadFiles files={message.attachments} />
@@ -1013,15 +1126,23 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
               )}
             </div>
           )}
-          <TakenLine draft={message.draftId} />
         </React.Fragment>
       ))}
+      {turn.startLines.map((line, index) => (
+        <SystemLine key={index} line={line} />
+      ))}
       {/* A turn that waits on a card has a fold too: the card shows the call. */}
-      {turn.fold !== null && (
+      {(turn.fold !== null || earlierWords(earlier) !== null) && (
         <Fold
           turn={turn}
-          fold={holding ? { ...turn.fold, live: true } : turn.fold}
+          earlier={earlier}
+          fold={
+            holding && turn.fold !== null
+              ? { ...turn.fold, live: true }
+              : turn.fold
+          }
           steps={turn.steps}
+          holding={holding}
         />
       )}
       <ChildSteps steps={turn.steps} summaries={summaries} />
@@ -1061,6 +1182,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
           streaming={turn.answer.streaming}
         />
       )}
+      <Receipts receipts={turn.receipts} />
       {/* Under the text, where new text comes, as Codex and Claude Code place their live line. */}
       <LiveStep draw={live} close={!ended} />
       {!holding &&
@@ -1094,6 +1216,10 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
             )}
           </div>
         )}
+      {/* Under the end of the turn: a reminder is no part of its work. */}
+      {turn.reminders.map((line) => (
+        <ReminderRow key={line.seq} line={line} />
+      ))}
     </div>
   )
 })

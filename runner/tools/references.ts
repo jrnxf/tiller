@@ -4,7 +4,7 @@
 // `thread.read` and does not act on it. Only the driver gets the blocks: the
 // log keeps the text as sent.
 
-import { threadReferenceParts } from "@jrnxf/agents/chat/protocol"
+import { threadReferenceParts } from "@jrnxf/tiller/chat/protocol"
 
 import { oneLine } from "./limits"
 

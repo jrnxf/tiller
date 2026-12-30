@@ -11,13 +11,13 @@ const compressible = /\.(js|css|html|svg|json|webmanifest|txt)$/
 const MIN_BYTES = 1024
 
 // Writes a .br and a .gz copy beside each text file of the build. The
-// service sends the copy that the browser accepts (platform/http/server.ts).
+// door sends the copy that the browser accepts (runner/server/door-page.ts).
 // The build does the slow, best compression once, so a request costs no
 // compression time.
 export function precompress(): Plugin {
   let outDir = ""
   return {
-    name: "agents-precompress",
+    name: "tiller-precompress",
     apply: "build",
     configResolved(config) {
       outDir = resolve(config.root, config.build.outDir)

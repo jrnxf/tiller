@@ -69,7 +69,7 @@ Across specs:
 The step adds store version 7. To go back to an older build of the runner:
 
 1. Stop the runner. The store uses WAL, so a write while it runs can be lost.
-2. Run `sqlite3 <runner data folder>/store.db "ALTER TABLE threads DROP COLUMN seen_seq; PRAGMA user_version = 6;"`. The data folder is `~/Library/Application Support/tiller/runner` on macOS (runner spec section 5.2), or the folder of `AGENTS_RUNNER_DATA`.
+2. Run `sqlite3 <runner data folder>/store.db "ALTER TABLE threads DROP COLUMN seen_seq; PRAGMA user_version = 6;"`. The data folder is `~/Library/Application Support/tiller/runner` on macOS (runner spec section 5.2), or the folder of `TILLER_RUNNER_DATA`.
 3. Start the older build.
 
 The marks of the runner are lost, and the app falls back to its local marks. When a later step merges after version 7, this rollback first undoes that step, so the numbers move.

@@ -1,6 +1,6 @@
 # A valid name that starts with a quote shows "name not readable"
 
-Status: open. Found in a review after PR 850.
+Status: built in PR 930. The label is "quoted name", shorter than the plan, so it fits a 195px row. A tap, a hover or Enter opens the long text in a popover. In a row with no room for the words (a container query on the name box), the mark is a 24px quote pill, never a cut word. At that width, the "new" and "deleted" marks of the row are 24px plus and minus pills too, so the name keeps its 40px floor while the row has room for the floor and the pills. In a row with wide counts or "folder not readable", the name gives way under 40px. No mark paints over them while the name box holds the marks: 30px plain, 42px with the dot, 60px with a "new" or "deleted" pill, 72px with both. Every row that the runner makes has that room in a 195px panel. The name is the only part of the box that shrinks, so it needs no floor class of its own.
 
 Spec: [the screens of a thread](../spec.md), section 5.7, the Changes part of the thread panel. The mark is in [the thread protocol](../../thread-protocol/spec.md), section 5.3, the `unreadable` row.
 

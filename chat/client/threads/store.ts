@@ -4,25 +4,18 @@
 // and holds the local marks. A screen reads `snapshot()` and listens with
 // `subscribe()`, so React can use it through `useSyncExternalStore`. No DOM
 // and no `EventSource` (desktop shell rule 5).
+import { nextTask } from "../next-task"
 import { sleep } from "../sleep"
 import { isGoneStatus } from "../status"
 import { bandOf, type Band } from "./band"
 import { groupByPlace, type ThreadGroup } from "./groups"
-import {
-  readHostThreads,
-  writeHostSeen,
-  writeHostSettle,
-  writeHostSnooze,
-  writeHostTitle,
-} from "./host"
 import { archivedThreads, isVisible, joinLists, type ListThread } from "./join"
 import { listStream, pageRows } from "./list-stream"
 import {
   freshMarks,
   readMarks,
-  snoozeEndedBy,
+  withoutSnooze,
   withSeen,
-  withSnooze,
   writeMarks,
   type LocalMarks,
   type StoragePort,
@@ -56,9 +49,10 @@ import {
   versionUpdate,
   writeSeen,
   type Fetch,
+  type RowCommand,
 } from "./wire"
 
-import type { SearchHit } from "../../protocol"
+import type { SearchHit, SourceInfo } from "../../protocol"
 import type { OpenCard } from "../open-card"
 import type { ThreadRow } from "./gaps"
 
@@ -88,15 +82,16 @@ export type ThreadListSnapshot = {
    */
   archived: readonly ListThread[]
   /**
-   * Each protocol source gave its archived list once, or failed once, since
-   * the Archived view opened.
+   * A protocol source gave archived threads since the Archived view opened,
+   * or each one gave its list. A source that does not answer counts too, when
+   * another one gave its list.
    */
   archivedLoaded: boolean
   /**
-   * Each source settled: it gave its whole list once, or it failed once
-   * (it retries, or it refused the app). The rows leave their skeleton,
-   * and a source that is down shows its banner. `sources` has the state of
-   * each one.
+   * The rows leave their skeleton: a source gave rows, or each source
+   * settled (it gave its whole list once, it retries, or it refused the
+   * app). A source that is silent never holds back the rows of another one.
+   * `sources` has the state of each one.
    */
   loaded: boolean
   /** The time of the snapshot, in ms. */
@@ -108,22 +103,42 @@ export type ThreadListOptions = {
   storage: StoragePort
   fetch?: Fetch
   now?: () => number
+  /**
+   * The list of a source as this device kept it, or null. The rows show at
+   * once, and the list of the source takes their place.
+   */
+  seed?: (config: SourceConfig) => Promise<ListSeed | null>
 }
+
+/**
+ * A new try will not change this refusal. A proxy before a runner can answer a
+ * plain 401 while the runner is off, so that one is no refusal of the runner.
+ */
+const isFinal = (error: SourceError): boolean =>
+  error.isVersion ||
+  (isGoneStatus(error.status) &&
+    (error.status !== 401 || error.isSigninRequired))
+
+/** The info and the rows of a source that the device kept. */
+export type ListSeed = { info: SourceInfo; rows: readonly ThreadRow[] }
 
 export type ThreadList = {
   /** Follows each source until the signal aborts. */
   start(signal: AbortSignal): Promise<void>
   /**
-   * Changes the sources while the list runs, as when the owner pairs or
-   * leaves a hub. A source that leaves stops its follow, and its rows leave.
+   * Changes the sources while the list runs, as when the owner adds or
+   * removes a machine. A source that leaves stops its follow, and its rows leave.
    * A new source starts its follow when the list runs. A source whose config
    * is the same keeps its stream.
    */
   setSources(sources: readonly SourceConfig[]): void
   snapshot(): ThreadListSnapshot
+  /**
+   * When the list stream of a source last gave a byte, in ms, or null. While
+   * the source is `open`, the list was in step then. No listener runs for it.
+   */
+  heardAt(source: string): number | null
   subscribe(listener: () => void): () => void
-  /** Reads the host sources again: they have no stream. */
-  refresh(): Promise<void>
   /**
    * Follows the archived threads of each protocol source
    * (`archived=only`, protocol 5.21) into `archived` of the snapshot,
@@ -138,7 +153,7 @@ export type ThreadList = {
    * (protocol 5.16), and not when its own mark is that high already.
    */
   markSeen(thread: string): Promise<void>
-  /** Snoozes a thread until a time in ms (spec 5.17). */
+  /** Snoozes a thread with its children until a time in ms. */
   snooze(thread: string, until: number): Promise<void>
   /** Ends the snooze of a thread now ("Wake now"). */
   wake(thread: string): Promise<void>
@@ -160,14 +175,14 @@ export type ThreadList = {
   setInView(ids: readonly string[]): void
   /** The ids of the threads with an open tail stream. */
   tails(): ReadonlySet<string>
-  /** Names a thread: the host title, or `thread.update` with `title`. */
+  /** Names a thread: `thread.update` with `title`. */
   rename(thread: string, title: string): Promise<void>
   /**
    * Archives a thread, or brings it back with false: `thread.update` with
-   * `archived`. The host API has no archive, so a host thread throws.
+   * `archived`.
    */
   archive(thread: string, archived: boolean): Promise<void>
-  /** Deletes a thread: `thread.delete`. A host thread throws. */
+  /** Deletes a thread: `thread.delete`. */
   remove(thread: string): Promise<void>
   /**
    * Searches the log text of each protocol source (`GET /v1/search`,
@@ -176,10 +191,12 @@ export type ThreadList = {
    */
   searchLog(q: string, signal: AbortSignal): Promise<LogSearch | null>
   /**
-   * Dismisses a thread (spec 5.17): the host settle, or for a Mac thread
-   * `thread.update` with `archived`, as Archive does.
+   * Settles a thread with its children (thread sections spec 4.2):
+   * `thread.settle`. The row moves at once, and goes back on a refusal.
    */
-  dismiss(thread: string): Promise<void>
+  settle(thread: string): Promise<void>
+  /** Takes a settled thread back to the top of the active list. */
+  unsettle(thread: string): Promise<void>
 }
 
 /** A hit of the log search, with the key of the source that gave it. */
@@ -191,9 +208,6 @@ export type LogHit = SearchHit & { source: string }
  * a source has more than it gave.
  */
 export type LogSearch = { hits: LogHit[]; more: boolean }
-
-/** What a row action of a host thread cannot do: the host API has no path. */
-export const NO_HOST_PATH = "no_host_path"
 
 /** The band of a row of a snapshot, at a time. */
 export function bandIn(
@@ -213,13 +227,33 @@ export function bandIn(
 /** The least time between two seen writes of a thread to its source (protocol 5.16). */
 export const SEEN_WRITE_MS = 2000
 
+/**
+ * The least time between two writes of the local seen marks to the storage
+ * port. An open thread that streams moves its mark at each entry, and each
+ * write reads, parses and writes the mark of every thread that the device
+ * has seen.
+ */
+export const MARKS_SAVE_MS = 1000
+
 const FIRST_RETRY_MS = 1000
-const MAX_RETRY_MS = 15_000
 /**
  * The runner of this Mac is a local socket: a try costs nothing, and the
  * list must come back soon after the runner does (spec 5.5).
  */
-const MAX_RUNNER_RETRY_MS = 2000
+const MAX_RETRY_MS = 2000
+
+/**
+ * The most time of a read of the info. A machine that lost its power takes a
+ * request and never answers, and its rows must not stay a skeleton for that.
+ */
+const INFO_MS = 10_000
+/** The same for the list, which can be long. */
+const LIST_MS = 30_000
+/** A source that does not answer a search in this time gives no hits. */
+const SEARCH_MS = 5000
+
+const within = (ms: number, signal: AbortSignal) =>
+  AbortSignal.any([signal, AbortSignal.timeout(ms)])
 
 /**
  * A source gave its list once, or failed once: it holds no skeleton. A
@@ -245,20 +279,26 @@ function messageOf(error: unknown): string {
  * The first time after `now` at which a snooze or a limit ends, or null. At
  * the reset of a limit, its case of the owner label ends (spec 5.8).
  */
-function nextWakeAt(
-  all: readonly ListThread[],
-  marks: LocalMarks,
-  now: number,
-): number | null {
+function nextWakeAt(all: readonly ListThread[], now: number): number | null {
   const ends = [
-    ...Object.values(marks.snoozes).map((snooze) => snooze.until),
-    ...all.map((thread) => thread.summary.snoozedUntil ?? null),
+    ...all.map((thread) => thread.summary.snooze?.until ?? null),
     ...all.map((thread) => {
       const at = thread.summary.limit?.resetsAt
       return at == null ? null : at * 1000
     }),
   ].filter((at): at is number => at !== null && at > now)
   return ends.length === 0 ? null : Math.min(...ends)
+}
+
+/** The rows of a source. An added machine speaks only for its own. */
+function rowsOf(
+  { key, runner }: SourceConfig,
+  held: ReadonlyMap<string, ReadonlyMap<string, ThreadRow>>,
+): ThreadRow[] {
+  const rows = [...(held.get(key)?.values() ?? [])]
+  return runner === undefined
+    ? rows
+    : rows.filter((row) => row.runner === runner)
 }
 
 export function createThreadList(options: ThreadListOptions): ThreadList {
@@ -269,6 +309,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
 
   const states = new Map<string, SourceState>()
   const lists = new Map<string, Map<string, ThreadRow>>()
+  const heard = new Map<string, number>()
   /** The sources of now, in their order. */
   let configs: readonly SourceConfig[] = options.sources
   /** Adds the state and the rows of a source that is new to the list. */
@@ -307,9 +348,6 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
   /** The signal of the running list, and the stop of each follow. */
   let listSignal: AbortSignal | null = null
   const follows = new Map<string, AbortController>()
-  function protocolSources(): SourceConfig[] {
-    return configs.filter((config) => config.kind !== "host")
-  }
 
   /**
    * The rows of the last snapshot, by thread id. A row whose source, place
@@ -325,7 +363,6 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         held !== undefined &&
         held.summary === row.summary &&
         held.source === row.source &&
-        held.sourceKind === row.sourceKind &&
         held.place === row.place
       const keep = same ? held : row
       next.set(row.summary.id, keep)
@@ -342,9 +379,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     const joined = joinLists(
       sources.map((state) => ({
         source: state.config.key,
-        kind: state.config.kind,
-        summaries: lists.get(state.config.key)?.values() ?? [],
-        loaded: state.loaded,
+        summaries: rowsOf(state.config, lists),
       })),
       ownRunner,
     )
@@ -352,11 +387,9 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     const threads = all.filter(isVisible)
     const archived = archivedThreads(
       joinLists(
-        protocolSources().map((config) => ({
+        configs.map((config) => ({
           source: config.key,
-          kind: config.kind,
-          summaries: archivedLists.get(config.key)?.values() ?? [],
-          loaded: archivedSettled.has(config.key),
+          summaries: rowsOf(config, archivedLists),
         })),
         ownRunner,
       ),
@@ -378,10 +411,23 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       marks,
       openCards,
       archived,
-      archivedLoaded: protocolSources().every((config) =>
-        archivedSettled.has(config.key),
-      ),
-      loaded: sources.every(isSettled),
+      archivedLoaded:
+        archived.length > 0 ||
+        (archivedSettled.size > 0 &&
+          sources.every(
+            (state) =>
+              state.config.runner !== undefined ||
+              archivedSettled.has(state.config.key) ||
+              state.connection === "retrying" ||
+              state.connection === "refused",
+          )) ||
+        configs.length === 0,
+      // An added machine can take long to connect, so it holds no skeleton.
+      loaded:
+        threads.length > 0 ||
+        sources.every(
+          (state) => state.config.runner !== undefined || isSettled(state),
+        ),
       now: at,
     }
   }
@@ -398,7 +444,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
   function armWake(snap: ThreadListSnapshot) {
     if (wakeTimer !== null) clearTimeout(wakeTimer)
     wakeTimer = null
-    const at = nextWakeAt(snap.all, snap.marks, snap.now)
+    const at = nextWakeAt(snap.all, snap.now)
     if (at === null || listeners.size === 0) return
     // A timer can fire late: its delay may not count the time that the
     // computer sleeps. So the timer checks the time at least once a second,
@@ -457,8 +503,8 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
 
   /**
    * Opens and closes the tail streams by the plan of spec 5.10: each
-   * thread of a protocol source in the state `waiting`, at most 5 for each
-   * source with the open thread.
+   * thread in the state `waiting`, at most 5 for each source with the open
+   * thread.
    */
   let syncing = false
   let syncAgain = false
@@ -474,9 +520,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       do {
         syncAgain = false
         const snap = snapshot()
-        const protocol = snap.sources.filter(
-          (state) => state.config.kind !== "host",
-        )
+        const protocol = snap.sources
         const bases = new Map(
           protocol.map((state) => [state.config.key, state.config.baseUrl]),
         )
@@ -540,7 +584,25 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     return held
   }
 
+  /** A paint of the live frames waits for its task (`changedSoon`). */
+  let paintSoon = false
+
+  /**
+   * Paints once for each live frame that waits now. A paint draws the whole
+   * list, so a paint of each frame kept a list of thousands busy and behind
+   * its stream while several threads ran. The snapshot is fresh at once.
+   */
+  function changedSoon() {
+    cached = null
+    if (paintSoon) return
+    paintSoon = true
+    nextTask(() => {
+      if (paintSoon) changed()
+    })
+  }
+
   function changed() {
+    paintSoon = false
     cached = null
     syncTails()
     syncSeen()
@@ -561,10 +623,6 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       lists.set(key, list)
     }
     return list
-  }
-
-  function replaceList(key: string, rows: readonly ThreadRow[]) {
-    lists.set(key, new Map(rows.map((row) => [row.id, row])))
   }
 
   /**
@@ -607,7 +665,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
    */
   async function writeSourceSeen(thread: string): Promise<void> {
     const found = find(thread)
-    if (found === null || found.list.place === "host") return
+    if (found === null) return
     if (found.config.seenPath !== true) return
     const seq = marks.seen[thread] ?? 0
     if ((found.list.summary.seenSeq ?? 0) >= seq) return
@@ -644,7 +702,6 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     if (!running) return
     const snap = snapshot()
     for (const row of snap.all) {
-      if (row.place === "host") continue
       const id = row.summary.id
       const seq = marks.seen[id] ?? 0
       if (seq <= (row.summary.seenSeq ?? 0)) continue
@@ -662,45 +719,150 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
   }
 
   /**
+   * Sends a command that moves a thread and its children to another section
+   * (thread sections spec 4.9). The rows change before the receipt, and a
+   * refusal puts back each row that no frame changed since.
+   */
+  async function sendPlace(
+    thread: string,
+    command: RowCommand,
+    change: (row: ThreadRow) => ThreadRow,
+  ) {
+    const found = find(thread)
+    if (found === null) return
+    const undo: (() => void)[] = []
+    for (const rows of [
+      listOf(found.config.key),
+      archivedLists.get(found.config.key),
+    ]) {
+      for (const [id, row] of rows ?? []) {
+        if (id !== thread && (row.parent !== thread || row.archived)) continue
+        const moved = change(row)
+        rows?.set(id, moved)
+        undo.push(() => {
+          if (rows?.get(id) === moved) rows.set(id, row)
+        })
+      }
+    }
+    changed()
+    try {
+      await sendRowCommand(fetch, found.config.baseUrl, thread, command)
+    } catch (error) {
+      for (const back of undo) back()
+      changed()
+      throw error
+    }
+  }
+
+  /**
    * Changes the marks, on top of those in the port: another window may
    * have written them since this one read them.
    */
   function saveMarks(change: (base: LocalMarks) => LocalMarks) {
+    const unsaved = marksUnsaved
+    marksUnsaved = false
     const base = freshMarks(storage, marks)
     const next = change(base)
-    if (next !== base) writeMarks(storage, next)
+    if (next !== base || unsaved) writeMarks(storage, next)
     if (sameMarks(next, marks)) return
     marks = next
     changed()
   }
 
-  /** A thread of a protocol source. A host thread throws: no host path. */
-  function mine(thread: string) {
-    const found = find(thread)
-    if (found?.list.place === "host") {
-      throw new SourceError(
-        0,
-        NO_HOST_PATH,
-        "The host cannot archive or delete a thread yet.",
-      )
-    }
-    return found
-  }
+  /**
+   * The seen marks that moved in memory since the last write to the port,
+   * and the timer of the next write.
+   */
+  let marksUnsaved = false
+  let marksTimer: ReturnType<typeof setTimeout> | null = null
+  /**
+   * The seen object that only the marks of now hold, as a move in memory
+   * copied it. The next moves set their key in it: a copy for each entry
+   * cost as much as the marks of every thread that the device has seen.
+   * A snapshot reads it at once, so no one keeps an old value of it.
+   */
+  let ownSeen: Record<string, number> | null = null
 
-  /** A summary that shows a new turn ends the snooze of a Mac thread. */
-  function endSnooze(summary: ThreadRow, catchUp: boolean) {
-    const snooze = marks.snoozes[summary.id]
-    if (snooze === undefined || !snoozeEndedBy(snooze, summary, catchUp)) {
+  /**
+   * Moves the local seen mark of a thread. The first move writes the port at
+   * once. The moves of the next `MARKS_SAVE_MS` change the marks in memory
+   * only, and one write at the end of it takes them all.
+   */
+  function saveSeen(thread: string, seq: number) {
+    if (marksTimer === null) {
+      saveMarks((base) => withSeen(base, thread, seq))
+      marksTimer = setTimeout(saveUnsaved, MARKS_SAVE_MS)
       return
     }
-    saveMarks((base) => withSnooze(base, summary.id, null, now()))
+    if ((marks.seen[thread] ?? 0) >= seq) return
+    if (ownSeen !== marks.seen) ownSeen = { ...marks.seen }
+    ownSeen[thread] = seq
+    marks = { ...marks, seen: ownSeen }
+    marksUnsaved = true
+    changed()
+  }
+
+  function saveUnsaved() {
+    marksTimer = null
+    if (!marksUnsaved) return
+    saveMarks((base) => base)
+    marksTimer = setTimeout(saveUnsaved, MARKS_SAVE_MS)
+  }
+
+  /** Writes the moves that wait, as the page hides or the list stops. */
+  function flushMarks() {
+    if (marksTimer !== null) clearTimeout(marksTimer)
+    marksTimer = null
+    if (marksUnsaved) saveMarks((base) => base)
+  }
+
+  /** The snoozes of this device that the list sent to their runner. */
+  const movedSnoozes = new Set<string>()
+
+  /**
+   * Moves the snoozes that an older app kept on this device to the runner of
+   * a source, once each (thread sections spec 4.8). The local one goes after
+   * the receipt, so a machine that does not answer waits for the next start.
+   */
+  async function moveSnoozes({ key, baseUrl }: SourceConfig) {
+    for (const [thread, { until }] of Object.entries(marks.snoozes)) {
+      if (movedSnoozes.has(thread) || !listOf(key).has(thread)) continue
+      movedSnoozes.add(thread)
+      try {
+        if (until > now()) {
+          await sendRowCommand(fetch, baseUrl, thread, {
+            type: "thread.snooze",
+            until,
+          })
+        }
+        saveMarks((base) => withoutSnooze(base, thread))
+      } catch {
+        // It stays on this device until the next start.
+      }
+    }
+  }
+
+  /** Shows the kept list of a source until the source gives its own. */
+  async function showSeed(config: SourceConfig, signal: AbortSignal) {
+    const seed = await options.seed?.(config).catch(() => null)
+    const state = states.get(config.key)
+    if (seed == null || signal.aborted || state === undefined) return
+    if (state.loaded || state.connection === "refused") return
+    lists.set(config.key, pageRows(seed.rows, "exclude"))
+    setState(config.key, {
+      // The source answered this device before, so a source that is down now
+      // went away. It does not start for the first time.
+      answered: true,
+      info: state.info ?? seed.info,
+      loaded: true,
+      saved: true,
+    })
+    changed()
   }
 
   /** Follows a source of the protocol: its info, its list and its stream. */
   async function follow(config: SourceConfig, signal: AbortSignal) {
     const { key, baseUrl: base } = config
-    const maxRetry =
-      config.kind === "runner" ? MAX_RUNNER_RETRY_MS : MAX_RETRY_MS
     /** The source stopped answering: keep the time of the first failure. */
     const down = (reason: SourceState["reason"]) =>
       setState(key, {
@@ -712,15 +874,42 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       get: () => listOf(key),
       set: (rows) => lists.set(key, rows),
     })
+    void showSeed(config, signal)
     let delay = FIRST_RETRY_MS
     /** The count of info reads asked for: an older answer is dropped. */
     let infoAsked = 0
     /** A read of the info found a version problem: stop following. */
     let refused = false
+    const automationsChanged = (version: string | null) =>
+      setState(key, {
+        automationVersion: version,
+        automationChanges: (states.get(key)?.automationChanges ?? 0) + 1,
+      })
+    /** The info. Another machine that answers for this one is refused. */
+    const infoOf = async (until: AbortSignal) => {
+      const info = await readInfo(fetch, base, until)
+      if (config.runner !== undefined && info.id !== config.runner) {
+        throw new SourceError(
+          410,
+          "machine_replaced",
+          "Another machine answers for this one.",
+        )
+      }
+      return info
+    }
+    const refuse = (error: SourceError) => {
+      setState(key, {
+        connection: "refused",
+        problem: error.message,
+        update: error.isVersion ? updateOfCode(error.code) : null,
+        signinRequired: error.isSigninRequired,
+      })
+      changed()
+    }
     /** Reads the info again while the stream goes on. */
     const refreshInfo = () => {
       const ask = (infoAsked += 1)
-      void readInfo(fetch, base, signal).then(
+      void infoOf(signal).then(
         (info) => {
           if (signal.aborted || ask !== infoAsked) return
           const problem = versionProblem(info)
@@ -737,13 +926,19 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
           }
           changed()
         },
-        () => undefined,
+        (error: unknown) => {
+          if (signal.aborted || ask !== infoAsked) return
+          if (!(error instanceof SourceError)) return
+          if (error.code !== "machine_replaced") return
+          refused = true
+          refuse(error)
+        },
       )
     }
     while (!signal.aborted) {
       try {
         if (stream.cursor === null) {
-          const info = await readInfo(fetch, base, signal)
+          const info = await infoOf(within(INFO_MS, signal))
           // A source that left the list writes nothing more.
           if (signal.aborted) return
           const answer = { answered: true, reason: null, downSince: null }
@@ -760,19 +955,30 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
             return
           }
           setState(key, { ...answer, info, update: null })
-          const rows = await readThreads(fetch, base, "exclude", signal)
+          const page = await readThreads(
+            fetch,
+            base,
+            "exclude",
+            within(LIST_MS, signal),
+          )
           if (signal.aborted) return
-          lists.set(key, pageRows(rows, "exclude"))
-          setState(key, { loaded: true })
+          lists.set(key, pageRows(page, "exclude"))
+          setState(key, { loaded: true, saved: false })
           changed()
         }
         stream.connect()
         // Each frame before `live` catches up on what the app missed.
         let catchUp = true
-        const frames = listFrames(fetch, base, stream.cursor, "exclude", signal)
+        const frames = listFrames(
+          fetch,
+          base,
+          stream.cursor,
+          "exclude",
+          signal,
+          () => heard.set(key, now()),
+        )
         for await (const frame of frames) {
           if (signal.aborted) return
-          if (frame.type === "thread") endSnooze(frame.summary, catchUp)
           // The replay before `live` paints once, at its end.
           const paint = stream.apply(frame)
           switch (frame.type) {
@@ -783,6 +989,9 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
               // The stream goes on while the info is read again.
               refreshInfo()
               break
+            case "automations":
+              automationsChanged(frame.automations)
+              break
             case "live":
               catchUp = false
               delay = FIRST_RETRY_MS
@@ -790,34 +999,32 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
               // change while this stream was down reaches no reader, so each
               // connect reads the info again.
               refreshInfo()
+              automationsChanged(frame.automations)
               setState(key, {
                 connection: "open",
                 loaded: true,
+                saved: false,
                 problem: null,
                 reason: null,
                 downSince: null,
               })
+              void moveSnoozes(config)
               break
           }
           if (refused) return
-          if (paint) changed()
+          // A change of the catch-up paints at `live`, with the others: a
+          // paint of each one draws the whole list, so a list of thousands
+          // fell minutes behind its stream. A cut stream paints at the retry.
+          // A live change paints with the frames that came with it.
+          if (paint && !catchUp) changedSoon()
         }
         if (signal.aborted) return
         // The stream ended: the source went away.
         down(null)
       } catch (error) {
         if (signal.aborted) return
-        if (
-          error instanceof SourceError &&
-          (error.isVersion || isGoneStatus(error.status))
-        ) {
-          setState(key, {
-            connection: "refused",
-            problem: error.message,
-            update: error.isVersion ? updateOfCode(error.code) : null,
-            signinRequired: error.isSigninRequired,
-          })
-          changed()
+        if (error instanceof SourceError && isFinal(error)) {
+          refuse(error)
           return
         }
         setState(key, { problem: messageOf(error) })
@@ -827,7 +1034,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       setState(key, { connection: "retrying" })
       changed()
       await sleep(delay, signal)
-      delay = Math.min(delay * 2, maxRetry)
+      delay = Math.min(delay * 2, MAX_RETRY_MS)
     }
   }
 
@@ -844,11 +1051,19 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     })
     let delay = FIRST_RETRY_MS
     while (!signal.aborted) {
+      // As in `follow`, the catch-up before `live` paints once, at `live`,
+      // or at the end of a cut stream.
+      let catchUp = true
       try {
         if (stream.cursor === null) {
-          const rows = await readThreads(fetch, base, "only", signal)
+          const page = await readThreads(
+            fetch,
+            base,
+            "only",
+            within(LIST_MS, signal),
+          )
           if (signal.aborted) return
-          archivedLists.set(key, pageRows(rows, "only"))
+          archivedLists.set(key, pageRows(page, "only"))
           archivedSettled.add(key)
           changed()
         }
@@ -856,17 +1071,20 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         const frames = listFrames(fetch, base, stream.cursor, "only", signal)
         for await (const frame of frames) {
           if (signal.aborted) return
-          if (frame.type === "live") delay = FIRST_RETRY_MS
-          if (stream.apply(frame)) changed()
+          if (frame.type === "reset") catchUp = true
+          if (frame.type === "live") {
+            catchUp = false
+            delay = FIRST_RETRY_MS
+          }
+          if (stream.apply(frame) && !catchUp) changedSoon()
         }
+        if (catchUp) changed()
       } catch (error) {
         if (signal.aborted) return
+        if (catchUp) changed()
         // It stays unsettled: the view shows the line of the runner, not
         // "No archived threads.". The follow of the list shows a refusal.
-        if (
-          error instanceof SourceError &&
-          (error.isVersion || isGoneStatus(error.status))
-        ) {
+        if (error instanceof SourceError && isFinal(error)) {
           return
         }
       }
@@ -884,16 +1102,16 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     return rows
   }
 
-  /** Follows the archived list of each protocol source, while the list runs. */
+  /** Follows the archived list of each source, while the list runs. */
   function startArchived() {
     if (!running || archivedFollow !== null) return
     archivedFollow = new AbortController()
-    for (const config of protocolSources()) startArchivedSource(config)
+    for (const config of configs) startArchivedSource(config)
   }
 
   /** Follows the archived list of one source, while a view follows. */
   function startArchivedSource(config: SourceConfig) {
-    if (archivedFollow === null || config.kind === "host") return
+    if (archivedFollow === null) return
     const stop = childOf(archivedFollow.signal)
     archivedFollows.set(config.key, stop)
     void followArchived(config, stop.signal)
@@ -912,9 +1130,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     if (listSignal === null || !running) return Promise.resolve()
     const stop = childOf(listSignal)
     follows.set(config.key, stop)
-    return config.kind === "host"
-      ? followHost(config, stop.signal)
-      : follow(config, stop.signal)
+    return follow(config, stop.signal)
   }
 
   /** Stops a source that left the list, and drops all it held. */
@@ -925,58 +1141,22 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     archivedFollows.delete(key)
     states.delete(key)
     lists.delete(key)
+    heard.delete(key)
     archivedLists.delete(key)
     archivedSettled.delete(key)
-  }
-
-  async function readHost(config: SourceConfig, signal?: AbortSignal) {
-    const rows = await readHostThreads(fetch, config.baseUrl, signal)
-    // The source left the list, or now reads another address, while the
-    // read was out: its answer is stale, so it changes nothing.
-    const held = states.get(config.key)
-    if (signal?.aborted || held === undefined) return
-    if (!sameConfig(held.config, config)) return
-    replaceList(config.key, rows)
-    setState(config.key, { connection: "open", loaded: true, problem: null })
-    changed()
-  }
-
-  /** Reads a host source until it answers once. */
-  async function followHost(config: SourceConfig, signal: AbortSignal) {
-    let delay = FIRST_RETRY_MS
-    while (!signal.aborted) {
-      try {
-        await readHost(config, signal)
-        return
-      } catch (error) {
-        if (signal.aborted) return
-        if (error instanceof SourceError && isGoneStatus(error.status)) {
-          setState(config.key, {
-            connection: "refused",
-            problem: error.message,
-            signinRequired: error.isSigninRequired,
-          })
-          changed()
-          return
-        }
-        setState(config.key, {
-          connection: "retrying",
-          problem: messageOf(error),
-        })
-        changed()
-      }
-      await sleep(delay, signal)
-      delay = Math.min(delay * 2, MAX_RETRY_MS)
-    }
   }
 
   return {
     async start(signal) {
       running = true
       listSignal = signal
+      // A window that closes keeps the seen marks that wait for their write.
+      globalThis.addEventListener?.("pagehide", flushMarks)
       signal.addEventListener(
         "abort",
         () => {
+          globalThis.removeEventListener?.("pagehide", flushMarks)
+          flushMarks()
           if (wakeTimer !== null) clearTimeout(wakeTimer)
           wakeTimer = null
           for (const write of seenWrites.values()) {
@@ -1024,6 +1204,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     },
 
     snapshot,
+    heardAt: (source) => heard.get(source) ?? null,
 
     subscribe(listener) {
       listeners.add(listener)
@@ -1037,18 +1218,15 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       }
     },
 
-    async refresh() {
-      await Promise.all(
-        configs
-          .filter((config) => config.kind === "host")
-          .map((config) => readHost(config)),
-      )
-    },
-
     async searchLog(q, signal) {
       const answers = await Promise.all(
-        protocolSources().map(async (config) => {
-          const answer = await searchLog(fetch, config.baseUrl, q, signal)
+        configs.map(async (config) => {
+          const answer = await searchLog(
+            fetch,
+            config.baseUrl,
+            q,
+            within(SEARCH_MS, signal),
+          )
             // A source that is down gives no hits, and the others still show.
             .catch(() => ({ hits: [], more: false }))
           return answer === null ? null : { source: config.key, answer }
@@ -1092,40 +1270,28 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       // The list frame can come a moment before the entry, so the mark can
       // pass an entry by that moment. The view draws it at once after.
       const { seq } = found.list.summary
-      saveMarks((base) => withSeen(base, thread, seq))
-      if (found.list.place === "host") {
-        await writeHostSeen(fetch, found.config.baseUrl, thread)
-      } else {
-        // A mark that moved went out from `changed` already: this call
-        // only waits behind the same 2s.
-        await writeSourceSeen(thread)
-      }
+      saveSeen(thread, seq)
+      // A mark that moved went out from `changed` already: this call only
+      // waits behind the same 2s.
+      await writeSourceSeen(thread)
     },
 
-    async snooze(thread, until) {
-      const found = find(thread)
-      if (found === null) return
-      if (found.list.place === "host") {
-        await writeHostSnooze(fetch, found.config.baseUrl, thread, until)
-        patchRow(found.config.key, thread, { snoozedUntil: until })
-        changed()
-        return
-      }
-      const { seq } = found.list.summary
-      saveMarks((base) => withSnooze(base, thread, { until, seq }, now()))
-    },
+    snooze: (thread, until) =>
+      sendPlace(
+        thread,
+        { type: "thread.snooze", until },
+        ({ settled: _was, ...row }) => ({
+          ...row,
+          snooze: { until, at: now() },
+        }),
+      ),
 
-    async wake(thread) {
-      const found = find(thread)
-      if (found === null) return
-      if (found.list.place === "host") {
-        await writeHostSnooze(fetch, found.config.baseUrl, thread, null)
-        patchRow(found.config.key, thread, { snoozedUntil: null })
-        changed()
-        return
-      }
-      saveMarks((base) => withSnooze(base, thread, null, now()))
-    },
+    wake: (thread) =>
+      sendPlace(
+        thread,
+        { type: "thread.snooze", until: null },
+        ({ snooze: _was, ...row }) => ({ ...row, returnedAt: now() }),
+      ),
 
     setOpenCards(cards) {
       // A page that leaves a thread that still waits: its row keeps the
@@ -1161,20 +1327,16 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     async rename(thread, title) {
       const found = find(thread)
       if (found === null) return
-      if (found.list.place === "host") {
-        await writeHostTitle(fetch, found.config.baseUrl, thread, title)
-      } else {
-        await sendRowCommand(fetch, found.config.baseUrl, thread, {
-          type: "thread.update",
-          title,
-        })
-      }
+      await sendRowCommand(fetch, found.config.baseUrl, thread, {
+        type: "thread.update",
+        title,
+      })
       patchRow(found.config.key, thread, { title })
       changed()
     },
 
     async archive(thread, archived) {
-      const found = mine(thread)
+      const found = find(thread)
       if (found === null) return
       await sendRowCommand(fetch, found.config.baseUrl, thread, {
         type: "thread.update",
@@ -1193,39 +1355,33 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     },
 
     async remove(thread) {
-      const found = mine(thread)
+      const found = find(thread)
       if (found === null) return
       await sendRowCommand(fetch, found.config.baseUrl, thread, {
         type: "thread.delete",
       })
-      // A hub may hold the delete until the Mac wakes: the row goes now.
+      // The row goes now, before the frame of the source.
       listOf(found.config.key).delete(thread)
       archivedLists.get(found.config.key)?.delete(thread)
       changed()
     },
 
-    async dismiss(thread) {
-      const found = find(thread)
-      if (found === null) return
-      if (found.list.place === "host") {
-        await writeHostSettle(fetch, found.config.baseUrl, thread)
-        // The host settled it: the row changes now. The read after it only
-        // catches up, so its failure is no failure of the Dismiss.
-        patchRow(found.config.key, thread, {
-          needsYou: false,
-          seenSeq: found.list.summary.seq,
-        })
-        changed()
-        void readHost(found.config).catch(() => undefined)
-        return
-      }
-      await sendRowCommand(fetch, found.config.baseUrl, thread, {
-        type: "thread.update",
-        archived: true,
-      })
-      patchRow(found.config.key, thread, { archived: true })
-      changed()
-    },
+    settle: (thread) =>
+      sendPlace(
+        thread,
+        { type: "thread.settle", settled: true },
+        ({ settled: _was, returnedAt: _back, snooze: _held, ...row }) => ({
+          ...row,
+          settled: { at: now(), seq: row.newsSeq ?? row.seq },
+        }),
+      ),
+
+    unsettle: (thread) =>
+      sendPlace(
+        thread,
+        { type: "thread.settle", settled: false },
+        ({ settled: _was, ...row }) => ({ ...row, returnedAt: now() }),
+      ),
   }
 }
 
@@ -1242,8 +1398,8 @@ function childOf(parent: AbortSignal): AbortController {
 /** Whether two configs name the same source in the same way. */
 function sameConfig(a: SourceConfig, b: SourceConfig): boolean {
   return (
-    a.kind === b.kind &&
     a.baseUrl === b.baseUrl &&
+    a.runner === b.runner &&
     a.seenPath === b.seenPath &&
     a.tailCap === b.tailCap
   )

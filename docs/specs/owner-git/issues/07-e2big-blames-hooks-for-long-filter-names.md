@@ -1,6 +1,6 @@
 # The E2BIG refusal blames hooks when filter names cause it
 
-Status: open. Found in the review of PR 826. Not measured.
+Status: done. Fixed in the PR of branch `fix/e2big-filter-names`. Measured before the fix on macOS (ARG_MAX 1 MiB, git 2.54.0): 300 filter drivers of 1000-byte names and no hook gave the `hook.*` text.
 
 Spec: [the owner's git buttons](../spec.md), section 1, point 3: an owner commit runs no hook and no clean filter. The same keys turn off hooks and filters in the reads of the changes view ([the thread protocol](../../thread-protocol/spec.md), section 5.3).
 

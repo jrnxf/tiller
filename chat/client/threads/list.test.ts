@@ -3,14 +3,12 @@ import { afterEach, expect, jest, test } from "bun:test"
 import { PROTOCOL_VERSION } from "../../protocol"
 import { ownerOf } from "../owner-label"
 import { makeAlertWatch, type ThreadAlert } from "./alerts"
-import { groupByPlace } from "./groups"
-import { readHostThreads, type HostThread } from "./host"
-import { isVisible, joinLists } from "./join"
+import { joinLists } from "./join"
 import { MARKS_KEY, memoryStorage, readMarks, writeMarks } from "./marks"
 import { needsYouSet, ownerInputOf } from "./needs-you"
-import { hubRefusedDevice, type SourceConfig } from "./sources"
 import {
   createThreadList,
+  MARKS_SAVE_MS,
   SEEN_WRITE_MS,
   type ThreadList,
   type ThreadListSnapshot,
@@ -18,7 +16,7 @@ import {
 import {
   fixtureThreads,
   gapSummary,
-  HUB_RUNNER_ID,
+  OTHER_RUNNER_ID,
   lastResult,
   NOW,
   RUNNER_ID,
@@ -26,6 +24,7 @@ import {
 } from "./summaries.fixtures"
 
 import type { ThreadRow } from "./gaps"
+import type { SourceConfig } from "./sources"
 import type { Fetch } from "./wire"
 
 const HOUR = 60 * 60_000
@@ -54,10 +53,15 @@ type StreamPlan = {
  * With `filters: false`, it is a runner of before the filter: it gives each
  * thread.
  */
-function fakeRunner(threads: readonly ThreadRow[], { filters = true } = {}) {
+function fakeRunner(
+  threads: readonly ThreadRow[],
+  { filters = true, id = RUNNER_ID } = {},
+) {
   const calls: Call[] = []
   /** The `seq` of each `PUT /seen`, in order. */
   const seenBodies: number[] = []
+  /** The body of each command, in order. */
+  const commands: unknown[] = []
   const encoder = new TextEncoder()
   let start = crypto.randomUUID()
   let last = 0
@@ -115,7 +119,7 @@ function fakeRunner(threads: readonly ThreadRow[], { filters = true } = {}) {
     if (path === "/v1/info") {
       return Response.json({
         kind: "runner",
-        id: RUNNER_ID,
+        id,
         name: "Mac",
         versions: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION },
       })
@@ -125,13 +129,13 @@ function fakeRunner(threads: readonly ThreadRow[], { filters = true } = {}) {
       return Response.json({ threads, next: null })
     }
     if (path.endsWith("/commands") && init?.method === "POST") {
-      // A hub holds the command of a Mac that sleeps: no receipt yet.
       const body: unknown = JSON.parse(String(init.body))
+      commands.push(body)
       const id =
         typeof body === "object" && body !== null && "id" in body
           ? body.id
           : null
-      return Response.json({ command: id, state: "waiting" })
+      return Response.json({ command: id, state: "accepted" })
     }
     if (path.endsWith("/seen") && init?.method === "PUT") {
       // The runner keeps the larger mark and lists the thread again.
@@ -186,6 +190,7 @@ function fakeRunner(threads: readonly ThreadRow[], { filters = true } = {}) {
     fetch,
     calls,
     seenBodies,
+    commands,
     /** How many list streams the app opened. */
     streams: () =>
       calls.filter((call) => call.path === "/v1/threads/events").length,
@@ -248,7 +253,7 @@ function isLive(snapshot: ThreadListSnapshot): boolean {
 function startList(runner: ReturnType<typeof fakeRunner>) {
   const storage = memoryStorage()
   const list = createThreadList({
-    sources: [{ key: "runner", kind: "runner", baseUrl: RUNNER_BASE }],
+    sources: [{ key: "runner", baseUrl: RUNNER_BASE }],
     storage,
     fetch: runner.fetch,
     now: () => NOW,
@@ -278,9 +283,7 @@ async function liveSeenList(
   now: () => number,
 ) {
   const list = createThreadList({
-    sources: [
-      { key: "runner", kind: "runner", baseUrl: RUNNER_BASE, seenPath: true },
-    ],
+    sources: [{ key: "runner", baseUrl: RUNNER_BASE, seenPath: true }],
     storage,
     fetch: runner.fetch,
     now,
@@ -304,77 +307,51 @@ function shownIdsOf(snapshot: ThreadListSnapshot, order: readonly ThreadRow[]) {
   return order.filter((row) => ids.has(row.id)).map((row) => row.id)
 }
 
-// Bug: a thread showed twice when the hub and the runner both list it.
-test("a thread that the runner and the hub both list shows once, from the runner", () => {
-  const shared = summary({ title: "Shared", seq: 12 })
-  const hubCopy = { ...shared, title: "Shared (hub copy)", seq: 30 }
-  const other = summary({ runner: HUB_RUNNER_ID, title: "On the other Mac" })
+// Bug: an added machine that lists the id of a thread of this Mac takes the
+// thread, so the next message of the owner goes to that machine.
+test("a thread id that two machines list stays with the first one", () => {
+  const mine = summary({ title: "Mine", seq: 12 })
+  const claimed = {
+    ...mine,
+    title: "Claimed",
+    runner: OTHER_RUNNER_ID,
+    seq: 30,
+  }
+  const other = summary({ runner: OTHER_RUNNER_ID, title: "On the other Mac" })
   const joined = joinLists(
     [
-      { source: "hub", kind: "hub", summaries: [hubCopy, other], loaded: true },
-      { source: "runner", kind: "runner", summaries: [shared], loaded: true },
+      { source: "runner", summaries: [mine] },
+      { source: "added", summaries: [claimed, other] },
     ],
     RUNNER_ID,
   )
   expect(
     joined.map((thread) => [thread.summary.title, thread.source, thread.place]),
   ).toEqual([
-    ["Shared", "runner", "mac"],
-    ["On the other Mac", "hub", "remote"],
+    ["Mine", "runner", "mac"],
+    ["On the other Mac", "added", "remote"],
   ])
 })
 
-// Bug: a thread that the owner deleted on this Mac comes back from the copy
-// of the hub, which has not caught up with the delete.
-test("a hub copy of a thread of this Mac that the runner dropped stays out", () => {
-  const deleted = summary({ title: "Deleted on this Mac" })
-  const other = summary({ runner: HUB_RUNNER_ID, title: "On the other Mac" })
-  const titles = (runnerLoaded: boolean) =>
-    joinLists(
-      [
-        {
-          source: "runner",
-          kind: "runner",
-          summaries: [],
-          loaded: runnerLoaded,
-        },
-        {
-          source: "hub",
-          kind: "hub",
-          summaries: [deleted, other],
-          loaded: true,
-        },
-      ],
-      RUNNER_ID,
-    ).map((thread) => thread.summary.title)
-  expect(titles(true)).toEqual(["On the other Mac"])
-  // Before the runner gives its list, the copy is all the app has.
-  expect(titles(false).toSorted()).toEqual([
-    "Deleted on this Mac",
-    "On the other Mac",
-  ])
-})
-
-// Bug: a hub that the owner pairs while the app runs shows no thread until
-// the window loads again; or a hub that the owner leaves keeps its rows and
-// its reads.
-test("a hub paired while the list runs joins it, and a hub left leaves it", async () => {
+// Bug: a machine that the owner adds while the app runs shows no thread until
+// the window loads again; or a machine that the owner removes keeps its
+// rows and its reads.
+test("a machine added while the list runs joins it, and a removed one leaves it", async () => {
   const mac = summary({ title: "On this Mac" })
   const runner = fakeRunner([mac])
-  const away = summary({ runner: HUB_RUNNER_ID, title: "On the other Mac" })
-  const hub = fakeRunner([away])
-  const hubBase = "http://app.test/hub"
-  const hubCalls: string[] = []
-  const hubSignals: AbortSignal[] = []
+  const away = summary({ runner: OTHER_RUNNER_ID, title: "On the other Mac" })
+  const added = fakeRunner([away])
+  const addedBase = "http://app.test/added"
+  const addedCalls: string[] = []
+  const addedSignals: AbortSignal[] = []
   const fetch: Fetch = async (input, init) => {
-    if (!input.startsWith(`${hubBase}/`)) return runner.fetch(input, init)
-    hubCalls.push(new URL(input).pathname)
-    if (init?.signal) hubSignals.push(init.signal)
-    return hub.fetch(input.replace(hubBase, "http://app.test"), init)
+    if (!input.startsWith(`${addedBase}/`)) return runner.fetch(input, init)
+    addedCalls.push(new URL(input).pathname)
+    if (init?.signal) addedSignals.push(init.signal)
+    return added.fetch(input.replace(addedBase, "http://app.test"), init)
   }
   const runnerSource: SourceConfig = {
     key: "runner",
-    kind: "runner",
     baseUrl: RUNNER_BASE,
   }
   const list = createThreadList({
@@ -390,7 +367,7 @@ test("a hub paired while the list runs joins it, and a hub left leaves it", asyn
 
   list.setSources([
     runnerSource,
-    { key: "hub", kind: "hub", baseUrl: hubBase, seenPath: true },
+    { key: "added", baseUrl: addedBase, seenPath: true },
   ])
   const joined = await until(
     list,
@@ -406,83 +383,142 @@ test("a hub paired while the list runs joins it, and a hub left leaves it", asyn
   expect(left.threads.map((thread) => thread.summary.title)).toEqual([
     "On this Mac",
   ])
-  // Each read of the hub stopped, its stream too, and no new one goes.
-  expect(hubSignals.every((signal) => signal.aborted)).toBe(true)
-  const tries = hubCalls.length
-  hub.put({ ...away, title: "Renamed on the other Mac" })
+  // Each read of the machine stopped, its stream too, and no new one goes.
+  expect(addedSignals.every((signal) => signal.aborted)).toBe(true)
+  const tries = addedCalls.length
+  added.put({ ...away, title: "Renamed on the other Mac" })
   await Bun.sleep(50)
-  expect(hubCalls.length).toBe(tries)
+  expect(addedCalls.length).toBe(tries)
   expect(list.snapshot().threads.map((thread) => thread.summary.title)).toEqual(
     ["On this Mac"],
   )
 })
 
-function hostThread(chain: string, more: Partial<HostThread> = {}): HostThread {
-  return {
-    chain,
-    title: `Thread ${chain}`,
-    needsYou: false,
-    need: null,
-    snoozedUntil: null,
-    where: { kind: "repository", repository: "acme/web", branch: "main" },
-    run: {
-      state: "succeeded",
-      model: "claude-opus-5-5",
-      createdAt: "2026-12-20T09:00:00.000Z",
-      startedAt: "2026-12-20T09:00:01.000Z",
-      endedAt: "2026-12-20T09:10:00.000Z",
-    },
-    runs: 1,
-    ...more,
-  }
+// Bug: the list stays a skeleton while a second machine takes a request and
+// gives no answer, as one that lost its power does.
+test("a machine that is silent does not hold back the threads of another one", async () => {
+  const runner = fakeRunner([summary({ title: "At home" })])
+  const silent = "http://other.test"
+  const list = createThreadList({
+    sources: [
+      { key: "runner", baseUrl: RUNNER_BASE },
+      { key: "runner:other", baseUrl: silent },
+    ],
+    storage: memoryStorage(),
+    fetch: (input, init) =>
+      input.startsWith(`${silent}/`)
+        ? new Promise(() => undefined)
+        : runner.fetch(input, init),
+    now: () => NOW,
+  })
+  const abort = new AbortController()
+  stops.push(() => abort.abort())
+  void list.start(abort.signal)
+  const shown = await until(list, ({ loaded }) => loaded)
+  expect(shown.threads.map((thread) => thread.summary.title)).toEqual([
+    "At home",
+  ])
+})
+
+const ADDED = "http://added.test"
+const OTHER = "http://other.test"
+
+/** The source of a machine that the owner added, whose runner is `runner`. */
+const addedSource = (runner: string): SourceConfig => ({
+  key: `runner:${runner}`,
+  baseUrl: ADDED,
+  runner,
+})
+
+/** A started list of this Mac, an added machine and, with `other`, a second. */
+function startWithAdded(
+  added: SourceConfig,
+  answers: { runner: Fetch; added: Fetch; other?: Fetch },
+) {
+  const { other } = answers
+  const list = createThreadList({
+    sources: [
+      { key: "runner", baseUrl: RUNNER_BASE },
+      added,
+      ...(other === undefined
+        ? []
+        : [{ key: "other", baseUrl: OTHER, runner: OTHER_RUNNER_ID }]),
+    ],
+    storage: memoryStorage(),
+    fetch: (input, init) =>
+      input.startsWith(ADDED)
+        ? answers.added(input, init)
+        : other !== undefined && input.startsWith(OTHER)
+          ? other(input, init)
+          : answers.runner(input, init),
+    now: () => NOW,
+  })
+  const abort = new AbortController()
+  stops.push(() => abort.abort())
+  void list.start(abort.signal)
+  return list
 }
 
-// Bug: a host thread in two sections of the sidebar answer showed twice.
-test("the host threads show once each, in their repository group", async () => {
-  const api = hostThread("chain-api", {
-    where: { kind: "repository", repository: "acme/api", branch: null },
-    needsYou: true,
-    need: { kind: "failed", since: "2026-12-20T09:10:00.000Z" },
-    run: { ...hostThread("x").run, state: "failed" },
-  })
-  const web = hostThread("chain-web")
-  const agent = hostThread("chain-agent", {
-    where: { kind: "agent", agentId: "digest" },
-  })
-  const answers: Record<string, unknown> = {
-    "/api/threads/sidebar": {
-      needsYou: [api],
-      working: [],
-      snoozed: [],
-      settled: [web],
-      settledCursor: "cursor-1",
-    },
-    // The settled page overlaps the sidebar.
-    "/api/threads": { threads: [web, agent], nextCursor: null },
+// Bug: an added machine that gives the id of another runner in its info hides
+// each thread of that runner, or shows its own rows as threads of it.
+test("an added machine cannot speak for another runner", async () => {
+  const other = summary({ runner: OTHER_RUNNER_ID, title: "On the other Mac" })
+  const answers = {
+    runner: fakeRunner([]).fetch,
+    other: fakeRunner([other], { id: OTHER_RUNNER_ID }).fetch,
   }
-  const fetch: Fetch = async (input) =>
-    Response.json(answers[new URL(input).pathname] ?? {})
-  const rows = await readHostThreads(fetch, "http://host.test")
-  const joined = joinLists(
-    [{ source: "host", kind: "host", summaries: rows, loaded: true }],
-    null,
-  )
-  expect(
-    groupByPlace(joined.filter(isVisible)).map((group) => [
-      group.key,
-      group.threads.map((thread) => thread.summary.id),
-    ]),
-  ).toEqual([
-    ["acme/api", ["chain-api"]],
-    ["acme/web", ["chain-web"]],
-    ["", ["chain-agent"]],
-  ])
-  // The host says the failed thread needs you, and so does `ownerOf`.
-  const set = needsYouSet(joined, {
-    marks: { seen: {}, snoozes: {} },
-    now: NOW,
+  const lie: Fetch = async (input, init) => {
+    const answer = await fakeRunner([]).fetch(input, init)
+    if (!input.endsWith("/v1/info")) return answer
+    return Response.json({ ...(await answer.json()), id: OTHER_RUNNER_ID })
+  }
+  const list = startWithAdded(addedSource("added-id"), {
+    ...answers,
+    added: lie,
   })
-  expect([...set]).toEqual(["chain-api"])
+  const shown = await until(
+    list,
+    ({ sources }) =>
+      sources[1]?.connection !== "connecting" &&
+      sources[2]?.connection === "open",
+  )
+  expect(shown.sources[1]).toMatchObject({ connection: "refused", info: null })
+  expect(shown.all.map((thread) => thread.summary.title)).toEqual([
+    "On the other Mac",
+  ])
+
+  // Its own id, and a row that names the other runner.
+  const row = summary({ runner: RUNNER_ID, title: "On the added machine" })
+  const own = startWithAdded(addedSource(RUNNER_ID), {
+    ...answers,
+    added: fakeRunner([row, { ...other, title: "Not of it" }]).fetch,
+  })
+  const open = await until(own, isLive)
+  expect(
+    open.all
+      .map((thread) => `${thread.summary.title} ${thread.source}`)
+      .toSorted(),
+  ).toEqual([
+    `On the added machine runner:${RUNNER_ID}`,
+    "On the other Mac other",
+  ])
+})
+
+// Bug: a Mac with no thread shows a skeleton for as long as an added machine
+// takes to connect.
+test("an added machine that is silent does not hold back an empty list", async () => {
+  const list = startWithAdded(addedSource("added-id"), {
+    runner: fakeRunner([]).fetch,
+    added: () => new Promise(() => undefined),
+  })
+  const shown = await until(
+    list,
+    ({ sources }) => sources[0]?.connection === "open",
+  )
+  expect(shown.loaded).toBe(true)
+  const stop = list.followArchived()
+  stops.push(stop)
+  await until(list, ({ archivedLoaded }) => archivedLoaded)
 })
 
 // Bug: an ended thread stays in the sidebar (desktop shell issue 05).
@@ -505,8 +541,8 @@ test("a thread that ends or is archived leaves the rows and the groups", async (
 
   runner.put({ ...archiving, archived: true, seq: archiving.seq + 1 })
   runner.put({ ...ending, state: "ended", seq: ending.seq + 1 })
-  // Both frames are in. The archived row stays hidden in the list, so the
-  // runner still wins over a copy of the hub that is behind (protocol 5.21).
+  // Both frames are in. The archived row stays hidden in the list, so its
+  // next frame finds it.
   const after = await until(list, (s) =>
     s.all.some((thread) => thread.summary.state === "ended"),
   )
@@ -532,7 +568,7 @@ test("the needs-you count is the count of threads for which ownerOf gives you", 
     "Move the cron to UTC",
     "Rewrite the docs index",
   ])
-  expect(snapshot.counts).toEqual({ open: 6, needYou: 4, working: 1 })
+  expect(snapshot.counts).toEqual({ open: 7, needYou: 4, working: 1 })
   expect([...snapshot.needsYou].toSorted()).toEqual(
     you.map((row) => row.id).toSorted(),
   )
@@ -585,6 +621,60 @@ test("an open thread sends at most one seen PUT each 2s, with the mark the owner
       snapshot.all.some((row) => row.summary.seenSeq === 14),
     )
     expect(runner.seenBodies).toEqual([12, 14])
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+// Bug: an open thread that streams read, parsed and wrote the seen mark of
+// each thread that the device had seen, at each entry. With 10,000 seen
+// threads, that took 20ms of each entry, and a key press waited 96ms.
+test("an open thread that streams writes the local marks at most once each 1s, and the last mark at the stop", async () => {
+  const thread = summary({ state: "running", seq: 12 })
+  const runner = fakeRunner([thread])
+  const memory = memoryStorage()
+  const written: number[] = []
+  const storage = {
+    get: (key: string) => memory.get(key),
+    set: (key: string, value: string) => {
+      memory.set(key, value)
+      written.push(readMarks(memory).seen[thread.id] ?? 0)
+    },
+  }
+  const list = createThreadList({
+    sources: [{ key: "runner", baseUrl: RUNNER_BASE }],
+    storage,
+    fetch: runner.fetch,
+  })
+  const abort = new AbortController()
+  stops.push(() => abort.abort())
+  void list.start(abort.signal)
+  await until(list, isLive)
+
+  const seeUpTo = async (seq: number) => {
+    runner.put({ ...thread, seq })
+    await until(list, (snapshot) =>
+      snapshot.all.some((row) => row.summary.seq === seq),
+    )
+    await list.markSeen(thread.id)
+  }
+  jest.useFakeTimers()
+  try {
+    await list.markSeen(thread.id)
+    expect(written).toEqual([12])
+
+    await seeUpTo(13)
+    await seeUpTo(14)
+    expect(written).toEqual([12])
+    expect(list.snapshot().marks.seen[thread.id]).toBe(14)
+
+    jest.advanceTimersByTime(MARKS_SAVE_MS)
+    expect(written).toEqual([12, 14])
+
+    await seeUpTo(15)
+    expect(written).toEqual([12, 14])
+    abort.abort()
+    expect(written).toEqual([12, 14, 15])
   } finally {
     jest.useRealTimers()
   }
@@ -689,8 +779,8 @@ test("a runner update that marks old threads failed gives no alert, and a new fa
 // Bug: a thread that waited for the owner (an approval or a question) and
 // then failed gave no alert. It was in the set already, so it was no new
 // "needs you", and it did not run, so it was no turn end. The owner heard
-// "needs you" and then nothing. A host thread fails with the same `seq`
-// (no new run), so the same rule must hold with the same `seq`.
+// "needs you" and then nothing. The same rule must hold for a failure with
+// the same `seq`.
 test("a thread that waits and then fails alerts Failed once", async () => {
   const waiting = gapSummary({ state: "waiting", seq: 12, lastResult: null })
   const { list, runner } = await liveList([waiting])
@@ -710,20 +800,20 @@ test("a thread that waits and then fails alerts Failed once", async () => {
     [["turn-end", waiting.id, "Failed"]],
   )
 
-  // The same failure with no new entry (a host thread: no new run).
-  const hostWaiting = gapSummary({
+  // The same failure with no new entry.
+  const sameSeq = gapSummary({
     state: "waiting",
     seq: 20,
     lastResult: null,
   })
-  const second = await liveList([hostWaiting])
+  const second = await liveList([sameSeq])
   const secondWatch = makeAlertWatch()
   const secondAlerts: ThreadAlert[] = []
   const secondTake = () =>
     secondAlerts.push(...secondWatch(second.list.snapshot()))
   secondTake()
   stops.push(second.list.subscribe(secondTake))
-  second.runner.put({ ...hostWaiting, state: "failed", needsYou: true })
+  second.runner.put({ ...sameSeq, state: "failed", needsYou: true })
   await until(second.list, (s) => s.threads[0]?.summary.state === "failed")
   expect(secondAlerts.map((alert) => [alert.kind, alert.line])).toEqual([
     ["turn-end", "Failed"],
@@ -731,38 +821,36 @@ test("a thread that waits and then fails alerts Failed once", async () => {
 })
 
 // Bug: a snoozed thread stayed in the count, or never came back.
-test("a snoozed Mac thread leaves the set and comes back at its time or a new turn", async () => {
+test("a snoozed thread leaves the set at once and comes back at its time", async () => {
   const waiting = gapSummary({ state: "waiting", seq: 12, lastResult: null })
-  const { list, runner } = await liveList([waiting])
+  const { list } = await liveList([waiting])
   expect(list.snapshot().counts.needYou).toBe(1)
 
-  await list.snooze(waiting.id, NOW + HOUR)
+  void list.snooze(waiting.id, NOW + HOUR)
   const snoozed = list.snapshot()
   expect([snoozed.needsYou.size, snoozed.counts.needYou]).toEqual([0, 0])
 
   // The clock passes the hour.
   const context = { marks: snoozed.marks, now: NOW + HOUR + 1 }
   expect(needsYouSet(snoozed.threads, context).has(waiting.id)).toBe(true)
-
-  // A new turn starts and waits again, within the hour.
-  runner.put({ ...waiting, state: "running", seq: 13 })
-  runner.put({ ...waiting, state: "waiting", seq: 15 })
-  const back = await until(list, (snapshot) => snapshot.needsYou.size === 1)
-  expect(back.counts.needYou).toBe(1)
 })
 
-// Bug: a rename woke a snoozed thread, as the new seq looked like a new turn.
-test("a rename of a snoozed thread keeps it snoozed", async () => {
+// Bug: after the update, each thread that I had snoozed on this Mac was back.
+test("a snooze that an older app kept here goes to the runner, then leaves", async () => {
   const waiting = gapSummary({ state: "waiting", seq: 12, lastResult: null })
-  const { list, runner } = await liveList([waiting])
-  await list.snooze(waiting.id, NOW + HOUR)
-
-  runner.put({ ...waiting, title: "Renamed", seq: 13 })
-  const renamed = await until(
-    list,
-    (snapshot) => snapshot.all[0]?.summary.title === "Renamed",
-  )
-  expect(renamed.needsYou.size).toBe(0)
+  const runner = fakeRunner([waiting])
+  const storage = memoryStorage()
+  const wakesAt = NOW + HOUR
+  writeMarks(storage, {
+    seen: {},
+    snoozes: { [waiting.id]: { until: wakesAt } },
+  })
+  const list = await liveSeenList(runner, storage, () => NOW)
+  await until(list, (snapshot) => snapshot.marks.snoozes[waiting.id] == null)
+  expect(runner.commands).toMatchObject([
+    { type: "thread.snooze", thread: waiting.id, until: wakesAt },
+  ])
+  expect(readMarks(storage).snoozes).toEqual({})
 })
 
 // Bug: a snooze past 24.8 days overflowed setTimeout, so the wake timer
@@ -803,6 +891,29 @@ test("a thread deleted while the app was away leaves the list when it reads agai
   runner.restart()
   const reset = await until(list, (s) => runner.streams() === 3 && isLive(s))
   expect(idsOf(reset, threads)).toEqual([kept.id])
+})
+
+// Bug: the catch-up after a drop painted the whole list once per change, so
+// a list of 5,410 threads drew for minutes before it reached `live`.
+test("the changes of a catch-up paint once, at live", async () => {
+  const threads = Array.from({ length: 40 }, () => summary())
+  const { list, runner } = await liveList(threads)
+
+  runner.drop()
+  for (const row of threads) runner.put({ ...row, title: "Renamed" })
+  const shown: number[] = []
+  stops.push(
+    list.subscribe(() => {
+      const renamed = list
+        .snapshot()
+        .all.filter((thread) => thread.summary.title === "Renamed")
+      shown.push(renamed.length)
+    }),
+  )
+  await until(list, (s) => runner.streams() === 2 && isLive(s))
+  // Each paint shows none of the changes or all of them.
+  expect(shown.filter((count) => count > 0 && count < 40)).toEqual([])
+  expect(shown.at(-1)).toBe(40)
 })
 
 /** The ids of the archived threads of a snapshot, in the order of the fixtures. */
@@ -911,64 +1022,6 @@ test("a list stream cut before live leaves no deleted thread behind", async () =
   expect(idsOf(live, threads)).toEqual([kept.id])
 })
 
-// Bug: the row menu threw "no receipt" at the `waiting` answer of a hub that
-// holds the command of a Mac that sleeps, so the row did not change.
-test("a command that the hub holds changes the row and goes out once", async () => {
-  const kept = summary()
-  const { list, runner } = await liveList([kept])
-  await list.archive(kept.id, true)
-  const row = list.snapshot().all.find((item) => item.summary.id === kept.id)
-  expect(row?.summary.archived).toBe(true)
-  expect(
-    runner.calls.filter((call) => call.path.endsWith("/commands")),
-  ).toHaveLength(1)
-})
-
-// Bug: a host Dismiss that the host did showed "Could not dismiss" when
-// the read of the list after it failed.
-test("a host Dismiss resolves and clears the row when the read after it fails", async () => {
-  const failed = hostThread("chain-failed", {
-    needsYou: true,
-    need: { kind: "failed", since: "2026-12-20T09:10:00.000Z" },
-    run: { ...hostThread("x").run, state: "failed" },
-  })
-  let reads = 0
-  const settles: string[] = []
-  const fetch: Fetch = async (input, init) => {
-    const { pathname } = new URL(input)
-    if (init?.method === "POST") {
-      settles.push(pathname)
-      return new Response(null, { status: 204 })
-    }
-    if (pathname === "/api/threads/sidebar") {
-      reads += 1
-      if (reads > 1) return new Response(null, { status: 502 })
-      return Response.json({
-        needsYou: [failed],
-        working: [],
-        snoozed: [],
-        settled: [],
-        settledCursor: null,
-      })
-    }
-    return Response.json({ threads: [], nextCursor: null })
-  }
-  const list = createThreadList({
-    sources: [{ key: "host", kind: "host", baseUrl: "http://host.test" }],
-    storage: memoryStorage(),
-    fetch,
-    now: () => NOW,
-  })
-  const abort = new AbortController()
-  stops.push(() => abort.abort())
-  void list.start(abort.signal)
-  await until(list, (s) => s.needsYou.size === 1)
-
-  await list.dismiss("chain-failed")
-  expect(settles).toEqual(["/api/threads/chain-failed/settle"])
-  expect(list.snapshot().needsYou.size).toBe(0)
-})
-
 test("a sign-in change while the list stream is down reaches the panel", async () => {
   const encoder = new TextEncoder()
   let github: string | undefined
@@ -1007,9 +1060,7 @@ test("a sign-in change while the list stream is down reaches the panel", async (
     return Response.json({ code: "not_found" }, { status: 404 })
   }
   const list = createThreadList({
-    sources: [
-      { key: "runner", kind: "runner", baseUrl: "http://app.test/runner" },
-    ],
+    sources: [{ key: "runner", baseUrl: "http://app.test/runner" }],
     storage: memoryStorage(),
     fetch,
     now: () => NOW,
@@ -1041,25 +1092,25 @@ test("a sign-in change while the list stream is down reaches the panel", async (
   }
 })
 
-// Sign-in issue 08: a device removed from the hub must show "Pair again",
-// and must not try the hub on a loop, while the runner threads stay.
-test("a removed device shows the console and fails each read", async () => {
+// Sign-in issue 08: a machine that no longer knows this device must not get a
+// try on a loop, and the threads of the other machine stay.
+test("a machine that removed this device gets no more tries", async () => {
   const mac = summary({ title: "On this Mac" })
   const runner = fakeRunner([mac])
-  const hubCalls: string[] = []
+  const addedCalls: string[] = []
   const fetch: Fetch = async (input, init) => {
     const url = new URL(input)
-    if (!url.pathname.startsWith("/hub")) return runner.fetch(input, init)
-    hubCalls.push(url.pathname)
+    if (!url.pathname.startsWith("/added")) return runner.fetch(input, init)
+    addedCalls.push(url.pathname)
     return Response.json(
-      { error: { code: "signin_required", message: "Pair this device." } },
+      { code: "signin_required", message: "Pair this device." },
       { status: 401 },
     )
   }
   const list = createThreadList({
     sources: [
-      { key: "runner", kind: "runner", baseUrl: RUNNER_BASE },
-      { key: "hub", kind: "hub", baseUrl: "http://app.test/hub" },
+      { key: "runner", baseUrl: RUNNER_BASE },
+      { key: "added", baseUrl: "http://app.test/added" },
     ],
     storage: memoryStorage(),
     fetch,
@@ -1070,79 +1121,17 @@ test("a removed device shows the console and fails each read", async () => {
   void list.start(abort.signal)
 
   const snapshot = await until(list, (each) => {
-    const hub = each.sources.find((source) => source.config.key === "hub")
+    const added = each.sources.find((source) => source.config.key === "added")
     const mine = each.sources.find((source) => source.config.key === "runner")
-    return hub?.connection === "refused" && mine?.connection === "open"
+    return added?.connection === "refused" && mine?.connection === "open"
   })
-  const hub = snapshot.sources.find((source) => source.config.key === "hub")
-  expect(hub?.signinRequired).toBe(true)
-  expect(hubRefusedDevice(snapshot.sources)).toBe(true)
+  const added = snapshot.sources.find((source) => source.config.key === "added")
+  expect(added?.signinRequired).toBe(true)
   expect(snapshot.all.map((thread) => thread.summary.title)).toEqual([
     "On this Mac",
   ])
   // The refusal is the end: no try after it.
-  const tries = hubCalls.length
+  const tries = addedCalls.length
   await Bun.sleep(50)
-  expect(hubCalls.length).toBe(tries)
-})
-
-// Bug: a host source that moved to a new address listed the threads of the
-// old one as loaded, because a read of the old address that was still out
-// answered after the move. createThreadList is part of the package API.
-test("a host read that answers after its source changed does not fill the new source", async () => {
-  let releaseOld: () => void = () => undefined
-  const oldHeld = new Promise<void>((resolve) => {
-    releaseOld = resolve
-  })
-  let oldReads = 0
-  let markOldOut: () => void = () => undefined
-  const oldOut = new Promise<void>((resolve) => {
-    markOldOut = resolve
-  })
-  const fetch: Fetch = async (input, init) => {
-    const { host, pathname } = new URL(input)
-    if (host === "new-host.test") {
-      // The new address does not answer until the list stops.
-      return new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => reject(new Error("stop")))
-      })
-    }
-    if (pathname === "/api/threads/sidebar") {
-      oldReads += 1
-      if (oldReads > 1) {
-        markOldOut()
-        await oldHeld
-      }
-      return Response.json({
-        needsYou: [hostThread("old-row", { needsYou: true })],
-        working: [],
-        snoozed: [],
-        settled: [],
-        settledCursor: null,
-      })
-    }
-    return Response.json({ threads: [], nextCursor: null })
-  }
-  const list = createThreadList({
-    sources: [{ key: "host", kind: "host", baseUrl: "http://old-host.test" }],
-    storage: memoryStorage(),
-    fetch,
-    now: () => NOW,
-  })
-  const abort = new AbortController()
-  stops.push(() => abort.abort())
-  void list.start(abort.signal)
-  await until(list, (s) => s.sources[0]?.loaded === true)
-
-  // A refresh reads the old address, and the source moves while it is out.
-  const refresh = list.refresh()
-  await oldOut
-  list.setSources([
-    { key: "host", kind: "host", baseUrl: "http://new-host.test" },
-  ])
-  releaseOld()
-  await refresh
-  const snapshot = list.snapshot()
-  expect(snapshot.sources[0]?.loaded).toBe(false)
-  expect(snapshot.all).toEqual([])
+  expect(addedCalls.length).toBe(tries)
 })

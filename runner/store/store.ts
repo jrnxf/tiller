@@ -12,12 +12,13 @@ import {
   titleText,
   turnStarts,
   type LastStarts,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import { Database } from "bun:sqlite"
 import {
   and,
   asc,
   between,
+  desc,
   eq,
   gt,
   inArray,
@@ -32,11 +33,26 @@ import { drizzle } from "drizzle-orm/bun-sqlite"
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 
+import { accessRows, type AccessRows } from "./access"
 import { acpAgentRows, type AcpAgentRows } from "./acp-agents"
+import {
+  approvedCommandRows,
+  type ApprovedCommandRows,
+} from "./approved-commands"
 import { attachmentRows, type AttachmentRows } from "./attachments"
+import {
+  automationEventRows,
+  type AutomationEventRows,
+} from "./automation-events"
+import { automationRunRows, type AutomationRunRows } from "./automation-runs"
+import { automationRows, type AutomationRows } from "./automations"
+import { eventReadRows, type EventReadRows } from "./event-reads"
+import { eventRows, type EventRows } from "./events"
 import { migrate } from "./migrate"
+import { pushRows, type PushRows } from "./push"
 import { receiptKey } from "./receipt-key"
 import { run } from "./run"
+import { runLogReads, type RunLogReads } from "./run-log"
 import {
   attachmentRefs,
   driver,
@@ -52,6 +68,7 @@ import {
   searchTrash,
   settings,
   threads,
+  worktrees,
 } from "./schema"
 import { searchLog, searchRowid } from "./search"
 
@@ -67,7 +84,7 @@ import type {
   SearchQuery,
   RunnerSettingsPatch,
   ThreadPlace,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
 
 /** The name of the database file in the data folder. */
@@ -141,6 +158,8 @@ export type StoredRepository = {
   trustedAt: number | null
   /** When the runner read the `origin` remote, or null before the first read. */
   readAt: number | null
+  /** The hash of the approved setup steps, or null (runner issue 30). */
+  setupHash: string | null
 }
 
 /** The settings of the runner (tools for threads spec 5.11). */
@@ -152,13 +171,48 @@ export type StoredSettings = {
   repositories: Record<string, { resumeCutTurn: boolean }>
   /** "Pause new runs" (runner spec 5.14). */
   paused: boolean
+  /** The automatic settling (thread sections spec 4.6). Null is off. */
+  settleAfterDays: number | null
+  settleOnPullRequestEnd: boolean
+  keepOpenPullRequests: boolean
 }
+
+/**
+ * What the owner decided about the section of a thread (thread sections spec
+ * 4.1). State of the reader, not of the log.
+ */
+export type SectionMarks = {
+  /** The settle: its time, and the `newsSeq` of the thread then. */
+  settled: { at: number; seq: number } | null
+  /** When the owner took the thread back into the active list. */
+  returnedAt: number | null
+  /** The `newsSeq` at that return: with no news since, no rule settles it. */
+  keptSeq: number | null
+  /** The snooze: when it ends, and when the owner set it. */
+  snooze: { until: number; at: number } | null
+}
+
+export const NO_SECTION_MARKS: SectionMarks = Object.freeze({
+  settled: null,
+  returnedAt: null,
+  keptSeq: null,
+  snooze: null,
+})
 
 /** The state name of a thread, and the time in ms that it got it. */
 export type StateMark = { name: string; since: number }
 
 /** The fields of a new thread row. */
 export type NewThread = { logId: string; provider: string; place: ThreadPlace }
+
+/** The worktree that the runner made for a thread (runner spec 5.12). */
+export type StoredWorktree = typeof worktrees.$inferSelect
+
+/** The fields of a new worktree row, written with the thread row. */
+export type NewWorktree = Omit<
+  StoredWorktree,
+  "thread" | "snapshot" | "removedAt"
+>
 
 /** A thread, as the list of threads gives it. */
 export type StoredThread = NewThread & {
@@ -175,8 +229,11 @@ export type StoredThread = NewThread & {
  * keeps its row as it is.
  */
 export type StepWrite = {
-  /** Creates the thread row: the step of `thread.create`. */
-  create?: NewThread
+  /**
+   * Creates the thread row: the step of `thread.create`, with the row of
+   * the worktree of the thread, when it runs in one.
+   */
+  create?: NewThread & { worktree?: NewWorktree }
   /** The command of the step and its receipt. */
   receipt?: KeptCommand
   /** The whole queue after the step. */
@@ -194,6 +251,8 @@ export type StepWrite = {
    * owner. A smaller mark than the stored one keeps the stored one.
    */
   seen?: number
+  /** The section marks after the step, all of them. */
+  section?: SectionMarks
   /**
    * Links a pull request to the thread, with the `pr.link` entry of the
    * same step. A pull request that the thread has keeps its row.
@@ -204,7 +263,17 @@ export type StepWrite = {
    * each, with the `user.message` of the same step (runner spec 5.9).
    */
   holds?: readonly string[]
+  /**
+   * Changes the row of the worktree of the thread (runner issue 14): the
+   * snapshot and the time of the removal, after git is done.
+   */
+  worktree?: WorktreeChange
 }
+
+/** A change of the row of a worktree: a field that is left out stays. */
+export type WorktreeChange = Partial<
+  Pick<StoredWorktree, "snapshot" | "removedAt">
+>
 
 /** The serial lane of one thread (rule 3). */
 export type Lane = {
@@ -279,6 +348,10 @@ export type Store = {
   queue(thread: string): SavedQueue | null
   driver(thread: string): SavedDriver | null
   threads(): StoredThread[]
+  /** The row of one thread, or null when the store holds no such thread. */
+  thread(thread: string): StoredThread | null
+  /** When the owner wrote last in a thread, in ms, or null for never. */
+  ownerMessageAt(thread: string): number | null
   /** The pull request rows of a thread, or of each thread, oldest link first. */
   pullRequests(thread?: string): StoredPullRequest[]
   /**
@@ -347,6 +420,13 @@ export type Store = {
    * stored one. It gives the mark after the write, or null for no thread.
    */
   raiseSeen(thread: string, seq: number): number | null
+  /** The section marks of a thread: none for no thread. */
+  sectionMarks(thread: string): SectionMarks
+  /**
+   * A write outside a step (rule 2): the end of a snooze that no command
+   * asked for. As the seen mark, it is not an entry.
+   */
+  endSnooze(thread: string): void
   /**
    * The state name of a thread and the time it got it (protocol 5.17), or
    * null for no thread or no mark yet.
@@ -365,12 +445,26 @@ export type Store = {
    * retry of the delete gets it, also after a restart (protocol rule 6).
    */
   deleteThread(thread: string, receipt?: KeptCommand): void
+  /**
+   * Fills the repository of the place of a thread that has none. A name that
+   * the place holds stays.
+   */
+  namePlace(thread: string, repository: string): void
   /** The search of log text (thread protocol 5.22). */
   search(query: SearchQuery): SearchAnswer
   /** The rows of the attachment store (runner spec 5.16). */
   readonly attachments: AttachmentRows
   /** The repository list, by folder. */
   repositories(): StoredRepository[]
+  /** The worktrees that the runner made, one for each thread at most. */
+  worktrees(): StoredWorktree[]
+  /** The worktree of a thread, or null. */
+  worktree(thread: string): StoredWorktree | null
+  /**
+   * Changes the row of the worktree of a thread outside a step: the runner
+   * found its folder gone (runner issue 14).
+   */
+  changeWorktree(thread: string, change: WorktreeChange): void
   /**
    * Adds a folder to the repository list, or finds its row. `trust: true`
    * sets the mark, and `false` takes it back. A `repository` that is not null
@@ -396,10 +490,39 @@ export type Store = {
   nameRepository(id: string, repository: string | null): void
   /** Sets or takes back the mark of a row. Null when no row has the id. */
   trustRepository(id: string, trust: boolean): StoredRepository | null
+  /**
+   * Sets the hash of the setup steps that the owner approved (runner issue
+   * 30). Null when no row has the id.
+   */
+  approveSetup(id: string, hash: string): StoredRepository | null
   /** Takes a row off the list, with its mark. False when no row has the id. */
   deleteRepository(id: string): boolean
   /** The ACP agents of the owner (more drivers spec 5.10). */
   readonly acpAgents: AcpAgentRows
+  /** The approvals of git shell settings (runner spec 5.11). */
+  readonly approvedCommands: ApprovedCommandRows
+  /** What the runner remembers of its reads of GitHub (event triggers 5.6). */
+  readonly events: EventRows
+  /** How those reads go, and what the owner heard of it (its 5.11). */
+  readonly eventReads: EventReadRows
+  /** The pairings and the paired devices (no server spec 5.2). */
+  readonly access: AccessRows
+  /** The push subscriptions and claims (no server spec 5.6). */
+  readonly push: PushRows
+  /** The automations, their settings and the last tick (no server 5.8). */
+  readonly automations: AutomationRows
+  /** The history of the automations. */
+  readonly automationRuns: AutomationRunRows
+  /** The GitHub events that the automations took. */
+  readonly automationEvents: AutomationEventRows
+  /** What the log says of the runs of the automations. */
+  readonly runLog: RunLogReads
+  /**
+   * Does writes of more than one kind as one: all of them, or none when
+   * `work` throws. A call inside another one takes back only its own writes.
+   * `work` never waits, and stages no entry of a lane.
+   */
+  transact<T>(work: () => T): T
   close(): void
 }
 
@@ -674,6 +797,32 @@ function runnerRow(orm: BunSQLiteDatabase, now: () => number): string {
   )
 }
 
+function storedThread(row: typeof threads.$inferSelect): StoredThread {
+  return {
+    id: row.id,
+    logId: row.logId,
+    provider: row.provider,
+    place: JSON.parse(row.place) as ThreadPlace,
+    lastSeq: row.lastSeq,
+    archived: row.archived,
+    recoveries: row.recoveries,
+    seenSeq: row.seenSeq,
+  }
+}
+
+/** The columns of the section marks. */
+function sectionColumns(marks: SectionMarks) {
+  const { settled, returnedAt, keptSeq, snooze } = marks
+  return {
+    settledAt: settled?.at ?? null,
+    settledSeq: settled?.seq ?? null,
+    returnedAt,
+    keptSeq,
+    snoozedUntil: snooze?.until ?? null,
+    snoozedAt: snooze?.at ?? null,
+  }
+}
+
 function pullRequestOf(
   row: typeof pullRequests.$inferSelect,
 ): StoredPullRequest {
@@ -691,6 +840,11 @@ function pullRequestOf(
     mergeMark: row.mergeMark,
     fixHead: row.fixHead,
   }
+}
+
+/** A field of the event of an entry: its body is JSON text. */
+function eventField(path: string) {
+  return sql<string | null>`json_extract(${entries.body}, ${`$.event.${path}`})`
 }
 
 /** The where clause of one pull request row. */
@@ -776,6 +930,9 @@ export function openStore(options: StoreOptions): Store {
           keepAwake: settings.keepAwake,
           resumeCutTurn: settings.resumeCutTurn,
           paused: settings.paused,
+          settleAfterDays: settings.settleAfterDays,
+          settleOnPullRequestEnd: settings.settleOnPullRequestEnd,
+          keepOpenPullRequests: settings.keepOpenPullRequests,
         })
         .from(settings)
         .where(eq(settings.key, 1))
@@ -793,6 +950,10 @@ export function openStore(options: StoreOptions): Store {
       keepAwake: row?.keepAwake ?? "power",
       resumeCutTurn: row?.resumeCutTurn ?? true,
       paused: row?.paused ?? false,
+      // Null is off, so only a store with no row takes the default.
+      settleAfterDays: row === undefined ? 7 : row.settleAfterDays,
+      settleOnPullRequestEnd: row?.settleOnPullRequestEnd ?? true,
+      keepOpenPullRequests: row?.keepOpenPullRequests ?? false,
       repositories: Object.fromEntries(
         overrides.map((o) => [
           o.repository,
@@ -845,7 +1006,7 @@ export function openStore(options: StoreOptions): Store {
             if (held) throw new LinkHeld(link.repository, link.number)
           }
           if (step.create) {
-            const { logId, provider, place } = step.create
+            const { logId, provider, place, worktree } = step.create
             run(() =>
               tx
                 .insert(threads)
@@ -857,6 +1018,14 @@ export function openStore(options: StoreOptions): Store {
                 })
                 .run(),
             )
+            if (worktree !== undefined) {
+              run(() =>
+                tx
+                  .insert(worktrees)
+                  .values({ thread, ...worktree })
+                  .run(),
+              )
+            }
           }
           const updated = run(() =>
             tx
@@ -872,6 +1041,9 @@ export function openStore(options: StoreOptions): Store {
                 ...(step.seen === undefined
                   ? {}
                   : { seenSeq: sql`max(${threads.seenSeq}, ${step.seen})` }),
+                ...(step.section === undefined
+                  ? {}
+                  : sectionColumns(step.section)),
               })
               .where(eq(threads.id, thread))
               .returning({ id: threads.id })
@@ -889,6 +1061,16 @@ export function openStore(options: StoreOptions): Store {
             }))
             run(() => tx.insert(entries).values(rows).run())
             writeSearchRows(tx, thread, staged)
+          }
+          if (step.worktree !== undefined) {
+            const change = step.worktree
+            run(() =>
+              tx
+                .update(worktrees)
+                .set(change)
+                .where(eq(worktrees.thread, thread))
+                .run(),
+            )
           }
           if (step.receipt) {
             const { command, receipt } = step.receipt
@@ -1051,17 +1233,48 @@ export function openStore(options: StoreOptions): Store {
     return turnStarts(rows)
   }
 
-  function threadRow(thread: string) {
-    return run(() =>
-      orm.select().from(threads).where(eq(threads.id, thread)).get(),
+  // Drizzle builds the SQL of a query each time it runs, which costs more
+  // than the read itself on the small reads below, so these two are built
+  // once and run with values.
+  const threadById = orm
+    .select()
+    .from(threads)
+    .where(eq(threads.id, sql.placeholder("thread")))
+    .prepare()
+  const entriesAfter = orm
+    .select({ body: entries.body })
+    .from(entries)
+    .where(
+      and(
+        eq(entries.thread, sql.placeholder("thread")),
+        gt(entries.seq, sql.placeholder("seq")),
+      ),
     )
+    .orderBy(asc(entries.seq))
+    // In SQLite a negative LIMIT means no limit.
+    .limit(sql.placeholder("limit"))
+    .prepare()
+
+  function threadRow(thread: string) {
+    return run(() => threadById.get({ thread }))
   }
 
   const files = attachmentRows(orm)
+  const automationEvents = automationEventRows(orm)
 
   return {
     runnerId: () => id,
     attachments: files,
+    approvedCommands: approvedCommandRows(orm, now),
+    events: eventRows(orm, now),
+    eventReads: eventReadRows(orm),
+    access: accessRows(orm),
+    push: pushRows(orm),
+    automations: automationRows(orm, id),
+    automationRuns: automationRunRows(orm, automationEvents),
+    automationEvents,
+    runLog: runLogReads(orm),
+    transact: (work) => orm.transaction(work, { behavior: "immediate" }),
     acpAgents: acpAgentRows(orm, {
       receiptKey: key,
       checkpoint: () => {
@@ -1097,15 +1310,12 @@ export function openStore(options: StoreOptions): Store {
       if (cursor.log !== row.logId || cursor.seq > row.lastSeq) {
         return { kind: "reset" }
       }
-      // Lint cannot follow a builder held in a variable, so run it only
-      // inside run(), as below.
-      const query = orm
-        .select({ body: entries.body })
-        .from(entries)
-        .where(and(eq(entries.thread, thread), gt(entries.seq, cursor.seq)))
-        .orderBy(asc(entries.seq))
+      // A commit writes the entries and `last_seq` in one transaction, so
+      // no entry comes after it. A caller at the end of the log needs no
+      // read of the entries.
+      if (cursor.seq === row.lastSeq) return { kind: "entries", entries: [] }
       const rows = run(() =>
-        limit === undefined ? query.all() : query.limit(limit).all(),
+        entriesAfter.all({ thread, seq: cursor.seq, limit: limit ?? -1 }),
       )
       return { kind: "entries", entries: parseEntries(rows) }
     },
@@ -1231,16 +1441,34 @@ export function openStore(options: StoreOptions): Store {
       const rows = run(() =>
         orm.select().from(threads).orderBy(asc(threads.id)).all(),
       )
-      return rows.map((row) => ({
-        id: row.id,
-        logId: row.logId,
-        provider: row.provider,
-        place: JSON.parse(row.place) as ThreadPlace,
-        lastSeq: row.lastSeq,
-        archived: row.archived,
-        recoveries: row.recoveries,
-        seenSeq: row.seenSeq,
-      }))
+      return rows.map(storedThread)
+    },
+
+    thread(thread) {
+      const row = threadRow(thread)
+      return row === undefined ? null : storedThread(row)
+    },
+
+    ownerMessageAt(thread) {
+      const row = run(() =>
+        orm
+          .select({ body: entries.body })
+          .from(entries)
+          .where(
+            and(
+              eq(entries.thread, thread),
+              eq(eventField("type"), "user.message"),
+              or(
+                isNull(eventField("from")),
+                eq(eventField("from.kind"), "device"),
+              ),
+            ),
+          )
+          .orderBy(desc(entries.seq))
+          .limit(1)
+          .get(),
+      )
+      return row === undefined ? null : (JSON.parse(row.body) as Entry).at
     },
 
     pullRequests(thread) {
@@ -1369,11 +1597,18 @@ export function openStore(options: StoreOptions): Store {
 
     changeSettings(patch) {
       const { autoFix, keepAwake, resumeCutTurn, paused } = patch
+      const { settleAfterDays, settleOnPullRequestEnd, keepOpenPullRequests } =
+        patch
       const row = {
         ...(autoFix === undefined ? {} : { autoFix }),
         ...(keepAwake === undefined ? {} : { keepAwake }),
         ...(resumeCutTurn === undefined ? {} : { resumeCutTurn }),
         ...(paused === undefined ? {} : { paused }),
+        ...(settleAfterDays === undefined ? {} : { settleAfterDays }),
+        ...(settleOnPullRequestEnd === undefined
+          ? {}
+          : { settleOnPullRequestEnd }),
+        ...(keepOpenPullRequests === undefined ? {} : { keepOpenPullRequests }),
       }
       orm.transaction(
         (tx) => {
@@ -1438,6 +1673,27 @@ export function openStore(options: StoreOptions): Store {
       return row?.seenSeq ?? null
     },
 
+    namePlace(thread, repository) {
+      orm.transaction(
+        (tx) => {
+          const row = run(() =>
+            tx.select().from(threads).where(eq(threads.id, thread)).get(),
+          )
+          if (row === undefined) return
+          const { place } = storedThread(row)
+          if (place.repository) return
+          run(() =>
+            tx
+              .update(threads)
+              .set({ place: JSON.stringify({ ...place, repository }) })
+              .where(eq(threads.id, thread))
+              .run(),
+          )
+        },
+        { behavior: "immediate" },
+      )
+    },
+
     raiseSeen(thread, seq) {
       const [row] = run(() =>
         orm
@@ -1448,6 +1704,37 @@ export function openStore(options: StoreOptions): Store {
           .all(),
       )
       return row?.seenSeq ?? null
+    },
+
+    endSnooze(thread) {
+      run(() =>
+        orm
+          .update(threads)
+          .set({ snoozedUntil: null, snoozedAt: null })
+          .where(eq(threads.id, thread))
+          .run(),
+      )
+    },
+
+    sectionMarks(thread) {
+      const row = run(() =>
+        orm.select().from(threads).where(eq(threads.id, thread)).get(),
+      )
+      if (row === undefined) return NO_SECTION_MARKS
+      const { settledAt, settledSeq, returnedAt, keptSeq } = row
+      const { snoozedUntil, snoozedAt } = row
+      return {
+        settled:
+          settledAt === null || settledSeq === null
+            ? null
+            : { at: settledAt, seq: settledSeq },
+        returnedAt,
+        keptSeq,
+        snooze:
+          snoozedUntil === null || snoozedAt === null
+            ? null
+            : { until: snoozedUntil, at: snoozedAt },
+      }
     },
 
     stateMark(thread) {
@@ -1515,6 +1802,11 @@ export function openStore(options: StoreOptions): Store {
               .where(eq(attachmentRefs.owner, thread))
               .run(),
           )
+          // Runner spec 5.16. The thread host removed the folder and the ref
+          // before (issue 14).
+          run(() =>
+            tx.delete(worktrees).where(eq(worktrees.thread, thread)).run(),
+          )
           run(() => tx.delete(threads).where(eq(threads.id, thread)).run())
         },
         { behavior: "immediate" },
@@ -1526,6 +1818,27 @@ export function openStore(options: StoreOptions): Store {
     repositories() {
       return run(() =>
         orm.select().from(repositories).orderBy(asc(repositories.folder)).all(),
+      )
+    },
+
+    worktrees() {
+      return run(() => orm.select().from(worktrees).all())
+    },
+
+    worktree(thread) {
+      const row = run(() =>
+        orm.select().from(worktrees).where(eq(worktrees.thread, thread)).get(),
+      )
+      return row ?? null
+    },
+
+    changeWorktree(thread, change) {
+      run(() =>
+        orm
+          .update(worktrees)
+          .set(change)
+          .where(eq(worktrees.thread, thread))
+          .run(),
       )
     },
 
@@ -1548,6 +1861,7 @@ export function openStore(options: StoreOptions): Store {
               addedAt: at,
               trustedAt: trust ? at : null,
               readAt: at,
+              setupHash: null,
             }
             run(() => tx.insert(repositories).values(row).run())
             return row
@@ -1584,6 +1898,7 @@ export function openStore(options: StoreOptions): Store {
             addedAt: now(),
             trustedAt: null,
             readAt: null,
+            setupHash: null,
           })
           .onConflictDoNothing()
           .returning()
@@ -1616,6 +1931,18 @@ export function openStore(options: StoreOptions): Store {
               ? sql`coalesce(${repositories.trustedAt}, ${at})`
               : null,
           })
+          .where(eq(repositories.id, id))
+          .returning()
+          .all(),
+      )
+      return row ?? null
+    },
+
+    approveSetup(id, hash) {
+      const [row] = run(() =>
+        orm
+          .update(repositories)
+          .set({ setupHash: hash })
           .where(eq(repositories.id, id))
           .returning()
           .all(),

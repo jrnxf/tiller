@@ -1,6 +1,12 @@
 # A failed read of the devices has no browser test
 
-Status: open. Found in the review of PR 857. Not built.
+Status: closed with no test. Score: 30 of 100, under the bar of 60. Found in the review of PR 857.
+
+The score:
+
+- The way back is three lines: `useQuery(devicesQuery)` gives `refetch`, and the button calls it (`DeviceRows` in `devices-group.tsx`). A change that breaks it is a change to those lines, which a review sees.
+- The cost of the bug is small. The row says that the read failed, and a reload of the page reads again. No data is lost and nothing is sent.
+- The test needs a hub read that fails once and then works, so it adds a fake route and a timing step to the browser group, which runs on each pull request.
 
 Spec: [sign-in](../spec.md), section 5.10, the access list.
 

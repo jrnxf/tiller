@@ -3,7 +3,10 @@
 // the input of a terminal. The key and the menu item of the shell reach the
 // drawer through `toggleTerminal`.
 
-import { TERMINAL_INPUT_MAX } from "@jrnxf/agents/chat/protocol"
+import {
+  TERMINAL_INPUT_MAX,
+  type TerminalFrame,
+} from "@jrnxf/tiller/chat/protocol"
 import * as React from "react"
 
 /** The threads whose drawer shows. */
@@ -57,14 +60,17 @@ export function useTerminalOpen(thread: string): boolean {
  * Marks the thread as one with a drawer, while the caller is on the page.
  * `onOpen` runs in the event that shows the drawer, before it renders. A
  * host that mounts on a thread whose drawer shows, such as on a return to
- * the thread, runs `onOpen` at once.
+ * the thread, runs `onOpen` before the first paint.
  */
 export function useTerminalHost(thread: string, onOpen: () => void) {
   const latest = React.useRef(onOpen)
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     latest.current = onOpen
   }, [onOpen])
-  React.useEffect(() => {
+  // A layout effect: on a return to a thread whose drawer shows, the drawer
+  // renders before the first paint, so the composer does not move a frame
+  // later (thread-screens 27).
+  React.useLayoutEffect(() => {
     const opened = () => latest.current()
     const drawers = hosts.get(thread) ?? new Set()
     drawers.add(opened)
@@ -161,5 +167,102 @@ export function inputQueue(send: (data: string) => Promise<void>) {
       frame = null
       held = ""
     },
+  }
+}
+
+/** The first wait of the terminal stream after a break, and the longest. */
+export const TERMINAL_RETRY_FIRST_MS = 1000
+export const TERMINAL_RETRY_MAX_MS = 5000
+
+/**
+ * The wait before try number `attempt` (0 for the first try after a break)
+ * of the terminal stream: 1s, then double, at most 5s. Its jitter takes up to a
+ * fifth off each wait, from `random` (0 up to 1), so the drawers that broke
+ * at once do not try at once. A full jitter is left out: it can wait near 0ms,
+ * and the drawer shows the wait as a count.
+ */
+export function terminalRetryMs(attempt: number, random: number): number {
+  const cap = Math.min(
+    TERMINAL_RETRY_MAX_MS,
+    TERMINAL_RETRY_FIRST_MS * 2 ** Math.max(0, attempt),
+  )
+  return Math.round(cap * (1 - random / 5))
+}
+
+/** A terminal whose reads fail: see `followTerminal`. */
+export type Unreachable = { at: number; tryNow: () => void }
+
+/**
+ * Reads the output of a terminal until `signal` aborts, the shell exits, or
+ * the runner holds no such terminal. Each read starts with the kept output.
+ * A read can end after frames when the runner trims a reader that fell 1 MiB
+ * behind (`runner/terminal/terminals.ts`): it reads again at once. A read
+ * that fails (a throw, a refused answer, or an end with no frame) waits
+ * `terminalRetryMs`, and `onReach` gets the time of the next read
+ * (`performance.now()` ms) with a way to read at once. `onReach(null)` comes
+ * with the first frame after a failed read.
+ */
+export async function followTerminal({
+  read,
+  signal,
+  onOutput,
+  onExit,
+  onGone,
+  onReach,
+}: {
+  read: (signal: AbortSignal) => AsyncIterable<TerminalFrame>
+  signal: AbortSignal
+  /** An output frame, `first` for the kept output that starts a read. */
+  onOutput: (data: string, first: boolean) => void
+  onExit: (code: number) => void
+  onGone: () => void
+  onReach: (unreachable: Unreachable | null) => void
+}): Promise<void> {
+  let attempt = 0
+  let broken = false
+  while (!signal.aborted) {
+    let frames = 0
+    let failed = false
+    try {
+      for await (const frame of read(signal)) {
+        // A frame that comes after the cleanup has no terminal to go to.
+        if (signal.aborted) return
+        if (frames === 0 && broken) {
+          broken = false
+          onReach(null)
+        }
+        attempt = 0
+        if (frame.type === "exit") {
+          onExit(frame.code)
+          return
+        }
+        onOutput(frame.data, frames === 0)
+        frames += 1
+      }
+    } catch (error) {
+      if (signal.aborted) return
+      if ((error as { code?: unknown }).code === "terminal_unknown") {
+        onGone()
+        return
+      }
+      failed = true
+    }
+    if (signal.aborted) return
+    if (!failed && frames > 0) continue
+    const wait = terminalRetryMs(attempt, Math.random())
+    attempt += 1
+    broken = true
+    await new Promise<void>((resolve) => {
+      const wake = () => {
+        clearTimeout(timer)
+        signal.removeEventListener("abort", wake)
+        resolve()
+      }
+      const timer = setTimeout(wake, wait)
+      signal.addEventListener("abort", wake, { once: true })
+      // A monotonic clock, as the timer is, so a clock step leaves the
+      // count of the line right.
+      onReach({ at: performance.now() + wait, tryNow: wake })
+    })
   }
 }

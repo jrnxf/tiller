@@ -1,6 +1,6 @@
 # The push switch is off with no reason when the key read fails
 
-Status: open. Found in the review of PR 857. Not built.
+Status: built in PR 906. Found in the review of PR 857.
 
 Spec: [the desktop shell](../spec.md), section 5.14, the settings screens (Notifications).
 

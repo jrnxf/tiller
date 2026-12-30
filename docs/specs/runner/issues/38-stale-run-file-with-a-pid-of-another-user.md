@@ -1,6 +1,6 @@
 # A stale run file whose pid now belongs to another user blocks every stop
 
-Status: open. Found in the round 4 security re-check of PR 816 (the remote runner start and stop). The behavior is older than that round. The error is on the safe side: it never stops or removes a live runner.
+Status: done in PR 955. EPERM on signal 0 also counts as another user, so a host with `hidepid`, where ps cannot see the pid, is covered. A stop as root skips the uid check, because root may stop the runner of any user. Measured before the fix on macOS 26 (uid 501): a run file with pid 1 (root) got `start-changed` on each stop, because `lsof -a -p 1 -d txt -Fn` prints nothing for a process of another user. So macOS had the bug as well, and one uid check by `ps -o uid=` covers both systems.
 
 Spec: [the runner](../spec.md), section 5.19, the start and stop commands (added by PR 816).
 

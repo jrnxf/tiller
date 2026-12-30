@@ -22,8 +22,8 @@ export const PHONE_COMPOSER =
   // oxlint-disable-next-line shadcn/no-arbitrary-values -- the safe area of the phone home bar, which no scale step holds
   "max-w-none px-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
 
-/** The box of the desktop composer: a 10px corner, as in round 12. */
-export const DESKTOP_BOX = "*:data-[slot=input-group]:rounded-lg"
+/** The box of the desktop composer: a 14px corner. */
+export const DESKTOP_BOX = "*:data-[slot=input-group]:rounded-xl"
 
 /** The box of the phone composer: a 16px corner, as round 12 draws it. */
 export const PHONE_BOX = "*:data-[slot=input-group]:rounded-2xl"

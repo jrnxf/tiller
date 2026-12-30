@@ -1,8 +1,8 @@
 // The trust step against a real sshd on loopback. The bug: a new OpenSSH
 // changes the host key prompt, and the app can no longer add a host. It
-// runs only with AGENTS_SSH_TEST=1, so `bun preflight` and CI skip it:
+// runs only with TILLER_SSH_TEST=1, so `bun preflight` and CI skip it:
 //
-//   AGENTS_SSH_TEST=1 bun test desktop/main/remote/ssh.real.test.ts
+//   TILLER_SSH_TEST=1 bun test desktop/main/remote/ssh.real.test.ts
 //
 // It uses its own sshd, its own keys, its own `known_hosts` and its own ssh
 // config in a temp folder, so it reads and writes no SSH file of the user.
@@ -17,7 +17,7 @@ import { join } from "node:path"
 import { runSsh, SSH } from "./ssh"
 import { readHostKey, trustHostKey } from "./trust"
 
-const enabled = process.env.AGENTS_SSH_TEST === "1"
+const enabled = process.env.TILLER_SSH_TEST === "1"
 const root = enabled ? mkdtempSync(join(tmpdir(), "ssh-real-")) : ""
 const sshd = { pid: 0 }
 

@@ -1,6 +1,5 @@
-// The groups of the phone home list (thread screens issue 09): each thread
-// in one group, the needs-you set of the shared core, and the snooze. The
-// store filters and sorts the list, so the fixtures come newest first.
+// The groups of the phone home list (thread sections issue 05): each thread
+// in one group, by the needs-you set and the sections of the shared core.
 import { expect, test } from "bun:test"
 
 import { NO_MARKS, type LocalMarks } from "./marks"
@@ -15,7 +14,7 @@ import type { ListThread } from "./join"
 const HOUR = 60 * 60_000
 
 function mac(summary: ThreadRow): ListThread {
-  return { source: "runner", sourceKind: "runner", place: "mac", summary }
+  return { source: "runner", place: "mac", summary }
 }
 
 function approvalOf(id: string): OpenCard {
@@ -44,13 +43,14 @@ function groupsOf(
     openCards,
     now: NOW,
   })
-  const groups = phoneGroupsOf(threads, needsYou)
+  const groups = phoneGroupsOf(threads, needsYou, NOW)
   const ids = (list: ListThread[]) => list.map((thread) => thread.summary.id)
-  return {
-    needsYou: ids(groups.needsYou),
-    working: ids(groups.working),
-    recent: ids(groups.recent),
-  }
+  // Only the groups with a thread, so a test names what it means.
+  return Object.fromEntries(
+    Object.entries(groups)
+      .filter(([, list]) => list.length > 0)
+      .map(([group, list]) => [group, ids(list)]),
+  )
 }
 
 const failedRun = {
@@ -63,21 +63,18 @@ test("a failed run that the owner saw, with no pull request, has no card in Need
   const unseen = gapSummary({ ...failedRun, seq: 14, seenSeq: 12 })
   expect(groupsOf([seen, unseen])).toEqual({
     needsYou: [unseen.id],
-    working: [],
-    recent: [seen.id],
+    active: [seen.id],
   })
 })
 
-test("a snoozed thread with an approval shows in Working, not in Needs you", () => {
-  const waits = gapSummary({ state: "waiting", lastResult: null })
-  const marks: LocalMarks = {
-    seen: {},
-    snoozes: { [waits.id]: { until: NOW + HOUR, seq: waits.seq } },
-  }
-  expect(groupsOf([waits], { marks, cards: [approvalOf(waits.id)] })).toEqual({
-    needsYou: [],
-    working: [waits.id],
-    recent: [],
+test("a snoozed thread with an approval shows in Snoozed, not in Needs you", () => {
+  const waits = gapSummary({
+    state: "waiting",
+    lastResult: null,
+    snooze: { until: NOW + HOUR, at: NOW },
+  })
+  expect(groupsOf([waits], { cards: [approvalOf(waits.id)] })).toEqual({
+    snoozed: [waits.id],
   })
 })
 
@@ -87,6 +84,14 @@ test("a thread with an open approval shows in one group only: Needs you", () => 
   expect(groupsOf([waits, runs], { cards: [approvalOf(waits.id)] })).toEqual({
     needsYou: [waits.id],
     working: [runs.id],
-    recent: [],
+  })
+})
+
+// "I settled a thread on the Mac, and the phone still listed it under Recent."
+test("a settled thread and its child show in Settled", () => {
+  const settled = gapSummary({ seq: 12, settled: { seq: 12, at: NOW } })
+  const child = gapSummary({ seq: 12, seenSeq: 12, parent: settled.id })
+  expect(groupsOf([settled, child])).toEqual({
+    settled: [settled.id, child.id],
   })
 })

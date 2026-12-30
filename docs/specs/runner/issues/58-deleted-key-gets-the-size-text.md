@@ -1,6 +1,6 @@
 # A key file deleted during the read gets the size text
 
-Status: open. Found in the review of PR 864. Low priority. Not built.
+Status: done in PR 948: the `nlink` check now runs before the size check. No test, as the issue says.
 
 Spec: [the runner](../spec.md), section 5.2, the store.
 

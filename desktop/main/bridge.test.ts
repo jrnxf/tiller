@@ -2,12 +2,11 @@
 // Electron check (desktop/e2e/bridge.spec.ts) proves what Chromium sends;
 // this file proves what the bridge does with it, on every CI run.
 
-import { PROTOCOL_VERSION } from "@jrnxf/agents/chat/protocol"
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test"
-import { execFileSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
-import { Agent, createServer } from "node:https"
-import { createServer as createTcpServer, type Socket } from "node:net"
+import { PROTOCOL_VERSION } from "@jrnxf/tiller/chat/protocol"
+import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { createServer } from "node:http"
+import { createServer as createSocketServer, type Socket } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -16,9 +15,7 @@ import {
   startFakeRunner,
   type FakeRunner,
 } from "../test/fake-runner"
-import { HUB_BODIES_MAX, HUB_BODY_MAX, hubBridge, runnerBridge } from "./bridge"
-
-import type { IncomingHttpHeaders } from "node:http"
+import { remoteBridge, RUNNER_BODY_MAX, runnerBridge } from "./bridge"
 
 let runner: FakeRunner
 
@@ -94,6 +91,10 @@ test("a request that is not a fetch of the page of the app never reaches the run
         dest,
       }),
     ),
+    // The private push key, and who may read which machine.
+    ...["/push/keys", "/push/./keys?a", "/home", "/door/machines"].map((path) =>
+      schemeRequest(`/runner/v1${path}`, { initiator: "app://app" }),
+    ),
   ]
   for (const request of refused) {
     const answer = await bridge(request)
@@ -102,6 +103,119 @@ test("a request that is not a fetch of the page of the app never reaches the run
     expect(answer.headers.get("X-Content-Type-Options")).toBe("nosniff")
   }
   expect(runner.requests).toEqual([])
+})
+
+// "The page reached a machine that I did not add", or the paths of an added one
+// that only the main process may call.
+test("a path of an added machine reaches that machine only, with the id of its runner", async () => {
+  const asked: string[] = []
+  const bridge = remoteBridge((id) => {
+    asked.push(id)
+    if (id !== "runner-1") return null
+    return {
+      socket: () => runner.path,
+      answered: () => undefined,
+      reason: () => "not-running",
+    }
+  })
+  const call = async (path: string, initiator = "app://app") =>
+    (await bridge(schemeRequest(path, { initiator }))).status
+  expect(await call("/remote/runner-1/v1/info", "null")).toBe(403)
+  expect(await call("/remote/runner-1/v1/push/./keys?a")).toBe(403)
+  expect(await call("/remote/runner-2/v1/info")).toBe(404)
+  expect(await call("/remote/%72unner-1/v1/info")).toBe(404)
+  expect(await call("/remote//v1/info")).toBe(404)
+  expect(runner.requests).toEqual([])
+  expect(await call("/remote/runner-1/v1/info?a=1")).toBe(200)
+  expect(runner.requests).toMatchObject([
+    { path: "/v1/info?a=1", headers: { "runner-id": "runner-1" } },
+  ])
+})
+
+// "I trusted a folder on my second machine, and this Mac trusts it too", or the
+// other way round.
+test("a folder that I trust or remove on one machine changes no other one", async () => {
+  const other = await startFakeRunner()
+  try {
+    const here = runnerBridge(runner.path)
+    const there = remoteBridge((id) =>
+      id === "runner-1"
+        ? {
+            socket: () => other.path,
+            answered: () => undefined,
+            reason: () => "not-running",
+          }
+        : null,
+    )
+    const writes = [
+      { method: "POST", path: "/v1/repositories", body: "{}" },
+      { method: "DELETE", path: "/v1/repositories/a" },
+    ]
+    const asked = ({ requests }: FakeRunner) =>
+      requests.map(({ method, path }) => ({ method, path }))
+    const wanted = writes.map(({ method, path }) => ({ method, path }))
+    for (const { path, ...init } of writes) {
+      const send = { ...init, initiator: "app://app" }
+      await there(schemeRequest(`/remote/runner-1${path}`, send))
+    }
+    expect(asked(other)).toEqual(wanted)
+    expect(asked(runner)).toEqual([])
+    other.requests.length = 0
+    for (const { path, ...init } of writes) {
+      const send = { ...init, initiator: "app://app" }
+      await here(schemeRequest(`/runner${path}`, send))
+    }
+    expect(asked(runner)).toEqual(wanted)
+    expect(asked(other)).toEqual([])
+  } finally {
+    await other.stop()
+  }
+})
+
+// "A machine that I added sent my command on to the runner of this Mac." The
+// window follows a redirect inside app://app, with the method and the body.
+test("a redirect of a runner never reaches the window, on a command and on a stream", async () => {
+  const to = `app://app/runner/v1/threads/${FAKE_THREAD}/commands`
+  const bad = await startFakeRunner({
+    routes: ["GET", "POST"].map((method) => ({
+      method,
+      path: /^\/v1\/go\/\d+$/,
+      handle: ({ request, response }) => {
+        response.writeHead(Number(request.path.split("/").at(-1)), {
+          Location: to,
+          "Content-Type": "text/event-stream",
+        })
+        // A stream that stays open.
+        response.write("data: 1\n\n")
+      },
+    })),
+  })
+  const warn = spyOn(console, "warn").mockImplementation(() => undefined)
+  try {
+    const added = remoteBridge(() => ({
+      socket: () => bad.path,
+      answered: () => undefined,
+      reason: () => "not-running",
+    }))
+    for (const status of [301, 302, 303, 307, 308]) {
+      for (const method of ["GET", "POST"]) {
+        const answer = await added(
+          schemeRequest(`/remote/runner-1/v1/go/${status}`, {
+            initiator: "app://app",
+            dest: "empty",
+            method,
+            ...(method === "POST" ? { body: "{}" } : {}),
+          }),
+        )
+        expect([method, status, answer.status]).toEqual([method, status, 502])
+        expect(answer.headers.get("Location")).toBeNull()
+        expect(await answer.json()).toMatchObject({ code: "runner_redirect" })
+      }
+    }
+  } finally {
+    warn.mockRestore()
+    await bad.stop()
+  }
 })
 
 // A command that loses its body or its path on the way does the wrong
@@ -186,173 +300,86 @@ test("a runner that never answers gives a 504 in time, and a stream outlives the
   }
 })
 
-// The scheme of the app never hands such a path to the bridge (scheme.test.ts).
-// The bridge refuses it as well, so a change of the scheme cannot open it.
-test("a hub path with an escape that does not decode never reaches the hub", async () => {
-  // Bug: a path such as /v1/pair%u002fredeem went to the hub, and a proxy
-  // that reads %u002f as a slash would redeem a code for the window.
-  const bridge = hubBridge({
-    access: async () => ({
-      origin: "https://hub.example.com",
-      credential: "agd_test",
-      credentialId: "device-1",
-    }),
-    agent: () => new Agent(),
-  })
-  for (const path of ["/v1/pair%u002fredeem", "/v1/pair%c0%afredeem"]) {
-    const answer = await bridge(
-      schemeRequest(`/hub${path}`, { initiator: "app://app", method: "POST" }),
-    )
-    expect(answer.status, path).toBe(400)
-  }
-})
-
-type TlsHub = {
-  bridge: ReturnType<typeof hubBridge>
-  /** Each request that reached the hub, in order. */
-  seen: { path: string; headers: IncomingHttpHeaders; bytes: number }[]
+type SlowRunner = {
+  bridge: ReturnType<typeof runnerBridge>
+  /** Each request that reached the runner, in order. */
+  seen: { path: string; bytes: number }[]
   stop(): Promise<void>
 }
 
 /**
- * A hub on loopback with a certificate of its own, and its bridge. With
- * `readAfterMs`, the hub reads no byte of a body for that long, as a hub on a
- * slow line does: the bytes wait in the socket.
+ * A runner that takes each upload, and its bridge. With `readAfterMs`, it
+ * reads no byte of a body for that long, as a runner at the far end of a slow
+ * SSH connection does: the bytes wait in the socket.
  */
-async function startTlsHub(
+async function startSlowRunner(
   options: { readAfterMs?: number; answerTimeoutMs?: number } = {},
-): Promise<TlsHub> {
-  const folder = mkdtempSync(join(tmpdir(), "bridge-hub-"))
-  const key = join(folder, "key.pem")
-  const cert = join(folder, "cert.pem")
-  execFileSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-newkey",
-      "ec",
-      "-pkeyopt",
-      "ec_paramgen_curve:prime256v1",
-      "-nodes",
-      "-keyout",
-      key,
-      "-out",
-      cert,
-      "-days",
-      "1",
-      "-subj",
-      "/CN=127.0.0.1",
-      "-addext",
-      "subjectAltName=IP:127.0.0.1",
-    ],
-    { stdio: "ignore" },
-  )
-  const seen: TlsHub["seen"] = []
-  const hub = createServer(
-    { key: readFileSync(key), cert: readFileSync(cert) },
-    (request, response) => {
-      let bytes = 0
-      request.on("end", () => {
-        seen.push({ path: request.url ?? "", headers: request.headers, bytes })
-        const status = request.method === "POST" ? 201 : 200
-        response.writeHead(status, { "content-type": "application/json" })
-        response.end("{}")
-      })
-      const read = () =>
-        request.on("data", (chunk: Buffer) => (bytes += chunk.length))
-      if (options.readAfterMs === undefined) read()
-      else setTimeout(read, options.readAfterMs)
-    },
-  )
-  await new Promise<void>((resolve) => hub.listen(0, "127.0.0.1", resolve))
-  const address = hub.address()
-  if (address === null || typeof address === "string") {
-    throw new Error("The hub has no port.")
-  }
-  const agent = new Agent({ ca: readFileSync(cert) })
-  const bridge = hubBridge({
-    access: async () => ({
-      origin: `https://127.0.0.1:${address.port}`,
-      credential: "agd_test",
-      credentialId: "device-1",
-    }),
-    agent: () => agent,
-    ...(options.answerTimeoutMs === undefined
-      ? {}
-      : { answerTimeoutMs: options.answerTimeoutMs }),
+): Promise<SlowRunner> {
+  const folder = mkdtempSync(join(tmpdir(), "bridge-"))
+  const path = join(folder, "runner.sock")
+  const seen: SlowRunner["seen"] = []
+  const server = createServer((request, response) => {
+    let bytes = 0
+    request.on("end", () => {
+      seen.push({ path: request.url ?? "", bytes })
+      response.writeHead(201, { "content-type": "application/json" })
+      response.end("{}")
+    })
+    const read = () =>
+      request.on("data", (chunk: Buffer) => (bytes += chunk.length))
+    if (options.readAfterMs === undefined) read()
+    else setTimeout(read, options.readAfterMs)
   })
+  await new Promise<void>((resolve) => server.listen(path, resolve))
   return {
-    bridge,
+    bridge: runnerBridge(
+      path,
+      options.answerTimeoutMs === undefined
+        ? {}
+        : { answerTimeoutMs: options.answerTimeoutMs },
+    ),
     seen,
     async stop() {
-      agent.destroy()
-      hub.closeAllConnections()
-      await new Promise<void>((resolve) => hub.close(() => resolve()))
+      server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
       rmSync(folder, { recursive: true, force: true })
     },
   }
 }
 
-// A proxy in front of the hub may act on a header that the window sets, or
-// cut a path at a NUL, and then route the request as a redeem.
-test("a header or a path that a proxy may read as a redeem never reaches the hub", async () => {
-  // Bug: the bridge passed each header of the window but four, so
-  // X-Original-URL reached the hub. A path with %00 reached it as it was.
-  const hub = await startTlsHub()
-  try {
-    const read = await hub.bridge(
-      schemeRequest("/hub/v1/threads", {
-        initiator: "app://app",
-        headers: { "X-Original-URL": "/v1/pair/redeem" },
-      }),
-    )
-    expect(read.status).toBe(200)
-    const nul = await hub.bridge(
-      schemeRequest("/hub/v1/pair/redeem%00.json", {
-        initiator: "app://app",
-        method: "POST",
-      }),
-    )
-    expect(nul.status).toBe(400)
-    expect(hub.seen.map(({ path }) => path)).toEqual(["/v1/threads"])
-    expect(hub.seen[0]?.headers["x-original-url"]).toBeUndefined()
-  } finally {
-    await hub.stop()
-  }
-})
-
 // A body over the cap would fill the memory of the main process, as the
-// bridge reads the whole body to send its length (the hidden Electron check
-// proves that an upload of the window reaches the hub, hub.spec.ts).
-test("a body over the cap of the hub never reaches the hub", async () => {
-  const hub = await startTlsHub()
+// bridge reads the whole body to send its length.
+test("a body over the cap of the bridge never reaches the runner", async () => {
+  const slow = await startSlowRunner()
   try {
-    const answer = await hub.bridge(
-      schemeRequest("/hub/api/attachments?name=big.bin", {
+    const answer = await slow.bridge(
+      schemeRequest("/runner/v1/attachments?name=big.bin", {
         initiator: "app://app",
         method: "POST",
-        body: new Uint8Array(HUB_BODY_MAX + 1),
+        body: new Uint8Array(RUNNER_BODY_MAX + 1),
       }),
     )
     expect(answer.status).toBe(413)
-    expect(hub.seen).toEqual([])
+    expect(slow.seen).toEqual([])
   } finally {
-    await hub.stop()
+    await slow.stop()
   }
 })
 
 // The answer timer must start once the body has gone out, not when the
-// bridge hands it to the request: a large upload to a slow hub takes longer
+// bridge hands it to the request: a large upload to a slow runner takes longer
 // to send than the timer runs.
-test("a large upload to a slow hub reaches it, and the timer waits for the body", async () => {
+test("a large upload to a slow runner reaches it, and the timer waits for the body", async () => {
   // Bug: the bridge started the answer timer before the first byte went out,
-  // so a 24 MiB upload to a hub that reads it in 1s got 504 at 500ms.
-  const hub = await startTlsHub({ readAfterMs: 1_000, answerTimeoutMs: 500 })
+  // so a 24 MiB upload to a runner that reads it in 1s got 504 at 500ms.
+  const slow = await startSlowRunner({
+    readAfterMs: 1_000,
+    answerTimeoutMs: 500,
+  })
   try {
     const size = 24 * 1024 * 1024
-    const answer = await hub.bridge(
-      schemeRequest("/hub/api/attachments?name=big.bin", {
+    const answer = await slow.bridge(
+      schemeRequest("/runner/v1/attachments?name=big.bin", {
         initiator: "app://app",
         method: "POST",
         // Electron gives a file as one chunk.
@@ -365,21 +392,21 @@ test("a large upload to a slow hub reaches it, and the timer waits for the body"
       }),
     )
     expect(answer.status).toBe(201)
-    expect(hub.seen.map(({ bytes }) => bytes)).toEqual([size])
+    expect(slow.seen.map(({ bytes }) => bytes)).toEqual([size])
   } finally {
-    await hub.stop()
+    await slow.stop()
   }
 })
 
-test("an upload that fits the socket buffers, to a hub that reads it after the answer timer, gets 201", async () => {
+test("an upload that fits the socket buffers, to a runner that reads it after the answer timer, gets 201", async () => {
   // Bug: the flush comes when the bytes enter the socket buffers, not when
-  // the hub reads them. The bridge gave the hub only the answer timer from
-  // there, so a hub that read the body after 800ms got 504 at 300ms.
-  const hub = await startTlsHub({ readAfterMs: 800, answerTimeoutMs: 300 })
+  // the runner reads them. The bridge gave the runner only the answer timer from
+  // there, so a runner that read the body after 800ms got 504 at 300ms.
+  const slow = await startSlowRunner({ readAfterMs: 800, answerTimeoutMs: 300 })
   try {
     const size = 64 * 1024
-    const answer = await hub.bridge(
-      schemeRequest("/hub/api/attachments?name=small.bin", {
+    const answer = await slow.bridge(
+      schemeRequest("/runner/v1/attachments?name=small.bin", {
         initiator: "app://app",
         method: "POST",
         body: new ReadableStream<Uint8Array>({
@@ -391,9 +418,9 @@ test("an upload that fits the socket buffers, to a hub that reads it after the a
       }),
     )
     expect(answer.status).toBe(201)
-    expect(hub.seen.map(({ bytes }) => bytes)).toEqual([size])
+    expect(slow.seen.map(({ bytes }) => bytes)).toEqual([size])
   } finally {
-    await hub.stop()
+    await slow.stop()
   }
 })
 
@@ -403,15 +430,15 @@ test("an upload that fits the socket buffers, to a hub that reads it after the a
 test("uploads over the budget of the bridge get 503, and a cancel frees the budget", async () => {
   // Bug: the bridge held each body with no cap across requests, and a
   // cancel during the read went unseen, so the request hung for good.
-  const hub = await startTlsHub()
+  const slow = await startSlowRunner()
   try {
-    const part = HUB_BODIES_MAX / 2
+    const part = RUNNER_BODY_MAX
     let taken = 0
     const held = [new AbortController(), new AbortController()]
     const open = held.map((controller) =>
-      hub.bridge(
+      slow.bridge(
         Object.assign(
-          new Request("app://app/hub/api/attachments?name=part.bin", {
+          new Request("app://app/runner/v1/attachments?name=part.bin", {
             method: "POST",
             signal: controller.signal,
             body: new ReadableStream<Uint8Array>({
@@ -430,8 +457,8 @@ test("uploads over the budget of the bridge get 503, and a cancel frees the budg
     await waitFor(() => taken === 2)
     // The bridge counts a chunk in the same turn as it takes it.
     await Bun.sleep(0)
-    const busy = await hub.bridge(
-      schemeRequest("/hub/api/attachments?name=more.bin", {
+    const busy = await slow.bridge(
+      schemeRequest("/runner/v1/attachments?name=more.bin", {
         initiator: "app://app",
         method: "POST",
         body: new Uint8Array(1024),
@@ -443,19 +470,19 @@ test("uploads over the budget of the bridge get 503, and a cancel frees the budg
     for (const answer of await Promise.all(open)) {
       expect(answer.status).toBe(499)
     }
-    const after = await hub.bridge(
-      schemeRequest("/hub/api/attachments?name=small.bin", {
+    const after = await slow.bridge(
+      schemeRequest("/runner/v1/attachments?name=small.bin", {
         initiator: "app://app",
         method: "POST",
         body: new Uint8Array(1024),
       }),
     )
     expect(after.status).toBe(201)
-    expect(hub.seen.map(({ path }) => path)).toEqual([
-      "/api/attachments?name=small.bin",
+    expect(slow.seen.map(({ path }) => path)).toEqual([
+      "/v1/attachments?name=small.bin",
     ])
   } finally {
-    await hub.stop()
+    await slow.stop()
   }
 })
 
@@ -465,72 +492,67 @@ test("uploads over the budget of the bridge get 503, and a cancel frees the budg
 test("an upload with a header that Node refuses gets 400 and frees the budget", async () => {
   // Bug: the bridge counted the body, then the request threw on the header,
   // and nothing gave the bytes back.
-  const hub = await startTlsHub()
+  const slow = await startSlowRunner()
   try {
     for (let index = 0; index < 2; index += 1) {
-      const bad = await hub.bridge(
-        schemeRequest("/hub/api/attachments?name=bad.bin", {
+      const bad = await slow.bridge(
+        schemeRequest("/runner/v1/attachments?name=bad.bin", {
           initiator: "app://app",
           method: "POST",
           headers: { "Content-Type": "a\x01b" },
-          body: new Uint8Array(HUB_BODIES_MAX / 2),
+          body: new Uint8Array(RUNNER_BODY_MAX),
         }),
       )
       expect(bad.status).toBe(400)
     }
-    const after = await hub.bridge(
-      schemeRequest("/hub/api/attachments?name=small.bin", {
+    const after = await slow.bridge(
+      schemeRequest("/runner/v1/attachments?name=small.bin", {
         initiator: "app://app",
         method: "POST",
         body: new Uint8Array(1024),
       }),
     )
     expect(after.status).toBe(201)
-    expect(hub.seen.map(({ path }) => path)).toEqual([
-      "/api/attachments?name=small.bin",
+    expect(slow.seen.map(({ path }) => path)).toEqual([
+      "/v1/attachments?name=small.bin",
     ])
   } finally {
-    await hub.stop()
+    await slow.stop()
   }
 })
 
-// A hub that takes the TCP connection and then hangs, before the TLS
-// handshake, takes no byte of a body. The answer timer starts only at the
-// flush of the body, so the send timer must end the request.
-test("an upload to a hub that takes the connection and never reads gets 504", async () => {
-  // Bug: a POST with a body to such a hub got no answer at all, where a
+// A runner that takes the connection and then hangs takes no byte of a body
+// once the socket buffers are full. The answer timer starts only at the flush
+// of the body, so the send timer must end the request.
+test("an upload to a runner that takes the connection and never reads gets 504", async () => {
+  // Bug: a POST with a body to such a runner got no answer at all, where a
   // bridge with no send timer waits for a flush that never comes.
+  const folder = mkdtempSync(join(tmpdir(), "bridge-"))
+  const path = join(folder, "runner.sock")
   const sockets: Socket[] = []
-  const hung = createTcpServer((socket) => sockets.push(socket))
-  await new Promise<void>((resolve) => hung.listen(0, "127.0.0.1", resolve))
-  const address = hung.address()
-  if (address === null || typeof address === "string") {
-    throw new Error("The hub has no port.")
-  }
-  const agent = new Agent()
-  const bridge = hubBridge({
-    access: async () => ({
-      origin: `https://127.0.0.1:${address.port}`,
-      credential: "agd_test",
-      credentialId: "device-1",
-    }),
-    agent: () => agent,
+  const hung = createSocketServer({ pauseOnConnect: true }, (socket) =>
+    sockets.push(socket),
+  )
+  await new Promise<void>((resolve) => hung.listen(path, resolve))
+  const bridge = runnerBridge(path, {
     sendIdleMs: 300,
+    answerTimeoutMs: 60_000,
   })
   try {
     const answer = await bridge(
-      schemeRequest("/hub/api/attachments?name=small.bin", {
+      schemeRequest("/runner/v1/attachments?name=big.bin", {
         initiator: "app://app",
         method: "POST",
-        body: new Uint8Array(200),
+        // More than the socket buffers hold.
+        body: new Uint8Array(8 * 1024 * 1024),
       }),
     )
     expect(answer.status).toBe(504)
-    expect(await answer.json()).toMatchObject({ code: "hub_timeout" })
+    expect(await answer.json()).toMatchObject({ code: "runner_timeout" })
   } finally {
-    agent.destroy()
     for (const socket of sockets) socket.destroy()
     await new Promise<void>((resolve) => hung.close(() => resolve()))
+    rmSync(folder, { recursive: true, force: true })
   }
 })
 

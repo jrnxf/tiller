@@ -8,6 +8,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -22,8 +23,8 @@ import {
   type MadeDriver,
 } from "../contract"
 import { toolCallsOf } from "../fake-tool-call"
-import { calledAs, startFakeToolServer } from "../fake-tool-server"
-import { makeCodexDriver, type Timers } from "./driver"
+import { calledAs, startFakeToolServer, turnTools } from "../fake-tool-server"
+import { holdsDataFolder, makeCodexDriver, type Timers } from "./driver"
 import {
   makeFakeCodex,
   openTurnsOf,
@@ -474,6 +475,114 @@ test("an idle Codex process stays after the thread is done", async () => {
   expect(() => process.kill(pid, 0)).toThrow()
 })
 
+// Bug: a fresh turn goes into the Codex thread that the kept process holds, so
+// the run of an automation reads each run before it.
+test("a fresh Codex session run sees the turns of the run before it", async () => {
+  const record = recordingSink()
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      startTurn("t1", answer("t1", "One.")),
+      ...boot(),
+      startTurn("t2", answer("t2", "Two.")),
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Check the deploy."))
+  await record.ended("turn-1")
+  await driver.start("turn-2", draft("d2", "Check the deploy."), {
+    session: "fresh",
+  })
+  expect((await record.ended("turn-2")).result.status).toBe("success")
+  const sent = receivedBy(dir).map((one) => one.method)
+  expect(sent.filter((method) => method === "thread/start")).toHaveLength(2)
+  expect(sent).not.toContain("thread/resume")
+})
+
+// Bug: Codex lists its tools only as it opens a thread. A run of an automation
+// in a thread whose process still lives finds no tool that its message names,
+// and the next turn of the owner keeps the tools of the automation.
+test("a Codex turn keeps the tools of the turn before it", async () => {
+  const record = recordingSink()
+  const tools = turnTools()
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      startTurn("t1", answer("t1", "One.")),
+      ...boot("resume"),
+      startTurn("t2", answer("t2", "Two.")),
+      startTurn("t3", answer("t3", "Three.")),
+      ...boot("resume"),
+      startTurn("t4", answer("t4", "Four.")),
+    ],
+    record.sink,
+    { threadTools: tools.access },
+  )
+  for (const [index, run] of [null, "quiet", "quiet", null].entries()) {
+    tools.set(run)
+    const turn = `turn-${index}`
+    await driver.start(turn, draft(turn, "Check the deploy."))
+    expect((await record.ended(turn)).result.status).toBe("success")
+  }
+  const opened = receivedBy(dir)
+    .filter(({ method }) => /^thread\/(start|resume)$/.test(String(method)))
+    .map(({ method, params }) => {
+      const { config } = params as { config: Record<string, unknown> }
+      return [method, `mcp_servers.${codexServerName("run")}` in config]
+    })
+  expect(opened).toEqual([
+    ["thread/start", false],
+    ["thread/resume", true],
+    ["thread/resume", false],
+  ])
+})
+
+// Bug: a run of an automation ends the server that the owner's last turn left
+// running, since the new tools need a new process.
+test("other tools end a Codex command that outlives its turn", async () => {
+  const record = recordingSink()
+  const tools = turnTools()
+  const command = (status: string) => ({
+    type: "commandExecution",
+    id: "exec-1",
+    command: "bun dev",
+    status,
+  })
+  const [begun, ...rest] = answer("t1", "It runs.")
+  const [second, ...restOfSecond] = answer("t2", "Two.")
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        begun,
+        item("started", "t1", command("inProgress")),
+        ...rest,
+      ]),
+      startTurn("t2", [
+        second,
+        item("completed", "t1", command("completed")),
+        ...restOfSecond,
+      ]),
+      ...boot("resume"),
+      startTurn("t3", answer("t3", "Three.")),
+    ],
+    record.sink,
+    { threadTools: tools.access },
+  )
+  const opened: number[] = []
+  for (const [index, run] of [null, "quiet", "quiet"].entries()) {
+    tools.set(run)
+    const turn = `turn-${index}`
+    await driver.start(turn, draft(turn, "Go on."))
+    expect((await record.ended(turn)).result.status).toBe("success")
+    opened.push(
+      receivedBy(dir).filter(({ method }) => method === "initialize").length,
+    )
+  }
+  // It ended during the second turn, so the third one gets its tools.
+  expect(opened).toEqual([1, 1, 2])
+})
+
 // Bug: the plan of Codex goes nowhere, so the owner never sees the steps
 // that Codex works through.
 test("a Codex plan does not show above the composer", async () => {
@@ -863,6 +972,25 @@ test("a Codex thread can write the shared temp folder", async () => {
   })
 })
 
+// Bug: a Codex thread whose folder holds the data folder ran in the
+// workspace-write sandbox, so its agent could write the store of the runner
+// with no approval (runner issue 24). A link to such a folder counts by its
+// target, and a folder beside the data folder does not count.
+test("a folder that holds the data folder, or links to one, counts by its real path", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "codex-data-")))
+  folders.push(root)
+  const data = join(root, "Library", "Application Support", "tiller")
+  mkdirSync(data, { recursive: true })
+  mkdirSync(join(root, "project"))
+  symlinkSync(join(root, "Library"), join(root, "link"))
+  expect(holdsDataFolder(undefined, data)).toBe(true)
+  expect(holdsDataFolder(join(root, "Library"), data)).toBe(true)
+  expect(holdsDataFolder(join(root, "link"), data)).toBe(true)
+  expect(holdsDataFolder(data, data)).toBe(true)
+  expect(holdsDataFolder(join(root, "project"), data)).toBe(false)
+  expect(holdsDataFolder(join(data, "..", "tiller-other"), data)).toBe(false)
+})
+
 // Bug: a Codex thread with no folder runs in the home folder, and the auto
 // mode lets its agent write each file there, so it can plant a hook in a
 // repository that the owner's git then runs outside the sandbox (runner
@@ -879,7 +1007,7 @@ test("a Codex thread with no folder takes the read-only sandbox in the auto mode
       startTurn("t4", answer("t4", "And again.")),
     ],
     record.sink,
-    { options: () => ({ model: "", mode }), folderless: true },
+    { options: () => ({ model: "", mode }), holdsData: () => true },
   )
   const params = (method: string) =>
     receivedBy(dir)
@@ -1335,6 +1463,7 @@ test("no event or failure line of a Codex thread holds its bearer token", async 
           thread: "http://127.0.0.1:9/mcp/thread",
           pr: "http://127.0.0.1:9/mcp/pr",
           chat: "http://127.0.0.1:9/mcp/chat",
+          automations: "http://127.0.0.1:9/mcp/automations",
         },
         token,
         redact: registry.redact,

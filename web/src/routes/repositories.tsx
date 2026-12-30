@@ -1,63 +1,54 @@
-// The repositories of the thread list and the host, with the current
-// profile image of each repository when the host is paired.
+// The repositories of the thread list and of the runner.
 import {
   CLAUDE_PROVIDER,
   modeName,
-  placeDefault,
   repositoryMode,
-  shortAge,
+  TRUST_RUNNER_DOWN,
+  trustFolder,
   type AppSettings,
-  type RunsOn,
-} from "@jrnxf/agents/chat/client"
-import { useQuery } from "@tanstack/react-query"
-import { Link } from "@tanstack/react-router"
+} from "@jrnxf/tiller/chat/client"
+import { useQueryClient } from "@tanstack/react-query"
+import { PlusIcon } from "lucide-react"
 import * as React from "react"
 
 import {
-  HOST_SPEAKS,
-  RUNS_ON_LABELS,
+  appChooseFolder,
   useAppSettings,
+  type ChooseFolder,
 } from "@/api/new-thread-ports"
+import { useOwnMachine } from "@/api/own-machine"
 import {
-  repositoryImagesQuery,
-  repositoryMarksQuery,
-  sidebarQuery,
-} from "@/api/queries"
-import { repositoryRows, type RepositoryRow } from "@/api/workspace-view"
-import { useThreadListSnapshot } from "@/app/thread-list"
+  protocolClient,
+  protocolRepositoriesQuery,
+  useRunnerFolders,
+} from "@/api/protocol-source"
+import { readsMacRunner } from "@/api/runner-settings"
+import { type RepositoryRow } from "@/api/workspace-view"
+import { useRepositoryRows } from "@/app/repository-rows"
+import { GitCommandsGroup } from "@/components/git-commands-setting"
+import { MachineFolderGroups } from "@/components/machine-folders"
 import { PageHeader } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
+import { useSettings } from "@/components/settings/use-settings"
+import { TrustDialog } from "@/components/trust-dialog"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { toast } from "@/components/ui/toast"
 import { OpenGroupContext, WorkspaceColumn } from "@/components/workspace/parts"
-import { useMinute } from "@/hooks/use-minute"
-import { readsHost } from "@/lib/shell"
+import { useIsPhone } from "@/hooks/use-media-query"
 import { cn } from "@/lib/utils"
-
-import type { ApiProfileImage } from "@platform/http/api-types"
 
 /**
  * The columns: the mark, the name, where threads run, the default mode, the
- * image, the open threads. A narrow window hides the mode and the image.
+ * open threads. A narrow window hides the mode.
  */
 const columns =
-  "grid grid-cols-[1rem_minmax(0,1fr)_7rem_4rem] items-center gap-x-3 sm:grid-cols-[1rem_minmax(0,1fr)_7.5rem_7.5rem_9rem_4rem]"
+  "grid grid-cols-[1rem_minmax(0,1fr)_7rem_4rem] items-center gap-x-3 sm:grid-cols-[1rem_minmax(0,1fr)_7.5rem_7.5rem_4rem]"
 
 /** A cell that a narrow window hides. */
 const wideCell = "hidden truncate text-xs text-muted-foreground sm:block"
 
 const head = "truncate text-xs font-medium text-muted-foreground"
-
-/**
- * The route params of a repository name. The name keeps each slash after
- * the first (`group/sub/app`), and the router encodes it as one segment.
- */
-function repositoryParams(repository: string): { owner: string; name: string } {
-  const slash = repository.indexOf("/")
-  return slash === -1
-    ? { owner: repository, name: "" }
-    : { owner: repository.slice(0, slash), name: repository.slice(slash + 1) }
-}
 
 /**
  * The default mode of the new threads of a row: its own setting, else the
@@ -70,73 +61,16 @@ function modeOf(settings: AppSettings, row: RepositoryRow): string {
   )
 }
 
-function ReadyAge({ createdAt }: { createdAt: string }) {
-  const now = useMinute()
-  return (
-    <time dateTime={createdAt} title={new Date(createdAt).toLocaleString()}>
-      {shortAge(now - Date.parse(createdAt))}
-    </time>
-  )
-}
-
-type ImageStatus = ApiProfileImage | { state: "waits" } | null | undefined
-
-function ImageCell({ row, image }: { row: RepositoryRow; image: ImageStatus }) {
-  if (!readsHost) {
-    return (
-      <span
-        data-slot="pair-hub"
-        title="Pair a hub to see this."
-        className={wideCell}
-      >
-        Pair a hub to see this.
-      </span>
-    )
-  }
-  if (row.repository === null) {
-    return <span className={wideCell}>—</span>
-  }
-  if (image === undefined)
-    return <Skeleton className="hidden h-3 w-16 sm:block" />
-  return (
-    <Link
-      to="/repositories/$owner/$name"
-      params={repositoryParams(row.repository)}
-      data-slot="repository-image"
-      data-state={image?.state}
-      className={cn(
-        "relative z-10 hidden w-fit truncate rounded-sm text-xs outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 sm:block",
-        image?.state === "waits"
-          ? "text-attn"
-          : image?.state === "building"
-            ? "text-live"
-            : "text-muted-foreground",
-      )}
-    >
-      {image === null ? (
-        "Unavailable"
-      ) : image.state === "waits" ? (
-        "Waits for you"
-      ) : image.state === "building" ? (
-        "Building"
-      ) : image.state === "ready" ? (
-        <>
-          Ready · <ReadyAge createdAt={image.createdAt} />
-        </>
-      ) : (
-        "None"
-      )}
-    </Link>
-  )
-}
-
 /**
- * The name of a row. A repository opens its settings page, and the link
- * covers the row. A folder with no repository has no page (spec 5.14).
+ * The name of a row. A repository opens its detail in the settings dialog,
+ * and the button covers the row. A folder with no repository has no detail
+ * (spec 5.14).
  */
 function RowName({ row }: { row: RepositoryRow }) {
-  const name = "truncate text-ui font-medium"
-  if (row.repository === null) {
+  const settings = useSettings()
+  const name = "truncate text-left text-ui font-medium"
+  const repository = row.repository
+  if (repository === null) {
     return (
       <span className={name} title={row.key}>
         {row.label}
@@ -144,9 +78,15 @@ function RowName({ row }: { row: RepositoryRow }) {
     )
   }
   return (
-    <Link
-      to="/repositories/$owner/$name/settings"
-      params={repositoryParams(row.repository)}
+    <button
+      type="button"
+      onClick={() =>
+        settings.go({
+          kind: "section",
+          section: "repositories",
+          detail: repository,
+        })
+      }
       data-slot="repository-settings-link"
       title={row.key}
       aria-label={`The settings of ${row.label}`}
@@ -156,22 +96,13 @@ function RowName({ row }: { row: RepositoryRow }) {
       )}
     >
       {row.label}
-    </Link>
+    </button>
   )
 }
 
-function Row({
-  row,
-  runsOn,
-  mode,
-  image,
-}: {
-  row: RepositoryRow
-  runsOn: RunsOn
-  mode: string
-  image: ImageStatus
-}) {
+function Row({ row, mode }: { row: RepositoryRow; mode: string }) {
   const open = React.useContext(OpenGroupContext)
+  const machine = useOwnMachine(row.machine)
   return (
     <li
       data-slot="repository-row"
@@ -181,15 +112,18 @@ function Row({
         "group/row relative h-9.5 rounded-md px-2 hover:bg-muted/60",
       )}
     >
-      <RepoMark label={row.label} repository={row.repository ?? undefined} />
+      <RepoMark
+        label={row.label}
+        repository={row.repository ?? undefined}
+        machine={row.machine}
+      />
       <RowName row={row} />
       <span className="truncate text-xs text-muted-foreground">
-        {RUNS_ON_LABELS[runsOn]}
+        {machine.label}
       </span>
       <span data-slot="repository-mode" className={wideCell}>
         {mode}
       </span>
-      <ImageCell row={row} image={image} />
       <span className="relative z-10 flex h-full items-center justify-end">
         <span
           data-slot="repository-open"
@@ -227,55 +161,181 @@ function Head() {
       <span className={head}>Repository</span>
       <span className={head}>New threads run on</span>
       <span className={cn(head, "hidden sm:block")}>Default mode</span>
-      <span className={cn(head, "hidden sm:block")}>Image</span>
       <span className={cn(head, "text-right")}>Open</span>
     </div>
   )
 }
 
-function useProfileWaits() {
-  const { data } = useQuery({
-    ...sidebarQuery,
-    enabled: readsHost,
-    select: (sidebar) =>
-      sidebar.profiles.map((need) => need.repository.toLowerCase()),
+/** The line when the runner does not answer "Trust and add". */
+const ADD_RUNNER_DOWN =
+  "The runner did not answer. Add it again when it answers."
+
+/** A step of "Add a repository" that can fail, with a toast of its own. */
+type AddStep = "folder" | "add" | "list"
+
+/** The id of the toast that each step shows now, if any. */
+const shownToast: Partial<Record<AddStep, string>> = {}
+
+/**
+ * The number of the last "Trust and add" that reached its toasts. It sits
+ * beside `shownToast`, so an add on a screen the owner left and came back to
+ * still sees the newer add.
+ */
+let latestAdd = 0
+
+/** Closes the toast of a step, if one shows. */
+function closeAddToast(step: AddStep) {
+  const id = shownToast[step]
+  if (id === undefined) return
+  delete shownToast[step]
+  toast.close(id)
+}
+
+/**
+ * Why an add or the list read after it failed, in a toast: it shows at any
+ * scroll of the list, it moves no row, and it has a Close button. It stays
+ * until Close, because a failed add puts no row in the list, and a screen
+ * reader reads it at once. A repeat closes the old toast and adds a new one
+ * with a new id, so it shows again and is read out again, and one Close
+ * still clears it.
+ */
+function addFailed(step: AddStep, title: string, failure: unknown) {
+  closeAddToast(step)
+  shownToast[step] = toast.add({
+    title,
+    description: failure instanceof Error ? failure.message : String(failure),
+    timeout: 0,
+    priority: "high",
   })
-  return React.useMemo(() => new Set(data), [data])
+}
+
+/**
+ * "Add a repository" (thread screens issue 12, item 4): the folder dialog,
+ * then "Trust this folder?", then the runner's mark. The new row comes from
+ * the list read again. A source with no list hides the button.
+ */
+function AddRepository({ chooseFolder }: { chooseFolder: ChooseFolder }) {
+  const queries = useQueryClient()
+  const phone = useIsPhone()
+  const [folder, setFolder] = React.useState<string | null>(null)
+  const [pending, setPending] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
+
+  async function choose() {
+    try {
+      const picked = await chooseFolder()
+      // The dialog opened, also when the owner cancels it, so an old failure
+      // to open it no longer holds.
+      closeAddToast("folder")
+      if (picked === null) return
+      setError(null)
+      setFolder(picked)
+    } catch (failure) {
+      addFailed("folder", "The folder dialog did not open.", failure)
+    }
+  }
+
+  async function trust(path: string) {
+    if (pending) return
+    setPending(true)
+    setError(null)
+    const client = await protocolClient()
+    const outcome =
+      client === null
+        ? ({ kind: "start" } as const)
+        : await trustFolder(path, (one) => client.addRepository(one, true))
+    setPending(false)
+    if (outcome.kind === "stay") {
+      setError(outcome.message)
+      return
+    }
+    // An older add whose list read ends later must not close the toasts of
+    // this one. A "stay" touches no toast, so it takes no number.
+    const run = ++latestAdd
+    setFolder(null)
+    if (outcome.kind === "close") {
+      addFailed(
+        "add",
+        "The repository was not added.",
+        outcome.message === TRUST_RUNNER_DOWN
+          ? ADD_RUNNER_DOWN
+          : outcome.message,
+      )
+    }
+    // The new row comes from the list read again. A read that fails keeps
+    // the last rows and the button, and says so in a toast, unless the add
+    // failed first: its toast says more, and a runner that is down fails
+    // both.
+    await queries.invalidateQueries(protocolRepositoriesQuery)
+    const read = queries.getQueryState(protocolRepositoriesQuery.queryKey)
+    if (outcome.kind === "close") return
+    // A newer add started while this read ran: its outcome rules the
+    // toasts.
+    if (run !== latestAdd) return
+    // The add worked, so an old "not added" leaves, also when the read
+    // failed. With a read that worked it leaves in the frame of the new row.
+    closeAddToast("add")
+    if (read?.status === "error") {
+      addFailed("list", "The list did not load again.", read.error)
+      return
+    }
+    // The read worked: the new row shows, so an old read failure leaves
+    // with it.
+    closeAddToast("list")
+  }
+
+  return (
+    <>
+      {/* On a phone only the plus shows, with the same name: the words do
+          not fit beside the title there. */}
+      {phone ? (
+        <Button
+          variant="outline"
+          size="icon-sm"
+          data-slot="add-repository"
+          aria-label="Add a repository"
+          onClick={() => void choose()}
+        >
+          <PlusIcon aria-hidden />
+        </Button>
+      ) : (
+        <Button
+          variant="outline"
+          size="sm"
+          data-slot="add-repository"
+          onClick={() => void choose()}
+        >
+          Add a repository
+        </Button>
+      )}
+      <TrustDialog
+        folder={folder}
+        action="Trust and add"
+        slot="add-repository-trust"
+        pending={pending}
+        error={error}
+        onCancel={() => setFolder(null)}
+        onTrust={(path) => void trust(path)}
+      />
+    </>
+  )
 }
 
 export function RepositoriesScreen() {
-  const waits = useProfileWaits()
-  const snapshot = useThreadListSnapshot()
-  const { data: marks, isPending: marksPending } = useQuery({
-    ...repositoryMarksQuery,
-    enabled: readsHost,
-  })
+  const { rows, settled } = useRepositoryRows()
   const settings = useAppSettings()
-  const { data: images, isError } = useQuery({
-    ...repositoryImagesQuery,
-    enabled: readsHost,
-  })
-  const rows = React.useMemo(
-    () =>
-      repositoryRows(snapshot.groups, [
-        ...(marks ?? []).map((mark) => mark.repository),
-        ...Object.keys(images ?? {}),
-        ...waits,
-      ]),
-    [snapshot.groups, marks, images, waits],
-  )
-  function imageFor(row: RepositoryRow): ImageStatus {
-    const key = row.repository?.toLowerCase()
-    if (!key) return null
-    if (waits.has(key)) return { state: "waits" }
-    if (isError) return null
-    return images === undefined ? undefined : (images[key] ?? { state: "none" })
-  }
-  if (!snapshot.loaded || (readsHost && marksPending))
-    return <RepositoriesSkeleton />
+  // Null when the source has no runner list: then "Add a repository" hides.
+  const runnerFolders = useRunnerFolders()
+  // The rows wait for each read of them, so none comes in under the
+  // owner's pointer.
+  if (!settled) return <RepositoriesSkeleton />
   return (
     <div data-screen="repositories" className="flex h-full min-h-0 flex-col">
-      <PageHeader title="Repositories" />
+      <PageHeader title="Repositories">
+        {runnerFolders !== null && appChooseFolder !== null && (
+          <AddRepository chooseFolder={appChooseFolder} />
+        )}
+      </PageHeader>
       <WorkspaceColumn>
         {rows.length === 0 ? (
           <p
@@ -290,21 +350,14 @@ export function RepositoriesScreen() {
             <Head />
             <ul className="flex flex-col">
               {rows.map((row) => (
-                <Row
-                  key={row.key}
-                  row={row}
-                  runsOn={placeDefault(
-                    settings,
-                    row.repository ?? undefined,
-                    HOST_SPEAKS,
-                  )}
-                  mode={modeOf(settings, row)}
-                  image={imageFor(row)}
-                />
+                <Row key={row.key} row={row} mode={modeOf(settings, row)} />
               ))}
             </ul>
           </>
         )}
+        {/* The approvals live on the runner of this Mac (runner spec 5.11). */}
+        {readsMacRunner && <GitCommandsGroup className="mt-6" />}
+        <MachineFolderGroups className="mt-6" />
       </WorkspaceColumn>
     </div>
   )
@@ -327,7 +380,6 @@ export function RepositoriesSkeleton() {
             <Skeleton className="h-3.5 w-36" />
             <Skeleton className="h-3 w-16" />
             <Skeleton className="hidden h-3 w-14 sm:block" />
-            <Skeleton className="hidden h-3 w-20 sm:block" />
             <Skeleton className="h-3.5 w-4 justify-self-end" />
           </div>
         ))}

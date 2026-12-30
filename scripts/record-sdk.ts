@@ -2,11 +2,10 @@
 // Usage: bun run scripts/record-sdk.ts [--raw <folder>] [name...]
 //        bun run scripts/record-sdk.ts --rescrub <folder>
 //
-// This is a development tool, not the service. It runs under the stored
+// This is a development tool, not a part of the runner. It runs under the stored
 // Claude login of the development machine: it removes every CLAUDE* and
 // ANTHROPIC* variable from the child env and sets no config directory, as
-// the checks C1 and C2 did. The service builds its env and its config
-// directory differently (spec 5.11).
+// the checks C1 and C2 did.
 //
 // Each stream is scrubbed (scripts/scrub.ts) and written to
 // tests/fixtures/sdk/<name>.jsonl, one SDK message per line. The script
@@ -25,8 +24,8 @@ import {
   type SDKUserMessage,
   type SessionStore,
 } from "@anthropic-ai/claude-agent-sdk"
-import { threadLinkPrefix } from "@jrnxf/agents/chat/protocol"
-import { type UserContent } from "@jrnxf/agents/chat/server"
+import { threadLinkPrefix } from "@jrnxf/tiller/chat/protocol"
+import { type UserContent } from "@jrnxf/tiller/chat/server"
 import { randomUUID } from "node:crypto"
 import {
   mkdirSync,
@@ -61,7 +60,7 @@ import {
   type PathRule,
 } from "./scrub"
 
-import type { ThreadSummary } from "@jrnxf/agents/chat/protocol"
+import type { ThreadSummary } from "@jrnxf/tiller/chat/protocol"
 
 const model = "claude-haiku-5-5"
 const fixtureDir = join(import.meta.dir, "..", "tests", "fixtures", "sdk")
@@ -798,6 +797,7 @@ async function recordThreadList(): Promise<void> {
     state: () => null,
     log: () => null,
     startsLater: () => false,
+    search: () => ({ hits: [], more: false }),
     command: refused,
     driver: () => null,
     modeOf: () => null,
@@ -809,6 +809,24 @@ async function recordThreadList(): Promise<void> {
       put: refused,
       discard: refused,
       record: refused,
+    },
+    automations: {
+      api: {
+        list: refused,
+        read: refused,
+        settings: refused,
+        create: refused,
+        change: refused,
+        act: refused,
+        remove: refused,
+      },
+      record: refused,
+    },
+    note: async () => false,
+    quiet: async () => false,
+    repositories: {
+      list: () => [],
+      trusted: () => ({ kind: "untrusted" }),
     },
     children: makeChildren({
       threads: () => threads,
@@ -825,6 +843,8 @@ async function recordThreadList(): Promise<void> {
             mode: "default",
             modes: claudeModes,
             parent: null,
+            asked: null,
+            automation: null,
           }
         : null,
   })

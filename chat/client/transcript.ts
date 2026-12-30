@@ -5,7 +5,6 @@ import { formatDuration } from "./duration"
 
 import type { TokenCounts } from "../protocol"
 import type { StreamStep } from "./run-stream"
-import type { Turn } from "./turns"
 
 /* ------------------------------------------------------------------
    Approval cards
@@ -25,7 +24,7 @@ export type ApprovalCardState = "open" | "answered"
  * call after a dropped one says it: that call runs only after the resume.
  *
  * Only a stored approval (an `approval` event) opens a card. The
- * approval.request before it only sets `approvalRequested`. When the service
+ * approval.request before it only sets `approvalRequested`. When the runner
  * approves a call by itself, it stores an approved row but sends no
  * `approval` event, so that call shows no card.
  */
@@ -69,50 +68,9 @@ export function effectLines(effect: string | null): string[] {
     .filter((line) => line !== "")
 }
 
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-const MONTHS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-]
-const WEEK_MS = 7 * 86_400_000
-
-const pad = (n: number) => String(n).padStart(2, "0")
-
-/** "Fri 14:17" in the last week, "12 Nov 16:20" before it. Local time. */
-export function timeLabel(iso: string, now: number): string {
-  const date = new Date(iso)
-  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`
-  return now - date.getTime() < WEEK_MS
-    ? `${WEEKDAYS[date.getDay()]} ${time}`
-    : `${date.getDate()} ${MONTHS[date.getMonth()]} ${time}`
-}
-
-/** "Haiku" for "claude-haiku-5-5". An id with no known family stays as it is. */
-export function modelName(model: string): string {
-  const family = /(?:^|-)(opus|sonnet|haiku|fable)(?:-|$)/.exec(model)?.[1]
-  return family === undefined
-    ? model
-    : family.charAt(0).toUpperCase() + family.slice(1)
-}
-
-/** "4m 12s", as the run feed writes it. */
-export function minutesLabel(ms: number): string {
-  return formatDuration(ms / 1000)
-}
-
 /**
  * The skill that a message calls (spec 5.4): the text starts with `/name`,
- * and `name` is in the list of the run. The service puts one space before
+ * and `name` is in the list of the run. The runner puts one space before
  * every other `/`, so an escaped text never matches and stays text.
  * `rest` is the text after the name.
  */
@@ -124,14 +82,6 @@ export function skillCall(
   if (name === undefined || !skills.has(name)) return null
   // The composer puts one space after the name. The rest stays as sent.
   return { name, rest: text.slice(name.length + 1).replace(/^ /, "") }
-}
-
-/** The id of the transcript item that shows a step: its turn. */
-export function itemIdOfStep(turns: readonly Turn[], step: number): string {
-  return (
-    turns.find((t) => t.steps.some((s) => s.step === step))?.id ??
-    `turn-${step}`
-  )
 }
 
 /* ------------------------------------------------------------------

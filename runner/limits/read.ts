@@ -1,7 +1,7 @@
 import { planLimits } from "."
 import { codexAnsweredNotReady, codexProvider } from "../providers/codex"
 
-import type { PlanLimits } from "@jrnxf/agents/chat/protocol"
+import type { PlanLimits } from "@jrnxf/tiller/chat/protocol"
 
 /**
  * The answer of `GET /v1/limits`. The Codex probe reads the limits with the

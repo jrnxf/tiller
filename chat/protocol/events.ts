@@ -1,9 +1,9 @@
-// The run events of the chat protocol: what the runner tells the rest of the
-// service and each chat client about a run (spec 5.4). The mapper in
-// platform/runtime makes them from SDK messages. They are plain JSON, so the
-// event log, the SSE stream, the fake runner and the browser can share them.
-// This file imports nothing from the platform (the chat-wall lint rule), so
-// no app that imports the protocol door needs the SDK or agents code.
+// The run events of the chat protocol: what the runner tells each chat client
+// about a run (spec 5.4). The mapper of chat/server makes them from SDK
+// messages. They are plain JSON, so the log, the stream, the fake runner and
+// the browser can share them. This file imports nothing from outside chat/
+// (the chat-wall lint rule), so no app that imports the protocol door needs
+// the SDK or tiller code.
 //
 // Left out on purpose:
 // - Tool input deltas (input_json_delta), except the command of a Bash
@@ -17,9 +17,7 @@
 // - The usage snapshot on each assistant message. The SDK sends the
 //   output count of the message start there, so step.usage reads the final
 //   message_delta.
-// - A live cost during a query. Cost arrives with each result. The budget
-//   (spec 5.10) estimates the open query from its step.usage events
-//   (platform/budget/rules.ts).
+// - A live cost during a query. Cost arrives with each result.
 
 import type { Note } from "./session"
 
@@ -223,6 +221,10 @@ export type ResultEvent = {
 export type BackgroundAgentsEvent = {
   type: "background.agents"
   count: number
+  /** The tool call ids of the Agent calls that run now. An older log has none. */
+  ids?: string[]
+  /** How the calls that left the ids ended. Absent: well, or none left. */
+  end?: "error" | "stopped"
 }
 
 /** The session store failed to save a part of the transcript. */
@@ -258,6 +260,8 @@ export type SteerEvent = {
   attachments?: AttachmentRef[]
   /** The owner's notes that the steer sent (notes spec 5.2). */
   notes?: Note[]
+  /** The time zone of the device that sent it (`Draft`). */
+  timeZone?: string
   /**
    * The `Attached:` lines of its files in the sandbox. A Send now after a
    * restart sends them again (spec 5.3).
@@ -323,7 +327,7 @@ export type NoteEvent = {
 }
 
 /**
- * The end marker of a cancelled run (spec 5.8). The service writes it, not
+ * The end marker of a cancelled run (spec 5.8). The runner writes it, not
  * the runner: a queued run and a waiting run have no stream. It comes after
  * the last event of the stream, so the transcript ends with it.
  */
@@ -404,28 +408,6 @@ export type ApprovalOption = {
 export type ChangeSummary = { files: number; added: number; removed: number }
 
 /**
- * One changed file of a card, for its review. The card holds the summary,
- * and GET /api/approvals/:id/changes gives the files.
- */
-export type FileChange = {
-  path: string
-  /** A rename is a delete and an add. */
-  status: "added" | "modified" | "deleted" | "type_changed"
-  /** The lines added and removed. Null for a binary file. */
-  added: number | null
-  removed: number | null
-  /**
-   * The unified diff of the file with every line as context, from its first
-   * `@@` line, so the old and the new text both come from it. Empty for a
-   * change with no line, such as a new empty file or a mode change. Null
-   * when `omitted` says why.
-   */
-  patch: string | null
-  /** Why the patch is not here: a binary file, or a file over a cap. */
-  omitted: "binary" | "large" | null
-}
-
-/**
  * A piece of a text of a card: a run of plain text, or one hidden
  * character (a control, a bidi or a zero-width character) that the app
  * draws as a chip with its code point. Model text is always a string
@@ -450,7 +432,7 @@ export type ApprovalParts = {
 }
 
 /**
- * The service stored an approval for an `ask` call, and the owner can answer
+ * The runner stored an approval for an `ask` call, and the owner can answer
  * it. It comes after the result of the turn. The approval.request event of
  * the mapper only says that the call was deferred.
  */
@@ -594,7 +576,7 @@ export type QuestionUpdateEvent =
 
 /**
  * The model proxy of the run refused a request of `claude` in the sandbox
- * (M4 6.11, the Log rule). The service writes it from the host, so it is
+ * (M4 6.11, the Log rule). The runner writes it from the host, so it is
  * not a claim of the sandbox. It holds no credential and no request body.
  */
 export type ModelRefusalEvent = {
@@ -628,12 +610,12 @@ export type ModelSpendEvent = {
 }
 
 /**
- * The service saw the container of the run change state (interactive
+ * The runner saw the container of the run change state (interactive
  * session spec 5.7). `starting`: an open of the workspace began, at the
  * first stream or at the start after a wait. `running`: `claude` is
  * attached to the container. `stopped`: the run waits, and its container
- * stopped. The service writes it from the host (platform/runs/workspace.ts),
- * never from the stream of `claude`, so code in the sandbox cannot forge it.
+ * stopped. The runner writes it from the host, never from the stream of
+ * `claude`, so code in the sandbox cannot forge it.
  * After the end of the run, `ApiRun.workspace` gives the state.
  */
 export type SandboxEvent = {
@@ -645,8 +627,7 @@ export type SandboxState = "starting" | "running" | "stopped"
 
 /**
  * What a process in the sandbox reaches through the egress proxy (M4 6.8).
- * The type lives here, as the protocol imports nothing from the platform.
- * `platform/sandbox/network.ts` holds the rules of the levels.
+ * The type lives here, as the protocol imports nothing from outside chat/.
  */
 export type NetworkLevel = "none" | "limited" | "full"
 
@@ -669,7 +650,7 @@ export type SandboxNetworkEvent = {
  * profile with no approval, so the run gets the defaults. `changed`: the
  * default branch holds other content than the approved profile, which the
  * run gets. `building`: the start builds the image of the profile (3.6),
- * at any start. The service writes it from the host, as `sandbox`.
+ * at any start. The runner writes it from the host, as `sandbox`.
  */
 export type SandboxProfileEvent = {
   type: "sandbox.profile"
@@ -716,7 +697,7 @@ export type CheckStepRecord = {
 
 /**
  * One run of the check of the repository (run profile spec 3.5): from the
- * tool check.run, or from the gate of pr.open. The service writes it from the
+ * tool check.run, or from the gate of pr.open. The runner writes it from the
  * host, as `chat.show`. The transcript shows it at the call `toolUseId`.
  */
 export type CheckEvent = {
@@ -746,7 +727,7 @@ export type PlanEvent = {
   note?: string
 }
 
-/** A line that the service writes into the stream of a live run. */
+/** A line that the runner writes into the stream of a live run. */
 export type ServiceLineEvent =
   | ChatShowEvent
   | CheckEvent

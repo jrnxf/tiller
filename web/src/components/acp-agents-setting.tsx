@@ -8,7 +8,7 @@
 import {
   parseAcpAgentDraft,
   type AcpAgentDraft,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 import { useQueryClient } from "@tanstack/react-query"
 import * as React from "react"
 
@@ -39,7 +39,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
 
-import type { ProviderInfo } from "@jrnxf/agents/chat/protocol"
+import type { ProviderInfo } from "@jrnxf/tiller/chat/protocol"
 
 /** The text under the environment field (issue 11). */
 export const ENV_NOTE =

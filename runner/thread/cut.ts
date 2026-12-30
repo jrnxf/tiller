@@ -6,7 +6,7 @@ import {
   eventBytes,
   type Cut,
   type ResultEvent,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 /** One KiB. */
 const KIB = 1024

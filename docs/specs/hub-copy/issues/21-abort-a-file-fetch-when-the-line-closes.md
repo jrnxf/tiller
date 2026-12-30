@@ -1,6 +1,6 @@
 # A file fetch finds a closed line only through a 1s check
 
-Status: open. Found in the review of PR 786. Not built.
+Status: built in PR 977. Found in the review of PR 786.
 
 Spec: [the hub copy](../spec.md), section 5.10, files.
 

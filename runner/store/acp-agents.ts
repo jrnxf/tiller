@@ -7,7 +7,7 @@ import { asc, eq } from "drizzle-orm"
 import { run } from "./run"
 import { acpAgents, runnerReceipts } from "./schema"
 
-import type { Receipt } from "@jrnxf/agents/chat/protocol"
+import type { Receipt } from "@jrnxf/tiller/chat/protocol"
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
 
 /** One choice of the last session of an agent: a mode or a model. */

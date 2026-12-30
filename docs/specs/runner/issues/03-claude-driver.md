@@ -10,7 +10,7 @@ Wave 2. Spec: [the runner](../spec.md), section 5.3.
 2. A fake driver that plays a script of events, for the tests of the runner.
 3. The Claude driver in `runner/drivers/claude/`, over `@anthropic-ai/claude-agent-sdk`:
    - One `query()` in streaming input mode for each live turn. `steer` pushes a user message with priority `next`. `stop` calls `Query.interrupt()`.
-   - The events come from `createEventMapper` of `@jrnxf/agents/chat/server`. The driver imports nothing from `platform/` and passes no `costWeight`, so each weight is 0 (spec section 5.3).
+   - The events come from `createEventMapper` of `@jrnxf/tiller/chat/server`. The driver imports nothing from `platform/` and passes no `costWeight`, so each weight is 0 (spec section 5.3).
    - The session id goes out through `saved`. A later turn and `resume` start on that session.
    - The permission mode of the thread goes in the options when the owner set one. Else no mode goes in, and Claude decides (spec rule 5).
    - `settingSources` holds `user`, `project` and `local`, the default of the SDK (spec section 5.3). The trust step belongs to the spec of the thread screens.

@@ -1,5 +1,5 @@
 {
-  "name": "@jrnxf/agents-desktop",
+  "name": "@jrnxf/tiller-desktop",
   "private": true,
   "type": "module",
   "main": "dist/main.js",

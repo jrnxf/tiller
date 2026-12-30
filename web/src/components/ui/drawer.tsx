@@ -1,6 +1,7 @@
 import { Drawer as DrawerPrimitive } from "@base-ui/react/drawer"
 import * as React from "react"
 
+import { NestedBackdropContext } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 
 // A bottom sheet of the phone on the Base UI Drawer: it follows the finger
@@ -55,7 +56,7 @@ function DrawerContent({
             data-slot="drawer-grab"
             className="mx-auto mt-2 h-[5px] w-9 shrink-0 rounded-full bg-foreground/10"
           />
-          {children}
+          <NestedBackdropContext value>{children}</NestedBackdropContext>
         </DrawerPrimitive.Popup>
       </DrawerPrimitive.Viewport>
     </DrawerPrimitive.Portal>

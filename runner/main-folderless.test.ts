@@ -1,8 +1,8 @@
 // The Codex wiring of `runner/main.ts`, through the real runner. No other
 // test imports `main.ts`: an import starts the runner. The driver takes
-// `folderless` as an optional flag, so a lost line there type checks and
+// `holdsData` as an optional flag, so a lost line there type checks and
 // gives a thread with no folder the workspace-write sandbox again.
-import { PROTOCOL_VERSION } from "@jrnxf/agents/chat/protocol"
+import { PROTOCOL_VERSION } from "@jrnxf/tiller/chat/protocol"
 import { afterEach, expect, test } from "bun:test"
 import {
   existsSync,
@@ -132,9 +132,9 @@ test("a Codex thread with no folder starts Codex in the read-only sandbox", asyn
         GH_TOKEN: undefined,
         GITHUB_TOKEN: undefined,
         SHELL: "",
-        AGENTS_RUNNER_DATA: data,
-        AGENTS_RUNNER_LOGS: join(folder, "logs"),
-        AGENTS_RUNNER_FAKE_SCRIPT: script,
+        TILLER_RUNNER_DATA: data,
+        TILLER_RUNNER_LOGS: join(folder, "logs"),
+        TILLER_RUNNER_FAKE_SCRIPT: script,
       },
       stdout: "pipe",
       stderr: "pipe",

@@ -6,7 +6,7 @@ import {
   wholeFiles,
   withWholeText,
   type StreamStep,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 import { useQuery } from "@tanstack/react-query"
 import * as React from "react"
 

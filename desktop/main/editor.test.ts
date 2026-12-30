@@ -87,6 +87,13 @@ const SHARED = [
   },
 ]
 const OWNED_THREAD = "00000000-0000-4000-8000-0000000000ea"
+/** Folders of the repository with a `.git` that git does not read. */
+const STRAY = [
+  { thread: "00000000-0000-4000-8000-0000000000eb", name: "link" },
+  { thread: "00000000-0000-4000-8000-0000000000ec", name: "empty" },
+]
+const WORKTREE_THREAD = "00000000-0000-4000-8000-0000000000ed"
+const FIFO_THREAD = "00000000-0000-4000-8000-0000000000ee"
 const fromApp = { senderFrame: { origin: "app://app", parent: null } }
 
 let root: string
@@ -101,8 +108,8 @@ beforeAll(async () => {
   root = await realpath(await mkdtemp(join(os.tmpdir(), "desktop-editor-")))
   repo = join(root, "repo")
   outside = join(root, "outside")
-  await mkdir(join(repo, ".git"), { recursive: true })
   await mkdir(join(repo, "web"), { recursive: true })
+  gitInit(repo)
   await mkdir(outside, { recursive: true })
   await mkdir(join(repo, "other"), { recursive: true })
   await writeFile(join(repo, "web", "a.ts"), "a")
@@ -133,9 +140,7 @@ beforeAll(async () => {
   // A home folder that is a dotfiles repository, with a plain folder in it.
   dotfiles = join(root, "home")
   await mkdir(dotfiles)
-  realChildProcess.execFileSync("git", ["init", "-q", dotfiles], {
-    env: GIT_ENV,
-  })
+  gitInit(dotfiles)
   await mkdir(join(dotfiles, ".ssh"), { recursive: true })
   await mkdir(join(dotfiles, "proj"), { recursive: true })
   await writeFile(join(dotfiles, ".ssh", "id_ed25519"), "k")
@@ -144,27 +149,63 @@ beforeAll(async () => {
   await writeFile(join(dotfiles, "proj", ".zshrc"), "z")
   // A home folder with no `.git`, in a folder that holds one.
   bareHome = join(root, "up", "home")
-  await mkdir(join(root, "up", ".git"), { recursive: true })
   await mkdir(bareHome, { recursive: true })
+  gitInit(join(root, "up"))
   await writeFile(join(root, "up", "secret.ts"), "s")
   await writeFile(join(bareHome, "notes.md"), "n")
-  // Folders that other users can write, each with a dangling `.git` link:
-  // `/private/tmp` and `/Users/Shared` have the mode 1777.
+  // Folders that other users can write, each with a `.git`: `/private/tmp`
+  // and `/Users/Shared` have the mode 1777.
   for (const { name, mode } of SHARED) {
     await mkdir(join(root, name, "x"), { recursive: true })
     await writeFile(join(root, name, "other.txt"), "o")
-    await symlink(join(root, "nowhere"), join(root, name, ".git"))
+    gitInit(join(root, name))
     await chmod(join(root, name, "x"), 0o755)
     await chmod(join(root, name), mode)
   }
   // A folder with a `.git` that holds the mount point of a disk image.
   await mkdir(join(root, "owned", "mnt"), { recursive: true })
   await writeFile(join(root, "owned", "other.txt"), "o")
-  await symlink(join(root, "nowhere"), join(root, "owned", ".git"))
+  gitInit(join(root, "owned"))
   await chmod(join(root, "owned"), 0o755)
+  // Below the top of the repository, a dangling `.git` link and an empty
+  // `.git` folder, which git passes over.
+  for (const { name } of STRAY) {
+    await mkdir(join(repo, "stray", name, "x"), { recursive: true })
+    await writeFile(join(repo, "stray", name, "x", "a.ts"), "a")
+  }
+  await symlink(join(root, "nowhere"), join(repo, "stray", "link", ".git"))
+  await mkdir(join(repo, "stray", "empty", ".git"))
+  // A linked worktree whose `.git` file names its folder by a relative path.
+  const commit = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+  git([...commit, "-C", repo, "commit", "-q", "--allow-empty", "-m", "i"])
+  git(["-C", repo, "worktree", "add", "-q", "--detach", join(root, "wt")])
+  await writeFile(
+    join(root, "wt", ".git"),
+    "gitdir: ../repo/.git/worktrees/wt\n",
+  )
+  await mkdir(join(root, "wt", "sub"))
+  await writeFile(join(root, "wt", "sub", "c.ts"), "c")
+  // A repository whose `HEAD` is a FIFO, as another user can put in a
+  // shared folder. An open of it for reading waits for a writer.
+  await mkdir(join(root, "fifo", "x"), { recursive: true })
+  gitInit(join(root, "fifo"))
+  await rm(join(root, "fifo", ".git", "HEAD"))
+  realChildProcess.execFileSync("mkfifo", [join(root, "fifo", ".git", "HEAD")])
+  await writeFile(join(root, "fifo", "x", "a.ts"), "a")
   // A plain repository keeps its top under any umask.
-  await chmod(repo, 0o755)
-  await chmod(join(repo, "web"), 0o755)
+  for (const dir of [
+    repo,
+    join(repo, "web"),
+    join(repo, "stray"),
+    ...STRAY.flatMap(({ name }) => [
+      join(repo, "stray", name),
+      join(repo, "stray", name, "x"),
+    ]),
+    join(root, "wt"),
+    join(root, "wt", "sub"),
+  ]) {
+    await chmod(dir, 0o755)
+  }
   home = dotfiles
   // A summary from "Choose a folder" names no repository.
   runner = await startFakeRunner({
@@ -187,12 +228,26 @@ beforeAll(async () => {
         id: OWNED_THREAD,
         place: { folder: join(root, "owned", "mnt") },
       }),
+      ...STRAY.map(({ thread, name }) =>
+        fakeSummary({
+          id: thread,
+          place: { folder: join(repo, "stray", name, "x") },
+        }),
+      ),
+      fakeSummary({
+        id: FIFO_THREAD,
+        place: { folder: join(root, "fifo", "x") },
+      }),
+      fakeSummary({
+        id: WORKTREE_THREAD,
+        place: { folder: join(root, "wt", "sub") },
+      }),
       ...SHARED.map(({ thread, name }) =>
         fakeSummary({ id: thread, place: { folder: join(root, name, "x") } }),
       ),
     ],
   })
-  process.env.AGENTS_DESKTOP_RUNNER_SOCKET = runner.path
+  process.env.TILLER_DESKTOP_RUNNER_SOCKET = runner.path
   electron.reset()
   electron.appsFolder = apps
   await start({ webRoot: root, preload: "/p.cjs", dataDir: root, hidden: true })
@@ -207,10 +262,22 @@ beforeEach(() => {
 afterAll(async () => {
   void mock.module("node:child_process", () => realChildProcess)
   void mock.module("node:os", () => realOs)
-  delete process.env.AGENTS_DESKTOP_RUNNER_SOCKET
+  delete process.env.TILLER_DESKTOP_RUNNER_SOCKET
   await runner.stop()
   await rm(root, { recursive: true, force: true })
 })
+
+/** Runs git with no config of this Mac, and gives its output. */
+function git(args: string[]): string {
+  return realChildProcess
+    .execFileSync("git", args, { encoding: "utf8", env: GIT_ENV })
+    .trim()
+}
+
+/** Makes `dir` a repository. */
+function gitInit(dir: string): void {
+  git(["init", "-q", dir])
+}
 
 function open(request: Record<string, unknown>): Promise<unknown> {
   const handler = electron.handlers.get("shell:openInEditor")
@@ -285,6 +352,57 @@ test("an open call opens a file outside the thread's work tree", async () => {
   } finally {
     electron.appsFolder = apps
   }
+})
+
+// Git passes over a `.git` that it cannot read, such as a dangling link or
+// an empty folder, and names each Changes path from the real top. A walk
+// that stops at that `.git` reads `stray/link/x/a.ts` from
+// `repo/stray/link`, so the row shows "The file is gone.". A linked
+// worktree has a `.git` file that git reads, so its top stays there.
+test("a stray .git entry below the repository does not break a Changes row", async () => {
+  const rows = [
+    ...STRAY.map(({ thread, name }) => ({
+      thread,
+      folder: join(repo, "stray", name, "x"),
+      file: "a.ts",
+    })),
+    { thread: WORKTREE_THREAD, folder: join(root, "wt", "sub"), file: "c.ts" },
+  ]
+  for (const { thread, folder, file } of rows) {
+    // The top as the runner reads it (`locate` in runner/thread/changes.ts).
+    const top = git(["-C", folder, "rev-parse", "--show-toplevel"])
+    expect(
+      await open({
+        thread,
+        editor: "vscode",
+        path: relative(top, join(folder, file)),
+        base: "top",
+      }),
+    ).toEqual({ ok: true })
+  }
+  expect(launched).toEqual(
+    rows.map(({ folder, file }) => [
+      "-a",
+      join(apps, "vscode.app"),
+      join(folder, file),
+    ]),
+  )
+})
+
+// A `.git` folder with a FIFO for `HEAD` is no repository. A plain open of
+// the FIFO waits for a writer that never comes, so "Open in" never answers.
+test("a FIFO in a .git folder above the thread hangs Open in", async () => {
+  expect(
+    await open({
+      thread: FIFO_THREAD,
+      editor: "vscode",
+      path: "a.ts",
+      base: "top",
+    }),
+  ).toEqual({ ok: true })
+  expect(launched).toEqual([
+    ["-a", join(apps, "vscode.app"), join(root, "fifo", "x", "a.ts")],
+  ])
 })
 
 // A `#`, a `?` or a `%` that stays raw in the URL ends the path there, or

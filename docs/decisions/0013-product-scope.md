@@ -2,6 +2,8 @@
 
 Status: the owner made these picks on 2026-12-19, in a review of research on the tools of today. The owner approved the record for the repository on 2026-12-20.
 
+Amended on 2026-12-28. The rule of item 6 stays. Its cost changes: a person needs no server, but an HTTPS front such as Tailscale (decision [0024](0024-tiller-needs-no-server.md)).
+
 ## Context
 
 Before any build, the owner asked what frustrates people in the existing tools, which features are missing, and where the tools are heavy. The research read the most-reacted issues of seven public issue trackers and 138 public comments, next to the owner's own use. The owner is the first user. The project is open source, with no goal for a large number of users.
@@ -57,3 +59,5 @@ Each line is a detail that broke in a phone app of another tool:
 ## What can reverse a line
 
 A part of decision 2 comes back when the owner's own use asks for it. Decision 6 changes only with a goal for many users.
+
+Decision [0021](0021-automations.md) brought one part of decision 2 back on 2026-12-26: automations, on the one job queue of the service.

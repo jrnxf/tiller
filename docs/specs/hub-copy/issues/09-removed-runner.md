@@ -1,6 +1,14 @@
 # A removed runner
 
-Status: not built.
+Status: built in PR 967.
+
+Known gaps:
+
+- A removal from the host command line runs in another process, so the copy streams of the hub hear of it only at their next write. A removal from the app wakes them at once.
+- A receipt and a removal run in line on the credential of the line: a receipt locks the credential, and a removal deletes it in the transaction of its refusals. So no receipt moves a command after a removal from the app or from the host command line. A receipt that the Mac sends after the removal commits still loses: the command then shows "removed" though the Mac ran it. The host command line runs in another process, so it closes the line through the removal note after it commits, and the app closes it as the last step before its commit.
+- A removal from the host command line cannot answer a POST that waits for a receipt in the service: that POST answers `waiting` after its wait of 5s, and the next frame shows the refusal. A removal from the app answers it at once.
+- The composer of a thread of a removed runner stays on. A send gets 409 with "The Mac was removed from the hub.", and the line offers Retry and Remove.
+- The tests have other names than the list below, named for the behavior they prove: "a removal refuses the waiting commands of the runner and keeps its copy readable" covers test 1, and "a delete of the copy answers 409 while the runner is paired, and deletes only the copy of a removed runner" covers test 2.
 
 Wave 4. Spec: [the hub copy and the mailbox](../spec.md), section 5.9, rule 6, decision 6.2 item 8, and "done when" item 7. Sign-in: [sign-in and pairing](../../sign-in/spec.md), section 5.10 (a removal).
 

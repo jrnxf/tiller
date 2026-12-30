@@ -7,7 +7,7 @@ Wave 2. Spec: [notes on any output](../spec.md), section 5.7 (before the send, i
 ## What
 
 1. The composer model in `chat/client/composer.ts` holds the notes of the draft: add, edit, remove. A draft with notes and no text can send.
-2. The drafts store moves to `agents.thread.drafts.v2` in `chat/client/drafts.ts`, with `{ text, notes }` for each thread. It reads a v1 entry as text with no notes.
+2. The drafts store moves to `tiller.thread.drafts.v2` in `chat/client/drafts.ts`, with `{ text, notes }` for each thread. It reads a v1 entry as text with no notes. The rename of the keys to `tiller` removed that read and its test, because nothing writes a v1 entry under the new name.
 3. The tray: a row of chips above the field in `web/src/components/thread/thread-composer.tsx`. A chip shows its note number, an icon of its kind, the place (`main.ts:12-18`, "Answer, turn 3", `#pricing h2`), and the first words of the comment, or of the copy when the comment is empty. A click on the chip opens its popover to edit (the popover comes with issue 04). An × removes it. The tray wraps to a second row, then scrolls.
 4. Notes do not go in the text (the owner's pick 7.3).
 5. The queue row in `web/src/components/chat/composer-queue.tsx` shows "+ 2 notes" after its text.

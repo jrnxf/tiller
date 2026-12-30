@@ -7,9 +7,11 @@ import {
   isDeviceFrom,
   type Entry,
   type MessageFrom,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
+import { realFolder } from "../repositories/path"
+import { listMarks } from "./manage"
 import { defineTool, fail, ok, type ToolRunner } from "./tool"
 
 /** The longest text that `thread.read` gives, in characters. */
@@ -21,17 +23,18 @@ const stepLimit = 200
 const stepsLimit = 60
 
 const notHere =
-  "This runner holds no such thread. A thread of the hub or of another Mac is not readable yet."
+  "This runner holds no such thread. A thread of another machine is not readable yet."
 
 export const threadList = defineTool({
   name: "list",
   description:
-    "Lists threads of this runner. scope children (the default) lists the child threads that you started. scope all lists every thread, archived ones too.",
+    "Lists threads of this runner, each with the folder that it works in, and whether it is settled, snoozed (until when) or archived. scope children (the default) lists the child threads that you started. scope all lists every thread, archived ones and you too.",
   input: z.object({
     scope: z.enum(["children", "all"]).default("children"),
   }),
   changes: false,
   async handler({ scope }, { caller, runner }) {
+    const now = Date.now()
     const threads = runner
       .threads()
       .filter((one) => scope === "all" || one.parent === caller.thread)
@@ -41,9 +44,25 @@ export const threadList = defineTool({
         state: one.state,
         parent: one.parent ?? null,
         archived: one.archived,
+        ...listMarks(one, now),
         lastAt: one.lastAt,
+        // A run that cleans up worktrees must see which ones have a thread.
+        // The real path, because git names a worktree by that.
+        folder:
+          one.place.folder === undefined
+            ? null
+            : (realFolder(one.place.folder) ?? one.place.folder),
       }))
-    return ok({ threads })
+    return ok({
+      you: caller.thread,
+      scope,
+      // An empty list of children once read as "this runner has no threads",
+      // and a run then removed the worktree of one.
+      ...(scope === "children" && {
+        note: "These are only the threads that you started. Other threads exist: scope all lists them.",
+      }),
+      threads,
+    })
   },
 })
 
@@ -167,7 +186,7 @@ function readTurn(
         ? cut(message.text, messageLimit)
         : null,
     // A message from a device of the owner is the owner's words, so it has
-    // no `from` here, as a message typed on the Mac (hub copy spec 6.1.4).
+    // no `from` here, as a message typed on the Mac.
     ...(message?.from === undefined ||
     (message.from !== null && isDeviceFrom(message.from as MessageFrom))
       ? {}

@@ -10,8 +10,8 @@ import {
   type NoteKind,
   type ThreadEntry,
   type ThreadTurn,
-} from "@jrnxf/agents/chat/client"
-import { knownAnchor, type Note } from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/client"
+import { knownAnchor, type Note } from "@jrnxf/tiller/chat/protocol"
 import * as React from "react"
 
 import { KIND_ICON, KIND_NAME } from "./note-tray"

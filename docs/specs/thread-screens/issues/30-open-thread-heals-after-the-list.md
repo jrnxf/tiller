@@ -1,6 +1,6 @@
 # After a clock jump, the list can heal before the open thread
 
-Status: open. Found in the review of PR 860. Not built.
+Status: built in PR 966. The row status reads the page clock (`useClockValue`), not the wake of the store, so the open thread reads that clock too. With no other reader, the clock reads the time at the first read, so a reset that passed shows as passed in the first frame.
 
 Spec: [the screens of a thread](../spec.md), section 5.3, the conversation (the limit line).
 

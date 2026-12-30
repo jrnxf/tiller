@@ -1,6 +1,6 @@
 # The run page with no composer moves 39px at the swap
 
-Status: open. Found in the review of PR 867. Not built.
+Status: built in the branch t3/run-skeleton-ui-fine-tune. Found in the review of PR 867. The run skeleton draws the face of the last visit, kept by run (`web/src/components/run/kept-face.ts`).
 
 Spec: [the screens of a thread](../spec.md), section 4, rule 3 (a skeleton in the shape of the final part, with no layout shift).
 

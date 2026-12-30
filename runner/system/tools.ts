@@ -74,7 +74,7 @@ function writable(): string[] {
     "/var/tmp",
     "/Users/Shared",
     process.env.XDG_RUNTIME_DIR,
-    process.env.AGENTS_RUNNER_DATA ?? defaultDataFolder(),
+    process.env.TILLER_RUNNER_DATA ?? defaultDataFolder(),
   ]
   return folders.flatMap((folder) => {
     if (folder === undefined || folder === "") return []

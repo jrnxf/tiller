@@ -1,8 +1,8 @@
 // The acceptance check of runner issue 07 with the real `launchctl`. It runs
-// only on macOS with AGENTS_LAUNCHD_TEST=1, so `bun preflight` on a Mac never
+// only on macOS with TILLER_LAUNCHD_TEST=1, so `bun preflight` on a Mac never
 // loads a launch agent, and CI (Linux) skips it:
 //
-//   AGENTS_LAUNCHD_TEST=1 bun test runner/launchd/launchd.real.test.ts
+//   TILLER_LAUNCHD_TEST=1 bun test runner/launchd/launchd.real.test.ts
 //
 // It loads only a test label, `co.jrnxf.tiller.runner.test-<random>`,
 // from a plist in a temporary folder (`bootstrap` takes any path), with the
@@ -10,7 +10,7 @@
 // boots the label out at the end, and checks that `print` then gives 113.
 // The rename case loads two more test labels of the same form, `-old` and
 // `-new`, and boots both out at its end.
-import { PROTOCOL_VERSION } from "@jrnxf/agents/chat/protocol"
+import { PROTOCOL_VERSION } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, describe, expect, test } from "bun:test"
 import { execFileSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
@@ -34,7 +34,7 @@ import { BINARY_FILE, SOCKET_FILE } from "./paths"
 import { THROTTLE_S } from "./plist"
 
 const enabled =
-  process.platform === "darwin" && process.env.AGENTS_LAUNCHD_TEST === "1"
+  process.platform === "darwin" && process.env.TILLER_LAUNCHD_TEST === "1"
 
 const label = `co.jrnxf.tiller.runner.test-${randomUUID().slice(0, 8)}`
 const uid = process.getuid?.() ?? 0
@@ -193,9 +193,9 @@ describe.skipIf(!enabled)("the launch agent on this Mac", () => {
       logFolder: logs,
       dataFolder: data,
       env: {
-        AGENTS_RUNNER_DATA: data,
-        AGENTS_RUNNER_LOGS: logs,
-        AGENTS_RUNNER_FAKE_SCRIPT: scriptFile,
+        TILLER_RUNNER_DATA: data,
+        TILLER_RUNNER_LOGS: logs,
+        TILLER_RUNNER_FAKE_SCRIPT: scriptFile,
       },
     })
 
@@ -335,7 +335,7 @@ describe.skipIf(!enabled)("the launch agent on this Mac", () => {
         agentsFolder: agents,
         logFolder: ownLogs,
         dataFolder: ownData,
-        env: { AGENTS_RUNNER_DATA: ownData, AGENTS_RUNNER_LOGS: ownLogs },
+        env: { TILLER_RUNNER_DATA: ownData, TILLER_RUNNER_LOGS: ownLogs },
       })
     }
     const print = (one: string) =>

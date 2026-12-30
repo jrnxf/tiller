@@ -4,8 +4,14 @@
 // table). Hide keeps the shells and their screens. A tab's X ends its shell.
 // A shell that exits with code 0 closes its tab.
 
-import { TERMINALS_PER_THREAD } from "@jrnxf/agents/chat/protocol"
-import { ChevronDownIcon, PlusIcon, RotateCcwIcon, XIcon } from "lucide-react"
+import { TERMINALS_PER_THREAD } from "@jrnxf/tiller/chat/protocol"
+import {
+  ChevronDownIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from "lucide-react"
 import * as React from "react"
 
 import { useThreadActions } from "./thread-actions"
@@ -28,9 +34,11 @@ import {
   useTerminalOpen,
   writeHeight,
 } from "@/lib/terminal"
+import { cn } from "@/lib/utils"
 
 import type * as TerminalViewModule from "./terminal-view"
 import type { ProtocolClient, TerminalClient } from "@/api/protocol-client"
+import type { Unreachable } from "@/lib/terminal"
 
 /** The size of a new shell until the view fits it to the drawer. */
 const START_SIZE = { cols: 80, rows: 24 }
@@ -383,6 +391,36 @@ function DrawerBody({
   }, [empty, onEmpty])
   const [error, setError] = React.useState<string | null>(first.error)
   const [starting, setStarting] = React.useState(false)
+  // The tabs whose stream broke, each with its next try.
+  const [unreachable, setUnreachable] = React.useState<
+    ReadonlyMap<string, Unreachable>
+  >(new Map())
+  const reach = React.useCallback((id: string, row: Unreachable | null) => {
+    setUnreachable((map) => {
+      if (row === null && !map.has(id)) return map
+      const next = new Map(map)
+      if (row === null) next.delete(id)
+      else next.set(id, row)
+      return next
+    })
+  }, [])
+  const shownUnreachable = active === null ? undefined : unreachable.get(active)
+  // One status region that stays mounted: its text changes when the line
+  // comes and goes, so a screen reader hears each change once. "Reachable
+  // again" is only for the shown tab that gets its first frame after a failed
+  // read. A change of the shown tab clears the text.
+  const [back, setBack] = React.useState<string | null>(null)
+  const [saidFor, setSaidFor] = React.useState(active)
+  if (saidFor !== active) {
+    setSaidFor(active)
+    setBack(null)
+  }
+  const said =
+    shownUnreachable !== undefined
+      ? "The runner is not reachable. The terminal tries again by itself."
+      : back !== null && back === active
+        ? "The runner is reachable again."
+        : ""
 
   /** Starts a shell in a new tab, or in place of an ended one. */
   const start = async (replace?: Tab) => {
@@ -408,6 +446,7 @@ function DrawerBody({
 
   const end = (id: string) => {
     client.end(thread, id).catch(() => undefined)
+    reach(id, null)
     dispatch({ type: "drop", id })
   }
 
@@ -421,33 +460,92 @@ function DrawerBody({
       className="min-h-0 flex-1"
     >
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex h-10 shrink-0 items-center gap-1 px-2">
-          <TabsList size="sm" className="min-w-0">
-            {tabs.map((tab) => (
-              <div key={tab.id} className="relative flex items-center">
-                <TabsTab value={tab.id}>
-                  Terminal {tab.n}
-                  {/* Room for the X, which sits over the end of the tab. */}
-                  <span aria-hidden className="w-4" />
-                </TabsTab>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        className="absolute end-0.5"
-                        aria-label={`End Terminal ${tab.n}`}
-                        onClick={() => end(tab.id)}
-                      />
-                    }
+        <div className="@container/terminal-head flex h-10 shrink-0 items-center gap-1 px-2">
+          {/* The tabs give way to the line of an unreachable runner, so the
+              count, Try now and hide stay in the drawer. */}
+          <TabsList size="sm" className="min-w-0 overflow-clip">
+            {tabs.map((tab) => {
+              const shown = tab.id === active
+              return (
+                // Each tab is a container of a fixed width that shrinks, so
+                // its label follows its width, not its own text. A tab too
+                // narrow for its whole name shows only its number, and only
+                // the shown tab keeps its X, as Chrome does with narrow tabs.
+                // The shown tab drops its X too below 2.875rem, the room for
+                // its padding, its number, the gap and the X. Its floor leaves
+                // the list the gaps of the other tabs (3 × 0.125rem).
+                // A tab clips its own content, so it never covers its
+                // neighbors. The list clips last, so no tab covers + and the
+                // line. Below 1rem a tab paints nothing and takes no clicks,
+                // so no cut piece of its number shows. It stays visible to
+                // the keyboard: the arrow keys reach it, and Enter picks it.
+                <div
+                  key={tab.id}
+                  className={cn(
+                    "@container/terminal-tab relative flex w-28 shrink items-center overflow-clip [overflow-clip-margin:2px]",
+                    shown ? "min-w-[min(3rem,100%-0.375rem)]" : "min-w-0",
+                  )}
+                >
+                  <Tooltip
+                    onOpenChange={(open, details) => {
+                      // The name only when the tab shows its number.
+                      const name =
+                        details.trigger?.querySelector("[data-tab-name]")
+                      if (open && name && name.getClientRects().length > 0) {
+                        details.cancel()
+                      }
+                    }}
                   >
-                    <XIcon />
-                  </TooltipTrigger>
-                  <TooltipContent side="top">End the shell</TooltipContent>
-                </Tooltip>
-              </div>
-            ))}
+                    <TabsTab
+                      value={tab.id}
+                      className="min-w-0 shrink @max-[1rem]/terminal-tab:pointer-events-none"
+                      aria-label={`Terminal ${tab.n}`}
+                      render={<TooltipTrigger />}
+                    >
+                      <span
+                        data-tab-name
+                        className="truncate @max-[6.75rem]/terminal-tab:hidden"
+                      >
+                        Terminal {tab.n}
+                      </span>
+                      <span className="hidden num @max-[6.75rem]/terminal-tab:inline @max-[1rem]/terminal-tab:opacity-0">
+                        {tab.n}
+                      </span>
+                      {/* Room for the X, which sits over the end of the tab. */}
+                      <span
+                        aria-hidden
+                        className={
+                          shown
+                            ? "w-4 @max-[2.875rem]/terminal-tab:hidden"
+                            : "w-4 @max-[6.75rem]/terminal-tab:hidden"
+                        }
+                      />
+                    </TabsTab>
+                    <TooltipContent side="top">Terminal {tab.n}</TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          className={
+                            shown
+                              ? "absolute end-0.5 @max-[2.875rem]/terminal-tab:hidden"
+                              : "absolute end-0.5 @max-[6.75rem]/terminal-tab:hidden"
+                          }
+                          aria-label={`End Terminal ${tab.n}`}
+                          onClick={() => end(tab.id)}
+                        />
+                      }
+                    >
+                      <XIcon />
+                    </TooltipTrigger>
+                    <TooltipContent side="top">End the shell</TooltipContent>
+                  </Tooltip>
+                </div>
+              )
+            })}
           </TabsList>
           <Tooltip>
             <TooltipTrigger
@@ -469,13 +567,21 @@ function DrawerBody({
                 : "New terminal"}
             </TooltipContent>
           </Tooltip>
+          {/* In the header row, not under the screen: a line under the
+              screen takes rows from xterm, and a full screen scrolls up. */}
+          {shownUnreachable !== undefined && (
+            <UnreachableLine
+              at={shownUnreachable.at}
+              tryNow={shownUnreachable.tryNow}
+            />
+          )}
           <Tooltip>
             <TooltipTrigger
               render={
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className="ms-auto"
+                  className="ms-auto shrink-0"
                   aria-label="Hide the terminal"
                   aria-keyshortcuts={keyAria(hideChord)}
                   onClick={() => hideTerminal(thread)}
@@ -490,6 +596,9 @@ function DrawerBody({
             </TooltipContent>
           </Tooltip>
         </div>
+        <span role="status" className="sr-only">
+          {said}
+        </span>
         <div className="relative min-h-0 flex-1">
           {tabs.map((tab) => (
             <TabsPanel
@@ -512,7 +621,15 @@ function DrawerBody({
                     }
                     dispatch({ type: "exit", id: tab.id, code })
                   }}
-                  onGone={() => dispatch({ type: "drop", id: tab.id })}
+                  onGone={() => {
+                    reach(tab.id, null)
+                    dispatch({ type: "drop", id: tab.id })
+                  }}
+                  onReach={(row) => {
+                    if (row === null && tab.id === active) setBack(tab.id)
+                    if (row !== null) setBack((b) => (b === tab.id ? null : b))
+                    reach(tab.id, row)
+                  }}
                 />
                 {tab.exit !== null && (
                   <div
@@ -557,4 +674,62 @@ function DrawerBody({
       </div>
     </Tabs>
   )
+}
+
+/**
+ * The line of a terminal whose reads fail: the runner does not answer, and
+ * the view reads again after a wait that grows to 5s. VS Code says
+ * "Attempting to reconnect in N seconds..." with "Reconnect Now". It stays
+ * mounted from one failed read to the next, so Try now keeps the focus. A
+ * narrow drawer shows a short text, and the title holds the whole sentence.
+ * Screen readers hear the status region of the drawer, not this line.
+ */
+function UnreachableLine({ at, tryNow }: { at: number; tryNow: () => void }) {
+  const [seconds, setSeconds] = React.useState(() => secondsTo(at))
+  // A new wait starts its count in the same render, not a tick later.
+  const [countAt, setCountAt] = React.useState(at)
+  if (countAt !== at) {
+    setCountAt(at)
+    setSeconds(secondsTo(at))
+  }
+  React.useEffect(() => {
+    const timer = setInterval(() => setSeconds(secondsTo(at)), 250)
+    return () => clearInterval(timer)
+  }, [at])
+  const again = seconds > 0 ? `Trying again in ${seconds}s.` : "Trying again."
+  return (
+    <div
+      data-slot="terminal-unreachable"
+      title={`The runner is not reachable. ${again}`}
+      // The words go first (a 0 least width), then the tabs: the line never
+      // gets narrower than its icon, its count and Try now.
+      className="grid shrink-[100] grid-cols-[auto_minmax(0,auto)_auto_auto] items-center gap-1.5 ps-1.5 text-ui text-muted-foreground"
+    >
+      <TriangleAlertIcon aria-hidden className="size-3.5 text-attn" />
+      <span aria-hidden className="truncate">
+        <span className="@min-[57rem]/terminal-head:hidden">
+          Not reachable ·
+        </span>
+        <span className="hidden @min-[57rem]/terminal-head:inline">
+          The runner is not reachable.
+        </span>
+      </span>
+      <span aria-hidden className="whitespace-nowrap num">
+        <span className="@min-[57rem]/terminal-head:hidden">
+          {seconds > 0 ? `${seconds}s` : "now"}
+        </span>
+        <span className="hidden @min-[57rem]/terminal-head:inline">
+          {again}
+        </span>
+      </span>
+      <Button variant="outline" size="sm" onClick={tryNow}>
+        Try now
+      </Button>
+    </div>
+  )
+}
+
+/** The whole seconds until `at` (`performance.now()` ms), at least 0. */
+function secondsTo(at: number): number {
+  return Math.max(0, Math.ceil((at - performance.now()) / 1000))
 }

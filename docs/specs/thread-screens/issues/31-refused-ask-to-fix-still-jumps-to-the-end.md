@@ -1,6 +1,6 @@
 # A refused "Ask to fix" still jumps the conversation to the end
 
-Status: open. Found in a follow-up list after PR 800. Not built.
+Status: built in PR 966, by option 3. The way back also stops the follow in the scroller's own state, so a refusal while a reply streams keeps the place: 0/10 to 10/10 with a 40ms refusal or error.
 
 Spec: [the screens of a thread](../spec.md), section 5.3, the conversation.
 

@@ -1,32 +1,32 @@
-# The install refusal always says "Set AGENTS_RUNNER_DATA"
+# The install refusal always says "Set TILLER_RUNNER_DATA"
 
-Status: done in PR 879. Found in the review of PR 780. The logs path now names `AGENTS_RUNNER_LOGS`. A bad path from `XDG_STATE_HOME` gets that text too, not `XDG_STATE_HOME`: a set `AGENTS_RUNNER_LOGS` wins over the default at an install (`runner/systemd/unit.ts:227-229`), so it fixes that case too.
+Status: done in PR 879. Found in the review of PR 780. The logs path now names `TILLER_RUNNER_LOGS`. A bad path from `XDG_STATE_HOME` gets that text too, not `XDG_STATE_HOME`: a set `TILLER_RUNNER_LOGS` wins over the default at an install (`runner/systemd/unit.ts:227-229`), so it fixes that case too.
 
 Spec: [the runner](../spec.md), section 5.18, the service command.
 
 ## What happens
 
-`unitSafe` refuses a path that a systemd unit cannot hold. Its text always ends with "Set AGENTS_RUNNER_DATA to a folder without them." (`runner/systemd/unit.ts:117`).
+`unitSafe` refuses a path that a systemd unit cannot hold. Its text always ends with "Set TILLER_RUNNER_DATA to a folder without them." (`runner/systemd/unit.ts:117`).
 
-`install()` calls it for the data path and for the logs path (`unit.ts:259-260`). The logs path comes from `AGENTS_RUNNER_LOGS`, the pin in the unit, or the default (`unit.ts:229`). On Linux, the default logs folder comes from `XDG_STATE_HOME` (`defaultLogFolder`, `runner/launchd/paths.ts:41-52`). So a bad logs path, or a bad `XDG_STATE_HOME`, gets a text that names the wrong variable.
+`install()` calls it for the data path and for the logs path (`unit.ts:259-260`). The logs path comes from `TILLER_RUNNER_LOGS`, the pin in the unit, or the default (`unit.ts:229`). On Linux, the default logs folder comes from `XDG_STATE_HOME` (`defaultLogFolder`, `runner/launchd/paths.ts:41-52`). So a bad logs path, or a bad `XDG_STATE_HOME`, gets a text that names the wrong variable.
 
 ## Why
 
-The owner sets `AGENTS_RUNNER_DATA` as the text says, and the install fails again with the same text.
+The owner sets `TILLER_RUNNER_DATA` as the text says, and the install fails again with the same text.
 
 ## What to do
 
-Pass the source of the path to `unitSafe`, and name it in the text: `AGENTS_RUNNER_DATA`, `AGENTS_RUNNER_LOGS`, `XDG_STATE_HOME`, or the unit that pins the path.
+Pass the source of the path to `unitSafe`, and name it in the text: `TILLER_RUNNER_DATA`, `TILLER_RUNNER_LOGS`, `XDG_STATE_HOME`, or the unit that pins the path.
 
 ## Acceptance check
 
-- A bad logs path from `AGENTS_RUNNER_LOGS` gets a text that names `AGENTS_RUNNER_LOGS`.
+- A bad logs path from `TILLER_RUNNER_LOGS` gets a text that names `TILLER_RUNNER_LOGS`.
 - A bad default path from `XDG_STATE_HOME` gets a text that names `XDG_STATE_HOME`.
 - `bun preflight` passes.
 
 ## Tests
 
-One runner test, bug name "a bad logs path tells the owner to set AGENTS_RUNNER_DATA".
+One runner test, bug name "a bad logs path tells the owner to set TILLER_RUNNER_DATA".
 
 ## Dependencies
 

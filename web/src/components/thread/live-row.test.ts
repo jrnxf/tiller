@@ -4,7 +4,7 @@ import {
   threadTurns,
   type LiveRow,
   type ThreadLog,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 import { expect, test } from "bun:test"
 
 import { GIVE_WAY_MS, holdLive, type LiveHold } from "./live-hold"

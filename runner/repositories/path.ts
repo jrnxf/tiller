@@ -1,5 +1,7 @@
 // The path rule of the trust mark (runner spec 5.11). The store's first-start
 // step and the repository list share it.
+import { quotedName } from "@jrnxf/tiller/chat/protocol"
+import { createHash } from "node:crypto"
 import {
   closeSync,
   constants,
@@ -32,8 +34,11 @@ import {
   readConfig,
   submodulePaths,
   type Setting,
+  type ShellSetting,
 } from "./git-config"
 import { aclWrite, ownedAlone, stickyKeeps, type Seen } from "./owner"
+
+import type { CommandPin } from "../store/approved-commands"
 
 /**
  * True when a mark on `mark` covers `path`: the same folder, or a folder
@@ -78,6 +83,101 @@ export const LOADED_LIMIT = 3000
 const MAX_HOPS = 40
 
 /**
+ * Why the trust rule refuses a folder, with the path that failed. `home`: a
+ * mark there would cover the home folder. `outside`: the first start marks
+ * only a folder below the home folder, and not in `~/Library`,
+ * `~/Downloads` or a dot folder. `temp`: the path is in the temp folder or
+ * holds it. `owner`: another user owns the path. `writable`: another user
+ * can write it by its mode bits. `acl`: an ACL lets another user write the
+ * folder, a folder above it or a file that the check read. `unreadable`:
+ * the runner cannot read the path, or a link there loops or leads nowhere.
+ * `name`: a name is not valid UTF-8. `many`: the folder holds more entries
+ * that Claude Code or git loads than the check reads (`LOADED_LIMIT`).
+ * `git`: another part of the git setup failed, such as a pointer file.
+ */
+export type Failure = {
+  reason:
+    | "home"
+    | "outside"
+    | "temp"
+    | "owner"
+    | "writable"
+    | "acl"
+    | "unreadable"
+    | "name"
+    | "many"
+    | "shared"
+    | "slow"
+    | "config"
+    | "git"
+  path: string
+}
+
+/** The cause of a refusal, as the text of the owner gives it. */
+export function failureText(failure: Failure): string {
+  // A name in the path can hold a line break or a bidi control.
+  const path = quotedName(failure.path)
+  switch (failure.reason) {
+    case "home":
+      return `${path} is the home folder or a folder above it, and a mark there trusts too much. Trust the folder of one project.`
+    case "outside":
+      return `${path} is not a folder of the owner's work below the home folder.`
+    case "temp":
+      return `${path} is in the temp folder or holds it, and each sandboxed agent can write there. Move the project out of the temp folder.`
+    case "owner":
+      return `another user owns ${path}. Move the project to a folder that the runner's user owns, or make that user its owner, then try again.`
+    case "writable":
+      return `another user can write ${path}. Remove the write bits of the group and of others, such as with chmod go-w, then try again.`
+    case "shared":
+      return `another user can write ${path}, a folder of root that is shared on purpose. Move the project to a folder that only the runner's user can write.`
+    case "acl":
+      return `an ACL lets another user write ${path}, a folder above it or a file in it. Remove that ACL entry, then try again.`
+    case "unreadable":
+      return `the runner cannot read ${path}, or a link there loops or leads nowhere.`
+    case "name":
+      return `${path} holds a name that is not valid UTF-8. Rename it, then try again.`
+    case "many":
+      return `${path} holds more than ${LOADED_LIMIT} entries that Claude Code or git loads, and the check reads no more.`
+    case "slow":
+      return `the check of the submodules of ${path} took more than ${SUBMODULE_MS / 1000}s and stopped.`
+    case "config":
+      return `the runner cannot read the git config of ${path}, or it holds a key that the check does not take.`
+    case "git":
+      return `a part of the git setup of ${path} failed the check, or took too long, such as a git folder or a pointer file.`
+  }
+}
+
+/**
+ * Keeps the first cause of a refusal in the check, and gives false. The
+ * first one is the cause: each check stops at its first false.
+ */
+function fail(check: Check, reason: Failure["reason"], path: string): false {
+  check.failed ??= { reason, path }
+  return false
+}
+
+/**
+ * `ownedAlone` for the path `path`, which keeps the cause when it is false:
+ * another user owns it, or can write it.
+ */
+function alone(
+  path: string,
+  stat: Stats,
+  root: boolean,
+  check: Check,
+): boolean {
+  if (ownedAlone(stat, root)) return true
+  const uid = process.getuid?.()
+  const owner =
+    uid !== undefined && stat.uid !== uid && !(root && stat.uid === 0)
+  if (owner) return fail(check, "owner", path)
+  // The owner takes the write bits only of a folder of its own: a folder
+  // of root that each user can write, such as /private/tmp, is shared on
+  // purpose.
+  return fail(check, stat.uid === uid ? "writable" : "shared", path)
+}
+
+/**
  * The state of one check: each path that it read, for the ACL read
  * (`aclWrite`), how many entries it may still read (`LOADED_LIMIT`), and
  * each real folder that it found the owner's alone with each folder above,
@@ -93,7 +193,9 @@ const MAX_HOPS = 40
  * from which the refusal names that file, or null. `main` is the work tree
  * that `core.worktree` of the common git folder of a linked worktree names
  * (`configWorkTree`), or null. `asks` gives each shell setting of each
- * config that the check read (`ConfigPaths`).
+ * config that the check read (`ConfigPaths`), with its state (`Ask`), and
+ * `approved` gives the pins of an approval of the owner (`Approvals`).
+ * `failed` keeps the first cause of a refusal (`fail`).
  */
 type Check = {
   seen: Seen[]
@@ -107,7 +209,50 @@ type Check = {
   file: string | null
   root: string | null
   main: string | null
-  asks: (Setting & { value: string })[]
+  asks: Ask[]
+  approved: Approvals
+  failed: Failure | null
+}
+
+/**
+ * The pins of the approval of one text of one key in one config file, at
+ * its real path, or null when the owner did not approve it.
+ */
+export type Approvals = (
+  file: string,
+  key: string,
+  value: string,
+) => readonly CommandPin[] | null
+
+const noApprovals: Approvals = () => null
+
+/**
+ * One path that a shell setting names, from one folder where it runs:
+ * `kind` is what it is now, with the SHA-256 of a file as `hash`, which is
+ * null for a path that no thread can write (`watched` false). `changed` is
+ * true when a watched file or folder matches no pin of the approval.
+ */
+export type AskFile = {
+  word: string
+  path: string
+  kind: "absent" | "file" | "folder" | "other"
+  hash: string | null
+  watched: boolean
+  changed: boolean
+}
+
+/**
+ * A shell setting with what the check found: `real`, the real path of its
+ * config file, or null when it is not absolute or not there, `files`, and
+ * `state`: `new` with no approval of the text, `changed` when a watched
+ * path changed after it, `approved`, or `blocked` when no approval can
+ * take it (`ShellSetting.blocked`, a path that is not a file, a folder or
+ * absent, or no real path).
+ */
+export type Ask = ShellSetting & {
+  real: string | null
+  files: AskFile[]
+  state: "new" | "changed" | "approved" | "blocked"
 }
 
 /**
@@ -121,7 +266,10 @@ const noWriter: WriterOf = () => null
 /** The device and the inode of a folder, which name it in each spelling. */
 type Id = { dev: bigint; ino: bigint }
 
-function newCheck(writerOf: WriterOf = noWriter): Check {
+function newCheck(
+  writerOf: WriterOf = noWriter,
+  approved: Approvals = noApprovals,
+): Check {
   return {
     seen: [],
     left: LOADED_LIMIT,
@@ -135,6 +283,8 @@ function newCheck(writerOf: WriterOf = noWriter): Check {
     root: null,
     main: null,
     asks: [],
+    failed: null,
+    approved,
   }
 }
 
@@ -218,9 +368,10 @@ function ownFolder(real: string, check: Check): boolean {
   try {
     const stat = lstatSync(real)
     check.seen.push({ path: real, stat })
-    return stat.isDirectory() && ownedAlone(stat, false)
+    if (!stat.isDirectory()) return fail(check, "unreadable", real)
+    return alone(real, stat, false, check)
   } catch {
-    return false
+    return fail(check, "unreadable", real)
   }
 }
 
@@ -249,12 +400,12 @@ function ownChain(
     try {
       stat = lstatSync(folder)
     } catch {
-      return false
+      return fail(check, "unreadable", folder)
     }
     check.seen.push({ path: folder, stat })
-    if (!stat.isDirectory()) return false
+    if (!stat.isDirectory()) return fail(check, "unreadable", folder)
     if (ownedAlone(stat, true)) walked.push(folder)
-    else if (!stickyKeeps(stat, entry)) return false
+    else if (!stickyKeeps(stat, entry)) return alone(folder, stat, true, check)
     entry = stat
     const up = dirname(folder)
     if (up === folder) break
@@ -299,27 +450,31 @@ function walk(
       continue
     }
     const next = join(folder, name)
-    if (inTemp(next, check)) return null
+    if (inTemp(next, check)) return fail(check, "temp", next) || null
     let found: Stats
     try {
       found = lstatSync(next)
     } catch {
-      return hops === 0 && ownChain(folder, check) ? "missing" : null
+      if (hops === 0) return ownChain(folder, check) ? "missing" : null
+      return fail(check, "unreadable", next) || null
     }
     if (found.isSymbolicLink()) {
       hops += 1
-      if (hops > MAX_HOPS || !ownChain(folder, check, found)) return null
+      if (hops > MAX_HOPS) return fail(check, "unreadable", next) || null
+      if (!ownChain(folder, check, found)) return null
       let to: string
       try {
         to = readlinkSync(next)
       } catch {
-        return null
+        return fail(check, "unreadable", next) || null
       }
       if (isAbsolute(to)) folder = sep
       left.unshift(...to.split(sep).filter((part) => part !== ""))
       continue
     }
-    if (left.length > 0 && !found.isDirectory()) return null
+    if (left.length > 0 && !found.isDirectory()) {
+      return fail(check, "unreadable", next) || null
+    }
     folder = next
     stat = found
   }
@@ -327,7 +482,7 @@ function walk(
     try {
       stat = lstatSync(folder)
     } catch {
-      return null
+      return fail(check, "unreadable", folder) || null
     }
   }
   if (!ownChain(dirname(folder), check, stat)) return null
@@ -369,7 +524,7 @@ function ownFound(found: Seen | "missing" | null, check: Check): boolean {
   if (found === "missing") return true
   if (found === null) return false
   check.seen.push(found)
-  return ownedAlone(found.stat, true)
+  return alone(found.path, found.stat, true, check)
 }
 
 /**
@@ -387,28 +542,28 @@ function ownTree(
   try {
     dir = opendirSync(root)
   } catch {
-    return false
+    return fail(check, "unreadable", root)
   }
   try {
     for (let entry = dir.readSync(); entry !== null; entry = dir.readSync()) {
       // Bun decodes a bad byte to U+FFFD, so the path would find nothing.
-      if (entry.name.includes("\uFFFD")) return false
+      if (entry.name.includes("\uFFFD")) return fail(check, "name", root)
       const path = join(root, entry.name)
       if (skip.has(path)) continue
       check.left -= 1
-      if (check.left < 0) return false
+      if (check.left < 0) return fail(check, "many", root)
       const found = target(path, check)
       if (found === "missing") continue
       if (found === null) return false
       check.seen.push(found)
-      if (!ownedAlone(found.stat, true)) return false
+      if (!alone(found.path, found.stat, true, check)) return false
       if (!found.stat.isDirectory() || walked.has(found.path)) continue
       walked.add(found.path)
       if (!ownTree(found.path, check, skip, walked)) return false
     }
     return true
   } catch {
-    return false
+    return fail(check, "unreadable", root)
   } finally {
     dir.closeSync()
   }
@@ -596,9 +751,14 @@ function newModules(): Modules {
   }
 }
 
-/** True when the submodule part of the check ran past its time. */
-function late(modules: Modules): boolean {
-  return Date.now() > modules.until
+/**
+ * True when the submodule part of the check ran past its time, with the
+ * cause kept for the folder `path`.
+ */
+function late(modules: Modules, check: Check, path: string): boolean {
+  if (Date.now() <= modules.until) return false
+  fail(check, "slow", path)
+  return true
 }
 
 /**
@@ -615,7 +775,7 @@ function late(modules: Modules): boolean {
  * time.
  */
 function ownModules(folder: string, check: Check, modules: Modules): boolean {
-  if (late(modules)) return false
+  if (late(modules, check, folder)) return false
   const found = target(folder, check)
   if (found === "missing") return true
   if (found === null || !ownFound(found, check)) return false
@@ -644,7 +804,7 @@ function ownModules(folder: string, check: Check, modules: Modules): boolean {
   }
   try {
     for (let entry = dir.readSync(); entry !== null; entry = dir.readSync()) {
-      if (late(modules)) return false
+      if (late(modules, check, root)) return false
       // Bun decodes a bad byte to U+FFFD, so the path would find nothing.
       if (entry.name.includes("\uFFFD")) return false
       check.left -= 1
@@ -683,7 +843,7 @@ function ownSubmodules(
   if (paths === null) return false
   const inside = [join(own, "modules"), join(common, "modules")]
   for (const path of paths) {
-    if (late(modules)) return false
+    if (late(modules, check, top)) return false
     const found = targetOf(top, path, check)
     if (found === null) return false
     // A path that is not valid UTF-8 fails `submodulePaths`, not here.
@@ -900,12 +1060,185 @@ function inRepository(way: string, common: string): boolean {
   return found === null || covers(spelled(found.common), spelled(common))
 }
 
+/** The largest file that a pin reads. A larger one cannot be approved. */
+export const PIN_LIMIT = 64 * 1024 * 1024
+
+/**
+ * The SHA-256 of each file that `fingerprint` read, by its device and inode,
+ * with its size, modify time and change time then. A thread can grow a
+ * watched file to near `PIN_LIMIT`, and each check reads it again.
+ */
+const HASHES = new Map<string, { seen: string; hash: string }>()
+const HASHES_KEPT = 4096
+
+/**
+ * What the path `path` is now, with the SHA-256 of a file, through each
+ * link. It opens with `O_NONBLOCK` and reads only a regular file, so a FIFO
+ * that a thread puts there does not hold the check. A path that is not
+ * there is absent. A FIFO, a device, a socket, a file that the runner
+ * cannot read and a file over `PIN_LIMIT` are `other`.
+ */
+function fingerprint(path: string): Pick<AskFile, "kind" | "hash"> {
+  let fd: number
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    return code === "ENOENT" || code === "ENOTDIR"
+      ? { kind: "absent", hash: null }
+      : { kind: "other", hash: null }
+  }
+  try {
+    const stat = fstatSync(fd, { bigint: true })
+    if (stat.isDirectory()) return { kind: "folder", hash: null }
+    if (!stat.isFile() || stat.size > BigInt(PIN_LIMIT)) {
+      return { kind: "other", hash: null }
+    }
+    // No process of the user can set the change time of a file, so a file
+    // with the same one holds the same bytes.
+    const id = `${stat.dev}:${stat.ino}`
+    const seen = `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+    const known = HASHES.get(id)
+    if (known?.seen === seen) return { kind: "file", hash: known.hash }
+    const hash = createHash("sha256")
+    const chunk = Buffer.alloc(1024 * 1024)
+    let read = 0
+    for (;;) {
+      const got = readSync(fd, chunk, 0, chunk.length, null)
+      if (got === 0) break
+      read += got
+      // The file grew after the stat.
+      if (read > PIN_LIMIT) return { kind: "other", hash: null }
+      hash.update(chunk.subarray(0, got))
+    }
+    const digest = hash.digest("hex")
+    if (HASHES.size >= HASHES_KEPT) HASHES.clear()
+    HASHES.set(id, { seen, hash: digest })
+    return { kind: "file", hash: digest }
+  } catch {
+    return { kind: "other", hash: null }
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** The kind of a path that no thread can write, with no hash. */
+function kindOf(path: string): AskFile["kind"] {
+  try {
+    const stat = statSync(path)
+    if (stat.isDirectory()) return "folder"
+    return stat.isFile() ? "file" : "other"
+  } catch {
+    return "absent"
+  }
+}
+
+/** The real path of an absolute config file, or null. */
+function realFile(file: string): string | null {
+  if (!isAbsolute(file)) return null
+  try {
+    return realpathSync(file)
+  } catch {
+    return null
+  }
+}
+
+/** The states of an ask, the worst first. */
+const STATES: Ask["state"][] = ["blocked", "changed", "new", "approved"]
+
+/**
+ * The shell setting `one` with what the check finds (`Ask`), on each use
+ * (runner spec 5.11). Each path of its words counts from each folder in
+ * `from`. A path that no thread can write keeps the rule of a program
+ * (`ownProgram`): the owner's alone, or nothing. A path that a thread can
+ * write is watched: an approval pins it, and it must match a pin of the
+ * approval of this text now. A word that names nothing passes, as it runs
+ * no file, so a word that is not a path (`feature/x`) asks nothing more.
+ * Null when a path fails the rule of a program, which no approval lifts.
+ */
+function askOf(
+  one: ShellSetting,
+  from: ReadonlySet<string>,
+  check: Check,
+): Ask | null {
+  const files: AskFile[] = []
+  for (const word of one.paths) {
+    for (const folder of from) {
+      // No `resolve`, as in `exposed`: `..` counts from the target of a link.
+      const path = isAbsolute(word) ? word : `${folder}${sep}${word}`
+      if (files.some((file) => file.path === path)) continue
+      const watched = follow(path).ways.some(
+        (way) => check.writerOf(way) !== null,
+      )
+      if (!watched) {
+        if (!ownProgram(folder, word, check)) return null
+        files.push({
+          word,
+          path,
+          kind: kindOf(path),
+          hash: null,
+          watched,
+          changed: false,
+        })
+        continue
+      }
+      files.push({ word, path, ...fingerprint(path), watched, changed: false })
+    }
+  }
+  const real = realFile(one.file)
+  // A file that a thread can write and that the command runs loads more
+  // files that no pin covers: a script imports its neighbours (`json.py`
+  // beside a Python script), and a folder runs what it holds. A program
+  // that reads code from the folder where it runs (`make`) reads it from a
+  // folder that a thread can write. A path that is not a file or a folder
+  // (a pipe, a device) has no content to pin: it blocks where a thread can
+  // write it or where the command runs it, and the owner's `/dev/null`
+  // passes.
+  const watchedFolder = (folder: string) =>
+    follow(folder).ways.some((way) => check.writerOf(way) !== null)
+  const blocked =
+    one.blocked ||
+    real === null ||
+    (one.cwdCode && [...from].some(watchedFolder)) ||
+    files.some(
+      (file) =>
+        (file.kind === "other" &&
+          (file.watched || one.runs.includes(file.word))) ||
+        (file.watched &&
+          file.kind !== "absent" &&
+          one.runs.includes(file.word)),
+    )
+  const pins = real === null ? null : check.approved(real, one.key, one.value)
+  if (pins !== null) {
+    for (const file of files) {
+      if (!file.watched || file.kind === "absent") continue
+      file.changed = !pins.some(
+        (pin) =>
+          pin.word === file.word &&
+          pin.kind === file.kind &&
+          (pin.kind === "folder" || pin.hash === file.hash),
+      )
+    }
+  }
+  const state = blocked
+    ? "blocked"
+    : pins === null
+      ? "new"
+      : files.some((file) => file.changed)
+        ? "changed"
+        : "approved"
+  return { ...one, real, files, state }
+}
+
 /**
  * True when each file and folder that the config of the git folder `gitDir`
  * names, read with git in the folder `base`, is the owner's alone: each
  * config file that git reads, each included file, each entry below
- * `core.hooksPath`, and each program that a command of the config names by
- * its path, and no thread can write a local repository that a remote names
+ * `core.hooksPath`, and each program that a command of a known tool names
+ * by its path. Each shell setting goes to `check.asks` with its state
+ * (`askOf`): a path that no thread can write keeps the rule of a program,
+ * and a path that a thread can write must match the approval. No thread
+ * can write a local repository that a remote names
  * (each path that git can take there, `repositoryWays`) or an old remote
  * file of the common git folder `common` (`legacyRemotes`). A link to no
  * path on the way to such a repository, outside the work tree, fails closed.
@@ -932,19 +1265,39 @@ function ownConfig(
   unused = false,
 ): boolean {
   const text = readConfig(base, gitDir)
-  if (text === null) return false
+  if (text === null) return fail(check, "config", base)
   const legacy = legacyRemotes(common)
-  if (legacy === null) return false
+  if (legacy === null) return fail(check, "config", base)
   const named = configPaths(text, homedir(), legacy.addresses)
-  if (named.unsafe) return false
-  const ask = (one: Setting & { value: string }) => {
-    const has = check.asks.some(
+  if (named.unsafe) return fail(check, "config", base)
+  // A setting that two configs read (a superproject and a submodule) runs
+  // from the folders of each, so its ask holds the files of both, and the
+  // worst state.
+  const ask = (one: ShellSetting): boolean => {
+    const found = askOf(one, from, check)
+    if (found === null) return false
+    const at = check.asks.findIndex(
       (it) =>
         it.key === one.key && it.file === one.file && it.value === one.value,
     )
-    if (!has) check.asks.push(one)
+    const had = check.asks[at]
+    if (had === undefined) {
+      check.asks.push(found)
+      return true
+    }
+    const files = [
+      ...had.files,
+      ...found.files.filter(
+        (file) => !had.files.some((it) => it.path === file.path),
+      ),
+    ]
+    const state = STATES.find(
+      (state) => had.state === state || found.state === state,
+    )
+    check.asks[at] = { ...had, files, state: state ?? had.state }
+    return true
   }
-  for (const one of named.asks) ask(one)
+  for (const one of named.asks) if (!ask(one)) return false
   const folders = [base, gitDir, common, check.root, check.main]
     .filter((one) => one !== null)
     .map(spelled)
@@ -952,7 +1305,18 @@ function ownConfig(
     const inside = (way: string) =>
       folders.some((folder) => covers(folder, way)) || inRepository(way, common)
     if (follow(program).ways.some(inside)) {
-      for (const one of settings) ask(one)
+      for (const one of settings) {
+        const setting = {
+          ...one,
+          paths: [program],
+          runs: [program],
+          cwdCode: false,
+          unread: false,
+          placeholders: [],
+          blocked: false,
+        }
+        if (!ask(setting)) return false
+      }
     }
   }
   if (
@@ -1188,7 +1552,7 @@ function ownGit(
   // runs in the folder of the agent, or at the root of the work tree (an
   // alias with `!`), so a relative word counts from both.
   const base = top ?? own
-  if (late(modules)) return false
+  if (late(modules, check, base)) return false
   if (
     !ownConfig(base, repository.gitDir, common, new Set([real, base]), check)
   ) {
@@ -1196,7 +1560,7 @@ function ownGit(
   }
   modules.configured.add(own)
   if (top !== null) {
-    if (late(modules)) return false
+    if (late(modules, check, top)) return false
     if (!ownSubmodules(top, repository.gitDir, own, common, check, modules)) {
       return false
     }
@@ -1207,7 +1571,7 @@ function ownGit(
   // with no `..` counts from here and from the git folder (`ownConfig`).
   for (let root = modules.pending.pop(); root !== undefined;) {
     if (!modules.configured.has(root)) {
-      if (late(modules)) return false
+      if (late(modules, check, root)) return false
       modules.configured.add(root)
       if (
         !ownConfig(root, root, root, new Set([real, base, root]), check, true)
@@ -1239,7 +1603,7 @@ function ownLoaded(real: string, check: Check): boolean {
   if (claude === null) return false
   if (claude !== "missing") {
     check.seen.push(claude)
-    if (!ownedAlone(claude.stat, true)) return false
+    if (!alone(claude.path, claude.stat, true, check)) return false
     const skip = new Set([join(claude.path, "worktrees")])
     if (claude.stat.isDirectory() && !ownTree(claude.path, check, skip)) {
       return false
@@ -1276,17 +1640,24 @@ function ownAbove(real: string, check: Check): boolean {
  * old remote file that names such a path, when no key does.
  */
 export type Owned =
-  | { own: true }
+  /** `asks`: each shell setting of the repository, each one approved. */
+  | { own: true; asks?: Ask[] }
   | {
       own: false
       writer: string | null
       settings: Setting[]
       file?: string
       /**
-       * Each shell setting of the repository, when each check passes but
-       * these: the thread is refused with its keys and files.
+       * Each shell setting of the repository with its state, when each
+       * check passes but one that the owner has not approved: the thread is
+       * refused with their keys and files.
        */
-      asks?: (Setting & { value: string })[]
+      asks?: Ask[]
+      /**
+       * The cause, when a check of the folders or the git setup failed
+       * and no thread writes the git folder (`Failure`).
+       */
+      failed?: Failure
     }
 
 /**
@@ -1304,22 +1675,32 @@ export function ownPath(
   real: string,
   mark: string,
   writerOf: WriterOf = noWriter,
+  approved: Approvals = noApprovals,
 ): Owned {
   const no: Owned = { own: false, writer: null, settings: [] }
   if (!covers(mark, real)) return no
-  const check = newCheck(writerOf)
+  const check = newCheck(writerOf, approved)
+  const refused = (failed: Failure): Owned => ({ ...no, failed })
   let folder = real
   for (;;) {
-    if (!ownFolder(folder, check) || !ownLoaded(folder, check)) return no
+    if (!ownFolder(folder, check) || !ownLoaded(folder, check)) {
+      return refused(check.failed ?? { reason: "unreadable", path: folder })
+    }
     if (folder === mark) break
     const up = dirname(folder)
     if (up === folder) return no
     folder = up
   }
-  if (ownAbove(mark, check) && ownGit(real, check) && !aclWrite(check.seen)) {
-    if (check.asks.length === 0) return { own: true }
+  const failed = refusalOf(real, mark, check)
+  if (failed === null) {
+    if (check.asks.every((one) => one.state === "approved")) {
+      return check.asks.length === 0
+        ? { own: true }
+        : { own: true, asks: check.asks }
+    }
     return { own: false, writer: null, settings: [], asks: check.asks }
   }
+  if (check.writer === null) return refused(failed)
   return {
     own: false,
     writer: check.writer,
@@ -1328,6 +1709,19 @@ export function ownPath(
       ? {}
       : { file: check.file }),
   }
+}
+
+/**
+ * The cause when the folders above `above`, the git setup of `real` or an
+ * ACL fail the check, or null when they pass.
+ */
+function refusalOf(real: string, above: string, check: Check): Failure | null {
+  if (!ownAbove(above, check)) {
+    return check.failed ?? { reason: "unreadable", path: dirname(above) }
+  }
+  if (!ownGit(real, check)) return check.failed ?? { reason: "git", path: real }
+  if (aclWrite(check.seen)) return { reason: "acl", path: real }
+  return null
 }
 
 /**
@@ -1356,27 +1750,27 @@ const NOT_FIRST = new Set(["Library", "Downloads"])
  * folder directly below home: the first start marks a folder that the owner
  * did not name, so it keeps to the owner's own work. The socket leaves it
  * out, so a repository on a volume that the owner owns stays allowed.
+ * It gives the cause of a refusal, or null when the folder can hold a mark.
  */
 export function canHoldMark(
   real: string,
   rule: { underHome: boolean },
-): boolean {
+): Failure | null {
   const home = realHome()
-  if (covers(real, home)) return false
+  if (covers(real, home)) return { reason: "home", path: real }
   if (rule.underHome) {
-    if (!covers(home, real)) return false
     const first = real.slice(home.length + 1).split(sep)[0] ?? ""
-    if (NOT_FIRST.has(first) || first.startsWith(".")) return false
+    if (!covers(home, real) || NOT_FIRST.has(first) || first.startsWith(".")) {
+      return { reason: "outside", path: real }
+    }
   }
   const check = newCheck()
   // The callers pass real paths (`list.ts`, `migrate.ts`).
-  if (covers(real, check.temp)) return false
-  if (inTemp(real, check)) return false
-  return (
-    ownFolder(real, check) &&
-    ownLoaded(real, check) &&
-    ownAbove(real, check) &&
-    ownGit(real, check) &&
-    !aclWrite(check.seen)
-  )
+  if (covers(real, check.temp) || inTemp(real, check)) {
+    return { reason: "temp", path: real }
+  }
+  if (!ownFolder(real, check) || !ownLoaded(real, check)) {
+    return check.failed ?? { reason: "unreadable", path: real }
+  }
+  return refusalOf(real, real, check)
 }

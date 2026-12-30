@@ -3,8 +3,8 @@
 // reads it here, so it opens no second stream of the thread.
 import * as React from "react"
 
-import type { ThreadLog, ThreadTurn } from "@jrnxf/agents/chat/client"
-import type { SourceInfo } from "@jrnxf/agents/chat/protocol"
+import type { ThreadLog, ThreadTurn } from "@jrnxf/tiller/chat/client"
+import type { SourceInfo } from "@jrnxf/tiller/chat/protocol"
 
 export type ThreadViewContext = {
   log: ThreadLog
@@ -14,8 +14,11 @@ export type ThreadViewContext = {
   now: number
   /** The turns of the view, for the steps that Spent counts. */
   turns: readonly ThreadTurn[]
-  /** Scrolls the conversation to its end, for a send from the panel. */
-  toEnd: () => void
+  /**
+   * Scrolls the conversation to its end, for a send from the panel. It
+   * returns a call that puts the place back, for a refused send.
+   */
+  toEnd: () => () => void
 }
 
 const Context = React.createContext<ThreadViewContext | null>(null)
@@ -34,42 +37,66 @@ export function useThreadView(): ThreadViewContext | null {
 }
 
 /**
- * Whether the panel of a thread shows. It keeps the pick of each thread in
- * the storage of the browser. Storage that fails (a private window) keeps
- * the pick for this page only.
+ * Whether the panel of a thread shows. The owner's pick of each thread wins,
+ * kept in the storage of the browser. With no pick, the panel shows only
+ * when it has something to show (`fallback`): a turn that ended after it
+ * changed files or linked a pull request. So a new thread opens with no
+ * panel, as T3 Code, Cursor and Zed open with no changes view. The view
+ * stores that the thread has work, so its skeleton on the next visit opens
+ * the panel before the log comes, with no jump. Storage that fails (a
+ * private window) keeps the pick for this page only.
  */
 export function usePanelOpen(
   thread: string | undefined,
+  fallback = false,
 ): [boolean, () => void] {
-  const key = thread === undefined ? null : `agents.thread-panel.${thread}`
-  const read = React.useCallback(() => {
-    if (key === null) return true
+  const key = thread === undefined ? null : `tiller.thread-panel.${thread}`
+  const workKey =
+    thread === undefined ? null : `tiller.thread-panel-work.${thread}`
+  const read = React.useCallback((): boolean | null => {
+    if (key === null) return null
     try {
-      return localStorage.getItem(key) !== "closed"
+      const pick = localStorage.getItem(key)
+      return pick === "open" ? true : pick === "closed" ? false : null
     } catch {
-      return true
+      return null
     }
   }, [key])
-  const [open, setOpen] = React.useState(read)
+  const readWork = React.useCallback((): boolean => {
+    if (workKey === null) return false
+    try {
+      return localStorage.getItem(workKey) === "1"
+    } catch {
+      return false
+    }
+  }, [workKey])
+  const [pick, setPick] = React.useState(read)
+  const [storedWork, setStoredWork] = React.useState(readWork)
   // A new thread in the same view reads its own pick.
   const [shownKey, setShownKey] = React.useState(key)
   if (shownKey !== key) {
     setShownKey(key)
-    setOpen(read())
+    setPick(read())
+    setStoredWork(readWork())
   }
+  React.useEffect(() => {
+    if (!fallback || workKey === null) return
+    try {
+      localStorage.setItem(workKey, "1")
+    } catch {
+      // The skeleton of the next visit opens with no panel.
+    }
+  }, [fallback, workKey])
+  const open = pick ?? (fallback || storedWork)
   const toggle = React.useCallback(() => {
-    setOpen((was) => {
-      const next = !was
-      if (key !== null) {
-        try {
-          if (next) localStorage.removeItem(key)
-          else localStorage.setItem(key, "closed")
-        } catch {
-          // The pick holds for this page only.
-        }
-      }
-      return next
-    })
-  }, [key])
+    const next = !open
+    setPick(next)
+    if (key === null) return
+    try {
+      localStorage.setItem(key, next ? "open" : "closed")
+    } catch {
+      // The pick holds for this page only.
+    }
+  }, [key, open])
   return [open, toggle]
 }

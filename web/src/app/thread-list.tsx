@@ -1,4 +1,4 @@
-import { hubRefusedDevice, titleOf } from "@jrnxf/agents/chat/client"
+import { titleOf } from "@jrnxf/tiller/chat/client"
 import * as React from "react"
 
 import { appThreadList } from "@/api/thread-sources"
@@ -12,43 +12,16 @@ import type {
   OpenCard,
   ThreadList,
   ThreadListSnapshot,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 
 const ThreadListContext = React.createContext<{
   list: ThreadList
   titles: () => ReadonlyMap<string, string>
-  /** Reads the host threads again, once at a time. */
-  refreshHost: () => void
   /** Sets the open card of a thread that the page follows, or null. */
   reportOpenCard: (thread: string, card: OpenCard | null) => void
   /** Sets the rows in view of one list of the page (the sidebar, the sheet). */
   reportInView: (view: object, ids: readonly string[] | null) => void
 } | null>(null)
-
-/** Runs `run` once at a time. A call while it runs runs it once more after. */
-function coalesce(run: () => Promise<void>): () => void {
-  let running = false
-  let again = false
-  const go = () => {
-    if (running) {
-      again = true
-      return
-    }
-    running = true
-    run()
-      .catch(() => {
-        // The store keeps the last list. The next change reads it again.
-      })
-      .finally(() => {
-        running = false
-        if (again) {
-          again = false
-          go()
-        }
-      })
-  }
-  return go
-}
 
 export function ThreadListProvider({
   children,
@@ -79,7 +52,6 @@ export function ThreadListProvider({
     return {
       list,
       titles: titleReader(list),
-      refreshHost: coalesce(() => list.refresh()),
       reportOpenCard,
       reportInView,
     }
@@ -212,38 +184,28 @@ export function useReportInView(
   React.useEffect(() => () => report?.(view, null), [report, view])
 }
 
-/** Reads the host threads again. A host thread list has no stream. */
-export function useRefreshHostThreads(): () => void {
-  return useThreadListContext().refreshHost
-}
-
 /**
- * True when the host source answers: the service of the browser build, whose
- * host API the screens may read (its marks can have an image). The shell
- * reads no host path, also with a paired hub (desktop shell spec 5.4).
+ * Gives the list the ids of the rows in view of a virtual list, which knows
+ * them without an observer: its rows outside the view are not in the page.
+ * As with `useReportInView`, the list hears of the rows where a scroll stops.
  */
-export function useHasHub(): boolean {
-  const snapshot = useThreadListSnapshot()
-  return snapshot.sources.some(
-    (source) => source.config.kind === "host" && source.connection === "open",
-  )
-}
-
-/**
- * True when the hub refused this device with a 401 (sign-in spec 5.11): the
- * owner removed it, or its credential expired. False with no list above, as
- * a screen outside the shell has no hub source.
- */
-export function useHubRefusedDevice(): boolean {
-  const context = React.useContext(ThreadListContext)
-  const list = context?.list ?? null
-  const subscribe = React.useCallback(
-    (listener: () => void) => list?.subscribe(listener) ?? (() => undefined),
-    [list],
-  )
-  return React.useSyncExternalStore(subscribe, () =>
-    list === null ? false : hubRefusedDevice(list.snapshot().sources),
-  )
+export function useReportShown(ids: readonly string[]) {
+  const report = React.useContext(ThreadListContext)?.reportInView
+  const [view] = React.useState(() => ({}))
+  const key = ids.join(" ")
+  React.useEffect(() => {
+    if (report === undefined) return
+    if (key === "") {
+      report(view, [])
+      return
+    }
+    const timer = setTimeout(
+      () => report(view, key.split(" ")),
+      IN_VIEW_SETTLE_MS,
+    )
+    return () => clearTimeout(timer)
+  }, [report, key, view])
+  React.useEffect(() => () => report?.(view, null), [report, view])
 }
 
 /** The snapshot of the list. It changes when a source changes. */

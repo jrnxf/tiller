@@ -17,7 +17,7 @@ import { dirname, join } from "node:path"
 
 import { openFileLists } from "./file-list"
 
-import type { FileAnswer } from "@jrnxf/agents/chat/protocol"
+import type { FileAnswer } from "@jrnxf/tiller/chat/protocol"
 
 const folders: string[] = []
 const env = new Map<string, string | undefined>()

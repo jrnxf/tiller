@@ -104,7 +104,7 @@ describe("the deny rules of the places that run code later", () => {
     // at the next login, or a drop-in in `~/.local/share/systemd/user` that
     // merges into the unit of the runner, or a key in `authorized_keys` that
     // lets someone sign in.
-    const rules = denyLaterRun(HOME, { AGENTS_RUNNER_LOGS: `${HOME}/logs` })
+    const rules = denyLaterRun(HOME, { TILLER_RUNNER_LOGS: `${HOME}/logs` })
 
     expect(
       uncovered(rules, [
@@ -179,6 +179,13 @@ describe("the deny rules of the places that run code later", () => {
         `${HOME}/src/other/.git/branches/origin`,
         `${HOME}/src/other/.git/remotes/origin`,
         `${HOME}/src/other/.git/info/grafts`,
+        `${HOME}/src/other/.git/modules/sub/config.worktree`,
+        `${HOME}/src/other/.git/modules/sub/worktrees/wt/config.worktree`,
+        `${HOME}/src/other/.git/modules/sub/worktrees/wt/gitdir`,
+        `${HOME}/src/other/.git/modules/sub/worktrees/wt/commondir`,
+        `${HOME}/src/other/.git/modules/sub/branches/origin`,
+        `${HOME}/src/other/.git/modules/sub/remotes/origin`,
+        `${HOME}/src/other/.git/modules/sub/info/grafts`,
         `${HOME}/src/other/.husky/pre-commit`,
         `${HOME}/src/other/lefthook.yml`,
         `${HOME}/src/other/.pre-commit-config.yaml`,
@@ -259,6 +266,56 @@ describe("the deny rules that the driver reads as it starts", () => {
           join(main, ".git", "commondir"),
         ]),
       ).toEqual([])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("a gitdir line through a link gets the rules of the git folder that git opens", async () => {
+    // Runner issue 34, case 4: the walk resolved `gitdir: link/../x` as
+    // text, to `r/x`. The kernel resolves `..` after the link, so git opens
+    // `far/x`, and its config and hooks got no rule.
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "later-run-link-")))
+    try {
+      const repo = join(root, "r")
+      const far = join(root, "far")
+      mkdirSync(repo)
+      mkdirSync(join(far, "deep"), { recursive: true })
+      git(root, "init", "-q", "--bare", join(far, "x"))
+      symlinkSync(join("..", "far", "deep"), join(repo, "link"))
+      writeFileSync(join(repo, ".git"), "gitdir: link/../x\n")
+      // A `.git` link that loops: git cannot read it, and it gets its rule.
+      const loop = join(repo, "loop")
+      mkdirSync(loop)
+      symlinkSync(".git", join(loop, ".git"))
+      // A `.git` link to a folder that does not exist yet: a thread could
+      // make it, so its config and hooks get rules too.
+      const dead = join(repo, "dead")
+      mkdirSync(dead)
+      symlinkSync(join("..", "g"), join(dead, ".git"))
+
+      for (const [cwd, paths] of [
+        [
+          repo,
+          [
+            join(repo, ".git"),
+            join(far, "x", "config"),
+            join(far, "x", "hooks", "pre-commit"),
+          ],
+        ],
+        [loop, [join(loop, ".git")]],
+        [
+          dead,
+          [
+            join(dead, ".git"),
+            join(repo, "g", "config"),
+            join(repo, "g", "hooks", "pre-commit"),
+          ],
+        ],
+      ] as const) {
+        const rules = await readCheckoutDeny(cwd, join(root, "home"), {})
+        expect(uncovered(rules, [...paths])).toEqual([])
+      }
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -583,6 +640,39 @@ describe("the deny rules that the driver reads as it starts", () => {
     }
   })
 
+  test("a .gitmodules path that is not UTF-8 names another folder", async () => {
+    // Bug: the path was decoded with loss, so `sub\xff` got the rule of
+    // `sub\uFFFD`, a folder that it does not name, and no warning. A name
+    // that is not UTF-8 still keeps the rule of its good path.
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "later-run-bytes-")))
+    const warn = spyOn(console, "warn").mockImplementation(() => undefined)
+    try {
+      const repo = join(root, "repo")
+      mkdirSync(repo)
+      git(repo, "init", "-q")
+      writeFileSync(
+        join(repo, ".gitmodules"),
+        Buffer.from(
+          '[submodule "s"]\n\tpath = sub\xff\n[submodule "caf\xe9"]\n\tpath = vendor/lib\n[submodule "b"]\n\tpath = \xef\xbb\xbfbom\n',
+          "latin1",
+        ),
+      )
+
+      const rules = await readCheckoutDeny(repo, join(root, "home"), {})
+
+      expect(rules.filter((rule) => rule.includes("\uFFFD"))).toEqual([])
+      expect(rules).toContain(`Edit(/${join(repo, "vendor/lib/.git")})`)
+      // A leading U+FEFF stays: dropped, the rule would name `bom`.
+      expect(rules).toContain(`Edit(/${join(repo, "\uFEFFbom/.git")})`)
+      expect(
+        warn.mock.calls.some(([text]) => String(text).includes("sub\uFFFD")),
+      ).toBe(true)
+    } finally {
+      warn.mockRestore()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   test("a checkout with a core.hooksPath gets a rule for the folder that it names", async () => {
     // Bug: a thread writes a hook in the folder that the repository's
     // core.hooksPath names, here `.githooks` in the work tree, and git runs
@@ -722,7 +812,10 @@ describe("the deny rules that the driver reads as it starts", () => {
       )
       expect(intoGit).toEqual([])
       expect(said).toContain(
-        `so it gets no exact rule: ${paths.slice(1).join(", ")}`,
+        `so it gets no exact rule: ${paths
+          .slice(1)
+          .map((path) => JSON.stringify(path))
+          .join(", ")}`,
       )
 
       const nested = [

@@ -4,7 +4,7 @@
 // keyboard opens only after "Add a note". The sheet has no backdrop, so the
 // rows above it stay in view and take a tap.
 import { Drawer as DrawerPrimitive } from "@base-ui/react/drawer"
-import { NOTE_LIMITS } from "@jrnxf/agents/chat/protocol"
+import { NOTE_LIMITS } from "@jrnxf/tiller/chat/protocol"
 import {
   ArrowDownIcon,
   ArrowUpIcon,

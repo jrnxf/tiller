@@ -61,6 +61,11 @@ export const threadOpened = z.looseObject({
   thread: z.looseObject({ id: z.string() }),
   model: z.string().optional(),
 })
+/** The answer of `thread/start` for a thread with no tools. */
+export const isolatedOpened = z.looseObject({
+  thread: z.looseObject({ id: z.string() }),
+  isolatedDynamicTools: z.boolean().optional(),
+})
 export const turnStarted = z.looseObject({ turn })
 export const turnNotice = z.looseObject({ threadId: z.string(), turn })
 const onTurn = { threadId: z.string(), turnId: z.string() }

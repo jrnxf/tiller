@@ -148,6 +148,19 @@ const ANY_DEPTH = [
   "**/.git/branches/**",
   "**/.git/remotes/**",
   "**/.git/info/grafts",
+  "**/.git/modules/**/config.worktree",
+  "**/.git/modules/**/worktrees/*/gitdir",
+  "**/.git/modules/**/worktrees/*/commondir",
+  "**/.git/modules/**/branches/**",
+  "**/.git/modules/**/remotes/**",
+  "**/.git/modules/**/info/grafts",
+  "**/.git/worktrees/*/modules/**/config.worktree",
+  "**/.git/worktrees/*/modules/**/commondir",
+  "**/.git/worktrees/*/modules/**/objects/info/alternates",
+  "**/.git/worktrees/*/modules/**/objects/info/http-alternates",
+  "**/.git/worktrees/*/modules/**/branches/**",
+  "**/.git/worktrees/*/modules/**/remotes/**",
+  "**/.git/worktrees/*/modules/**/info/grafts",
   "**/.husky/**",
   "**/lefthook.yml",
   "**/.lefthook.yml",
@@ -219,7 +232,7 @@ export function denyLaterRun(home = homedir(), env: Env = process.env) {
   folders.push(defaultAgentsFolder(home))
   folders.push(join(home, ".ssh"))
   folders.push(
-    env.AGENTS_RUNNER_LOGS ?? defaultLogFolder(home, process.platform, env),
+    env.TILLER_RUNNER_LOGS ?? defaultLogFolder(home, process.platform, env),
   )
   for (const name of ["systemd", "environment.d", "autostart"]) {
     folders.push(...configHomes.map((folder) => join(folder, name)))
@@ -452,7 +465,7 @@ export async function readCheckoutDeny(
     }
     if (refused.length > 0) {
       console.warn(
-        `The .gitmodules of ${top} names a submodule path that is not a folder inside the work tree, so it gets no exact rule: ${refused.join(", ")}`,
+        `The .gitmodules of ${top} names a submodule path that is not a folder inside the work tree, or is not UTF-8, so it gets no exact rule: ${refused.map((path) => JSON.stringify(path)).join(", ")}`,
       )
     }
   }
@@ -726,7 +739,23 @@ function walkGitEntries(cwd: string): {
           ?.split("\n")
           .find((text) => text.startsWith("gitdir: "))
         const gitDir = line?.slice("gitdir: ".length).trim()
-        if (gitDir) pinGitFolder(resolvePath(folder, gitDir), files, hooks)
+        if (gitDir) {
+          pinGitFolder(resolvePath(folder, gitDir), files, hooks)
+          // The kernel resolves a `..` after a link, and `resolvePath`
+          // resolves it as text: `link/../x` opens the `x` beside the
+          // target of `link`. So the folder that git opens gets its rules.
+          const opened = openedPath(
+            gitDir.startsWith("/") ? gitDir : `${folder}/${gitDir}`,
+          )
+          if (opened !== null) pinGitFolder(opened, files, hooks)
+        }
+      } else if (isLink(dotGit)) {
+        // A link that names nothing yet, or loops: git cannot read it now,
+        // and the rule keeps a thread from pointing it at a git folder. The
+        // folder it names gets the rules too, so a thread cannot make it.
+        files.push(dotGit)
+        const end = deadEnd(dotGit)
+        if (end !== null) pinGitFolder(end, files, hooks)
       }
       if (dirname(folder) === folder) break
     }
@@ -739,6 +768,50 @@ function walkGitEntries(cwd: string): {
   }
 }
 
+/**
+ * The real path of `path` as the kernel opens it, with each `..` after the
+ * link that comes before it, else null when it does not exist.
+ */
+function openedPath(path: string): string | null {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The path that a chain of links ends at when nothing is there yet, else
+ * null: for a loop, or a chain that ends at a file of another kind.
+ */
+function deadEnd(link: string): string | null {
+  let at = link
+  for (let hop = 0; hop < 40; hop++) {
+    let next: string
+    try {
+      next = resolvePath(dirname(at), readlinkSync(at))
+    } catch {
+      return null
+    }
+    try {
+      if (!lstatSync(next).isSymbolicLink()) return null
+    } catch {
+      return next
+    }
+    at = next
+  }
+  return null
+}
+
+/** Whether the path itself is a link, whatever it names. */
+function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
 /** Adds the rules of one git folder and of the shared folder it names. */
 function pinGitFolder(gitDir: string, files: string[], hooks: string[]) {
   files.push(join(gitDir, "config"))
@@ -747,10 +820,19 @@ function pinGitFolder(gitDir: string, files: string[], hooks: string[]) {
   hooks.push(join(gitDir, "hooks"))
   const commonDir = readSmall(join(gitDir, "commondir"))?.trim()
   if (!commonDir) return
-  const common = resolvePath(gitDir, commonDir)
-  files.push(join(common, "config"))
-  files.push(join(common, "commondir"))
-  hooks.push(join(common, "hooks"))
+  // As for a gitdir line, the folder that git opens can differ from the
+  // text when a link comes before a `..`, so both get the rules.
+  const opened = openedPath(
+    commonDir.startsWith("/") ? commonDir : `${gitDir}/${commonDir}`,
+  )
+  for (const common of unique([
+    resolvePath(gitDir, commonDir),
+    ...(opened === null ? [] : [opened]),
+  ])) {
+    files.push(join(common, "config"))
+    files.push(join(common, "commondir"))
+    hooks.push(join(common, "hooks"))
+  }
 }
 
 /** The text of a regular file of at most `MAX_POINTER_BYTES`, else null. */

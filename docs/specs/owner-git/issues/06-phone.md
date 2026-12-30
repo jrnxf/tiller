@@ -1,6 +1,6 @@
 # The phone
 
-Status: not built. Blocked by hub copy issue 07.
+Status: built. Hub copy issue 07 (PR 786) removed the block. The check through a real hub was not run, because it creates a real pull request on GitHub.
 
 Wave 4. Spec: [the owner's git buttons](../spec.md), section 5.6, and the owner's pick 6.1, choice 4. Thread screens: section 5.12.
 

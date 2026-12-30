@@ -1,0 +1,11 @@
+{
+  "name": "notes-cli",
+  "version": "0.3.0",
+  "bin": {
+    "notes": "src/cli.ts"
+  },
+  "type": "module",
+  "devDependencies": {
+    "@types/bun": "1.2.0"
+  }
+}

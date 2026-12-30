@@ -1,6 +1,6 @@
 # Spec: threads and the dashboard, one app with two views
 
-Status: built and shipped (PRs 366 to 383), except issue 06 (the repository groups), which waited on question 6.6. Replaced in part by the [desktop shell spec](../desktop-shell/spec.md): its section 5.15 lists what this spec loses and what it keeps.
+Status: built and shipped (PRs 366 to 383), and issue 06 (the repository groups): the owner answered question 6.6 on 2026-12-26 with a drag that sets the order of the groups. Replaced in part by the [desktop shell spec](../desktop-shell/spec.md): its section 5.15 lists what this spec loses and what it keeps.
 Date: 2026-12-15.
 
 Each task has its own file in [issues/](issues/). The layout is in [the issue tracker note](../../agents/issue-tracker.md).

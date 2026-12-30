@@ -7,6 +7,7 @@
 //
 // Disable hooks and lazy fetches even for local reads. Never force a push.
 // Git output may contain credentials, so return only the runner's errors.
+import { isBranchName, type RepositoryName } from "@jrnxf/tiller/chat/protocol"
 import { constants } from "node:fs"
 import {
   copyFile,
@@ -22,7 +23,7 @@ import { tmpdir } from "node:os"
 import { dirname, isAbsolute, join, sep } from "node:path"
 
 import { MissingTool, ownerTool, trustedPath } from "../system/tools"
-import { isBranchName, repositoryOfRemote, type Repository } from "./client"
+import { repositoryOfRemote } from "./client"
 import {
   RunAborted,
   runLimited,
@@ -36,6 +37,8 @@ const LOCAL_LIMIT_MS = 10_000
 export const PUSH_LIMIT_MS = 120_000
 /** The most output of git that the runner holds: git says little here. */
 const OUTPUT_TAIL_BYTES = 65_536
+/** The ref of the push copy at the commit to push. */
+const PUSH_TIP = "refs/runner/head"
 
 /**
  * Config of each call. It wins over each file of the folder:
@@ -58,6 +61,59 @@ export const SAFE_CONFIG = [
   "-c",
   "gc.auto=0",
 ]
+
+/** The lowest git of the runner: git 2.45.0 added `--no-lazy-fetch`. */
+const LOWEST_GIT = { major: 2, minor: 45 }
+
+/** Each git path whose version is new enough. */
+const goodGits = new Set<string>()
+
+/** The most time that `git --version` may take, as `git-config.ts` gives. */
+const VERSION_LIMIT_MS = 2_000
+
+/**
+ * Why the git at `path` cannot take `SAFE_CONFIG`, or null. `git --version`
+ * reads no config. An output in another form, or a git that takes more
+ * than `VERSION_LIMIT_MS`, passes, so the real call still runs under its
+ * own limit and fails with its own text.
+ */
+function gitVersionProblem(path: string): string | null {
+  const run = Bun.spawnSync([path, "--version"], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+    env: { ...process.env, LC_ALL: "C", ...NO_TRACE },
+    timeout: VERSION_LIMIT_MS,
+  })
+  const found = /^git version (\d+)\.(\d+)(\S*)/.exec(run.stdout.toString())
+  if (found === null) return null
+  const [, major = "0", minor = "0", rest = ""] = found
+  const { major: lowMajor, minor: lowMinor } = LOWEST_GIT
+  if (
+    Number(major) > lowMajor ||
+    (Number(major) === lowMajor && Number(minor) >= lowMinor)
+  ) {
+    return null
+  }
+  return `The runner needs git ${lowMajor}.${lowMinor} or later, and ${path} is git ${major}.${minor}${rest}. Install a newer git, such as with \`brew install git\`, then try again.`
+}
+
+/**
+ * The start of each git call of the runner: the owner's git, then
+ * `SAFE_CONFIG`. It throws a `MissingTool` when git is older than 2.45,
+ * which refuses `--no-lazy-fetch` with code 129. A good git path is read
+ * once. An old one is read at each call, so an upgrade in place counts at
+ * once.
+ */
+export function safeGit(): string[] {
+  const path = ownerTool("git")
+  if (!goodGits.has(path)) {
+    const problem = gitVersionProblem(path)
+    if (problem !== null) throw new MissingTool(problem)
+    goodGits.add(path)
+  }
+  return [path, ...SAFE_CONFIG]
+}
 
 /**
  * The environment keys that turn off each trace2 target. Git reads a
@@ -104,7 +160,50 @@ const OFF_KEY_BYTES = 82
 
 /** The refusal when the off keys of the hooks do not fit in one exec. */
 export const TOO_MANY_HOOKS =
-  "The git config of this folder names more hooks, or longer hook names, than the runner can turn off. Remove the `hook.*` keys that you do not need."
+  "The git config names more hooks, or longer hook names, than the runner can turn off. Remove the `hook.*` keys that you do not need."
+
+/** The refusal when the off keys of the filter drivers cause it. */
+export const TOO_MANY_FILTERS =
+  "The git config of this folder names more filter drivers, or longer filter driver names, than the runner can turn off. Remove the `filter.*` keys that you do not need."
+
+/** The refusal when the hook and the filter off keys both take room. */
+export const TOO_MANY_HOOKS_AND_FILTERS =
+  "The git config of this folder names more hooks and filter drivers than the runner can turn off. Remove the `hook.*` and `filter.*` keys that you do not need."
+
+/**
+ * The longest single environment entry that Linux takes in an exec
+ * (`MAX_ARG_STRLEN`, 32 pages of 4 KiB). One longer entry fails the exec
+ * with `E2BIG`, whatever the total.
+ */
+const ENTRY_LIMIT_BYTES = 128 * 1024
+
+/**
+ * The refusal for an exec that failed with `E2BIG` while `env` held the
+ * off keys of hooks (`hook.*`) and filter drivers (`filter.*`). It names
+ * the set that the owner must shrink: the set of an entry over
+ * `ENTRY_LIMIT_BYTES`, else the set that takes nine tenths of the room or
+ * more, else both. Each entry is `name=value` and a NUL.
+ */
+export function offKeysRefusal(env: Record<string, string | undefined>) {
+  let hooks = 0
+  let filters = 0
+  for (const [name, key] of Object.entries(env)) {
+    const count = /^GIT_CONFIG_KEY_(\d+)$/.exec(name)?.[1]
+    if (count === undefined || key === undefined) continue
+    const hook = key.startsWith("hook.")
+    if (!hook && !key.startsWith("filter.")) continue
+    const entry = name.length + Buffer.byteLength(key) + 2
+    if (entry > ENTRY_LIMIT_BYTES)
+      return hook ? TOO_MANY_HOOKS : TOO_MANY_FILTERS
+    const value = env[`GIT_CONFIG_VALUE_${count}`] ?? ""
+    const bytes = entry + name.length + 2 + Buffer.byteLength(value) + 2
+    if (hook) hooks += bytes
+    else filters += bytes
+  }
+  if (filters >= 9 * hooks) return TOO_MANY_FILTERS
+  if (hooks >= 9 * filters) return TOO_MANY_HOOKS
+  return TOO_MANY_HOOKS_AND_FILTERS
+}
 
 /**
  * The hook names of the output of `HOOK_LIST`, read chunk by chunk, so the
@@ -139,7 +238,7 @@ export function hookNames() {
       try {
         take(decoder.decode(chunk, { stream: true }), false)
       } catch {
-        failure = "A hook name in the git config of this folder is not UTF-8."
+        failure = "A hook name in the git config is not UTF-8."
       }
     },
     end(): ReadonlySet<string> {
@@ -147,7 +246,7 @@ export function hookNames() {
         try {
           take(decoder.decode(), true)
         } catch {
-          failure = "A hook name in the git config of this folder is not UTF-8."
+          failure = "A hook name in the git config is not UTF-8."
         }
       }
       if (failure !== null) throw new GitError(failure)
@@ -210,6 +309,12 @@ export async function git(
     env?: Record<string, string>
     /** Text or bytes for the stdin of git, such as a commit message. */
     input?: string | Uint8Array
+    /**
+     * The stdout goes here as it comes, with no cap, and the stderr
+     * nowhere: for a list of any length that the caller only counts, or
+     * a large diff.
+     */
+    onStdout?: (chunk: Uint8Array) => void
   } = {},
 ): Promise<LimitedRun> {
   const env = {
@@ -267,7 +372,7 @@ async function gitOnce(
   const limitMs = more.limitMs ?? LOCAL_LIMIT_MS
   let done: LimitedRun
   try {
-    done = await runLimited([ownerTool("git"), ...SAFE_CONFIG, ...args], {
+    done = await runLimited([...safeGit(), ...args], {
       limitMs,
       cwd: folder,
       output: "pipe",
@@ -287,9 +392,10 @@ async function gitOnce(
       throw new GitError("The calling turn ended.")
     }
     if (error instanceof MissingTool) throw new GitError(error.message)
-    // The keys of `hooksOff` passed the room that an exec gives.
+    // The off keys of hooks or filter drivers passed the room that an exec
+    // gives: 1 MiB on macOS, a quarter of the stack limit on Linux (6 MiB at most).
     if (error instanceof Error && "code" in error && error.code === "E2BIG") {
-      throw new GitError(TOO_MANY_HOOKS)
+      throw new GitError(offKeysRefusal(env))
     }
     throw new GitError("git cannot start in the folder of this thread.")
   }
@@ -307,7 +413,7 @@ export async function currentBranch(folder: string): Promise<string | null> {
   const branch = done.out.trim()
   if (!isBranchName(branch)) {
     throw new GitError(
-      "This branch name is not supported: use only letters, digits, `.`, `_`, `/`, `+` and `-`. Rename the branch with `git branch -m <name>`, then call open again.",
+      "This branch name is not supported: use only letters, digits, `.`, `_`, `/`, `+` and `-`. Rename the branch with `git branch -m <name>`, then try again.",
     )
   }
   return branch
@@ -316,7 +422,7 @@ export async function currentBranch(folder: string): Promise<string | null> {
 /** Read the raw URL, before any rewrites. Never forward embedded credentials. */
 export async function originOf(
   folder: string,
-): Promise<{ url: string; repository: Repository } | null> {
+): Promise<{ url: string; repository: RepositoryName } | null> {
   const done = await git(folder, ["config", "--get", "remote.origin.url"])
   if (done.code !== 0) return null
   const url = done.out
@@ -358,7 +464,21 @@ type Push = {
   url: string
   branch: string
   checkedBase: () => Promise<string>
+  /**
+   * The full id of `HEAD` that the owner saw (owner git spec rule 3). The
+   * push throws `HeadMoved` when `HEAD` is another commit, and pushes the
+   * commit that it read, never a later one.
+   */
+  head?: string
   signal?: AbortSignal
+}
+
+/** `HEAD` is not the commit that the owner saw (owner git spec rule 3). */
+export class HeadMoved extends GitError {
+  constructor() {
+    super("The branch moved since you looked. Look at the changes again.")
+    this.name = "HeadMoved"
+  }
 }
 
 type Bare = {
@@ -391,7 +511,7 @@ async function hasChanges(
   ])
   if (fetched.code !== 0) {
     throw new GitError(
-      `git could not fetch the branch ${base} from origin. Check that it exists and that this Mac can reach the remote.`,
+      `git could not fetch the branch ${base} from origin. Check that it exists and that the machine that runs the agents can reach the remote.`,
     )
   }
   // Include trees and blobs so a missing object fails here, before Git
@@ -427,7 +547,7 @@ async function checkRemoteBranch(
   ])
   if (listed.code !== 0) {
     throw new GitError(
-      "git could not list the branches of origin. Check that this Mac can reach the remote.",
+      "git could not list the branches of origin. Check that the machine that runs the agents can reach the remote.",
     )
   }
   const lines = listed.out.split("\n")
@@ -451,7 +571,7 @@ async function checkRemoteBranch(
   )
   if (upstream.code === 0 && upstream.out.trim() === `origin\t${ref}`) return
   throw new GitError(
-    `The branch ${branch} exists on origin, and the branch of the folder does not track it, so a push would move a branch of someone else. Make a branch with another name with \`git switch -c <name>\`, then call open again.`,
+    `The branch ${branch} exists on origin, and the branch of the folder does not track it, so a push would move a branch of someone else. Make a branch with another name with \`git switch -c <name>\`, then try again.`,
   )
 }
 
@@ -472,11 +592,11 @@ async function push(bare: Bare, { url, branch }: Push, sha: string) {
     /\[rejected\]|non-fast-forward|fetch first|\[remote rejected\]/i.test(said)
   ) {
     throw new GitError(
-      `The remote refused the push of ${branch}: it has commits that this branch lacks, or a rule of the repository blocks it. Pull or rebase, then call open again. The runner never forces a push.`,
+      `The remote refused the push of ${branch}: it has commits that this branch lacks, or a rule of the repository blocks it. Pull or rebase, then try again. The runner never forces a push.`,
     )
   }
   throw new GitError(
-    "git push failed. Check that this Mac can push to origin with its own git credentials.",
+    "git push failed. Check that the machine that runs the agents can push to origin with its own git credentials.",
   )
 }
 
@@ -569,6 +689,42 @@ async function copyObjects(
   }
 }
 
+/**
+ * The last push of the runner of each branch, by the git common dir and the
+ * branch: the pushed commit, and the commit of `refs/remotes/origin/<branch>`
+ * before the push, or null. A push by URL writes no remote ref (see
+ * `setUpstream`), so the changes read counts the commits ahead from the
+ * pushed commit until a fetch moves the remote ref. A runner that restarts
+ * forgets each push, and counts from the remote ref again.
+ */
+const pushedHeads = new Map<string, { sha: string; remote: string | null }>()
+
+/**
+ * The commit of the last push of `branch` by the runner, while the remote
+ * ref is still at `remote` (its commit, or null with no ref), else null.
+ */
+export function pushedHead(
+  commonDir: string,
+  branch: string,
+  remote: string | null,
+): string | null {
+  const pushed = pushedHeads.get(`${commonDir}\0${branch}`)
+  return pushed !== undefined && pushed.remote === remote ? pushed.sha : null
+}
+
+/** Each listener of a runner push, with the common git folder it pushed from. */
+const pushListeners = new Set<(commonDir: string) => void>()
+
+/**
+ * Calls `listener` after each runner push, with its common git folder. A
+ * push writes no ref, so no watcher of the git folder sees it, and the
+ * changes view reads its new ahead count through this. Returns the stop.
+ */
+export function onPush(listener: (commonDir: string) => void): () => void {
+  pushListeners.add(listener)
+  return () => pushListeners.delete(listener)
+}
+
 export async function pushBranch(request: Push) {
   const { folder, branch, signal } = request
   if (!isBranchName(branch)) {
@@ -589,6 +745,7 @@ export async function pushBranch(request: Push) {
       "git could not read the commit and object directory of the folder.",
     )
   }
+  if (request.head !== undefined && sha !== request.head) throw new HeadMoved()
   const objects = await objectStore(folder, paths.out).catch(() => null)
   if (objects === null) {
     throw new GitError(
@@ -615,6 +772,12 @@ export async function pushBranch(request: Push) {
       bare,
     )
     if (headInCopy.code !== 0) throw new GitError(MISSING_OBJECTS)
+    // A ref at the commit gives the fetch of the base a local tip. With no
+    // ref, its connectivity check walks every object of the copy, and when
+    // the base tip is not in the copy, it offers the remote no commit, so
+    // the remote sends the whole history.
+    const pinned = await git(dir, ["update-ref", PUSH_TIP, sha], bare)
+    if (pinned.code !== 0) throw new GitError(MISSING_OBJECTS)
 
     base = await request.checkedBase()
     if (!isBranchName(base)) {
@@ -623,10 +786,34 @@ export async function pushBranch(request: Push) {
     await checkRemoteBranch(bare, request, sha)
     if (!(await hasChanges(bare, request.url, base, sha))) {
       throw new GitError(
-        `The branch ${branch} has no commit ahead of ${base}. Commit your work first, then call open again.`,
+        `The branch ${branch} has no commit ahead of ${base}. Commit your work first, then try again.`,
       )
     }
+    // The remote ref as the last fetch left it: a fetch that moves it
+    // later ends the use of the pushed commit for the count.
+    const tracking = await git(
+      folder,
+      [
+        "for-each-ref",
+        "--format=%(refname)%09%(objectname)",
+        `refs/remotes/origin/${branch}`,
+      ],
+      { signal },
+    )
     await push(bare, request, sha)
+    const commonDir = paths.out.split("\n")[1] ?? ""
+    if (tracking.code === 0 && commonDir !== "") {
+      // The pattern matches the refs below the name too, as the read of
+      // the changes does (`refsOf`): only the exact ref counts.
+      const exact = tracking.out
+        .split("\n")
+        .find((line) => line.startsWith(`refs/remotes/origin/${branch}\t`))
+      pushedHeads.set(`${commonDir}\0${branch}`, {
+        sha,
+        remote: exact?.split("\t")[1] ?? null,
+      })
+      for (const listener of pushListeners) listener(commonDir)
+    }
   } finally {
     // Cleanup must not hide a push error or strand a successful push.
     await rm(dir, { recursive: true, force: true }).catch(() => undefined)
@@ -865,27 +1052,58 @@ function fileValues(out: string): string[] {
  * and empty part resolved. A path that is absolute, that leaves the work
  * tree, that is the top itself (`.`, `sub/..`), or that is in the top
  * `.git` (`.git/x`, also `.GIT/x`, as a Mac disk ignores case) goes to
- * `refused` as written. Both lists are empty when the file is missing or
- * git fails.
+ * `refused` as written, and so does a path that is not UTF-8. Both lists
+ * are empty when the file is missing or git fails.
  */
 export async function submodulePaths(
   top: string,
 ): Promise<{ paths: string[]; refused: string[] }> {
-  const done = await git(top, [
-    "config",
-    "--file",
-    join(top, ".gitmodules"),
-    "--null",
-    "--get-regexp",
-    "^submodule\\..*\\.path$",
-  ]).catch(() => null)
+  const chunks: Uint8Array[] = []
+  let size = 0
+  const done = await git(
+    top,
+    [
+      "config",
+      "--file",
+      join(top, ".gitmodules"),
+      "--null",
+      "--get-regexp",
+      "^submodule\\..*\\.path$",
+    ],
+    {
+      onStdout: (chunk) => {
+        size += chunk.length
+        if (size <= OUTPUT_TAIL_BYTES) chunks.push(chunk)
+      },
+    },
+  ).catch(() => null)
   const paths: string[] = []
   const refused: string[] = []
-  if (done?.code !== 0) return { paths, refused }
-  for (const entry of done.out.split("\0")) {
-    const end = entry.indexOf("\n")
-    const value = end === -1 ? "" : entry.slice(end + 1)
-    if (value === "") continue
+  // A longer output is cut, as `gitOnce` cuts one, so it counts as a fail.
+  if (done?.code !== 0 || size > OUTPUT_TAIL_BYTES) return { paths, refused }
+  // A path on disk is bytes. Each value decodes on its own, and one that is
+  // not UTF-8 goes to `refused`: decoded with loss, it would name another
+  // folder. The key (`submodule.<name>.path`) only labels the entry, so a
+  // name that is not UTF-8 keeps a good path.
+  // `ignoreBOM` keeps a leading U+FEFF: dropped, the path would name
+  // another folder.
+  const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+  const loose = new TextDecoder("utf-8", { ignoreBOM: true })
+  const bytes = Buffer.concat(chunks)
+  for (let at = 0; at < bytes.length;) {
+    const nul = bytes.indexOf(0, at)
+    const raw = bytes.subarray(at, nul === -1 ? bytes.length : nul)
+    at = nul === -1 ? bytes.length : nul + 1
+    // Each entry is `key\nvalue`, or only `key` for a key with no value.
+    const end = raw.indexOf(0x0a)
+    if (end === -1 || end === raw.length - 1) continue
+    let value: string
+    try {
+      value = strict.decode(raw.subarray(end + 1))
+    } catch {
+      refused.push(loose.decode(raw.subarray(end + 1)))
+      continue
+    }
     const parts: string[] = []
     for (const part of value.split("/")) {
       if (part === "" || part === ".") continue

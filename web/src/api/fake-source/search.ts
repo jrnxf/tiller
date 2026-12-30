@@ -10,7 +10,7 @@ import {
   snippetOf,
   titleText,
   type SearchHit,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 import { problem, type FakeModule } from "./http"
 

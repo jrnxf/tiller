@@ -1,5 +1,7 @@
 # Spec: the ticket loop
 
+Removed with the agents in code (decision [0022](../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)).
+
 Status: built, on `main` since release 0.1.0-pre.11. The owner accepted the design on 2026-12-03, after six review rounds, and answered the picks (section 12.1). The pick of section 5.6 is closed: `claude` runs in the sandbox (coding agent spec, decision D1, 2026-12-04). The module review of 2026-12-07 checked the code against criteria 69 to 89. Lines that start with "Built:" say where the build differs from the design. The pilot (criteria 87 and 88) has not run.
 Date: 2026-12-03. Updated 2026-12-07.
 
@@ -143,7 +145,7 @@ A list is one record on the agents host. It is the only approval record: the con
 
 Make a list:
 
-1. The owner, or the session that ran `/to-tickets`, calls `agents tickets propose <owner/repo> <spec issue> <issue>...`, or `POST /api/ticket-lists`.
+1. The owner, or the session that ran `/to-tickets`, calls `tiller tickets propose <owner/repo> <spec issue> <issue>...`, or `POST /api/ticket-lists`.
 2. The service reads each named issue from GitHub. It records for each: the number, the node id, the revision (a SHA-256 of the title and the body), and its `blockedBy` list.
 3. The service refuses the list if a named issue has sub-issues, is the spec issue, is closed, or names a blocker that is open and not in the list. A blocker outside the list that is closed must meet the rule of 5.4.
 4. The service stores the list as `pending`, and sends one push: "Approve 7 tickets for owner/repo?".
@@ -177,7 +179,7 @@ A spec is an issue that:
 
 The webhook path. The GitHub App sends a `sub_issues` event for each sub-issue change (the App must subscribe to the "Sub-issues" event, with Issues read). The event has no top-level `issue`. `sub_issue_added` and `sub_issue_removed` come on the parent, with `parent_issue`, and `repository` is the repository of the parent. `parent_issue_added` and `parent_issue_removed` come on the child, with `sub_issue`, `parent_issue` and `parent_issue_repo`. So one change sends two deliveries. When the parent is open and carries a ready label of the ticket agent of its repository, the service schedules a graphile-worker job `tickets:propose` for the spec, 15s from now. The job key is the spec, in the `replace` mode, so each delivery moves the job time: a burst of changes gives one propose, 15s after the last change. The two deliveries of one change land on the same job, so the change applies once. A delivery with no ready label on the parent does nothing. The owner label event of an `issueLabel` trigger on a spec schedules the same job (5.2.1).
 
-The job reads the spec once (one GraphQL query: the labels, the last `LabeledEvent` of each label with its actor, the parent issue, and the first 50 sub-issues with their state). It checks the rules above and proposes the open sub-issues through the same code as `agents tickets propose` (steps 2 to 4 of 5.1). Each ticket comes after its blockers in the list, and else keeps its place in the spec. The list records `proposed_by = service`, and the card says "proposed by the service". The push says "Approve 3 tickets for owner/repo?" and opens the console. The job runs beside the queue worker, as a dispatcher tick does, and never at the same time as a tick, so the two never propose one spec twice.
+The job reads the spec once (one GraphQL query: the labels, the last `LabeledEvent` of each label with its actor, the parent issue, and the first 50 sub-issues with their state). It checks the rules above and proposes the open sub-issues through the same code as `tiller tickets propose` (steps 2 to 4 of 5.1). Each ticket comes after its blockers in the list, and else keeps its place in the spec. The list records `proposed_by = service`, and the card says "proposed by the service". The push says "Approve 3 tickets for owner/repo?" and opens the console. The job runs beside the queue worker, as a dispatcher tick does, and never at the same time as a tick, so the two never propose one spec twice.
 
 Why 15s: in round 1 (2026-12-09, `jrnxf/kb` spec 109), `/to-tickets` added the 3 sub-issues within 5s of each other. 15s is 3 times that spread, so a slower run still gives one list, and the list comes well inside a minute. A sub-issue that comes more than 15s after the one before it comes after the list. The 15s window alone does not cover it, as `/to-tickets` can write each ticket slowly. So the next rule covers it.
 
@@ -189,9 +191,9 @@ A list of another spec of the same repository does not hold a spec back: each sp
 
 When propose refuses the set (5.1 step 3), the service keeps the reasons and sends one push "No list for spec #N" with them. Each refusal rule depends on GitHub state other than the set of sub-issues (a blocker outside the spec that is open, or closed with no merge, a nested sub-issue, a hidden blocker, a blocker ring), so each tick tries the spec again: one read of its sub-issues. A new reason sends a new push and a log line. The same reason as last time is quiet. When the state is fixed, for example the blocker outside the spec closes by a merge, the next tick proposes the list.
 
-A list in any state ends the watch. So a list that the owner denied never comes back by itself, and a sub-issue added after an approval gets no list by itself. To propose it again, run `agents tickets propose <owner/repo> <spec issue> <issue>...` or call `POST /api/ticket-lists`.
+A list in any state ends the watch. So a list that the owner denied never comes back by itself, and a sub-issue added after an approval gets no list by itself. To propose it again, run `tiller tickets propose <owner/repo> <spec issue> <issue>...` or call `POST /api/ticket-lists`.
 
-A `tickets` trigger that names no repository gives the tick no repository to scan. For such an agent, the service finds a spec only through a webhook: a `sub_issues` event, or the label event of an `issueLabel` trigger with the same label (5.2.1). `agents reset` deletes the lists, so after a reset the service proposes each labeled spec with open sub-issues again.
+A `tickets` trigger that names no repository gives the tick no repository to scan. For such an agent, the service finds a spec only through a webhook: a `sub_issues` event, or the label event of an `issueLabel` trigger with the same label (5.2.1). `tiller reset` deletes the lists, so after a reset the service proposes each labeled spec with open sub-issues again.
 
 ### 5.2 The dispatcher
 
@@ -369,7 +371,7 @@ What the loop changes:
 | Database | Three tables: `ticket_lists` (the record and its state), `ticket_list_items` (the pinned issue, revision and blockers), `ticket_claims` (5.3, with its state, run, attempt number and reason). One table for owner cards: `ticket_cards`, for the list approval and the blocker card. One migration, numbered after the last one on `main` when it lands. Migration 0058 adds `ticket_spec_watches` (5.1.1) and `ticket_lists.proposed_by` |
 | Config | `GITHUB_OWNER_LOGIN`. `TICKETS_API_TOKEN` (section 8). One `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` for all agents (section 9) |
 | HTTP | The routes of section 8 |
-| CLI | `agents tickets propose`, `agents tickets list`. The dispatcher also proposes a list by itself (5.1.1) |
+| CLI | `tiller tickets propose`, `tiller tickets list`. The dispatcher also proposes a list by itself (5.1.1) |
 | UI | A Tickets card on the home screen, which updates from a `tickets` event on `/api/events` (no ticket text in the event): the pending list with its approve, approve some, and deny, each list with the state of each ticket, and the blocker cards. A push opens the card. The owner picks the card from a mock before the build |
 | Notifications | A push for a pending list, a blocker card, and a ticket at `needs_human` |
 
@@ -573,7 +575,7 @@ The CI fix dry run (2026-12-17) collects the rate data for CI fix runs. It start
 - Trigger: a `check_suite` delivery of the GitHub App with action `completed` and a conclusion of `failure` or `timed_out`. Other conclusions and actions log nothing.
 - Match: a workspace row with a `pull_request`, whose `branch_head` is the `head_sha` of the suite, on the repository of the delivery. One line for each chat: the tip of the chat when its row has the head, else the newest run that has it.
 - The line: `CI fix dry run: run <id>, chat <id>, <owner/name>#<n>, head <sha>, conclusion <c>, follow-up allowed yes|no (<code>), delivery <id>.` The answer comes from the checks of the follow-up route (`followUpRefusalNow` in `platform/controls/follow-up.ts`): an ended chat run with a session, the tip of its chat, a workspace that is not removed. A ticket run gets `no (ticket_run)`.
-- Count: `journalctl -u agents --since "14 days ago" | grep "CI fix dry run:"`. One red commit can send several suites (one for each app), so count distinct heads.
+- Count: `journalctl -u tiller --since "14 days ago" | grep "CI fix dry run:"`. One red commit can send several suites (one for each app), so count distinct heads.
 - It needs the GitHub App to deliver `check_suite` events, and an agent with a `github` source webhook trigger, because the receive steps check the signature against that source.
 
 Not planned: a ticket groomer, a flake fixer, a dependency fixer, a spec checker before filing, a retro agent, and the local markdown tracker.

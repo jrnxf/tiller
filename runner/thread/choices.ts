@@ -1,8 +1,7 @@
-// The one cleaner of the model and mode lists of every driver. The thread
-// host keeps the lists in the state, and the runner sends that state to each
-// view and to the hub with each change. The hub closes a line frame over
-// 4 MB, so an agent that gives a huge list (a repository `opencode.json`
-// with a 5 MB model name) must not reach it.
+// The one cleaner of the model, mode and effort lists of every driver. The
+// thread host keeps the lists in the state, and the runner sends that state
+// to each view with each change, so a huge list of an agent (a repository
+// `opencode.json` with a 5 MB model name) must not reach it.
 import { cut } from "./slash-commands"
 
 import type { DriverChoice } from "../queue/types"
@@ -42,7 +41,7 @@ export function valueFits(value: unknown): value is string {
  */
 export function cleanChoices(
   list: readonly DriverChoice[],
-  from: { agent: string; list: "model" | "mode" },
+  from: { agent: string; list: "model" | "mode" | "effort" },
 ): DriverChoice[] {
   const values = new Set<string>()
   const rows: DriverChoice[] = []

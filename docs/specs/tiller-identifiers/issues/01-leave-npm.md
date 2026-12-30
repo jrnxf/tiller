@@ -1,6 +1,6 @@
 # Leave npm
 
-Status: not started. The owner picked the config folder (spec section 4.2, issue 05).
+Status: done, merged in [PR 908](https://github.com/jrnxf/tiller/pull/908). The owner picked the config folder (spec section 4.2, issue 05).
 
 Spec: [the tiller identifiers](../spec.md), section 4.
 

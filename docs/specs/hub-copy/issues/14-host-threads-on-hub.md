@@ -1,6 +1,6 @@
 # The host threads in the thread list of the hub
 
-Status: not built.
+Status: built in PR 985.
 
 Wave 6. Spec: [the hub copy and the mailbox](../spec.md), section 5.14, and decision 6.2 item 9.
 
@@ -11,6 +11,7 @@ Wave 6. Spec: [the hub copy and the mailbox](../spec.md), section 5.14, and deci
 3. A host summary carries `pullRequests` from `pull_request_states` and `snoozedUntil`, as the host API gives them today.
 4. A host thread opens in the run page of today. Its stream stays on the host paths until the host runner spec.
 5. The browser build drops the host-thread source and reads the hub source only (desktop shell spec section 5.4).
+6. The run profiles of the host that wait for the owner ride beside the host threads, so Needs you still counts them (desktop shell issue 21, added after PR 999).
 
 ## Why
 
@@ -24,11 +25,16 @@ One list for each app, and the browser build loses its second source (decision 6
 
 ## Tests
 
-1. "a host thread drops its pull requests on the move to the hub list"
+1. "a host thread drops its pull requests on the move to the hub list": `platform/http/hub-host-threads.test.ts`, "host summaries keep their pullRequests and snoozedUntil on the hub list".
 
 ## Files
 
 Changed: `chat/client/threads/host.ts` (its map moves to the service), `chat/client/threads/sources.ts`, `web/src/api/thread-sources.ts`, `platform/http/routes/threads.ts`, `platform/db/pull-states.ts`.
+
+## Known gaps
+
+- A change that sends no signal (a stored pull request state, a snooze that ends, a deleted run) reaches the list within 15s (`HOST_REFRESH_MS`), not at once.
+- A host pull request has no title and no checks, as the host stores none. Its chip is neutral: "Open", "Merged", or the number only while no state is stored. The owner label leaves it out.
 
 ## Dependencies
 

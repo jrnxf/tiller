@@ -332,6 +332,87 @@ export const OWNER_FALLBACK_CASES: OwnerCaseRow[] = [
     },
   ],
   [
+    "the summary carries a limit that holds",
+    {
+      state: "idle",
+      lastSeq: 9,
+      seenSeq: 9,
+      now: NOW,
+      lastResult: { ...failedRun, cancelled: false },
+      limit: { window: "seven_day", resetsAt: SIX_PM },
+    },
+    {
+      who: "you",
+      label: "Needs you",
+      text: "Weekly limit · resets 18:00",
+      actions: ["Open"],
+    },
+  ],
+  [
+    "the summary carries a limit whose reset passed, and the owner saw the failure",
+    {
+      state: "idle",
+      lastSeq: 9,
+      seenSeq: 9,
+      now: SIX_PM * 1000 + 1,
+      lastResult: { ...failedRun, cancelled: false },
+      limit: { window: "seven_day", resetsAt: SIX_PM },
+    },
+    {
+      who: "none",
+      label: "Failed",
+      text: "The run failed",
+      actions: ["Retry"],
+    },
+  ],
+  [
+    "the summary carries a failed last result, past the seen mark",
+    {
+      state: "idle",
+      lastSeq: 9,
+      seenSeq: 4,
+      lastResult: { ...failedRun, cancelled: false },
+    },
+    {
+      who: "you",
+      label: "Needs you",
+      text: "The run failed",
+      actions: ["Retry"],
+    },
+  ],
+  [
+    "the summary carries a failed last result that the owner saw",
+    {
+      state: "idle",
+      lastSeq: 9,
+      seenSeq: 9,
+      lastResult: { ...failedRun, cancelled: false },
+    },
+    {
+      who: "none",
+      label: "Failed",
+      text: "The run failed",
+      actions: ["Retry"],
+    },
+  ],
+  [
+    "the summary carries a deny of the last card",
+    {
+      state: "idle",
+      lastSeq: 9,
+      seenSeq: 4,
+      lastResult: { ...failedRun, cancelled: false },
+      lastCardAnswer: { answer: "deny", toolName: "pr.open" },
+      pullRequests: [pr(33, [["test", "failed"]])],
+    },
+    {
+      who: "none",
+      label: "Stopped",
+      text: "You denied pr.open",
+      actions: [],
+    },
+  ],
+  [
     "the state is running",
     { state: "running", lastSeq: 9, seenSeq: 4 },
     {

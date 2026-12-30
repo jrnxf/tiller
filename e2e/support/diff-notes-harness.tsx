@@ -9,8 +9,8 @@
 // web code by relative paths: the alias `@/` of web/ means another folder
 // in e2e/.
 import { Dialog } from "@base-ui/react/dialog"
-import { parseHunks } from "@jrnxf/agents/chat/client"
-import { knownAnchor, type Note } from "@jrnxf/agents/chat/protocol"
+import { parseHunks } from "@jrnxf/tiller/chat/client"
+import { knownAnchor, type Note } from "@jrnxf/tiller/chat/protocol"
 import * as React from "react"
 import { createRoot } from "react-dom/client"
 

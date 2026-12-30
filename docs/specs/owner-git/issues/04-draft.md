@@ -1,6 +1,6 @@
 # The draft
 
-Status: not built.
+Status: built.
 
 Wave 2. Spec: [the owner's git buttons](../spec.md), section 5.4, rule 5, and the owner's pick 6.1, choice 2.
 

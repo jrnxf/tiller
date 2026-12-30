@@ -1,6 +1,6 @@
 # The trust refusal does not tell the owner the reason
 
-Status: open. Found in a review of build 3. Read, not measured.
+Status: done in PR 941. Measured before the fix: a marked folder with mode 0777 got "This folder is not trusted, or it failed the trust check. Trust it again on the Mac." Now it gets the code `folder_check_failed` with "This folder failed the trust check: another user can write <folder>. ...", which the Mac shows with no trust dialog, and the trust call names the same cause. The test "a marked folder that another user can write names the cause, not a new trust" guards it. Each check keeps its first cause in the check state (`fail` in `runner/repositories/path.ts`), so the many boolean checks keep their shape. An ACL failure names the folder of the mark, because the ACL read lists the paths in batches and does not say which one failed.
 
 Spec: [the runner](../spec.md), section 5.11, the repository list and the trust mark.
 
@@ -35,7 +35,7 @@ The owner cannot fix a refusal without its cause. The text of case 2 asks the ow
 
 ## Tests
 
-One runner test, bug name "a marked folder that another user can write asks the owner to trust it". It marks a folder, opens its write bits to others, and checks the refusal text of the next `thread.create`. The existing `canHoldMark` tests in `runner/repositories/list.test.ts` change to check the reason.
+One runner test, bug name "a marked folder that another user can write names the cause, not a new trust". It marks a folder, opens its write bits to others, and checks the refusal text of the next `thread.create`. The existing `canHoldMark` tests in `runner/repositories/list.test.ts` change to check the reason.
 
 ## Dependencies
 

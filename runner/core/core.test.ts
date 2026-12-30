@@ -3,9 +3,14 @@
 // crash is `stop()` of the core: it writes nothing more, and a new core
 // starts on the same folder. No test waits on real time: each one waits on
 // a state.
-import { firstGap, NOTE_REFUSAL, REFUSAL } from "@jrnxf/agents/chat/protocol"
+import {
+  firstGap,
+  NOTE_REFUSAL,
+  REFUSAL,
+  TASK_STOP_RESEND_MS,
+} from "@jrnxf/tiller/chat/protocol"
 import { Database } from "bun:sqlite"
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { spawn, type ChildProcess } from "node:child_process"
 import {
   copyFileSync,
@@ -37,7 +42,9 @@ import { installCodex } from "../providers/codex"
 import { makeRepositories } from "../repositories/list"
 import { markableTempdir } from "../repositories/markable-temp"
 import { RESTART_SUBTYPE } from "../restart/rule"
+import { dropSectionColumns, dropSettleSettings } from "../store/older-store"
 import { openStore, STORE_FILE, type Store } from "../store/store"
+import { CHOICE_ROWS_MAX } from "../thread/choices"
 import { HOST_REFUSAL, makeThreadHost, PAUSED_REASON } from "../thread/host"
 import { systemProcesses, type ProcessTable } from "../thread/process"
 import {
@@ -54,11 +61,13 @@ import type {
   Command,
   Entry,
   Note,
+  Receipt,
   ResultEvent,
   SendHow,
   SessionState,
   SlashCommand,
-} from "@jrnxf/agents/chat/protocol"
+  ThreadState,
+} from "@jrnxf/tiller/chat/protocol"
 
 import type {
   ApprovalAsk,
@@ -155,6 +164,8 @@ type Harness = {
   now: (() => number) | null
   /** The longest hold of a failed step, in place of 30s, when set. */
   reopenHoldMs: number | null
+  /** The time between two sweeps of the settling, in place of 1m, when set. */
+  settleMs: number | null
   runner: Runner
   /** Starts a core on the folder, after a stop of the one before. */
   start(): Promise<Runner>
@@ -181,6 +192,7 @@ function harness(options: Partial<Pick<Harness, "processes">> = {}): Harness {
     keepAwake: null,
     now: null,
     reopenHoldMs: null,
+    settleMs: null,
     runner: undefined as unknown as Runner,
     async start() {
       await h.runner.stop()
@@ -209,6 +221,7 @@ function harness(options: Partial<Pick<Harness, "processes">> = {}): Harness {
       },
       ...(h.now === null ? {} : { now: h.now }),
       ...(h.reopenHoldMs === null ? {} : { reopenHoldMs: h.reopenHoldMs }),
+      ...(h.settleMs === null ? {} : { settleMs: h.settleMs }),
     })
     runners.push(runner)
     h.runner = runner
@@ -514,6 +527,161 @@ describe("the thread host", () => {
     expect(sdk.calls[3]?.options.effort).toBe("low")
   })
 
+  // Bug: a run of an automation goes in a thread of the owner. It ran in the
+  // mode of that thread, which can be wider than its own, or it left its own
+  // mode on the thread. A restart in the middle of the run went back to the
+  // session of the runs before, or to the mode of the thread.
+  test("a run in a thread of the owner runs in the mode of the thread", async () => {
+    const h = harness()
+    const modes: string[] = []
+    h.make = ({ sink, settings }) => {
+      const fake = makeFakeDriver({ sink, script: (r) => h.script(r) })
+      h.drivers.push(fake)
+      return {
+        ...fake,
+        start: (turn, message, setup) => {
+          modes.push(settings().permissionMode)
+          return fake.start(turn, message, setup)
+        },
+        resume: (turn, data, note) => {
+          modes.push(settings().permissionMode)
+          return fake.resume(turn, data, note)
+        },
+      }
+    }
+    const mode = () =>
+      h.runner.state(h.thread)?.options.find((o) => o.id === "permissionMode")
+        ?.value
+    const idle = () =>
+      waitFor(() => h.runner.state(h.thread)?.state === "idle", "idle")
+    const run = {
+      ...send(h, "Check the deploy."),
+      session: "fresh",
+      options: { model: "n", permissionMode: "plan" },
+    } as Command
+    let runner = await h.start()
+    await runner.command({
+      ...create(h, "a"),
+      permissionMode: "bypassPermissions",
+    })
+    await driver(h).held()
+    // The run waits for the turn of the owner, through a restart.
+    await runner.command(run)
+    runner = h.crash()
+    await runner.ready
+    await driver(h).held()
+    driver(h).release()
+    await waitFor(() => driver(h).requests.length === 2, "the run")
+    expect(driver(h).requests[1]).toMatchObject({
+      kind: "start",
+      session: "fresh",
+    })
+    await driver(h).held()
+    expect(mode()).toBe("plan")
+    // The runner stops in the middle of the run.
+    await settle(h)
+    runner = h.crash()
+    await runner.ready
+    await driver(h).held()
+    expect(mode()).toBe("plan")
+    driver(h).release()
+    await idle()
+    expect(mode()).toBe("bypassPermissions")
+    await runner.command(send(h, "And now?"))
+
+    expect(modes).toEqual([
+      "bypassPermissions",
+      "bypassPermissions",
+      "plan",
+      "plan",
+      "bypassPermissions",
+    ])
+  })
+
+  // Bug: the owner picked another model or mode after a run failed, and the
+  // retry went back to those of the run. A pick of an effort that only the
+  // model of the run has took the place of the effort of the thread.
+  test("a retry of a run ignores what the owner picked since", async () => {
+    const h = harness()
+    const value = (id: string) =>
+      h.runner.state(h.thread)?.options.find((o) => o.id === id)?.value
+    const pick = (option: string, to: string) =>
+      h.runner.command({
+        id: crypto.randomUUID(),
+        thread: h.thread,
+        type: "option.set",
+        option,
+        value: to,
+      } as Command)
+    const idle = () =>
+      waitFor(() => h.runner.state(h.thread)?.state === "idle", "idle")
+    const level = (one: string) => ({ value: one, label: one })
+    h.make = ({ sink }) => {
+      const fake = makeFakeDriver({
+        sink,
+        script: (r) => h.script(r),
+        models: [
+          { ...level("small"), efforts: ["low", "high"] },
+          { ...level("large"), efforts: ["low", "high", "max"] },
+        ],
+      })
+      h.drivers.push(fake)
+      return fake
+    }
+    const runner = await h.start()
+    await runner.command({ ...create(h, "a"), model: "small", effort: "high" })
+    await driver(h).held()
+    driver(h).release()
+    await idle()
+    const run = {
+      ...send(h, "Check the deploy."),
+      options: { model: "large", permissionMode: "plan" },
+    } as Command
+    await runner.command(run)
+    await driver(h).held()
+    expect(await pick("effort", "max")).toMatchObject({ state: "accepted" })
+    expect(value("effort")).toBe("max")
+    driver(h).release()
+    await idle()
+    expect(value("effort")).toBe("high")
+
+    await pick("permissionMode", "default")
+    await runner.command({
+      id: crypto.randomUUID(),
+      thread: h.thread,
+      type: "turn.retry",
+    })
+    await driver(h).held()
+    expect([value("model"), value("permissionMode")]).toEqual([
+      "large",
+      "default",
+    ])
+  })
+
+  // Bug: a stop of the runner before the new session has its id resumed the
+  // old one, so the run read each run before it.
+  test("a restart puts a fresh run in the old session", async () => {
+    const h = harness()
+    let runner = await h.start()
+    await runner.command(create(h, "a"))
+    await driver(h).held()
+    driver(h).release()
+    await waitFor(() => runner.state(h.thread)?.state === "idle", "idle")
+    h.script = () => ({ steps: [{ kind: "hold" }], result: done })
+    await runner.command({
+      ...send(h, "Check the deploy."),
+      session: "fresh",
+    } as Command)
+    runner = h.crash()
+    await runner.ready
+
+    expect(driver(h).requests).toEqual([])
+    expect((await storedLog(h)).at(-1)?.event).toMatchObject({
+      type: "result",
+      subtype: "runner_restart_no_session",
+    })
+  })
+
   test("a model change keeps an effort that the new model refuses", async () => {
     const h = harness()
     h.wrap = (fake) => ({
@@ -637,7 +805,9 @@ describe("the thread host", () => {
       expect(own.at(-1)?.event.type).toBe("result")
     }
     expect(h.turns).toContain(1)
-    expect(h.turns.at(-1)).toBe(0)
+    // The count runs in a later task (setImmediate), so it can land after
+    // the state reads idle.
+    await waitFor(() => h.turns.at(-1) === 0, "the turn count ends at 0")
   })
 
   // Bug: the background shells of a turn outlive Claude Code (runner issue
@@ -1652,6 +1822,41 @@ describe("the runner core", () => {
     expect(JSON.stringify(log)).not.toContain('"changes"')
   })
 
+  // Bug: a read that git refused sent no sign of it, so the panel showed an
+  // old list as current. The frame carries why, and when the runner retries.
+  test("the stream of a thread whose git read fails carries the cause and the retry time", async () => {
+    const h = harness()
+    const place = mkdtempSync(join(markableTempdir(), "runner-core-place-"))
+    folders.push(place)
+    Bun.spawnSync(["git", "init", "-q", "-b", "main"], { cwd: place })
+    const runner = await h.start()
+    await runner.repositories.add(place, true)
+    await runner.command({ ...create(h, "edit"), place: { folder: place } })
+    await driver(h).held()
+    // Before the first reader: the watch reads only while one is open.
+    writeFileSync(join(place, ".git", "index"), "broken")
+
+    const follow = runner.follow(h.thread, null)
+    if (follow === null) throw new Error("The core holds no such thread.")
+    let state: ThreadState | null = null
+    let at = 0
+    for await (const frame of follow.frames) {
+      if (frame.type !== "state" || !frame.state.changesError) continue
+      state = frame.state
+      at = Date.now()
+      break
+    }
+    follow.close()
+    driver(h).release()
+
+    expect(state?.changes).toBe("reading")
+    const error = state?.changesError
+    expect(error?.reason).toBe("The git index of this folder is damaged.")
+    // The first failed read waits 10s (thread protocol spec 5.3).
+    expect(error?.retryAt).toBeGreaterThan(at)
+    expect(error?.retryAt).toBeLessThanOrEqual(at + 10_000)
+  })
+
   // Thread protocol 5.13: a tail has no byte stop, so a turn larger than a
   // page still comes whole, from its start.
   test("a turn of 3 MB is cut in the tail", async () => {
@@ -1909,7 +2114,7 @@ describe("the runner core", () => {
   }
 
   // Bug: the owner gets a "Failed" push for a turn that the runner then
-  // resumes. The hub pushes "Failed" for a summary that is failed and
+  // resumes. The runner pushes "Failed" for a summary that is failed and
   // needs the owner.
   test("a failed step whose turn resumes never shows failed", async () => {
     const h = harness()
@@ -2008,6 +2213,62 @@ describe("the runner core", () => {
     )
     // The new host recovers: still no Stop.
     expect(cancels).toEqual([false])
+  })
+
+  // Bug: a message sent during the reopen hold is refused with HostStopped.
+  // The state keeps Send on, so the owner loses the message. Claude Code
+  // keeps a queued message and sends it when it can.
+  test("a message sent during the reopen hold runs after the thread opens again", async () => {
+    const h = harness()
+    await cutTurn(h)
+    await h.runner.stop()
+    // Only the first message fails its step: the queued one must not.
+    const side = new Database(join(h.folder, STORE_FILE))
+    side.exec(
+      `CREATE TRIGGER crash BEFORE INSERT ON receipts WHEN NEW.body LIKE '%break-me%' BEGIN SELECT RAISE(ABORT, 'crash'); END`,
+    )
+    side.close()
+    let stopped = (): void => undefined
+    const hang = new Promise<void>((resolve) => (stopped = resolve))
+    h.wrap = (fake) => ({
+      ...beforeResume(fake, () => undefined),
+      async stop(turn) {
+        await hang
+        await fake.stop(turn)
+      },
+    })
+    const runner = await h.start()
+    await runner.ready
+    await driver(h).held()
+    const first = driver(h)
+    let queued: Promise<Receipt> | undefined
+    try {
+      await expect(runner.command(send(h, "break-me"))).rejects.toThrow("crash")
+      // The app offers Send: the state keeps it on.
+      expect(runner.state(h.thread)?.can.send).not.toBe(false)
+      queued = runner.command(send(h, "c"))
+      // A refusal would reject before the old host stops.
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    } finally {
+      stopped()
+    }
+    const receipt = await queued
+    expect(receipt.state).toBe("accepted")
+    // The resumed turn ends, and the queued message starts the next one.
+    await waitFor(() => driver(h) !== first, "the thread opens again")
+    await driver(h).held()
+    driver(h).release()
+    await waitFor(
+      () =>
+        driver(h) !== first &&
+        driver(h).requests.some(
+          (one) =>
+            one.kind !== "stop" &&
+            one.kind !== "resume" &&
+            one.message.text === "c",
+        ),
+      "the queued message reaches the new host",
+    )
   })
 
   // Bug: the hold hides a failure of the resumed turn, so the owner gets
@@ -3292,7 +3553,7 @@ test("a stored thread of an unknown provider stops the runner start", async () =
   await runner.ready
   expect(runner.threads()[0]?.state).toBe("failed")
   expect(runner.state(h.thread)?.reason).toContain("fake")
-  // The hub reads the reason from the summary: no turn failed (spec 5.11).
+  // The push reads the reason from the summary: no turn failed (spec 5.11).
   expect(runner.threads()[0]?.reason).toContain("fake")
   h.make = null
   const another = { thread: crypto.randomUUID() }
@@ -3300,7 +3561,7 @@ test("a stored thread of an unknown provider stops the runner start", async () =
 })
 
 // Bug: a failed thread whose message waits for "Take new runs" gave its
-// summary the pause text as `reason`, which the hub reads as a provider
+// summary the pause text as `reason`, which the push reads as a provider
 // that is gone, so it pushed nothing.
 test("a failed thread with a message that waits for a pause has no summary reason", async () => {
   const h = harness()
@@ -3313,23 +3574,6 @@ test("a failed thread with a message that waits for a pause has no summary reaso
   expect(runner.state(h.thread)?.reason).toBe(PAUSED_REASON)
   expect(runner.threads()[0]?.state).toBe("failed")
   expect(runner.threads()[0]?.reason).toBeUndefined()
-})
-
-// Bug: the hub line fetched the files of a message to a thread that the
-// runner does not hold, and only then did the runner refuse it.
-test("refuseFirst refuses an unknown thread and a large message, and lets a new thread through", async () => {
-  const h = harness()
-  const runner = await h.start()
-  const gone = { thread: crypto.randomUUID() }
-  expect(runner.refuseFirst(send(gone, "hi"))).toMatchObject({
-    state: "refused",
-    reason: { code: "thread_unknown" },
-  })
-  expect(runner.refuseFirst(send(gone, "x".repeat(70_000)))).toMatchObject({
-    state: "refused",
-    reason: { code: REFUSAL.messageTooLarge },
-  })
-  expect(runner.refuseFirst(create(h, "a"))).toBeNull()
 })
 
 // Bug: the host makes the driver of a stored thread only at the start of
@@ -3433,6 +3677,39 @@ test("a thread inside the folder of another thread is inside for its driver", as
   // A second thread in the same folder writes nothing that the first does
   // not, so it does not count.
   expect(await open(outer)).toBe(false)
+})
+
+// Bug: a thread in a folder of the dialog has no repository, so its row shows
+// no icon. A thread that got no name at its start never gets one.
+test("a thread takes the repository of its folder, at its start or at the next start of the runner", async () => {
+  const h = harness()
+  const folder = mkdtempSync(join(markableTempdir(), "runner-core-name-"))
+  folders.push(folder)
+  const git = (...args: string[]) =>
+    Bun.spawnSync(["git", ...args], { cwd: folder })
+  git("init", "-q")
+  const runner = await h.start()
+  await runner.repositories.add(folder, true)
+  const open = async (thread: string) => {
+    const receipt = await runner.command({
+      ...create({ thread }, "Hi."),
+      place: { folder },
+    })
+    expect(receipt.state).toBe("accepted")
+  }
+  const named = (thread: string) =>
+    h.runner.threads().find((one) => one.id === thread)?.place.repository
+
+  const older = crypto.randomUUID()
+  await open(older)
+  git("remote", "add", "origin", "https://github.com/acme/widgets.git")
+  const newer = crypto.randomUUID()
+  await open(newer)
+  expect(named(newer)).toBe("acme/widgets")
+  expect(named(older)).toBeUndefined()
+
+  await h.start()
+  await waitFor(() => named(older) === "acme/widgets", "the name of the thread")
 })
 
 describe("the task turn", () => {
@@ -3587,6 +3864,12 @@ describe("the task turn", () => {
   // summary must show which tasks live (runner issue 16).
   test("a stop of one task ends that task alone, and the turn runs on", async () => {
     const h = harness()
+    // The host measures its wait on the monotonic clock: the test moves it.
+    const real = performance.now.bind(performance)
+    let skew = 0
+    const clock = spyOn(performance, "now").mockImplementation(
+      () => real() + skew,
+    )
     const runner = await h.start()
     await runner.command(create(h, "a"))
     await driver(h).held()
@@ -3609,13 +3892,96 @@ describe("the task turn", () => {
     // A task that ended already: no effect.
     expect((await stop("t2")).state).toBe("accepted")
     expect(driver(h).stoppedTasks).toEqual([])
+    const seq = runner.threads()[0]?.seq ?? 0
+    // A double click reaches the agent once (review of PR 929).
+    const answer = driver(h).holdStops()
+    expect((await stop("t1")).state).toBe("accepted")
     expect((await stop("t1")).state).toBe("accepted")
     expect(driver(h).stoppedTasks).toEqual(["t1"])
+    // A stop that hangs can be sent again before the wait of the panel
+    // ends, so a retry of the owner always goes (re-reviews of PR 929).
+    skew += TASK_STOP_RESEND_MS
+    await stop("t1")
+    expect(driver(h).stoppedTasks).toEqual(["t1", "t1"])
+    clock.mockRestore()
+    // A stop that did not take effect writes no stop entry: the log must
+    // not say "You stopped" while the task runs on. Once it is answered, a
+    // new stop goes out again, and this one takes effect.
+    answer(false)
+    await waitFor(() => driver(h).stopsAnswered === 2, "the refusals")
+    await stop("t1")
+    expect(driver(h).stoppedTasks).toEqual(["t1", "t1", "t1"])
+    // The task stays listed until the next list of the agent. A stop in
+    // that gap still goes, and the agent writes no second entry.
+    await waitFor(() => driver(h).stopsAnswered === 3, "the stop")
+    await stop("t1")
+    expect(driver(h).stoppedTasks).toEqual(["t1", "t1", "t1", "t1"])
     expect(driver(h).requests.some((r) => r.kind === "stop")).toBe(false)
     expect(runner.threads()[0]?.state).toBe("running")
 
     driver(h).reportTasks([])
     expect(runner.threads()[0]).not.toHaveProperty("tasks")
+    // A change that waits for a new process shows in the summary.
+    driver(h).reportPending(["model"])
+    expect(runner.threads()[0]?.pending).toEqual(["model"])
+    driver(h).reportPending([])
+    expect(runner.threads()[0]).not.toHaveProperty("pending")
+
+    // Claude Code starts no turn for a stopped task, so only this entry
+    // tells the stop of the owner (thread screens issue 13).
+    await waitFor(() => (runner.threads()[0]?.seq ?? 0) > seq, "the stop entry")
+    const stops = (await storedLog(h)).filter(
+      (e) => e.event.type === "task.stopped",
+    )
+    expect(stops).toHaveLength(1)
+    expect(stops[0]?.turn).toBeUndefined()
+    expect(stops[0]?.event).toMatchObject({
+      task: "t1",
+      description: "sleep 3",
+    })
+  })
+
+  // The failure that the owner saw stays seen: a reminder is no new failure,
+  // so the thread does not count as "needs you" again.
+  test("a reminder starts a model turn", async () => {
+    const h = harness()
+    h.script = () => ({ steps: [], result: failedResult })
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    await waitFor(
+      () => runner.threads()[0]?.state === "failed",
+      "the turn fails",
+    )
+    runner.markSeen(h.thread, runner.threads()[0]?.seq ?? 0)
+    const before = runner.threads()[0]
+    const requests = driver(h).requests.length
+    const post: Command = {
+      id: crypto.randomUUID(),
+      thread: h.thread,
+      type: "reminder.post",
+      text: "Check the deploy",
+      dueAt: 1_000,
+      automation: { id: crypto.randomUUID(), name: "Deploy" },
+    }
+
+    const receipt = await runner.command(post)
+    // The app sends it again after a drop of the line.
+    expect(await runner.command(post)).toEqual(receipt)
+
+    const lines = (await storedLog(h)).filter(
+      (entry) => entry.event.type === "reminder",
+    )
+    expect(lines).toHaveLength(1)
+    expect(lines[0]?.turn).toBeUndefined()
+    expect(lines[0]?.event).toMatchObject({ text: "Check the deploy" })
+    const after = runner.threads()[0]
+    expect(driver(h).requests).toHaveLength(requests)
+    expect(after?.state).toBe("failed")
+    expect(after?.lastAt).toBe(lines[0]?.at ?? 0)
+    // Unread, and it asks for nothing.
+    expect(after?.seq).toBeGreaterThan(after?.seenSeq ?? 0)
+    expect(before?.needsYou).toBe(false)
+    expect(after?.needsYou).toBe(false)
   })
 
   // The slash menu (thread screens issue 14): a new list of the driver
@@ -3646,7 +4012,7 @@ describe("the task turn", () => {
 
   // The Claude driver sends its list again at the init of each turn, and an ACP
   // agent may send the same list again. Only a new list is news, as in the
-  // Claude ACP adapter, so a repeated list must not wake the hub line.
+  // Claude ACP adapter, so a repeated list must not wake the followers.
   test("a repeated identical list of the driver changes nothing", async () => {
     const h = harness()
     const runner = await h.start()
@@ -3698,8 +4064,7 @@ describe("the task turn", () => {
   })
 
   // Bug: an OpenCode command file with a 5 MB description went whole into the
-  // state, the state frame passed the 4 MB cap of the hub, and the hub line
-  // closed and opened again without end.
+  // state, so each follower got a state frame of more than 4 MB.
   test("a huge list of an ACP agent is cut before it reaches the state", async () => {
     const h = harness()
     const runner = await h.start()
@@ -3713,7 +4078,7 @@ describe("the task turn", () => {
       { name: "review\u200B", description: "Bad.", source: "agent" },
       { name: long, description: "Too long.", source: "agent" },
       { name: `${long}b`, description: "Too long.", source: "agent" },
-      // A driver that breaks the type: the hub would close the line.
+      // A driver that breaks the type: the app would refuse the state.
       { name: "odd", description: "Odd.", source: 7 as unknown as "agent" },
       ...Array.from({ length: 400 }, (_, i) => ({
         name: `command-${i}`,
@@ -3790,7 +4155,7 @@ describe("the summary facts", () => {
   })
 
   // Bug: a host that a failed restart check stopped stored no mark, so each
-  // runner start gave a new stateSince, and the hub pushed "Failed" again.
+  // runner start gave a new stateSince, and the owner got "Failed" again.
   test("a failed restart check keeps stateSince across two runner starts", async () => {
     const fake = fakeProcesses()
     const h = harness({ processes: fake.table })
@@ -3822,7 +4187,7 @@ describe("the summary facts", () => {
 
   // Bug: a host that a failed restart check stopped wrote no entry, so the
   // thread showed "Failed" with no reason. A second failed start must not
-  // write a second one, or the hub pushes "Failed" again.
+  // write a second one, or the owner gets "Failed" again.
   test("a failed restart check writes one restart.failed entry across two starts", async () => {
     const fake = fakeProcesses()
     const h = harness({ processes: fake.table })
@@ -3849,6 +4214,8 @@ describe("the summary facts", () => {
       expect(lastAt).toBe(
         log.findLast((entry) => entry.event.type !== "restart.failed")?.at,
       )
+      // It ends a snooze, as each new failure does.
+      expect(row(h)?.newsSeq).toBe(log.at(-1)?.seq)
       return log.filter((entry) => entry.event.type === "restart.failed")
     }
     const first = await failedStart()
@@ -3859,7 +4226,7 @@ describe("the summary facts", () => {
 
   // Bug: a commit that failed inside the restart check stopped the host
   // through fail(), which stored no mark, so each runner start gave a new
-  // stateSince, and the hub pushed "Failed" again.
+  // stateSince, and the owner got "Failed" again.
   test("a failed commit in the restart check keeps stateSince across two starts", async () => {
     const folder = mkdtempSync(join(tmpdir(), "runner-host-"))
     folders.push(folder)
@@ -3994,6 +4361,9 @@ describe("the summary facts", () => {
     side.exec("ALTER TABLE settings DROP COLUMN paused")
     side.exec("ALTER TABLE threads DROP COLUMN state_name")
     side.exec("ALTER TABLE threads DROP COLUMN state_since")
+    side.exec("DROP TABLE automation_runs")
+    dropSectionColumns(side)
+    dropSettleSettings(side)
     side.exec("PRAGMA user_version = 7")
     side.close()
 
@@ -4016,6 +4386,72 @@ describe("the summary facts", () => {
       limit: null,
       stateSince: expect.any(Number),
     })
+  })
+})
+
+// The "needs you" mark of a summary (protocol spec 5.18): the rule of the
+// screens on the summary alone, with the seen mark of the runner.
+describe("the needs-you mark", () => {
+  const row = (h: Harness) => h.runner.threads().find((t) => t.id === h.thread)
+
+  // Bug: the runner marked each failed thread as needing the owner, even
+  // after the owner saw it, so the push and the list kept it.
+  test("the runner marks a failure that the owner saw as needing the owner", async () => {
+    const h = harness()
+    h.script = endsWith(failedResult)
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    await stateIs(h, "failed")
+    expect(row(h)?.needsYou).toBe(true)
+
+    const list = runner.followThreads(null)
+    const marks: boolean[] = []
+    void (async () => {
+      for await (const frame of list.frames) {
+        if (frame.type === "thread" && frame.summary.id === h.thread) {
+          marks.push(frame.summary.needsYou)
+        }
+      }
+    })()
+    await waitFor(() => marks.at(-1) === true, "the list shows the failure")
+
+    runner.markSeen(h.thread, row(h)?.seq ?? 0)
+    await waitFor(() => marks.at(-1) === false, "the list sends the seen mark")
+    list.close()
+    expect(row(h)?.state).toBe("failed")
+    expect(row(h)?.needsYou).toBe(false)
+  })
+
+  // Bug: the runner marked no turn that a limit stopped, so the
+  // push said nothing while the row of the app said "Needs you".
+  test("a turn that a limit stopped needs the owner until its reset time", async () => {
+    const h = harness()
+    const resetsAt = 1_800_000_000
+    let clock = resetsAt * 1000 - 50
+    h.now = () => clock
+    h.script = endsWith(failedResult, [
+      {
+        kind: "event",
+        event: {
+          type: "rate_limit.sample",
+          window: "five_hour",
+          utilization: 1,
+          resetsAt,
+          status: "rejected",
+        },
+      },
+    ])
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    await entryOf(h, (entry) => entry.event.type === "result")
+    await stateIs(h, "idle")
+    expect(row(h)?.needsYou).toBe(true)
+
+    // The reset passes with no new entry: the runner sends the summary
+    // again at the reset time.
+    runner.markSeen(h.thread, row(h)?.seq ?? 0)
+    clock = resetsAt * 1000 + 1
+    await waitFor(() => row(h)?.needsYou === false, "the mark after the reset")
   })
 })
 
@@ -4053,8 +4489,8 @@ describe("the slash menu rows of a driver", () => {
 
 describe("the value cap of an option", () => {
   // Bug: the runner took a model or a mode of any length, and the state
-  // carries it whole to the hub, which closes a frame over 4 MB. A value
-  // over the cap is refused whole, never cut.
+  // carries it whole to each follower. A value over the cap is refused
+  // whole, never cut.
   test("a model or mode value over 256 code points is refused whole", async () => {
     // Each emoji is two UTF-16 units and one code point.
     const atCap = "\u{1F600}".repeat(256)
@@ -4084,6 +4520,56 @@ describe("the value cap of an option", () => {
     expect(model()).toBe("m")
     expect((await set(atCap)).state).not.toBe("refused")
     expect(model()).toBe(atCap)
+  })
+
+  // Bug: the state carried each effort level of the agent, with no cap, so a
+  // huge list went to each follower as a huge model list did.
+  test("a long effort list keeps the caps", async () => {
+    const h = harness()
+    const efforts = ["low", "x".repeat(5_000_000)]
+    for (let at = 0; at < 2_000; at++) efforts.push(`level-${at}`)
+    h.make = ({ sink }) => {
+      const models = [{ value: "m", label: "M", efforts }]
+      const fake = makeFakeDriver({ sink, models, script: (r) => h.script(r) })
+      h.drivers.push(fake)
+      return fake
+    }
+    const runner = await h.start()
+    await runner.command({ ...create(h, "a"), effort: "low" })
+    const effort = runner
+      .state(h.thread)
+      ?.options.find((option) => option.id === "effort")
+    expect(effort?.value).toBe("low")
+    const values = effort?.choices.map((choice) => choice.value) ?? []
+    // The levels that fit keep their order after the default of the agent.
+    expect(values.slice(0, 3)).toEqual(["", "low", "level-0"])
+    expect(values).toHaveLength(1 + CHOICE_ROWS_MAX)
+  })
+
+  // Bug: a turn that resumed copied the long model of its old `run.start`
+  // into a new entry, and the app showed it as the model of the run.
+  test("a cut turn resumes with a saved model over the cap", async () => {
+    const h = harness()
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    await driver(h).held()
+    await h.runner.stop()
+    // The log as a runner before the cap left it.
+    const side = new Database(join(h.folder, STORE_FILE))
+    side
+      .query(
+        `UPDATE entries SET body = json_set(body, '$.event.model', ?)
+         WHERE thread = ? AND json_extract(body, '$.event.type') = 'run.start'`,
+      )
+      .run("x".repeat(5_000), h.thread)
+    side.close()
+
+    const again = await h.start()
+    await again.ready
+    const models = (again.log(h.thread) ?? []).flatMap(({ event }) =>
+      event.type === "run.start" && event.resumed === true ? [event.model] : [],
+    )
+    expect(models).toEqual([""])
   })
 
   // Bug: a value saved before the cap came back whole on a restart, in the
@@ -4179,5 +4665,99 @@ describe("the value cap of an option", () => {
       third.state(h.thread)?.options.find((o) => o.id === id)?.value
     expect(now("model")).toBe("")
     expect(now("permissionMode")).toBe("")
+  })
+})
+
+describe("the sections of a parent and its child", () => {
+  /** A parent whose turn ended, and its child in a turn that holds. */
+  async function family() {
+    const h = harness()
+    const runner = await h.start()
+    await runner.command(create(h, "parent"))
+    await driver(h).held()
+    driver(h).release()
+    const one = (id: string) => runner.threads().find((t) => t.id === id)
+    await waitFor(() => one(h.thread)?.state === "idle", "the parent ends")
+    const child = crypto.randomUUID()
+    await runner.command({
+      ...create({ thread: child }, "child"),
+      parent: h.thread,
+    })
+    await driver(h).held()
+    const mark = (
+      command:
+        | { type: "thread.settle"; settled: boolean }
+        | { type: "thread.snooze"; until: number | null },
+    ) =>
+      runner.command({ id: crypto.randomUUID(), thread: h.thread, ...command })
+    return {
+      h,
+      runner,
+      child,
+      mark,
+      parentRow: () => one(h.thread),
+      childRow: () => one(child),
+    }
+  }
+  const tomorrow = () => Date.now() + 86_400_000
+
+  // Bug: a settle of the parent also settled its child in a turn, so the
+  // question that the child asked next stayed under Settled.
+  test("a settle leaves a child in a turn", async () => {
+    const { mark, parentRow, childRow } = await family()
+    await mark({ type: "thread.settle", settled: true })
+    expect(parentRow()?.settled).toBeDefined()
+    expect(childRow()?.settled).toBeUndefined()
+  })
+
+  // Bug: a snoozed thread that failed went back to Snoozed when the owner
+  // had seen the failure.
+  test("a failure ends the snooze of the tree for good", async () => {
+    const { h, runner, child, mark, parentRow, childRow } = await family()
+    h.script = (request) => ({
+      ...holdTurn(request),
+      result: { ...done, status: "error", subtype: "error" },
+    })
+    driver(h).release()
+    await waitFor(() => childRow()?.state === "idle", "the child ends")
+    await runner.command(send({ thread: child }, "again"))
+    await driver(h).held()
+    await mark({ type: "thread.snooze", until: tomorrow() })
+    expect(childRow()?.snooze).toBeDefined()
+    driver(h).release()
+    await waitFor(() => childRow()?.state === "failed", "the child fails")
+    expect(childRow()?.snooze).toBeUndefined()
+    expect(parentRow()?.snooze).toBeUndefined()
+  })
+
+  // Bug: a message to a snoozed parent brought the row back, and its child
+  // stayed snoozed, so the failure of the child showed nowhere.
+  test("a message to the parent ends the snooze of the child", async () => {
+    const { h, runner, mark, childRow } = await family()
+    await mark({ type: "thread.snooze", until: tomorrow() })
+    expect(childRow()?.snooze).toBeDefined()
+    await runner.command(send(h, "go on"))
+    expect(childRow()?.snooze).toBeUndefined()
+  })
+
+  // Bug: a child whose parent was archived never settled by itself.
+  test("a child of an archived parent settles by itself", async () => {
+    const { h, runner, child } = await family()
+    driver(h).release()
+    const ended = () =>
+      runner.threads().find((t) => t.id === child)?.state === "idle"
+    await waitFor(ended, "the child ends")
+    await runner.command({
+      id: crypto.randomUUID(),
+      thread: h.thread,
+      type: "thread.update",
+      archived: true,
+    })
+    h.settleMs = 5
+    h.now = () => Date.now() + 8 * 86_400_000
+    const later = await h.start()
+    const settled = () =>
+      later.threads().find((t) => t.id === child)?.settled !== undefined
+    await waitFor(settled, "the child settles")
   })
 })

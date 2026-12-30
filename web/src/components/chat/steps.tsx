@@ -4,8 +4,8 @@ import {
   isBuiltinStep,
   type CallKind,
   type StreamStep,
-} from "@jrnxf/agents/chat/client"
-import { EXIT_PLAN_TOOL, OWNER_PLAN_DENY } from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/client"
+import { EXIT_PLAN_TOOL, OWNER_PLAN_DENY } from "@jrnxf/tiller/chat/protocol"
 import {
   BotIcon,
   DatabaseIcon,
@@ -25,6 +25,7 @@ import {
   WrenchIcon,
 } from "lucide-react"
 
+import { LongText } from "./long-text"
 import { MarkdownText } from "@/components/ai/markdown"
 import {
   CodeBlock,
@@ -134,7 +135,7 @@ export function IoBlock({
         </CodeBlockActions>
       </CodeBlockHeader>
       <CodeBlockContent wrap className="max-h-56">
-        {value}
+        <LongText text={value} />
       </CodeBlockContent>
     </CodeBlock>
   )
@@ -173,12 +174,18 @@ export function PlanBlock({ plan }: { plan: string }) {
           <CodeBlockCopyButton value={plan} />
         </CodeBlockActions>
       </CodeBlockHeader>
-      <div
-        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scroll region
-        tabIndex={0}
-        className="max-h-96 scroll-fade-y overflow-auto px-2.5 py-2.5 text-sm"
-      >
-        <MarkdownText text={plan} className="[&_h1]:text-sm [&_h2]:text-sm" />
+      {/* The ring sits on a box around the scroller: the fade mask of the
+          scroller would hide its top and bottom edges. */}
+      <div className="ring-inset has-[>:focus-visible]:ring-3 has-[>:focus-visible]:ring-ring/50">
+        <div
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scroll region
+          tabIndex={0}
+          role="region"
+          aria-label="Plan"
+          className="max-h-96 scroll-fade-y overflow-auto px-2.5 py-2.5 text-sm outline-none"
+        >
+          <MarkdownText text={plan} className="[&_h1]:text-sm [&_h2]:text-sm" />
+        </div>
       </div>
     </CodeBlock>
   )

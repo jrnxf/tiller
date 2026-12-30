@@ -39,7 +39,7 @@ test.beforeAll(async () => {
     ],
   })
   hidden = await startHiddenApp({
-    env: { AGENTS_DESKTOP_RUNNER_SOCKET: runner.path },
+    env: { TILLER_DESKTOP_RUNNER_SOCKET: runner.path },
   })
   page = hidden.page
 })
@@ -71,8 +71,8 @@ test("a link opens the thread with an empty composer and sends nothing", async (
   await link(`tiller://threads/${FAKE_THREAD}/send`)
   await link("tiller://threads/..%2Fsettings")
   await link("tiller://settings")
-  await page.waitForURL("app://app/settings")
-  expect(went).toEqual(["app://app/settings"])
+  await page.waitForURL("app://app/?settings=general")
+  expect(went).toEqual(["app://app/?settings=general"])
   // The open thread may mark itself seen (protocol 5.16). That write is no
   // message, so only the seen mark may go out.
   expect(
@@ -87,9 +87,7 @@ test("a link to a thread that no source knows shows the line", async () => {
   await page.waitForURL(
     "app://app/threads/00000000-0000-4000-8000-0000000000ff",
   )
-  await expect(
-    page.getByText("No such thread on this Mac or the hub."),
-  ).toBeVisible()
+  await expect(page.getByText("No such thread on this Mac.")).toBeVisible()
 })
 
 // The page listens to `onGo` only after its script runs, which is after
@@ -107,5 +105,5 @@ test("a link that comes as a page loads opens its place", async () => {
     })
     contents.reload()
   })
-  await page.waitForURL("app://app/settings")
+  await page.waitForURL("app://app/?settings=general")
 })

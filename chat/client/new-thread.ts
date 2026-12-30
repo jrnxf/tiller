@@ -4,10 +4,15 @@
 import { effortOption } from "../protocol"
 import { withEffort } from "./composer"
 import { repositoryLabel } from "./thread-turns"
+import { deviceZone } from "./time-zone"
+import { needsTrust } from "./trust"
 
 import type {
+  AttachmentRef,
   Command,
   ProviderInfo,
+  Repository,
+  RepositorySetup,
   ThreadPlace,
   ThreadSummary,
 } from "../protocol"
@@ -20,17 +25,30 @@ export type RepositoryItem = {
   repository?: string
   /** The repository, else the last part of the folder path. */
   label: string
+  /**
+   * "No project": the thread runs in an empty folder of its own, in the
+   * sandbox (no-folder threads spec 4.1). `folder` is then empty.
+   */
+  none?: true
+}
+
+/** The "No project" item of the repository chip. */
+export const NO_FOLDER: RepositoryItem = {
+  folder: "",
+  label: "No project",
+  none: true,
 }
 
 /**
  * The items of the repository chip: each `folder` of the places of the
- * summaries, once. A runner lists no folder yet (spec 5.14), so the threads
- * it holds give the list. The folder of the thread with the newest last
- * entry comes first, as the owner used it last. A thread with no folder
- * gives no item.
+ * summaries, once, then each folder of the runner's list that no summary
+ * names (thread screens issue 12). The folder of the thread with the newest
+ * last entry comes first, as the owner used it last. A thread with no
+ * folder gives no item, and a row whose folder is gone gives none.
  */
 export function repositoryItems(
   summaries: readonly ThreadSummary[],
+  rows: readonly Repository[] = [],
 ): RepositoryItem[] {
   const newest = new Map<string, ThreadSummary>()
   for (const summary of summaries) {
@@ -41,16 +59,27 @@ export function repositoryItems(
       newest.set(folder, summary)
     }
   }
-  return [...newest.entries()]
+  const items = [...newest.entries()]
     .toSorted(([, a], [, b]) => (b.lastAt ?? 0) - (a.lastAt ?? 0))
-    .map(([folder, summary]) => {
-      const repository = summary.place.repository?.trim()
-      const place =
-        repository === undefined || repository === ""
-          ? { folder }
-          : { folder, repository }
-      return { ...place, label: repositoryLabel(place) ?? folder }
-    })
+    .map(([folder, summary]) =>
+      itemOf(folder, summary.place.repository ?? undefined),
+    )
+  const named = new Set(items.map((item) => item.folder))
+  for (const row of rows) {
+    if (!row.exists || named.has(row.folder)) continue
+    named.add(row.folder)
+    items.push(itemOf(row.folder, row.repository ?? undefined))
+  }
+  return items
+}
+
+function itemOf(folder: string, repository: string | undefined) {
+  const name = repository?.trim()
+  const place =
+    name === undefined || name === ""
+      ? { folder }
+      : { folder, repository: name }
+  return { ...place, label: repositoryLabel(place) ?? folder }
 }
 
 /** The item of a folder that "Choose a folder" gave: no repository. */
@@ -58,11 +87,47 @@ export function folderItem(folder: string): RepositoryItem {
   return { folder, label: repositoryLabel({ folder }) ?? folder }
 }
 
-/** The place of `thread.create` for an item: its folder, and no branch. */
+/**
+ * The place of `thread.create` for an item: its folder, and no branch.
+ * "No project" has no folder and no repository.
+ */
 export function placeOf(item: RepositoryItem): ThreadPlace {
+  if (item.none === true) return {}
   return item.repository === undefined
     ? { folder: item.folder }
     : { folder: item.folder, repository: item.repository }
+}
+
+/**
+ * Why a provider starts no thread with "No project", or null (no-folder
+ * threads spec 4.4). The item promises a sandboxed folder: Claude gives one
+ * where its sandbox can start, and an ACP agent has no sandbox of its own.
+ */
+export function noFolderOff(
+  provider: Pick<ProviderInfo, "kind" | "noSandbox"> | undefined,
+): string | null {
+  if (provider === undefined) return null
+  if (provider.kind === "acp") return "This agent has no sandbox"
+  return provider.noSandbox ?? null
+}
+
+/** What Send does first: the trust step, the setup step, or the start. */
+export type SendStep = "trust" | "setup" | "start"
+
+/**
+ * The first step of a Send. A folder that the owner does not trust gets the
+ * trust step, then a setup script that the owner has not approved gets the
+ * setup step. "No project" has neither: the thread starts in an empty folder.
+ */
+export function sendStep(
+  item: RepositoryItem,
+  trusted: readonly string[],
+  setup: { setup: RepositorySetup } | null,
+): SendStep {
+  if (item.none === true) return "start"
+  if (needsTrust(item.folder, trusted)) return "trust"
+  if (setup !== null && !setup.setup.approved) return "setup"
+  return "start"
 }
 
 /** Model ids, including the empty default, can occur under several providers. */
@@ -122,23 +187,30 @@ export type NewThreadDraft = {
   /** The picked mode, or the mode of the repository. Null: neither. */
   mode: string | null
   text: string
+  /** The files of the first message, once they are at the runner. */
+  attachments?: readonly AttachmentRef[]
 }
 
 export type ThreadCreate = Extract<Command, { type: "thread.create" }>
 
 const uuid: MakeId = () => crypto.randomUUID()
 
+const modeOf = ({ mode, provider }: NewThreadDraft): string =>
+  mode ?? provider.defaultMode
+
 /**
  * `thread.create` of a draft: a thread id that the app makes, the runner,
  * the place, the provider of the model, the model, a mode and the first
- * message. The command requires a mode, so a draft with none names the
- * default mode of the provider (spec 5.14).
+ * message. A draft with no mode names the default mode of the provider (spec
+ * 5.14). A provider whose modes the app does not know names none: the runner
+ * takes the default of the agent (protocol 5.20).
  */
 export function createCommand(
   draft: NewThreadDraft,
   makeId: MakeId = uuid,
 ): ThreadCreate {
-  const { provider } = draft
+  const { provider, attachments = [] } = draft
+  const mode = modeOf(draft)
   return {
     type: "thread.create",
     id: makeId(),
@@ -148,14 +220,20 @@ export function createCommand(
     provider: provider.id,
     model: draft.model,
     ...(draft.effort ? { effort: draft.effort } : {}),
-    permissionMode: draft.mode ?? provider.defaultMode,
-    message: { id: makeId(), text: draft.text.trim() },
+    ...(mode === "" ? {} : { permissionMode: mode }),
+    message: {
+      id: makeId(),
+      text: draft.text.trim(),
+      ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+      ...deviceZone(),
+    },
   }
 }
 
 /** True when a kept `thread.create` holds the same draft. */
 function sameDraft(kept: ThreadCreate, draft: NewThreadDraft): boolean {
-  const { provider } = draft
+  const { provider, attachments = [] } = draft
+  const files = kept.message.attachments ?? []
   return (
     kept.runner === draft.runner &&
     kept.place.folder === draft.place.folder &&
@@ -163,8 +241,13 @@ function sameDraft(kept: ThreadCreate, draft: NewThreadDraft): boolean {
     kept.provider === provider.id &&
     kept.model === draft.model &&
     kept.effort === draft.effort &&
-    kept.permissionMode === (draft.mode ?? provider.defaultMode) &&
-    kept.message.text === draft.text.trim()
+    (kept.permissionMode ?? "") === modeOf(draft) &&
+    kept.message.text === draft.text.trim() &&
+    files.length === attachments.length &&
+    files.every((file, at) => {
+      const other = attachments[at]
+      return file.id === other?.id && file.name === other.name
+    })
   )
 }
 

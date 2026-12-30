@@ -1,6 +1,6 @@
 # The trust step on the runner's mark
 
-Status: not built. Runner issue 12 is built (PR 549), so this issue no longer waits on it.
+Status: built. Item 4 is built in PR 945: the button shows when the source has a list (a failed first read of the list shows the screen without its rows, with no retry; a failed read after "Trust and add" keeps the button and the last rows, and says so in the header), the dialog is the same component as the new thread page with "Trust and add", and the hidden check covers step 7 in `desktop/e2e/new-folder.spec.ts`. The sidebar count of Repositories counts the folders of the list too. The repository menu of a new thread lists the folders of the runner's list. Changes from the plan: the old key goes with a direct `localStorage.removeItem` at start, not a `remove` of the storage port, and the hidden check serves the list from routes of its own, not from `desktop/test/fake-runner.ts`.
 
 Spec: [the screens of a thread](../spec.md), sections 5.13 and 5.14. Runner: [the runner](../../runner/spec.md), rule 9 and section 5.11, and [runner issue 12](../../runner/issues/12-trust-mark.md). Desktop shell: [the desktop shell](../../desktop-shell/spec.md), section 5.13 (the Repositories row and "Add a repository").
 
@@ -10,7 +10,7 @@ Runner issue 12 makes the runner refuse `thread.create` in a folder with no trus
 
 The app does not call that path yet:
 
-- The dialog "Trust this folder?" (issue 06) keeps its marks in a store of the app, under the key `agents.trusted-folders.v1` of the window storage (`chat/client/trust.ts`, `web/src/api/new-thread-ports.ts`). The runner never sees them.
+- The dialog "Trust this folder?" (issue 06) keeps its marks in a store of the app, under the key `tiller.trusted-folders.v1` of the window storage (`chat/client/trust.ts`, `web/src/api/new-thread-ports.ts`). The runner never sees them.
 - The desktop shell hides "Add a repository", because the runner had no list.
 
 Runner issue 12 landed in PR 549, so the runner refuses each thread in a new folder, and no screen can trust the folder. "Trust and start" sets a mark in the app, and then the runner refuses the same `thread.create`. This issue connects the screens to the runner's mark.
@@ -33,7 +33,7 @@ Runner issue 12 landed in PR 549, so the runner refuses each thread in a new fol
    | 404 `path_unknown` from `GET` or `POST` | Mac | An older runner, with no list and no refusal. The app uses the fallback of item 7, and "Trust and start" sends `thread.create` with no `POST` |
    | 503 `runner_unreachable` or 504 `runner_timeout` of the bridge | Mac | Closes the dialog. The line "The runner did not answer. Send works when it answers." No `thread.create` |
 
-6. **The store of the app goes away.** Remove `trustMarks`, `TrustMarks` and `TRUST_KEY` from `chat/client/trust.ts`, and `appTrust` from `web/src/api/new-thread-ports.ts`. At start, the app removes the key `agents.trusted-folders.v1` one time. The storage port (`StoragePort` of `chat/client/threads/marks.ts`) gets a `remove` for it. It does not move the old marks to the runner, for two reasons:
+6. **The store of the app goes away.** Remove `trustMarks`, `TrustMarks` and `TRUST_KEY` from `chat/client/trust.ts`, and `appTrust` from `web/src/api/new-thread-ports.ts`. At start, the app removes the key `tiller.trusted-folders.v1` one time. The storage port (`StoragePort` of `chat/client/threads/marks.ts`) gets a `remove` for it. The rename of the keys to `tiller` took this step out again, because nothing writes the key under the new name. It does not move the old marks to the runner, for two reasons:
    - The first start of runner issue 12 already marks the folder of each thread in the store. The app set a mark only on "Trust and start", which then sent `thread.create`. So each old mark of a folder with a thread is on the runner already.
    - The first start skips the home folder and each folder above it, on purpose: a mark there trusts each folder below it. A move of the old marks would set those marks again.
 
@@ -54,7 +54,7 @@ In the hidden desktop check (`bun run test:desktop`), on the fake runner of `des
 
 And:
 
-- With a window storage that holds `agents.trusted-folders.v1`, the key is gone after the first start, and no `POST` goes to the runner for its folders.
+- With a window storage that holds the old trusted folders key, no `POST` goes to the runner for its folders. The removal of that key went with the rename of the storage keys (identifiers spec, section 5.6).
 - A run of `bun run test:desktop` passes, and `bun preflight` passes.
 
 ## Tests

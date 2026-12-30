@@ -1,6 +1,12 @@
 # 18 — Read a `.git` entry the way git reads it
 
-Status: open.
+Status: built in PR 1004. Reproduced on main 28ed344b1: a thread in a folder below a dangling `.git` link, or below an empty `.git` folder, in a repository could not open its Changes row, because the walk stopped at the stray entry. The owner and mode rule for folders above the thread folder was in topOf already (`unshared`).
+
+Known gaps:
+
+- `GIT_OBJECT_DIRECTORY` and `GIT_DIR` in the runner's environment are not read, and `core.worktree` is not read. Each only narrows the top, as above.
+- Git stops its walk at a change of file system (`GIT_DISCOVERY_ACROSS_FILESYSTEM`), and topOf does not. A `.git` on another file system above the thread folder can still widen the top when the owner and mode rule lets it. The fix is small (compare `stat(dir).dev` with the thread folder's), but it would make the disk image test pass at the mount point, so that test would no longer prove the owner rule. Making a disk image whose root another uid owns, with a repository of this user inside, hung `hdiutil create -srcfolder` on the Mac.
+- An invalid `.git` file (empty, or a `gitdir: ` that names no repository) makes git stop with "invalid gitfile format". The walk passes over it, so the thread has no Changes rows to open in any case.
 
 The walk in topOf accepts any `.git` entry: an empty file, a dangling link, or a folder that git would not read. Such an entry can sit below git's real top. Then a Changes row resolves from the wrong folder. It shows "The file is gone.", or it opens a different file of the thread at the joined path.
 
@@ -18,4 +24,4 @@ With a line, `openInEditor` sends the scheme URL through `shell.openExternal`, s
 3. Run no git. A repository can set a program in its config.
 4. The other way is to have the runner send its top in the thread summary. That changes chat/protocol, so it is not the first choice.
 
-Test: "a stray .git entry below the repository breaks a Changes row".
+Tests: "a stray .git entry below the repository does not break a Changes row", and "a FIFO in a .git folder above the thread hangs Open in".

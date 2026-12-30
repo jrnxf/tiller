@@ -1,0 +1,285 @@
+import "fake-indexeddb/auto"
+import { expect, spyOn, test } from "bun:test"
+import { deleteDB, openDB } from "idb"
+
+import {
+  entryFrame,
+  formatCursor,
+  parseCursor,
+  type Entry,
+  type SessionEvent,
+  type SessionInfo,
+  type SessionSource,
+} from "../../protocol"
+import { primeThreadLog, type ThreadLog } from "../thread-log"
+import { summary } from "../threads/summaries.fixtures"
+import { openSavedThreads, type SavedThreads } from "./store"
+
+const idle: SessionInfo = {
+  state: "idle",
+  can: {
+    send: { whileBusy: "queue", interrupt: true },
+    cancel: true,
+    approvals: true,
+    attachments: false,
+  },
+  options: [],
+  queued: [],
+}
+
+/**
+ * A machine with one thread, which answers a stream as the runner does: each
+ * entry after the cursor, or the last `tail` entries with a gap before them.
+ */
+function machineOf(name: string) {
+  const row = summary({ id: crypto.randomUUID() })
+  const log = `log-${name}`
+  const entries: Entry[] = []
+  const source = (tail = Number.POSITIVE_INFINITY): SessionSource => ({
+    async *subscribe(cursor) {
+      const from = cursor === null ? null : (parseCursor(cursor)?.seq ?? 0)
+      const after = from ?? Math.max(0, entries.length - tail)
+      if (from === null && after > 0) {
+        const before = formatCursor({ log, seq: after })
+        yield { type: "gap", before, turns: 1 }
+      }
+      yield { type: "session", ...idle }
+      for (const entry of entries.slice(after)) {
+        const event = entryFrame(entry) as SessionEvent
+        yield {
+          type: "event",
+          cursor: formatCursor({ log, seq: entry.seq }),
+          event,
+        }
+      }
+      yield { type: "live" }
+    },
+  })
+  return {
+    base: `https://${name}.example.com`,
+    info: {
+      kind: "runner" as const,
+      id: name,
+      name,
+      versions: { min: 1, max: 1 },
+    },
+    row,
+    source,
+    /** One turn: the message of the owner and the answer. */
+    turn(message: string, answer: string) {
+      const turn = crypto.randomUUID()
+      const events = [
+        { type: "user.message", id: crypto.randomUUID(), text: message },
+        { type: "note", text: answer },
+      ]
+      for (const event of events) {
+        const seq = entries.length + 1
+        entries.push({ seq, at: seq, turn, event } as Entry)
+      }
+    },
+  }
+}
+
+const textsOf = (log: ThreadLog | null | undefined) =>
+  log?.entries.map((entry) => (entry.event as { text?: string }).text)
+
+async function read(source: SessionSource, from?: ThreadLog) {
+  const log = await primeThreadLog(source, 5_000, from)
+  if (log === null) throw new Error("The machine gave no log.")
+  return log
+}
+
+const keep = (saved: SavedThreads, thread: string, log: ThreadLog) =>
+  saved.save(thread, log, { at: Date.now(), usedAt: 1 })
+
+/** Ends when each write before it ended. The time 0 moves nothing. */
+const written = (...pages: SavedThreads[]) =>
+  Promise.all(pages.map((page) => page.touchList(0)))
+
+test("a message shows two times after my phone was offline", async () => {
+  const mac = machineOf("repeat")
+  const id = mac.row.id
+  mac.turn("one", "answer one")
+  const [first, second] = [openSavedThreads(mac), openSavedThreads(mac)]
+  await first.saveList(mac.info, [mac.row], Date.now())
+  const early = await read(mac.source())
+  mac.turn("two", "answer two")
+  // Two tabs write the same thread, and the late write holds the old part.
+  const late = await read(mac.source())
+  await Promise.all([keep(first, id, late), keep(second, id, early)])
+
+  // The phone is offline, the machine goes on, and the page opens again.
+  mac.turn("three", "answer three")
+  const page = openSavedThreads(mac)
+  const copy = await page.read(id)
+  expect(textsOf(copy?.log)).toEqual(["one", "answer one", "two", "answer two"])
+  const log = await read(mac.source(), copy?.log)
+  await keep(page, id, log)
+
+  const all = ["one", "answer one", "two", "answer two", "three"]
+  expect(textsOf(log)).toEqual([...all, "answer three"])
+  expect(textsOf((await page.read(id))?.log)).toEqual([...all, "answer three"])
+})
+
+test("an answer is missing after my phone was offline", async () => {
+  const mac = machineOf("gap")
+  const id = mac.row.id
+  mac.turn("one", "answer one")
+  const page = openSavedThreads(mac)
+  await page.saveList(mac.info, [mac.row], Date.now())
+  await keep(page, id, await read(mac.source()))
+
+  // While the phone was away, more came than one tail holds. A tab with no
+  // copy then reads only the tail, and writes it over the old copy.
+  mac.turn("two", "answer two")
+  mac.turn("three", "answer three")
+  await keep(page, id, await read(mac.source(2)))
+  const tail = await page.read(id)
+  expect(textsOf(tail?.log)).toEqual(["three", "answer three"])
+  // The page can still load the turns before the tail.
+  expect(tail?.log.before).toBe(formatCursor({ log: "log-gap", seq: 4 }))
+
+  mac.turn("four", "answer four")
+  const log = await read(mac.source(), tail?.log)
+  expect(textsOf(log)).toEqual(["three", "answer three", "four", "answer four"])
+  // The owner loaded the turns before: the copy takes them too.
+  await keep(page, id, await read(mac.source()))
+  const seqs = (await page.read(id))?.log.entries.map((entry) => entry.seq)
+  expect(seqs).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+})
+
+test("a phone that I removed still shows my threads", async () => {
+  const mac = machineOf("removed")
+  const id = mac.row.id
+  mac.turn("one", "answer one")
+  const told = Promise.withResolvers<void>()
+  const tab = openSavedThreads({ ...mac, onCleared: told.resolve })
+  const page = openSavedThreads(mac)
+  await page.saveList(mac.info, [mac.row], Date.now())
+  const log = await read(mac.source())
+  await keep(tab, id, log)
+  expect(await page.read(id)).not.toBeNull()
+
+  // The machine refused one tab. The other tab writes what it still holds.
+  await page.clear()
+  await tab.saveList(mac.info, [mac.row], Date.now())
+  await keep(tab, id, log)
+  await told.promise
+
+  const next = openSavedThreads(mac)
+  expect(await next.readList()).toBeNull()
+  // Not even a new pairing brings the old text back.
+  await next.saveList(mac.info, [mac.row], Date.now())
+  expect(await next.read(id)).toBeNull()
+})
+
+test("a removed phone keeps my threads when its storage fails one time", async () => {
+  const mac = machineOf("refused")
+  mac.turn("one", "answer one")
+  for (const failures of [1, 2]) {
+    const page = openSavedThreads(mac)
+    await page.saveList(mac.info, [mac.row], Date.now())
+    await keep(page, mac.row.id, await read(mac.source()))
+    expect(await page.read(mac.row.id)).not.toBeNull()
+
+    const refuse = spyOn(IDBDatabase.prototype, "transaction")
+    for (let left = failures; left > 0; left -= 1) {
+      refuse.mockImplementationOnce(() => {
+        throw new DOMException("The connection is lost.", "InvalidStateError")
+      })
+    }
+    await page.clear()
+    refuse.mockRestore()
+
+    const next = openSavedThreads(mac)
+    expect(await next.readList()).toBeNull()
+    await next.saveList(mac.info, [mac.row], Date.now())
+    expect(await next.read(mac.row.id)).toBeNull()
+  }
+})
+
+test("an old tab deletes the messages that wait in a newer one", async () => {
+  const mac = machineOf("versions")
+  const old = openSavedThreads(mac)
+  await old.saveList(mac.info, [mac.row], Date.now())
+  const newer = await openDB("tiller-saved", 3, {
+    upgrade: (db) => void db.createObjectStore("commands"),
+  })
+  await newer.put("commands", "hello", "one")
+  newer.close()
+
+  // The first call finds a closed connection, and the next one the version.
+  for (let call = 0; call < 3; call += 1) {
+    await old.saveList(mac.info, [mac.row], Date.now())
+    expect(await old.readList()).toBeNull()
+  }
+
+  const again = await openDB("tiller-saved", 3)
+  expect(await again.get("commands", "one")).toBe("hello")
+  again.close()
+  await deleteDB("tiller-saved")
+})
+
+test("a thread that I archived or deleted stays on my phone", async () => {
+  const mac = machineOf("left")
+  const id = mac.row.id
+  mac.turn("one", "answer one")
+  const log = await read(mac.source())
+  const [page, tab] = [openSavedThreads(mac), openSavedThreads(mac)]
+  const open = page.follow(id)
+  const other = tab.follow(id)
+  for (const follow of [open, other]) follow.keep(log, Date.now())
+
+  // A new thread is open before the list names it, and is then kept.
+  await page.saveList(mac.info, [], Date.now())
+  await written(page, tab)
+  expect(await page.read(id)).toBeNull()
+  await page.saveList(mac.info, [mac.row], Date.now())
+  await written(page, tab)
+  expect(await page.read(id)).not.toBeNull()
+
+  // Archived: it leaves the list while two tabs still show it.
+  await page.saveList(mac.info, [], Date.now())
+  open.keep(log, Date.now())
+  open.flush()
+  other.flush()
+  await written(page, tab)
+  expect(await page.read(id)).toBeNull()
+
+  // Deleted: one tab knows it before the list does.
+  await page.saveList(mac.info, [mac.row], Date.now())
+  await written(page, tab)
+  expect(await page.read(id)).not.toBeNull()
+  await page.forget(id)
+  open.stop()
+  other.stop()
+  await written(page, tab)
+  expect(await tab.read(id)).toBeNull()
+  await page.saveList(mac.info, [mac.row], Date.now())
+  await written(page, tab)
+  expect(await page.read(id)).toBeNull()
+})
+
+test("an old copy says that it is up to date", async () => {
+  const mac = machineOf("time")
+  const id = mac.row.id
+  mac.turn("one", "answer one")
+  const page = openSavedThreads(mac)
+  await page.saveList(mac.info, [mac.row], 100)
+  const open = page.follow(id)
+  const log = await read(mac.source())
+  // The stream never reached the end of the log.
+  open.keep(log, null)
+  open.flush()
+  await written(page)
+  expect(await page.read(id)).toBeNull()
+  open.keep(log, 200)
+  open.flush()
+  await written(page)
+  expect((await page.read(id))?.inStepAt).toBe(200)
+  // It comes back and does not reach the end again.
+  open.keep(log, null)
+  open.flush()
+  await written(page)
+  expect((await page.read(id))?.inStepAt).toBe(200)
+})

@@ -3,7 +3,7 @@
 // "Failed". The thread view shows what failed, in the words that the runner
 // or Claude Code gives, as Claude Code prints the error of a failed request
 // in its transcript. Pure, so `bun test` covers it.
-import { turnFailed, type TurnEndFacts } from "../protocol"
+import { REFUSAL, turnFailed, type TurnEndFacts } from "../protocol"
 
 export type FailedLine = {
   /** What failed: one line, in the words of the runner. */
@@ -13,6 +13,12 @@ export type FailedLine = {
    * turn runs. An older failed turn is history.
    */
   retry: boolean
+  /**
+   * The runner refused the turn for a git shell setting with no approval
+   * (`git_command_unapproved`, the `subtype` of the result). The line then
+   * offers "Review" on the Mac (runner spec 5.11).
+   */
+  unapproved: boolean
 }
 
 /** The longest text of the line. An error can hold a whole response body. */
@@ -72,5 +78,9 @@ export function failedLineOf(
   options: { retry: boolean },
 ): FailedLine | null {
   if (result === null || !turnFailed(result)) return null
-  return { text: failureText(result), retry: options.retry }
+  return {
+    text: failureText(result),
+    retry: options.retry,
+    unapproved: result.subtype === REFUSAL.gitCommandUnapproved,
+  }
 }

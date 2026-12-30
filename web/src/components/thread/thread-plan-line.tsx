@@ -5,7 +5,7 @@
 // item is done and the turn ended (`threadPlan` of `chat/client`). A plan
 // that Codex or ACP wrote can hold a cancelled item, which shows struck out,
 // and a note of the agent, which shows under the title.
-import { threadPlan, type PlanItem } from "@jrnxf/agents/chat/client"
+import { threadPlan, type PlanItem } from "@jrnxf/tiller/chat/client"
 import {
   ChevronRightIcon,
   CircleCheckIcon,
@@ -148,7 +148,9 @@ export function ThreadPlanLine() {
                 aria-hidden
                 className="size-3.5 shrink-0 text-muted-foreground"
               />
-              <span className="shrink-0 font-medium text-foreground">
+              {/* On a narrow column the label gives way, so the count
+                  stays inside the line. */}
+              <span className="min-w-0 truncate font-medium text-foreground">
                 Agent's plan
               </span>
               <span
@@ -166,7 +168,9 @@ export function ThreadPlanLine() {
                   />
                   <span
                     data-slot="thread-plan-current"
-                    className="min-w-0 truncate text-foreground/80"
+                    // The step gives way first: the label shrinks only
+                    // when the step has no room left.
+                    className="min-w-0 shrink-100 truncate text-foreground/80"
                   >
                     {plan.current.subject}
                   </span>

@@ -1,6 +1,6 @@
 # At 195px the phone header subtitle shows an empty item between two dots
 
-Status: open. Found in the review of PR 868. Not built.
+Status: built in PR 907. Found in the review of PR 868. When the title column is under 10rem, the name and its dot go from sight, and a screen reader still reads the name. Above 10rem a short name and a short place show whole. A long name truncates first, down to 2rem. A long place truncates after it.
 
 Spec: [the screens of a thread](../spec.md), section 5.12, the phone.
 

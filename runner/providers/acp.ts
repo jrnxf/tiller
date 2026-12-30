@@ -19,7 +19,7 @@ import {
   type ProviderInfo,
   type Receipt,
   type RunnerCommand,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
@@ -256,14 +256,35 @@ function agentOf(row: AcpAgentRow): AcpAgent {
 }
 
 /**
- * An HMAC of the command with the key of the runner, not a plain hash: the
- * body of an add holds the environment of the agent, and a plain hash of a
- * short value can be found by a guess.
+ * The key id, a colon, then an HMAC of the command with the key of the
+ * runner, not a plain hash: the body of an add holds the environment of the
+ * agent, and a plain hash of a short value can be found by a guess. A
+ * receipt kept before the key id holds the bare HMAC.
  */
 function digestOf(key: Uint8Array, command: RunnerCommand): string {
-  return new Bun.CryptoHasher("sha256", key)
+  const hmac = new Bun.CryptoHasher("sha256", key)
     .update(canonical(command))
     .digest("hex")
+  return `${keyId(key)}:${hmac}`
+}
+
+/**
+ * A short id of the receipt key, which each digest starts with, so a retry
+ * after a new key tells the new key from a new body. It is an HMAC of a
+ * fixed text, so it says nothing of the key. A digest from before the id
+ * has none.
+ */
+function keyId(key: Uint8Array): string {
+  return new Bun.CryptoHasher("sha256", key)
+    .update("receipt key id")
+    .digest("hex")
+    .slice(0, 8)
+}
+
+/** The key id that a kept digest starts with, or null for an old digest. */
+function keptKeyId(digest: string): string | null {
+  const at = digest.indexOf(":")
+  return at === -1 ? null : digest.slice(0, at)
 }
 
 /** The reason of an agent that the runner checks now. */
@@ -332,6 +353,8 @@ export function makeAcpAgents(options: AcpAgentsOptions): AcpAgents {
         efforts: [],
       })),
       defaultModel: "",
+      // The driver refuses a message with files (runner/drivers/acp).
+      attachments: false,
       modes: withDefault(
         cleanChoices(row.modes ?? [], { agent: row.name, list: "mode" }),
       ),
@@ -365,13 +388,27 @@ export function makeAcpAgents(options: AcpAgentsOptions): AcpAgents {
       const digest = digestOf(rows.receiptKey, command)
       const kept = rows.receipt(command.id)
       if (kept !== null) {
-        return kept.digest === digest
-          ? kept.receipt
-          : refused(
-              command,
-              REFUSAL.idReused,
-              "This command id was sent before with another body.",
-            )
+        const now = keptKeyId(digest)
+        const was = keptKeyId(kept.digest)
+        // A digest from before the key id is the bare HMAC.
+        const same =
+          was === null
+            ? kept.digest === digest.slice(digest.indexOf(":") + 1)
+            : kept.digest === digest
+        if (same) return kept.receipt
+        const reason =
+          was === null
+            ? "This command id was sent before with another body, or before the runner made a new receipt key."
+            : was === now
+              ? "This command id was sent before with another body."
+              : "This command id was sent before the runner made a new receipt key, so it cannot tell whether the body is the same."
+        return refused(
+          command,
+          REFUSAL.idReused,
+          was === now
+            ? reason
+            : `${reason} The command did not run again, but the first one may have run: check the agent list before you send it with a new id.`,
+        )
       }
       const accepted: Receipt = { command: command.id, state: "accepted" }
       const receipt = (r: Receipt): RunnerReceipt => ({ digest, receipt: r })

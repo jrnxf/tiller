@@ -37,7 +37,7 @@ export function needsYouOf(snapshot: ThreadListSnapshot): NeedsYouSummary {
     .filter((thread) => snapshot.needsYou.has(thread.summary.id))
     .slice(0, NEEDS_YOU_THREADS)
     .map(({ summary }) => ({ id: summary.id, title: titleOf(summary) }))
-  return { count: snapshot.needsYou.size, threads }
+  return { count: snapshot.counts.needYou, threads }
 }
 
 /**
@@ -106,11 +106,12 @@ export function makeAlertWatch(): (
           line: needsYouLine(snapshot, thread),
         })
       } else if (
+        // A run of an automation with nothing to report tells nobody.
         (before?.state === "running" &&
-          (now.state === "idle" || now.state === "failed")) ||
+          ((now.state === "idle" && summary.lastResult?.quiet !== true) ||
+            now.state === "failed")) ||
         // The thread waited for you, so it was in the set already: no new
-        // "needs you". The failure is the news. It needs no new `seq`: a
-        // host thread fails with no new run.
+        // "needs you". The failure is the news. It needs no new `seq`.
         (before?.state === "waiting" && now.state === "failed")
       ) {
         events.push({
@@ -124,7 +125,9 @@ export function makeAlertWatch(): (
     seen = next
     loaded = new Set(
       snapshot.sources
-        .filter((source) => source.loaded)
+        // The rows of the saved copy are old news: what changed while the
+        // page was closed gives no alert when the source answers.
+        .filter((source) => source.loaded && !source.saved)
         .map((source) => source.config.key),
     )
     return events

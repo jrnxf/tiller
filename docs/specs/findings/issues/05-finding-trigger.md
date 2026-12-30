@@ -6,7 +6,7 @@ Wave 3. Spec: [findings](../spec.md), section 5.6.
 
 ## What
 
-1. `finding({ kind, atCount, repositories? })` in `platform/define/triggers.ts`, exported from `@jrnxf/agents/define`. Agent validation accepts it.
+1. `finding({ kind, atCount, repositories? })` in `platform/define/triggers.ts`, exported from `@jrnxf/tiller/define`. Agent validation accepts it.
 2. A migration adds `finding` to the `runs.trigger_kind` CHECK, and the `finding_trigger_runs` table of spec section 5.6.
 3. The report of the findings store queues one graphile-worker job for each agent whose trigger matches, in its own transaction, with the `job_key` `finding:<finding id>:<agent id>`.
 4. A `finding` task checks the state of the finding and `finding_trigger_runs` again, then submits the run with the input of spec section 5.6. It records the run in `finding_trigger_runs` in the same transaction as the submit, so a crash starts no second run.

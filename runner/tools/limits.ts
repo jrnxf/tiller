@@ -3,7 +3,7 @@
 // can change later. The child counts come from the summaries of the runner,
 // which the store fills at start, so a restart resets none of them.
 
-import type { ThreadSummary } from "@jrnxf/agents/chat/protocol"
+import type { ThreadSummary } from "@jrnxf/tiller/chat/protocol"
 
 /** A child thread starts no child: `thread.start` is not in its list. */
 export const MAX_DEPTH = 1

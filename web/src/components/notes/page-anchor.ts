@@ -2,7 +2,7 @@
 // knows which page it shows. The checked pick of the page layer
 // (page-messages.ts) gives the part of the page.
 
-import type { PageAnchor } from "@jrnxf/agents/chat/protocol"
+import type { PageAnchor } from "@jrnxf/tiller/chat/protocol"
 
 import type { PagePick } from "./page-messages"
 

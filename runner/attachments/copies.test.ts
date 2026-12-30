@@ -23,7 +23,7 @@ import { FILES_FOLDER, makeAttachmentCopies, THREADS_FOLDER } from "./copies"
 import { nameIsValid } from "./limits"
 import { makeAttachmentStore } from "./store"
 
-import type { AttachmentRef } from "@jrnxf/agents/chat/protocol"
+import type { AttachmentRef } from "@jrnxf/tiller/chat/protocol"
 
 const cleanups: (() => void)[] = []
 

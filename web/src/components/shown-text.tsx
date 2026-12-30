@@ -7,7 +7,7 @@ import {
   holdsHidden,
   textPartSchema,
   type TextPart,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import * as React from "react"
 
 import {

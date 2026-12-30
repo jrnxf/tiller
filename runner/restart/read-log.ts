@@ -1,6 +1,6 @@
 // Reads the log of a thread into the facts that the restart rule needs
 // (runner issue 04, item 4). Pure, like the rule.
-import type { Entry } from "@jrnxf/agents/chat/protocol"
+import type { Entry } from "@jrnxf/tiller/chat/protocol"
 
 import type { CutTurn, LogFacts } from "./rule"
 

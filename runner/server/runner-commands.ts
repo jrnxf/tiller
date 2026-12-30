@@ -6,7 +6,7 @@
 import {
   refuseUnknownRunnerCommand,
   runnerCommandSchema,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 import type { AcpAgents } from "../providers/acp"
 

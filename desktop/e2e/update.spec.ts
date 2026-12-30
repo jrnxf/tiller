@@ -11,18 +11,18 @@ import { startHiddenApp } from "./app"
 
 test("the foot shows no update row while no update is ready", async () => {
   const hidden = await startHiddenApp({
-    env: { AGENTS_DESKTOP_UPDATE_FEED: "fake:downloading" },
+    env: { TILLER_DESKTOP_UPDATE_FEED: "fake:downloading" },
   })
   try {
     const { page } = hidden
-    await expect(page.locator('[data-slot="workspace-row"]')).toBeVisible()
+    await expect(page.locator('[data-slot="settings-row"]')).toBeVisible()
     expect(
       await page.evaluate(() =>
         (
           window as unknown as {
-            agentsShell: { getUpdate(): Promise<{ state: string }> }
+            tillerShell: { getUpdate(): Promise<{ state: string }> }
           }
-        ).agentsShell.getUpdate(),
+        ).tillerShell.getUpdate(),
       ),
     ).toEqual({ state: "downloading" })
     await expect(page.locator('[data-slot="update-row"]')).toHaveCount(0)
@@ -35,8 +35,8 @@ test("a restart to update quits the app and leaves the runner running", async ()
   const runner = await startFakeRunner()
   const hidden = await startHiddenApp({
     env: {
-      AGENTS_DESKTOP_RUNNER_SOCKET: runner.path,
-      AGENTS_DESKTOP_UPDATE_FEED: "fake:ready",
+      TILLER_DESKTOP_RUNNER_SOCKET: runner.path,
+      TILLER_DESKTOP_UPDATE_FEED: "fake:ready",
     },
   })
   try {

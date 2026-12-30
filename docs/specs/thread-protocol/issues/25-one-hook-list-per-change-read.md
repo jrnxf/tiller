@@ -1,6 +1,6 @@
 # readChanges lists the hooks of the config before each git call
 
-Status: open. Found in the review of PR 797. Not built.
+Status: done in PR 895 (commit b8b7612d0). `hookList` in `runner/thread/changes.ts` lists the hooks once for each signal and repository, so one read runs the list once. A failed list still rejects the read before its call. An idle read now spawns 8 git processes, not 14.
 
 Spec: [the thread protocol](../spec.md), section 5.3, the changes of the place.
 

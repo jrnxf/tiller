@@ -5,9 +5,8 @@
 // agent, from outside its sandbox. macOS has no such boundary, so this file
 // does nothing there.
 //
-// The host already starts a scope this way for the intake of a bundle
-// (`platform/repo/mirror.ts`). A system unit gives a process no
-// XDG_RUNTIME_DIR, and systemd-run finds the user manager there.
+// A system unit gives a process no XDG_RUNTIME_DIR, and systemd-run finds the
+// user manager there.
 
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"

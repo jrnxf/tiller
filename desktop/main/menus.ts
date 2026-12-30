@@ -33,18 +33,6 @@ import {
   watchUpdate,
 } from "./update"
 
-/**
- * The Workspace screens of the Go menu, in the order of the web UI
- * (`workspacePaths` of web/src/components/nav.ts).
- */
-export const GO_SCREENS = [
-  { label: "Agents", path: "/agents" },
-  { label: "Machines", path: "/machines" },
-  { label: "Usage", path: "/usage" },
-  { label: "Repositories", path: "/repositories" },
-  { label: "Settings", path: "/settings" },
-] as const
-
 /** What the menus do. A test gives its own. */
 export type MenuActions = {
   /** Sends a command to the window. */
@@ -141,6 +129,7 @@ export function appMenuTemplate(options: {
       label: "File",
       submenu: [
         item("New thread", "new-thread"),
+        item("New thread with no project", "new-thread-no-folder"),
         { type: "separator" },
         { role: "close", label: "Close window" },
       ],
@@ -175,11 +164,7 @@ export function appMenuTemplate(options: {
         item("Back", "back"),
         item("Forward", "forward"),
         { type: "separator" },
-        ...GO_SCREENS.map(({ label, path }): Item => ({
-          id: `go:${path}`,
-          label,
-          click: () => actions.go(path),
-        })),
+        item("Automations", "automations"),
       ],
     },
     { role: "windowMenu" },

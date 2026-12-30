@@ -1,6 +1,18 @@
 # A -diff file under some attributes may keep a time-only row
 
-Status: open. Found in the review of PR 794. Measure first. Not built.
+Status: closed with no code change: no row stays. Measured on main 28ed344b1 (git 2.54.0, macOS). Found in the review of PR 794.
+
+The measure. Each case: commit a `-diff` file `f.x`, delete it and check it out again (so the work tree holds the converted bytes), touch it 1.1s later, then compare the read with `git status --porcelain`:
+
+| Setting | The work tree bytes | `git status` | The read |
+| --- | --- | --- | --- |
+| `core.autocrlf true` | `61 0d 0a 62 0d 0a` | Clean | No row |
+| `eol=crlf` | `61 0d 0a 62 0d 0a` | Clean | No row |
+| `ident` | `$Id: 8b25302e… $` | Clean | No row |
+| `working-tree-encoding=UTF-16LE` | `61 00 0a 00 62 00 0a 00` | Clean | No row |
+| No setting (control) | `61 0a 62 0a` | Clean | No row |
+
+Issue 26 measures the `text=auto` case with a CR in the committed copy: no row either.
 
 Spec: [the thread protocol](../spec.md), section 5.3, the changes of the place.
 

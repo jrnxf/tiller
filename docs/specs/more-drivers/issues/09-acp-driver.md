@@ -29,7 +29,7 @@ One generic ACP driver covers the other agents (decision 0013). The process life
 ## Changes to the plan
 
 - Gemini CLI is not installed on the Mac of the check, so the real turns ran with OpenCode 1.18.32 (`opencode acp`) and its free model `opencode/mimo-v2.6-flash-free`.
-- Until issue 11, a hand run names its agents with the environment variable `AGENTS_RUNNER_ACP_AGENTS`, a JSON file of provider ids (`runner/drivers/acp/agents.ts`). A thread whose provider is one of the ids runs that agent.
+- Until issue 11, a hand run names its agents with the environment variable `TILLER_RUNNER_ACP_AGENTS`, a JSON file of provider ids (`runner/drivers/acp/agents.ts`). A thread whose provider is one of the ids runs that agent.
 - Item 3: the driver uses the `configOptions` of category `mode` and `model` when the agent sends them, and the `modes` only when it does not, as the ACP docs ask of a client. OpenCode sends only `configOptions`. The mode and model lists start with a "Default" entry. It undoes only a value that the driver set, and keeps a value that the agent switched to by itself.
 - `current_mode_update` and `config_option_update` do not write `thread.update`. The driver sink has no call for it, and the thread host belongs to another task now. The driver only keeps the value, so the next turn sets the mode again when it differs.
 - The cost comes from `usage_update` (in USD only), which is stable ACP v1. The tokens come from the `usage` of the prompt answer, which is not in the stable v1 schema, so the driver reads it raw.

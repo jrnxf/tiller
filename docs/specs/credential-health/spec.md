@@ -1,5 +1,7 @@
 # Spec: credential health
 
+Removed with the agents in code (decision [0022](../../decisions/0022-settings-open-in-a-dialog-and-the-agents-in-code-go.md)).
+
 Status: built. Each issue file names its pull request (PRs 298 to 300, 363, 385 and 386).
 Date: 2026-12-12.
 
@@ -276,7 +278,7 @@ type ApiCredentialPause = {
 }
 ```
 
-The CLI gets the same facts: `agents runs list` prints one line above the runs while a pool is paused.
+The CLI gets the same facts: `tiller runs list` prints one line above the runs while a pool is paused.
 
 ## 5. Out of scope
 

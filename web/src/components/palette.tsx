@@ -1,39 +1,60 @@
 // The palette (desktop shell spec 5.11, issue 08): ⌘K and the search row
-// open it. Groups "Go to", then threads, then agents, then the hits of the
+// open it. Groups "Go to", then threads, then the hits of the
 // log search. The thread search runs in the shared core over the
 // summaries the window holds. The log search (thread protocol 5.22) asks
 // each source a moment after the last key press. ↑ and ↓ move, Enter
 // opens, Esc closes.
+//
+// The palette also makes, runs and pauses automations (automations spec
+// 5.15). A text that asks for one is read as on the Automations page: one
+// row on top says what tiller understood, Enter creates it, and ⌘Enter opens
+// the form.
 import { Autocomplete as AutocompletePrimitive } from "@base-ui/react/autocomplete"
 import { Dialog } from "@base-ui/react/dialog"
-import { searchWords } from "@jrnxf/agents/chat/protocol"
+import { searchWords } from "@jrnxf/tiller/chat/protocol"
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { useNavigate, useRouter } from "@tanstack/react-router"
-import { BotIcon } from "lucide-react"
+import { BellIcon, BotIcon, PlayIcon } from "lucide-react"
 import * as React from "react"
 
-import { agentsQuery } from "@/api/queries"
+import { useAutomations } from "@/api/automations"
+import { useThreadList, useThreadListSnapshot } from "@/app/thread-list"
 import {
-  useHasHub,
-  useThreadList,
-  useThreadListSnapshot,
-} from "@/app/thread-list"
+  READING,
+  SentenceKeys,
+  SentenceSkeleton,
+  type SentenceFoot,
+} from "@/components/automations/palette-sentence-parts"
+import { usePaletteActs } from "@/components/automations/use-palette-acts"
 import { newThreadPage, newThreadTo } from "@/components/nav"
 import {
   moreLabel,
   paletteGroups,
   type PaletteAction,
-  type PaletteAgent,
   type PaletteGroup,
   type PaletteItem,
   type PaletteLogSearch,
 } from "@/components/palette-view"
-import { RepoMark } from "@/components/repo-mark"
+import { PlaceMark } from "@/components/repo-mark"
 import { Command, CommandDialog } from "@/components/ui/command"
 import { Skeleton } from "@/components/ui/skeleton"
 import { isPhoneNow } from "@/hooks/use-media-query"
 import { keyLabel, keyRow } from "@/lib/keys"
 import { cn } from "@/lib/utils"
+
+import type { Automation } from "@jrnxf/tiller/chat/protocol"
+
+import type { AutomationFormStart } from "@/api/automation-form-start"
+import type {
+  PaletteSentenceHandle,
+  SentencePress,
+} from "@/components/automations/palette-sentence"
+
+const PaletteSentence = React.lazy(() =>
+  import("@/components/automations/palette-sentence").then((part) => ({
+    default: part.PaletteSentence,
+  })),
+)
 
 /**
  * The handlers of the "Go to" items that are not a route. A handler that
@@ -43,8 +64,6 @@ import { cn } from "@/lib/utils"
 export type PaletteActions = Partial<
   Record<PaletteAction, () => (() => HTMLElement | null) | void>
 >
-
-const NO_AGENTS: readonly PaletteAgent[] = []
 
 /** The wait after the last key press before the log search asks. */
 const LOG_SEARCH_WAIT_MS = 150
@@ -157,11 +176,15 @@ function ItemBody({ item }: { item: PaletteItem }) {
     }
   } else if (item.kind === "thread" || item.kind === "hit") {
     lead = (
-      <RepoMark
-        label={item.place ?? "No folder"}
-        repository={item.thread.summary.place.repository}
+      <PlaceMark
+        place={item.thread.summary.place}
+        machine={item.thread.source}
       />
     )
+  } else if (item.kind === "command") {
+    lead = <item.icon aria-hidden />
+  } else if (item.kind === "run") {
+    lead = item.automation.kind === "reminder" ? <BellIcon /> : <PlayIcon />
   } else {
     lead = <BotIcon aria-hidden />
   }
@@ -183,16 +206,33 @@ function ItemBody({ item }: { item: PaletteItem }) {
 function PaletteBody({
   actions,
   onPick,
+  onCreated,
+  onFailed,
+  openForm,
 }: {
   actions: PaletteActions
   /** Closes the palette, then does the item. */
   onPick: (item: PaletteItem) => void
+  /** The sentence made an automation. `done`: the palette can close. */
+  onCreated: (automation: Automation | null, done: boolean) => void
+  onFailed: (message: string) => void
+  /** Closes the palette, then opens the form with what was read. */
+  openForm: (start: AutomationFormStart) => void
 }) {
   const snapshot = useThreadListSnapshot()
-  const hub = useHasHub()
-  // Only a hub has agents. With no hub, no request.
-  const agents = useQuery({ ...agentsQuery, enabled: hub }).data
+  const { parts, automations } = useAutomations()
+  const hasMachine = parts.length > 0
   const [query, setQuery] = React.useState("")
+  const sentence = React.useRef<PaletteSentenceHandle>(null)
+  // A key that came before the row was there. The row takes it on its mount.
+  const earlyRef = React.useRef<SentencePress | null>(null)
+  const press = (key: SentencePress) => {
+    if (sentence.current === null) earlyRef.current = key
+    else sentence.current[key]()
+  }
+  const [foot, setFoot] = React.useState<SentenceFoot>(READING)
+  // The marked row. A ref: no draw needs it.
+  const marked = React.useRef<PaletteItem | undefined>(undefined)
   // The palette mounts on each open, so the ages count from then.
   const [now] = React.useState(() => Date.now())
   const logSearch = useLogSearch(query)
@@ -210,21 +250,22 @@ function PaletteBody({
       paletteGroups({
         query,
         threads: snapshot.all,
-        agents: hub ? (agents ?? NO_AGENTS) : NO_AGENTS,
-        needsCount: snapshot.needsYou.size,
+        needsCount: snapshot.counts.needYou,
         actions: handled,
         now,
         logSearch,
+        hasAutomations: hasMachine,
+        automations,
       }),
     [
       query,
       snapshot.all,
-      snapshot.needsYou,
-      agents,
-      hub,
+      snapshot.counts.needYou,
       handled,
       now,
       logSearch,
+      hasMachine,
+      automations,
     ],
   )
   // Base UI draws no group with no items: the rows of the log search with
@@ -233,6 +274,9 @@ function PaletteBody({
     () => groups.filter((group) => group.items.length > 0),
     [groups],
   )
+  const hasSentence = groups[0]?.value === "Sentence"
+  // A next sentence starts with the foot of a read.
+  if (!hasSentence && foot !== READING) setFoot(READING)
   const tail = groups.find(
     (group) =>
       group.value === "Messages" &&
@@ -247,13 +291,35 @@ function PaletteBody({
       // so the list keeps the picked row (the value stays the React key).
       itemToStringValue={(item) => (item as PaletteItem).label}
       value={query}
-      onValueChange={(value) => setQuery(value)}
+      onValueChange={(value) => {
+        earlyRef.current = null
+        setQuery(value)
+      }}
+      onItemHighlighted={(item) => {
+        marked.current = item as PaletteItem | undefined
+      }}
     >
       <AutocompletePrimitive.Input
         autoFocus
         aria-label="Search"
-        placeholder="Go to a thread, an agent or a view"
+        placeholder="Go to a thread or a view"
         data-slot="palette-input"
+        onKeyDown={(event) => {
+          if (
+            !hasSentence ||
+            event.key !== "Enter" ||
+            event.nativeEvent.isComposing
+          ) {
+            return
+          }
+          const form = event.metaKey || event.ctrlKey
+          if (!form && marked.current?.kind !== "sentence") return
+          event.preventDefault()
+          event.preventBaseUIHandler()
+          // A held key must not create what nobody read.
+          if (event.repeat) return
+          press(form ? "customize" : "enter")
+        }}
         className="block h-12 w-full shrink-0 border-b bg-transparent px-4 text-sm text-foreground outline-none placeholder:text-muted-foreground"
       />
       <AutocompletePrimitive.Empty className="px-4 text-ui text-muted-foreground not-empty:py-4">
@@ -268,22 +334,53 @@ function PaletteBody({
             key={group.value}
             items={group.items}
             data-group={group.value}
+            aria-label={
+              group.value === "Sentence" ? "New automation" : undefined
+            }
           >
-            <AutocompletePrimitive.GroupLabel className="px-2.5 pt-2 pb-1 text-xs leading-4 font-semibold text-muted-foreground">
-              {group.value}
-            </AutocompletePrimitive.GroupLabel>
+            {group.value !== "Sentence" && (
+              <AutocompletePrimitive.GroupLabel className="px-2.5 pt-2 pb-1 text-xs leading-4 font-semibold text-muted-foreground">
+                {group.value}
+              </AutocompletePrimitive.GroupLabel>
+            )}
             <AutocompletePrimitive.Collection>
-              {(item: PaletteItem) => (
-                <AutocompletePrimitive.Item
-                  key={item.value}
-                  value={item}
-                  data-item={item.value}
-                  onClick={() => onPick(item)}
-                  className="flex h-8.5 cursor-default items-center gap-2.5 rounded-(--r) px-2.5 text-ui text-foreground outline-none select-none data-highlighted:bg-muted [&>svg]:size-3.5 [&>svg]:shrink-0"
-                >
-                  <ItemBody item={item} />
-                </AutocompletePrimitive.Item>
-              )}
+              {(item: PaletteItem) =>
+                item.kind === "sentence" ? (
+                  <AutocompletePrimitive.Item
+                    key={item.value}
+                    value={item}
+                    data-item={item.value}
+                    data-command="new-automation-from-text"
+                    aria-busy={foot.busy || undefined}
+                    onClick={() => press("enter")}
+                    className="flex cursor-default items-start gap-3 rounded-(--r) p-2.5 text-ui text-foreground outline-none select-none data-highlighted:bg-muted"
+                  >
+                    <React.Suspense fallback={<SentenceSkeleton />}>
+                      <PaletteSentence
+                        ref={sentence}
+                        text={query}
+                        earlyRef={earlyRef}
+                        onFoot={setFoot}
+                        onCreated={onCreated}
+                        onFailed={onFailed}
+                        openForm={openForm}
+                      />
+                    </React.Suspense>
+                  </AutocompletePrimitive.Item>
+                ) : (
+                  <AutocompletePrimitive.Item
+                    key={item.value}
+                    value={item}
+                    data-item={item.value}
+                    data-command={commandOf(item)}
+                    disabled={item.kind === "run" && item.off !== null}
+                    onClick={() => onPick(item)}
+                    className="flex h-8.5 cursor-default items-center gap-2.5 rounded-(--r) px-2.5 text-ui text-foreground outline-none select-none data-highlighted:bg-muted max-md:h-11 pointer-coarse:h-11 data-disabled:text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0"
+                  >
+                    <ItemBody item={item} />
+                  </AutocompletePrimitive.Item>
+                )
+              }
             </AutocompletePrimitive.Collection>
             {group.more > 0 && <MoreRow>{moreLabel(group.more)}</MoreRow>}
             {group.refine === true && <MoreRow>Refine your search</MoreRow>}
@@ -293,8 +390,21 @@ function PaletteBody({
       {tail !== undefined && (
         <LogSearchTail group={tail} afterList={listed.length > 0} />
       )}
+      {hasSentence && (
+        <SentenceKeys
+          foot={foot}
+          onEnter={() => press("enter")}
+          onCustomize={() => press("customize")}
+        />
+      )}
     </Command>
   )
+}
+
+/** The stable id of what an item does to the automations. */
+function commandOf(item: PaletteItem): string | undefined {
+  if (item.kind === "command") return item.command
+  return item.kind === "run" ? "run-automation" : undefined
 }
 
 /** The ⌘K palette. */
@@ -329,9 +439,27 @@ export function Palette({
   const moves = (pathname: string) =>
     pathname !== router.state.location.pathname
 
-  const pick = (item: PaletteItem) => {
+  const automations = usePaletteActs()
+  const openForm = (start?: AutomationFormStart) => {
     onOpenChange(false)
-    if (item.kind === "thread") {
+    // The form takes the focus, also when it is open already.
+    picked.current = true
+    void navigate({
+      to: "/automations/new",
+      ...(start !== undefined && { state: { automationForm: start } }),
+    })
+  }
+
+  const pick = (item: PaletteItem) => {
+    // The row of the sentence does its own acts, with the palette open.
+    if (item.kind === "sentence") return
+    onOpenChange(false)
+    if (item.kind === "command") {
+      if (item.command === "new-automation") openForm()
+      else void automations.pauseAll()
+    } else if (item.kind === "run") {
+      void automations.run(item.automation)
+    } else if (item.kind === "thread") {
       const to = {
         to: "/threads/$threadId",
         params: { threadId: item.thread.summary.id },
@@ -349,13 +477,6 @@ export function Palette({
         ...to,
         state: { openAt: { seq: item.seq, key: crypto.randomUUID() } },
       })
-    } else if (item.kind === "agent") {
-      const to = {
-        to: "/agents/$agentId",
-        params: { agentId: item.agentId },
-      } as const
-      picked.current = moves(router.buildLocation(to).pathname)
-      void navigate(to)
     } else if ("action" in item.goTo) {
       focusTo.current = actions[item.goTo.action]?.() ?? null
     } else if (item.goTo.to === newThreadPage.to) {
@@ -392,7 +513,16 @@ export function Palette({
             finalFocus={finalFocus}
             className="flex max-h-full w-full max-w-140 min-w-0 flex-col overflow-hidden rounded-(--r-lg) border bg-card text-card-foreground shadow-(--float-shadow) transition duration-150 ease-out outline-none data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0 motion-reduce:transition-none"
           >
-            <PaletteBody actions={actions} onPick={pick} />
+            <PaletteBody
+              actions={actions}
+              onPick={pick}
+              onCreated={(automation, done) => {
+                if (done) onOpenChange(false)
+                automations.created(automation)
+              }}
+              onFailed={automations.failed}
+              openForm={openForm}
+            />
           </Dialog.Popup>
         </Dialog.Viewport>
       </Dialog.Portal>

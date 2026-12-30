@@ -7,7 +7,7 @@ import {
   terminalView,
   type DiffView,
   type StreamStep,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 
 import { DiffBlock } from "./diff-block"
 import { IoBlock, inputText, PlanBlock, planText, showsError } from "./steps"

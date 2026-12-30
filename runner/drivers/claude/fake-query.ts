@@ -105,6 +105,8 @@ export type Play = {
   }[]
   /** The tasks that an interrupt while it stands still takes to stop it. */
   stopTasks?: number
+  /** The answer of Claude Code to a stop of one task. At once with none. */
+  stopTask?: (task: string) => Promise<void>
   /**
    * An interrupt while it stands still does not stop the play: Claude Code
    * gave the rest of its answer before it read the interrupt.
@@ -420,6 +422,7 @@ export function fakeQuery(plays: Play[]) {
       },
       stopTask: async (task: string) => {
         call.stoppedTasks.push(task)
+        await play.stopTask?.(task)
       },
       setModel: async (model?: string) => {
         await play.onChange?.({ model })
@@ -429,6 +432,16 @@ export function fakeQuery(plays: Play[]) {
         await play.onChange?.({ mode })
         call.changes.push({ mode })
         return { mode }
+      },
+      // `prompts`: the user messages that Claude Code had by then.
+      setMcpServers: async (servers: Record<string, unknown>) => {
+        const change = {
+          servers: Object.keys(servers),
+          prompts: call.prompts.length,
+        }
+        await play.onChange?.(change)
+        call.changes.push(change)
+        return { added: [], removed: [], errors: {} }
       },
       applyFlagSettings: async (settings: Record<string, unknown>) => {
         await play.onChange?.(settings)

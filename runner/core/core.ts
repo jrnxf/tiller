@@ -5,21 +5,32 @@
 import {
   ENTRY_MAX_BYTES,
   formatCursor,
+  limitHolds,
   messageFits,
+  needsYouOf,
+  placeOf,
   REFUSAL,
+  repositoryKey,
+  isSettled,
+  isSnoozeHeld,
   type HistoryPage,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
+import { openAccess, type Access } from "../access/access"
 import { makeAttachmentCopies } from "../attachments/copies"
 import { attachmentLimits } from "../attachments/limits"
 import { makeAttachmentStore, type AttachmentStore } from "../attachments/store"
+import {
+  makeAutomationReader,
+  type AutomationReader,
+} from "../automations/draft"
 import { makeKeepAwake, type KeepAwake } from "../awake/keep-awake"
+import { startClock, type Clock } from "../clock/clock"
 import { sweepShellRecords } from "../drivers/claude/process"
 import { removeThreadHome } from "../drivers/claude/thread-home"
-import { repositoryKey, type GithubClient } from "../github/client"
-import { ownerCommit } from "../github/commit"
+import { draftGit } from "../github/draft"
 import { EXIT_TIMEOUT_S } from "../launchd/plist"
 import { providerModes } from "../providers"
 import {
@@ -30,6 +41,7 @@ import {
 import { makeRepositories, type Repositories } from "../repositories/list"
 import { realFolder } from "../repositories/path"
 import { threadFolders, writerOf } from "../repositories/thread-folders"
+import { startSettleLoop } from "../settle/loop"
 import { openStore, type Store, type StoredSettings } from "../store/store"
 import { follow, type Follow, type FollowSource } from "../thread/follow"
 import {
@@ -43,11 +55,18 @@ import {
 import { makeSystemProcesses, type ProcessTable } from "../thread/process"
 import { causeId } from "../tools/ids"
 import { callerRank } from "../tools/modes"
-import { startWatch, type Watch, type WatchPace } from "../watch/watch"
+import {
+  endedAtOf,
+  startWatch,
+  type Watch,
+  type WatchPace,
+} from "../watch/watch"
 import { makeChildren, type Children } from "./children"
 import { makeThreadList, type ListFollow } from "./list"
+import { ownerGit } from "./owner-git"
 
 import type {
+  AutomationQuietEvent,
   ArchivedFilter,
   Command,
   Entry,
@@ -62,8 +81,10 @@ import type {
   ThreadPlace,
   ThreadState,
   ThreadSummary,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
+import type { Ask } from "../drivers/ask"
+import type { GithubClient } from "../github/client"
 import type {
   ApprovalAsk,
   ApprovalReply,
@@ -71,16 +92,25 @@ import type {
   DriverChoice,
   DriverModes,
 } from "../queue/types"
+import type { EventRows } from "../store/events"
+import type { PushRows } from "../store/push"
 import type {
+  AutomationAccess,
   Caller,
   PullRequestAccess,
   ShowAccess,
   ThreadMode,
+  ToolRunner,
 } from "../tools/tool"
 
 export type RunnerOptions = {
   /** The data folder of the store (runner spec 5.2). */
   folder: string
+  /**
+   * The root of new worktrees (runner spec 5.12). With none,
+   * `~/.tiller/worktrees`. A test passes a temp folder.
+   */
+  worktreeRoot?: string
   /**
    * Makes the driver of a thread, for the provider that it names. `records`
    * is the folder of the shell records of the Claude driver, in the data
@@ -130,6 +160,17 @@ export type RunnerOptions = {
    * `pullRequests`.
    */
   github?: GithubClient
+  /**
+   * The model call of the owner's drafts (owner git spec 5.4). With none,
+   * `git.draft` is refused with `command_unknown`.
+   */
+  draft?: Ask
+  /**
+   * The question of each provider that reads sentences, by provider id
+   * (automations spec 5.13). A provider with none, as an ACP agent, reads
+   * none.
+   */
+  asks?: Readonly<Record<string, Ask>>
   /** The times of the watch. A test makes them short. */
   watchPace?: Partial<WatchPace>
   /**
@@ -137,6 +178,8 @@ export type RunnerOptions = {
    * timer: the sweep at the start still runs.
    */
   sweepMs?: number
+  /** The time between two sweeps of the automatic settling. */
+  settleMs?: number
   /** The check of an ACP agent. A test passes a fake one. */
   checkAcpAgent?: CheckAcpAgent
   /**
@@ -165,12 +208,16 @@ export type Runner = {
   /** Does one command of a thread, after the restart rule of that thread. */
   command(command: Command): Promise<Receipt>
   /**
-   * The refusal of `command` that needs no work and no file, or null: a
-   * message over the limit, or a thread that the runner does not hold. The
-   * hub line asks it before it fetches the files of the command, and
-   * `command` gives the same refusal.
+   * The last slash commands of a provider in a folder, for a composer that
+   * has no thread yet. Empty until a thread of that provider ran there since
+   * the start of the runner. No folder: a thread with no folder.
    */
-  refuseFirst(command: Command): Receipt | null
+  slashCommands(
+    provider: string,
+    folder: string | undefined,
+  ): readonly SlashCommand[]
+  /** Reads a sentence into a draft of an automation. It saves nothing. */
+  readonly drafts: AutomationReader
   /** The state of a thread, or null. */
   state(thread: string): ThreadState | null
   /**
@@ -200,10 +247,17 @@ export type Runner = {
    */
   threads(filter?: ArchivedFilter): ThreadSummary[]
   /**
+   * The summary of one thread, or null for a thread that the runner does
+   * not hold. One map read: `threads` builds and sorts the whole list.
+   */
+  thread(thread: string): ThreadSummary | null
+  /**
    * The summaries after a cursor of the list, then each change. With no
    * cursor, only the threads that match the filter (protocol 5.21).
    */
   followThreads(cursor: string | null, filter?: ArchivedFilter): ListFollow
+  /** The version of the automations, as `live` of the list gives it. */
+  automationsVersion(): string
   /** The whole log of a thread, archived ones too, or null. */
   log(thread: string): Entry[] | null
   /** A queued message of the thread starts a turn later (ThreadHost). */
@@ -223,6 +277,30 @@ export type Runner = {
   github(): GithubSignIn | undefined
   /** Resolves when the first sign-in check ends: at once with no watch. */
   githubChecked(): Promise<void>
+  /** Makes the watch check the sign-in now. */
+  checkGithub(): void
+  /**
+   * What the runner remembers of its reads of GitHub, for the loop of the
+   * events. It throws after `stop`: the store is closed then.
+   */
+  readonly events: EventRows
+  /**
+   * The paired devices of the owner: the sign-in of the door (no server spec
+   * 5.2). It throws after `stop`, as `events` does.
+   */
+  readonly access: Access
+  /**
+   * The push subscriptions of the devices and the facts that a push told (no
+   * server spec 5.6). It throws after `stop`, as `events` does.
+   */
+  readonly push: PushRows
+  /** True while a window or a phone has the stream of the thread open. */
+  watched(thread: string): boolean
+  /**
+   * The automations of this runner: their due times, their runs and their
+   * settings (no server spec 5.8). After `stop` it takes no more work.
+   */
+  readonly clock: Clock
   /** The settings of the runner (`GET /v1/settings`). */
   settings(): StoredSettings
   /** Changes the settings that the patch names (`PATCH /v1/settings`). */
@@ -246,24 +324,27 @@ export type Runner = {
     turn: string,
     request: ApprovalAsk,
   ): Promise<ApprovalReply>
-  /** Calls the listener after each change of the list. Gives back the stop. */
-  watch(listener: () => void): () => void
   /**
-   * The id of the log of a thread and its entries after `after`, at most
-   * `limit` (hub copy spec 5.6). Null for a thread that the store lacks, or
-   * for an `after` past the end of the log.
+   * Calls the listener after each change of the list, with the thread that
+   * changed. Gives back the stop.
    */
-  logAfter(
-    thread: string,
-    after: number,
-    limit: number,
-  ): { id: string; entries: Entry[] } | null
+  watch(listener: (thread: string) => void): () => void
   /** The waits, the notices and the chains of the child threads. */
   readonly children: Children
   /** The pull requests for the `pr` tools, or null with no GitHub client. */
   readonly pulls: PullRequestAccess | null
   /** The files that a thread shows with `chat.show` (runner spec 5.10). */
   readonly shows: ShowAccess
+  /** The automations of this runner, for their tools. */
+  readonly automations: AutomationAccess
+  /** Writes the note of a run for the next one (automations spec 5.8). */
+  readonly note: ToolRunner["note"]
+  /** Writes that a run of an automation found nothing (spec 5.7). */
+  quiet(
+    thread: string,
+    turn: string,
+    event: AutomationQuietEvent,
+  ): Promise<boolean>
   /** The attachment store: the bytes and their rows (runner spec 5.9). */
   readonly attachments: AttachmentStore
   /** The ACP agents of the owner, and their commands (spec 5.10). */
@@ -417,6 +498,13 @@ export function startRunner(options: RunnerOptions): Runner {
   // The marks of the first start hold no repository: read each one now, in
   // the background. A stop during it ends the reads.
   void repositories.fill().catch(() => {})
+  const drafts = makeAutomationReader({
+    ask: (provider) =>
+      Object.hasOwn(options.asks ?? {}, provider)
+        ? (options.asks?.[provider] ?? null)
+        : null,
+    repositories: () => repositories.list(),
+  })
   // The keep-awake acts on the setting that the store keeps, so a change
   // holds after a restart (desktop shell spec 5.14).
   const keepAwake = options.keepAwake ?? makeKeepAwake()
@@ -431,6 +519,7 @@ export function startRunner(options: RunnerOptions): Runner {
     folder: options.folder,
     store: attachments,
   })
+  const access = openAccess({ rows: store.access, now: clock })
   // More drivers issue 11: each agent gets its check at the start.
   const acpAgents = makeAcpAgents({
     rows: store.acpAgents,
@@ -461,6 +550,16 @@ export function startRunner(options: RunnerOptions): Runner {
     }
   >()
   const reopenHoldMs = options.reopenHoldMs ?? REOPEN_HOLD_MS
+  /**
+   * The threads that open again after a failed step, until the new host is
+   * in `hosts`. A command of such a thread waits for it, as Claude Code
+   * keeps a queued message: the closed old host would refuse it with
+   * `HostStopped` (runner issue 48).
+   */
+  const reopening = new Map<
+    string,
+    { opened: Promise<void>; done: () => void }
+  >()
   /** The modes of the driver of each thread, with their rank. */
   const modes = new Map<string, DriverModes>()
   /** The models of the driver of each thread. */
@@ -472,7 +571,7 @@ export function startRunner(options: RunnerOptions): Runner {
    */
   const commandLists = new Map<string, readonly SlashCommand[]>()
   /** The listeners of `watch`. */
-  const watchers = new Set<() => void>()
+  const watchers = new Set<(thread: string) => void>()
   const turns = new Map<
     string,
     { id: string; mode: string; abort: AbortController }
@@ -506,16 +605,18 @@ export function startRunner(options: RunnerOptions): Runner {
     turns.get(thread)?.abort.abort()
     turns.delete(thread)
     started.delete(thread)
+    clearTimeout(limitWakes.get(thread))
+    limitWakes.delete(thread)
     modes.delete(thread)
     models.delete(thread)
     options.onDeleted?.(thread)
-    notify()
+    notify(thread)
   }
 
-  function notify() {
+  function notify(thread: string) {
     for (const listener of watchers) {
       try {
-        listener()
+        listener(thread)
       } catch {
         // A listener of a tool call never stops the core.
       }
@@ -557,31 +658,80 @@ export function startRunner(options: RunnerOptions): Runner {
     const turn =
       hold === undefined ? (host.closed ? null : host.turn()) : hold.turn
     const tasks = host.tasks()
-    return {
+    const worktree = host.worktree()
+    const pending = host.pending()
+    const summary: ThreadSummary = {
       id: host.thread,
       runner: id,
       ...(facts.title === undefined ? {} : { title: facts.title }),
       state,
-      needsYou: state === "waiting" || state === "failed",
+      needsYou: false,
       place: facts.place,
       provider: facts.provider,
       model: facts.model,
       ...(facts.parent === undefined ? {} : { parent: facts.parent }),
+      ...(facts.startedBy === undefined ? {} : { startedBy: facts.startedBy }),
       ...(turn === null ? {} : { turn }),
       firstAt: facts.firstAt,
-      lastAt: facts.lastAt,
+      // The push of a host stop reads its age from `lastAt`.
+      ...placeOf(facts.listPlace, state),
       seq: facts.seq,
+      ...(facts.workSeq < facts.seq ? { workSeq: facts.workSeq } : {}),
       seenSeq: facts.seenSeq,
+      ...(facts.section.settled === null
+        ? {}
+        : { settled: facts.section.settled }),
+      ...(facts.section.snooze === null
+        ? {}
+        : { snooze: facts.section.snooze }),
+      ...(facts.section.returnedAt === null
+        ? {}
+        : { returnedAt: facts.section.returnedAt }),
       stateSince: facts.stateSince,
       ...(reason === undefined ? {} : { reason }),
       latestEvent: facts.latestEvent,
       lastResult: facts.lastResult,
       lastCardAnswer: facts.lastCardAnswer,
       limit: facts.limit,
+      spent: facts.spent,
+      ...(facts.subagents === null ? {} : { subagents: facts.subagents }),
       archived: facts.archived,
       ...(tasks.length === 0 ? {} : { tasks: [...tasks] }),
+      ...(worktree === null ? {} : { worktree }),
+      ...(pending.length === 0 ? {} : { pending: [...pending] }),
       ...pullRequestsOf(host.thread),
     }
+    // The rule of the screens on the summary alone (protocol 5.18), with
+    // the seen mark of this runner. A seen write sends the summary again.
+    summary.needsYou = needsYouOf(summary, {
+      seenSeq: facts.seenSeq,
+      now: clock(),
+    })
+    return summary
+  }
+
+  /**
+   * The wake of each thread at the reset of the limit that stopped its last
+   * turn: the summary goes out again then, so `needsYou` turns false with no
+   * new entry (protocol 5.18).
+   */
+  const limitWakes = new Map<string, ReturnType<typeof setTimeout>>()
+  function wakeAtReset(thread: string, summary: ThreadSummary | null) {
+    clearTimeout(limitWakes.get(thread))
+    limitWakes.delete(thread)
+    const limit = summary?.limit ?? null
+    const noTurnRuns = summary?.state === "idle" || summary?.state === "failed"
+    if (limit?.resetsAt == null || !noTurnRuns) return
+    if (!limitHolds(limit, clock())) return
+    // A timer of more than 2^31 - 1 ms fires at once: wake before then,
+    // and set the next wake.
+    const wait = Math.min(limit.resetsAt * 1000 - clock() + 1, 2 ** 31 - 1)
+    const timer = setTimeout(() => {
+      limitWakes.delete(thread)
+      show(thread)
+    }, wait)
+    timer.unref()
+    limitWakes.set(thread, timer)
   }
 
   /**
@@ -686,37 +836,90 @@ export function startRunner(options: RunnerOptions): Runner {
     for (const source of followers.get(thread) ?? []) source.restate()
   }
 
+  /** The wake time of each thread that the list last showed with a snooze. */
+  const snoozes = new Map<string, number>()
+
+  /**
+   * Keeps the snooze of a tree as one (thread sections spec 4.4). A thread
+   * that raised its hand loses its snooze for good, or the row would go back
+   * to Snoozed when the owner has seen it. A snooze that ends before its time
+   * also ends in the parent and the children that got it with this one.
+   */
+  function followSnooze(host: ThreadHost, summary: ThreadSummary) {
+    const now = clock()
+    const { id: thread, parent, snooze } = summary
+    if (snooze !== undefined) {
+      snoozes.set(thread, snooze.until)
+      if (snooze.until > now && !isSnoozeHeld(summary, now)) host.endSnooze()
+      return
+    }
+    const until = snoozes.get(thread)
+    if (until === undefined) return
+    snoozes.delete(thread)
+    if (until <= now) return
+    for (const one of list.summaries()) {
+      if (one.id !== parent && one.parent !== thread) continue
+      if (one.snooze?.until === until) hosts.get(one.id)?.endSnooze()
+    }
+  }
+
   /** Puts the summary of a thread in the list, or takes it out. */
   function show(thread: string) {
     if (stopped) return
     const host = hosts.get(thread)
     if (host === undefined) {
+      snoozes.delete(thread)
+      wakeAtReset(thread, null)
       list.set(thread, null)
       return
     }
     syncTurn(host)
     const summary = summaryOf(host)
+    wakeAtReset(thread, summary)
     if (summary !== null) list.set(thread, summary)
-    notify()
+    notify(thread)
+    if (summary !== null) followSnooze(host, summary)
   }
 
+  // One count for each task: a start that opens many threads, or a turn
+  // that streams many entries, calls this for each change, and the count
+  // reads every host. Not a microtask: the restart rule of each thread at a
+  // start awaits between its steps, so a microtask ran once for each thread
+  // and read every host each time (over 4 minutes of a start at 50,000
+  // threads).
+  let countQueued = false
   function countTurns() {
-    let turns = 0
-    for (const host of hosts.values()) {
-      if (!host.closed && host.turn() !== null) turns += 1
-    }
-    keepAwake.setTurns(turns)
+    if (countQueued) return
+    countQueued = true
+    setImmediate(() => {
+      countQueued = false
+      let turns = 0
+      for (const host of hosts.values()) {
+        if (!host.closed && host.turn() !== null) turns += 1
+      }
+      keepAwake.setTurns(turns)
+    })
   }
 
   function makeHost(thread: string): ThreadHost {
     const host = makeThreadHost({
       ...(watch ? { pullRequest: watch.command } : {}),
-      git: ownerCommit,
+      git: ownerGit(thread, () => pulls),
+      ...(draftCall === undefined
+        ? {}
+        : {
+            draft: (command, place, stop) =>
+              draftGit(command, place, draftCall, stop),
+          }),
       store,
       repositories,
       files: attachments,
       thread,
       copies,
+      ...(options.worktreeRoot === undefined
+        ? {}
+        : { worktreeRoot: options.worktreeRoot }),
+      setupLogs: join(options.folder, "setup-logs"),
       makeDriver(input) {
         const driver = options.makeDriver({
           ...input,
@@ -774,31 +977,60 @@ export function startRunner(options: RunnerOptions): Runner {
         if (recovering) return
         const start = !reopenStarts.has(thread)
         const failedAt = performance.now()
-        void agentStopped.then(async () => {
-          if (stopped) return
-          if (!store.threads().some((row) => row.id === thread)) {
-            // No host opens to tell its streams, so they end here.
-            for (const source of followers.get(thread) ?? []) source.gone()
-            unhold(thread)
-            show(thread)
-            return
-          }
-          await open(thread, { resume, failedAt })
-          const again = hosts.get(thread)
-          if (!start || stopped || store.settings().paused) return
-          if (again === undefined || again.closed || again.deleting) return
-          reopenStarts.add(thread)
-          try {
-            await again.pauseChanged()
-          } catch {
-            // The failed start opened the thread again, with no start.
-          } finally {
-            reopenStarts.delete(thread)
-          }
-        })
+        const reopened = waitForReopen(thread)
+        void agentStopped
+          .then(async () => {
+            if (stopped) return
+            if (store.thread(thread) === null) {
+              // No host opens to tell its streams, so they end here.
+              for (const source of followers.get(thread) ?? []) source.gone()
+              unhold(thread)
+              show(thread)
+              return
+            }
+            const opening = open(thread, { resume, failedAt })
+            // The restart rule is the first job of the new lane, so each
+            // waiting command goes after it, in the order that it came.
+            reopened()
+            await opening
+            const again = hosts.get(thread)
+            if (!start || stopped || store.settings().paused) return
+            if (again === undefined || again.closed || again.deleting) return
+            reopenStarts.add(thread)
+            try {
+              await again.pauseChanged()
+            } catch {
+              // The failed start opened the thread again, with no start.
+            } finally {
+              reopenStarts.delete(thread)
+            }
+          })
+          // A command that waits goes on when no host opens too: the old
+          // host refuses it then.
+          .finally(reopened)
       },
     })
     return host
+  }
+
+  /**
+   * Marks a thread as opening again, and gives the call that ends the wait
+   * of its commands. A second failure before the reopen keeps the first
+   * wait.
+   */
+  function waitForReopen(thread: string): () => void {
+    const kept = reopening.get(thread)
+    if (kept !== undefined) return kept.done
+    const { promise: opened, resolve } = Promise.withResolvers<void>()
+    const entry = {
+      opened,
+      done() {
+        if (reopening.get(thread) === entry) reopening.delete(thread)
+        resolve()
+      },
+    }
+    reopening.set(thread, entry)
+    return entry.done
   }
 
   /** Makes the host of a thread in the store, and runs the restart rule. */
@@ -811,7 +1043,7 @@ export function startRunner(options: RunnerOptions): Runner {
     hosts.set(thread, host)
     for (const source of followers.get(thread) ?? []) source.rebind(host)
     show(thread)
-    const place = store.threads().find((row) => row.id === thread)?.place ?? {}
+    const place = store.thread(thread)?.place ?? {}
     // The rule is the first job of the lane: a command waits behind it.
     const settle = () => {
       countTurns()
@@ -883,6 +1115,7 @@ export function startRunner(options: RunnerOptions): Runner {
     return host.link(event, read).catch(() => false)
   }
 
+  const draftCall = options.draft
   const github = options.github
   const pulls: PullRequestAccess | null =
     github === undefined
@@ -930,6 +1163,7 @@ export function startRunner(options: RunnerOptions): Runner {
           await host.mergeCancelled(number)
       },
       send: (notice) => command(notice),
+      ended: () => settling.poke(),
       changed(thread) {
         if (thread !== null) {
           show(thread)
@@ -962,7 +1196,7 @@ export function startRunner(options: RunnerOptions): Runner {
   )
 
   // The sweep of the attachments, at the start and then each hour (spec
-  // 5.9). A file that a thread or the hub holds stays.
+  // 5.9). A file that a thread holds stays.
   let sweeping: Promise<unknown> = Promise.resolve()
   let sweepRuns = false
   const sweepStop = new AbortController()
@@ -985,6 +1219,55 @@ export function startRunner(options: RunnerOptions): Runner {
   const sweepTimer = sweepMs > 0 ? setInterval(sweep, sweepMs) : null
   sweepTimer?.unref()
 
+  // The automatic settling (thread sections spec 4.6).
+  const settling = startSettleLoop({
+    trees() {
+      const open = list.summaries().filter((one) => !one.archived)
+      const ids = new Set(open.map((one) => one.id))
+      const children = new Map<string, string[]>()
+      for (const { id, parent } of open) {
+        if (parent === undefined) continue
+        const those = children.get(parent)
+        if (those === undefined) children.set(parent, [id])
+        else those.push(id)
+      }
+      const below = (parent: string): string[] =>
+        (children.get(parent) ?? []).flatMap((id) => [id, ...below(id)])
+      return (
+        open
+          // A child of an archived or deleted thread is a row of its own.
+          .filter(({ parent }) => parent === undefined || !ids.has(parent))
+          .filter((one) => !isSettled(one))
+          .map(({ id }) => [id, ...below(id)])
+      )
+    },
+    thread(id) {
+      const host = hosts.get(id)
+      const summary = host === undefined ? null : summaryOf(host)
+      if (host === undefined || summary === null) return null
+      return {
+        summary,
+        keptSeq: host.facts().section.keptSeq,
+        queued: host.state().queued.length > 0,
+        pullRequests: store
+          .pullRequests(id)
+          .map((row) => ({ endedAt: endedAtOf(row) })),
+        ownerMessageAt: () => store.ownerMessageAt(id),
+      }
+    },
+    settings: () => store.settings(),
+    settle: (thread, at) =>
+      command({
+        id: crypto.randomUUID(),
+        thread,
+        type: "thread.settle",
+        settled: true,
+        at,
+      }),
+    now: clock,
+    ...(options.settleMs === undefined ? {} : { sweepMs: options.settleMs }),
+  })
+
   async function command(command: Command): Promise<Receipt> {
     if (stopped) throw new Error("The runner stopped.")
     // A message over the limit is refused before any other work.
@@ -995,6 +1278,11 @@ export function startRunner(options: RunnerOptions): Runner {
       if (stopped) throw new Error("The runner stopped.")
     }
     const thread = command.thread
+    const waiting = reopening.get(thread)
+    if (waiting !== undefined) {
+      await waiting.opened
+      if (stopped) throw new Error("The runner stopped.")
+    }
     const host = hosts.get(thread)
     if (host !== undefined) {
       const receipt = await host.command(command)
@@ -1017,6 +1305,13 @@ export function startRunner(options: RunnerOptions): Runner {
         show(thread)
         // The children stay. The turn of each one that runs stops.
         children.deleted(thread)
+      }
+      if (
+        (command.type === "thread.settle" ||
+          command.type === "thread.snooze") &&
+        receipt.state === "accepted"
+      ) {
+        await toChildren(command)
       }
       return receipt
     }
@@ -1058,6 +1353,28 @@ export function startRunner(options: RunnerOptions): Runner {
   }
 
   /**
+   * Sends a section command of a parent to each child that is not archived
+   * (thread sections spec 4.2). A settle leaves a child in a turn: it would
+   * hide the next question of the child. The id comes from the command, so a
+   * retry has no second effect.
+   */
+  async function toChildren(
+    sent: Extract<Command, { type: "thread.settle" | "thread.snooze" }>,
+  ) {
+    const settles = sent.type === "thread.settle" && sent.settled
+    for (const { id: child, state } of list
+      .summaries()
+      .filter((one) => one.parent === sent.thread && !one.archived)) {
+      if (settles && (state === "running" || state === "waiting")) continue
+      await command({
+        ...sent,
+        id: causeId(`section:${sent.id}:${child}`),
+        thread: child,
+      })
+    }
+  }
+
+  /**
    * The receipt that a command to a thread with no host got before, or
    * null. A deleted thread keeps the receipt of its delete (protocol rule
    * 6).
@@ -1069,16 +1386,6 @@ export function startRunner(options: RunnerOptions): Runner {
     return kept === undefined ? null : kept.receipt
   }
 
-  function refuseFirst(command: Command): Receipt | null {
-    if (stopped) return null
-    const tooLarge = refuseLargeMessage(command)
-    if (tooLarge !== null) return tooLarge
-    if (hosts.has(command.thread)) return null
-    const kept = keptReceipt(command)
-    if (kept !== null) return kept
-    return command.type === "thread.create" ? null : unknown(command)
-  }
-
   function live(thread: string): boolean {
     const host = hosts.get(thread)
     return host !== undefined && !host.deleting
@@ -1088,6 +1395,33 @@ export function startRunner(options: RunnerOptions): Runner {
     () => (stopped ? undefined : children.recover(startSeqs)),
     () => undefined,
   )
+
+  /**
+   * Fills the repository of each thread that has a folder and no name: an
+   * older runner kept the place as the app sent it. In the background, one
+   * folder at a time. A folder with no `origin` on GitHub is read again at
+   * the next start.
+   */
+  async function nameThreads() {
+    const names = new Map<string, string | null>()
+    for (const { id, place } of store.threads()) {
+      // The checkout of a worktree that is gone has the same remote.
+      const folder = place.worktree?.main ?? place.folder
+      if (!folder || place.repository) continue
+      let name = names.get(folder)
+      if (name === undefined) {
+        name = await repositories.nameOf(folder)
+        if (stopped) return
+        names.set(folder, name)
+      }
+      if (name !== null) hosts.get(id)?.nameRepository(name)
+    }
+  }
+  void ready
+    .then(() => (stopped ? undefined : nameThreads()))
+    .catch((error: unknown) => {
+      console.error("The repositories of the threads were not read.", error)
+    })
 
   // A stop during "Take new runs" leaves the rest of the queue in idle
   // threads, and the recover of a host starts no queued message. So a start
@@ -1139,20 +1473,69 @@ export function startRunner(options: RunnerOptions): Runner {
     },
   }
 
+  const watchThreads = (listener: (thread: string) => void) => {
+    watchers.add(listener)
+    return () => {
+      watchers.delete(listener)
+    }
+  }
+
+  const automationClock = startClock({
+    store,
+    runner: id,
+    core: { command, watch: watchThreads, ready },
+    now: clock,
+  })
+
+  // Each open list hears of a change, whoever made it: the owner, the agent of
+  // a thread, or the clock itself.
+  automationClock.onChange(() => list.automations())
+
+  // The tools of the automations write the receipt of each change in the
+  // log of the thread (automations spec 5.12).
+  const automations: AutomationAccess = {
+    api: automationClock.api,
+    async record(thread, turn, event) {
+      const host = hosts.get(thread)
+      if (host === undefined || host.closed || host.deleting) return false
+      return host.automation(turn, event).catch((error: unknown) => {
+        console.error("The receipt of an automation was not written:", error)
+        return false
+      })
+    },
+  }
+
   return {
     id,
     ready,
+    push: store.push,
+    watched: (thread) => shown.has(thread),
     recovered,
     children,
     pulls,
     repositories,
     shows,
+    automations,
+    async note(thread, turn, event) {
+      const host = hosts.get(thread)
+      if (host === undefined || host.closed || host.deleting) return false
+      return host.note(turn, event)
+    },
+    async quiet(thread, turn, event) {
+      const host = hosts.get(thread)
+      if (host === undefined || host.closed || host.deleting) return false
+      return host.quiet(turn, event).catch(() => false)
+    },
     attachments,
     acpAgents,
+    drafts,
     command,
-    refuseFirst,
+    slashCommands: (provider, folder) =>
+      commandLists.get(commandKey(provider, folder)) ?? [],
     threads: (filter) => list.summaries(filter),
+    thread: (thread) => list.summary(thread),
     followThreads: (cursor, filter) => list.follow(cursor, filter),
+    automationsVersion: () => list.automationsVersion(),
     state: (thread) => {
       const host = hosts.get(thread)
       if (host === undefined) return null
@@ -1223,6 +1606,10 @@ export function startRunner(options: RunnerOptions): Runner {
     search: (query) => store.search(query),
     github: () => watch?.github(),
     githubChecked: () => watch?.checked ?? Promise.resolve(),
+    checkGithub: () => watch?.checkSignIn(),
+    events: store.events,
+    access,
+    clock: automationClock,
     settings: () => store.settings(),
     changeSettings(patch) {
       const was = store.settings().paused
@@ -1258,6 +1645,8 @@ export function startRunner(options: RunnerOptions): Runner {
         mode,
         modes: ranks,
         parent: host.facts().parent ?? null,
+        asked: host.asked(),
+        automation: host.startedBy(),
       }
     },
     driver(thread) {
@@ -1277,38 +1666,23 @@ export function startRunner(options: RunnerOptions): Runner {
       }
       return host.ask(turn, request)
     },
-    // The log id of a thread never changes after its create, so one read
-    // of the rows serves each later call.
-    logAfter: (() => {
-      const logIds = new Map<string, string>()
-      return (thread: string, after: number, limit: number) => {
-        if (stopped) return null
-        if (!logIds.has(thread)) {
-          for (const row of store.threads()) logIds.set(row.id, row.logId)
-        }
-        const log = logIds.get(thread)
-        if (log === undefined) return null
-        const read = store.readAfter(thread, { log, seq: after }, limit)
-        return read?.kind === "entries"
-          ? { id: log, entries: read.entries }
-          : null
-      }
-    })(),
-    watch(listener) {
-      watchers.add(listener)
-      return () => {
-        watchers.delete(listener)
-      }
-    },
+    watch: watchThreads,
     stop() {
       stopping ??= (async () => {
         stopped = true
+        automationClock.stop()
         if (sweepTimer !== null) clearInterval(sweepTimer)
         sweepStop.abort()
+        drafts.stop()
         watch?.stop()
+        settling.stop()
         watchers.clear()
         for (const kept of held.values()) clearTimeout(kept.timer)
         held.clear()
+        // A done takes its own entry out, which a Map allows while it iterates.
+        for (const kept of reopening.values()) kept.done()
+        for (const timer of limitWakes.values()) clearTimeout(timer)
+        limitWakes.clear()
         const open = [...hosts.values()]
         hosts.clear()
         for (const turn of turns.values()) turn.abort.abort()

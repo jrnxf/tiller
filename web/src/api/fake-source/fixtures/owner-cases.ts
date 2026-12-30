@@ -16,7 +16,7 @@ import {
   type Line,
 } from "./lines"
 
-import type { PullRequestCheck } from "@jrnxf/agents/chat/client"
+import type { PullRequestCheck } from "@jrnxf/tiller/chat/client"
 
 const PLACE = { repository: "example/race-timer" }
 

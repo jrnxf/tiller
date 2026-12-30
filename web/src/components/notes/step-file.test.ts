@@ -4,9 +4,9 @@ import {
   threadTurns,
   type StreamStep,
   type ThreadLog,
-} from "@jrnxf/agents/chat/client"
-import { isStored } from "@jrnxf/agents/chat/protocol"
-import { createEventMapper } from "@jrnxf/agents/chat/server"
+} from "@jrnxf/tiller/chat/client"
+import { isStored } from "@jrnxf/tiller/chat/protocol"
+import { createEventMapper } from "@jrnxf/tiller/chat/server"
 // The diff of an Edit in a runner thread, from a recorded Claude run played
 // through the event mapper of the runner's Claude driver (notes issue 05).
 import { describe, expect, test } from "bun:test"

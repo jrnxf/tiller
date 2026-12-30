@@ -1,134 +1,32 @@
-// The delivery line of a message that this device sent through the mailbox
-// of the hub (thread screens spec 5.10, issue 07). The line follows the
-// command: at the hub, sent down the line, taken by the Mac, or refused.
-// Only the device that sent the command knows its id, so only that device
-// shows the line (spec 5.14). Pure, so `bun test` covers it.
-import {
-  mailboxCommandSchema,
-  type MailboxCommand,
-  type QueuedDraft,
-  type Refusal,
-} from "../protocol"
-
-import type { ThreadEntry } from "./thread-log"
-
-/**
- * A `message.send` that this device sent to the hub, as it keeps it in
- * local storage, so the line survives a reload.
- */
-export type SentCommand = {
-  /** The command id: the mailbox lists the command by it. */
-  command: string
-  /** The draft id: the `user.message` and the queue name the draft by it. */
-  draft: string
-  /**
-   * The mailbox of a `session` frame has listed the command. A command that
-   * was listed and then left the mailbox with no `DELETE` of this device
-   * was accepted. One that was never listed waits still: the hub answered
-   * the send with `waiting`, and no frame shows it yet.
-   */
-  listed: boolean
-  /**
-   * When a `session` frame first listed the draft in `queued`, for the
-   * time of a message that the queue took. Unset until then.
-   */
-  queuedAt?: number
-}
+// The delivery line of a message that waits on this device for its machine
+// (thread screens spec 5.10). `./saved/outbox-view.ts` gives it.
+import type { Command } from "../protocol"
+import type { Outgoing } from "./composer"
 
 /**
  * The line under the message.
- * - waiting: at the hub. "Take back" sends the `DELETE` of the mailbox.
- * - sent: the hub sent it, or the runner accepted it. No "Take back": the
- *   hub refuses to take back a command that it sent (`mailbox_sent`).
- * - taken: in the queue or in the conversation, with the time.
- * - refused: the runner refused it. "Remove" sends the `DELETE` too.
+ * - waiting: on this device, since `since` (ms). "Take back" gives the text
+ *   back to the composer.
+ * - sent: it left, and no answer came yet, so no one can take it back.
  */
 export type Delivery =
-  | { kind: "waiting"; text: string }
+  | { kind: "waiting"; text: string; since: number }
   | { kind: "sent"; text: string }
-  | { kind: "taken"; text: string; at: number | null }
-  | { kind: "refused"; text: string; reason: Refusal }
 
 /**
- * The name of the runner in the line. Through the hub it is a gap (spec
- * 5.14), so the line says "the Mac", as the place pill does.
+ * The message that a command carries, or null. The first message of a thread
+ * waits in its `thread.create`, and shows as any other.
  */
-const MAC = "the Mac"
-
-function capital(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1)
-}
-
-export type DeliveryInput = {
-  /** The `mailbox` of the latest `session` frame. */
-  mailbox: readonly MailboxCommand[]
-  /** The `queued` of the latest `session` frame. */
-  queued: readonly QueuedDraft[]
-  entries: readonly ThreadEntry[]
-}
-
-/** The `user.message` of a draft, by its draft id. */
-function messageOf(
-  entries: readonly ThreadEntry[],
-  draft: string,
-): ThreadEntry | undefined {
-  return entries.find(
-    ({ event }) =>
-      event.type === "user.message" &&
-      (event as { draftId?: unknown }).draftId === draft,
-  )
-}
-
-/** The delivery line of a command that this device sent. */
-export function deliveryOf(sent: SentCommand, input: DeliveryInput): Delivery {
-  const message = messageOf(input.entries, sent.draft)
-  if (message !== undefined) {
-    return { kind: "taken", text: `Taken by ${MAC}`, at: message.at }
+export function heldMessageOf(command: Command): Outgoing["command"] | null {
+  if (command.type === "message.send") return command
+  if (command.type !== "thread.create") return null
+  const { id, thread, message, from } = command
+  return {
+    type: "message.send",
+    id,
+    thread,
+    draft: message,
+    how: "auto",
+    ...(from === undefined ? {} : { from }),
   }
-  if (input.queued.some((q) => q.draftId === sent.draft)) {
-    return {
-      kind: "taken",
-      text: `Taken by ${MAC}`,
-      at: sent.queuedAt ?? null,
-    }
-  }
-  const held = input.mailbox.find((m) => m.command.id === sent.command)
-  if (held === undefined) {
-    // Never listed: the hub holds it, and no frame shows it yet. Listed and
-    // gone with no `DELETE` of this device: the runner accepted it, and the
-    // line stays "Sent" until the queue or the conversation shows it.
-    // A refused command that the hub deleted past the newest 1,000 refused
-    // commands of its runner (hub copy spec 5.8) shows "Sent" too: this
-    // device cannot tell it from an accepted one.
-    return sent.listed
-      ? { kind: "sent", text: `Sent to ${MAC}` }
-      : { kind: "waiting", text: `Waiting for ${MAC}` }
-  }
-  switch (held.state) {
-    case "waiting":
-      return { kind: "waiting", text: `Waiting for ${MAC}` }
-    case "sent":
-      return { kind: "sent", text: `Sent to ${MAC}` }
-    case "refused":
-      return {
-        kind: "refused",
-        text: `${capital(MAC)} refused it: ${held.reason.message}`,
-        reason: held.reason,
-      }
-  }
-}
-
-/**
- * The `mailbox` of a `session` frame: a hub adds it to the state (protocol
- * 5.3). A runner leaves it out, and an entry that does not parse is left
- * out too.
- */
-export function mailboxOf(state: unknown): MailboxCommand[] {
-  if (typeof state !== "object" || state === null) return []
-  const list = (state as { mailbox?: unknown }).mailbox
-  if (!Array.isArray(list)) return []
-  return list.flatMap((item) => {
-    const parsed = mailboxCommandSchema.safeParse(item)
-    return parsed.success ? [parsed.data as MailboxCommand] : []
-  })
 }

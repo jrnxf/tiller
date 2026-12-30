@@ -4,7 +4,7 @@
 // parts break with no sign in a unit test: the card that waits for its tail
 // stream until it scrolls into view, and the back of the push stack.
 
-import { type ThreadSummary } from "@jrnxf/agents/chat/protocol"
+import { type ThreadSummary } from "@jrnxf/tiller/chat/protocol"
 import { expect, test, type Page } from "@playwright/test"
 
 import {
@@ -86,7 +86,7 @@ test.beforeEach(async () => {
     logs,
   })
   hidden = await startHiddenApp({
-    env: { AGENTS_DESKTOP_RUNNER_SOCKET: runner.path },
+    env: { TILLER_DESKTOP_RUNNER_SOCKET: runner.path },
   })
   ;({ page } = hidden)
   await page.setViewportSize({ width: 390, height: 844 })

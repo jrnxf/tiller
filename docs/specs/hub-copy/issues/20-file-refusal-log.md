@@ -1,6 +1,6 @@
 # Cut the code of a refused file put before the log
 
-Status: not built.
+Status: built in PR 987.
 
 Spec: [the hub copy and the mailbox](../spec.md), section 5.10. Issue 10 built the sender, and issue 17 wired it.
 

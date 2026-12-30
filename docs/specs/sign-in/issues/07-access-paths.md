@@ -11,7 +11,7 @@ Wave 3. Spec: [sign-in and pairing](../spec.md), section 5.10, decision 6.2 item
 3. A pairing made through `POST /v1/pairings` has `created_by` set to the device that asks. `GET /v1/devices` marks that device `current`.
 4. A map from credential id to open connections, in `platform/access/connections.ts`. Each stream of `platform/http/routes/events.ts` joins it, with the credential id that issue 04 gives the handler. The line of the hub copy spec joins it later.
 5. A removal deletes the row and the push rows of that device in one transaction. It then closes each open connection of that credential.
-   A removal by `agents devices remove` (issue 02) runs in another process on the host, so it closes nothing. This issue must make the running service close the open streams of a credential that the command removed, too.
+   A removal by `tiller devices remove` (issue 02) runs in another process on the host, so it closes nothing. This issue must make the running service close the open streams of a credential that the command removed, too.
 6. On each new pairing, a push to each other device that has push: "A new device paired: Safari on iPhone." It uses the push of today (`platform/notify/web-push.ts`).
 7. A browser that is already signed in and opens `/pair#<code>` redeems the code again (issue 05). Its old credential stays in the access list with no device to use it. Remove the old credential of that browser on such a redeem, or show it as stale in the list.
 8. Optional hardening: the redeem refuses a `client` other than `browser` when the request has a `Sec-Fetch-Site` header. Only a browser sends that header, so a page cannot ask for the credential in the body.

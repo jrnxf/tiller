@@ -4,7 +4,7 @@ import {
   type OutlineSection,
   type StepApproval,
   type StreamStep,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 import { describe, expect, test } from "bun:test"
 
 import {
@@ -257,7 +257,7 @@ describe("the live slot", () => {
   })
 
   test("a row whose result comes late still shows its final state for the minimum display", () => {
-    // A ends at 290 on the service, just before its row reveals, and the
+    // A ends at 290 on the runner, just before its row reveals, and the
     // page sees the result at 340. B then takes the slot, and A stays above.
     const a = { step: 1, open: 0, end: 290, seen: 340 }
     const b = { step: 2, open: 100, end: 3000 }

@@ -1,6 +1,6 @@
 # A Codex or ACP thread with no place folder can write in the data folder
 
-Status: not built. A follow-up of issue 21.
+Status: done in PR 973 for the data folder: a Codex thread whose working folder holds the data folder gets the read-only sandbox in the auto mode, and an ACP thread with no place folder runs in a folder of its own. The sibling (the `.claude`, `.mcp.json` and `CLAUDE.md` writes of a Codex thread in its own folder) stays open. A follow-up of issue 21.
 
 Issue 21 closed the data folder to the writes of a Claude thread with a deny rule. The Codex and ACP drivers have no such rule. Spec: [the runner](../spec.md), section 5.9 ("The data folder stays outside every folder the agent can write"). Code: `runner/main.ts` (the `cwd` of a Codex thread), `runner/drivers/acp/agents.ts` (the `cwd` of an ACP thread), `runner/drivers/codex/driver.ts` (`workspace-write`).
 

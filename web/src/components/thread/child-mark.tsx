@@ -6,7 +6,7 @@ import { CheckIcon, CircleXIcon, MinusIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
-import type { ThreadRow } from "@jrnxf/agents/chat/client"
+import type { ThreadRow } from "@jrnxf/tiller/chat/client"
 
 /** The dashed ring of a thing that runs, as the state pill draws it. */
 function Ring({ className }: { className?: string }) {

@@ -1,6 +1,6 @@
 # The package, the CLI, the client name and the lint rules
 
-Status: not started.
+Status: done, merged in [PR 905](https://github.com/jrnxf/tiller/pull/905).
 
 Spec: [the tiller identifiers](../spec.md), sections 5.1, 5.2, 5.7, 5.8 and 5.11.
 

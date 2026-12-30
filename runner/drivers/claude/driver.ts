@@ -31,9 +31,9 @@
 // a notice turn ran, each gave a result with no queued turn (measured on
 // claude 2.1.332, recordings steer-late and notice-prompt).
 //
-// It imports nothing from platform/. Its mapper has no costWeight, so each
-// weight is 0: the cost of a thread on the Mac belongs to the limits of a
-// subscription, which the drivers spec owns.
+// Its mapper has no costWeight, so each weight is 0: the cost of a thread on
+// the Mac belongs to the limits of a subscription, which the drivers spec
+// owns.
 //
 // When steers start queued turns in Claude Code, the driver keeps only the
 // last result, so its usage and cost cover only the last of those turns.
@@ -50,6 +50,7 @@ import {
   type CanUseTool,
   type EffortLevel,
   type HookCallback,
+  type McpHttpServerConfig,
   type Options,
   type PermissionMode,
   type PermissionResult,
@@ -68,24 +69,25 @@ import {
   type StoredEvent,
   type StoredEventBody,
   type ThreadTask,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import {
   createEventMapper,
   initialMapperState,
   type UserContent,
-} from "@jrnxf/agents/chat/server"
+} from "@jrnxf/tiller/chat/server"
 import { randomUUID, type UUID } from "node:crypto"
-import { lstatSync, mkdirSync, realpathSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs"
 import { resolve as resolvePath } from "node:path"
 
 import { claudeWindow, planLimits } from "../../limits"
 import { redactedSink } from "../../mcp/redact"
 import { AskRefused, stoppedResult } from "../../queue/types"
 import { callerRank } from "../../tools/modes"
-import { TOOL_SERVERS } from "../../tools/tool"
+import { servedTools, TOOL_SERVERS } from "../../tools/tool"
 import { scrubSecrets } from "../scrub"
 import { claudeModelOptions, claudeModes, isClaudeMode } from "./choices"
 import { makeCommandList } from "./commands"
+import { claudeModelChoices, reportDefaultModel } from "./default-model"
 import { isReadBack, makeInput, userContent, type Input } from "./input"
 import { denyLaterRun, readCheckoutDeny } from "./later-run"
 import {
@@ -95,7 +97,12 @@ import {
   type SpawnedGroup,
 } from "./process"
 import { globAbove, rulePath } from "./rule-path"
-import { quietExpectedShadow, THREAD_TOOL_RULES } from "./shadow-warning"
+import {
+  FOLDERLESS_SANDBOX,
+  sandboxCause,
+  sandboxUnavailable,
+} from "./sandbox-check"
+import { quietExpectedShadow, toolRule } from "./shadow-warning"
 
 import type {
   ApprovalAsk,
@@ -105,6 +112,7 @@ import type {
   DriverSink,
   Driver,
   QuestionAnswer,
+  TasksEnded,
   ToolServerAccess,
 } from "../../queue/types"
 import type { ThreadSettings } from "../../thread/host"
@@ -135,6 +143,7 @@ export function claudeThreadOptions({
 
 /** What the driver saves to resume the thread. */
 export type ClaudeData = {
+  /** Empty after the start of a fresh session that gave no id yet. */
   sessionId: string
   /** The number of the next step, so the steps of a thread do not repeat. */
   nextStep: number
@@ -144,6 +153,13 @@ export type ClaudeDriverOptions = {
   sink: DriverSink
   /** The folder of the thread. */
   cwd: string
+  /**
+   * The main checkout of the worktree that `cwd` is in (runner spec 5.12).
+   * The hooks, the permissions and the `.mcp.json` of the session come from
+   * it, not from the branch that the worktree has checked out. None for a
+   * folder in no worktree of the runner.
+   */
+  projectConfigRoot?: string
   /**
    * Loads the project and local settings of the folder: its hooks, its MCP
    * servers and its permission rules. False for a thread with no folder,
@@ -164,6 +180,8 @@ export type ClaudeDriverOptions = {
    * issue 29, case 2). Where the sandbox cannot start, the turn fails.
    */
   folderless?: boolean
+  /** The sandbox of a thread with no folder could not start. */
+  onNoSandbox?: () => void
   /** Read at the start of each query, so a changed option reaches the next turn. */
   options: () => ClaudeThreadOptions
   /**
@@ -229,6 +247,9 @@ export type ClaudeDriverOptions = {
 
 type Mapper = ReturnType<typeof createEventMapper>
 
+/** Why a new process ends the live query: a `tasks.ended` with no tasks. */
+type EndCause = Omit<TasksEnded, "tasks">
+
 /** A user message of a turn: the prompt, a resume note or a steer. */
 type Message = { id: string; content: string | UserContent }
 
@@ -270,6 +291,12 @@ type Turn = {
   answered: boolean
   /** A model call of the main agent came since the last result. */
   called: boolean
+  /**
+   * Resolves when the message of the turn went into the live query, or null
+   * when it went at once. It waits for the tools of the turn, and a steer
+   * goes after it.
+   */
+  sent: Promise<void> | null
   /** Resolves when the turn ended. */
   ended: Promise<void>
   end: () => void
@@ -304,6 +331,10 @@ type Live = {
   prePlan?: ClaudeThreadOptions["mode"]
   /** The folder of the copies in `additionalDirectories` of the process. */
   files: string | null
+  /** The URL of the `run` server that the process has, or null. */
+  run: string | null
+  /** The process can drop the `run` server (see `serveRun`). */
+  runNamed: boolean
   /** The process loaded the project and local settings of the folder. */
   project: boolean
   input: Input<SDKUserMessage>
@@ -313,6 +344,15 @@ type Live = {
   groups: SpawnedGroup[]
   /** The live background tasks, from background_tasks_changed. */
   tasks: readonly ThreadTask[]
+  /**
+   * The tasks whose stop by the owner is out, by id, with their
+   * description and the count of stop requests that wait for an answer.
+   * The first sign that a stop took effect tells the sink once: an answer
+   * of Claude Code or its `stopped` notice, however late.
+   */
+  stops: Map<string, { description: string; out: number }>
+  /** The tasks whose stop the sink got and that the list still holds. */
+  stopped: Set<string>
   /** The total cost of the last result of the query. */
   costBase: number
   /** The turn of the thread that runs in the query, or null. */
@@ -378,7 +418,6 @@ async function within(promise: Promise<void>, ms: number): Promise<boolean> {
 export function isClaudeData(data: DriverData): data is ClaudeData {
   return (
     typeof data["sessionId"] === "string" &&
-    data["sessionId"] !== "" &&
     typeof data["nextStep"] === "number"
   )
 }
@@ -411,15 +450,6 @@ const proxyTail = '" cannot be parsed as a URL.'
 // bounds keep a long line linear: the open `\S*@` took 8s on 200k characters.
 const bareUser = /(^|[\s"'(=,;<[])([^\s:/@"'=]{1,1024}):(?!\/\/)\S{0,1024}@/g
 
-// The error result of Claude Code when a sandbox that the settings require
-// cannot start (claude 2.1.332, `startup_failure_reason`
-// `sandbox_required_unavailable`): `Sandbox required but unavailable:
-// <cause>. Set sandbox.failIfUnavailable=false to allow unsandboxed
-// execution.` The SDK throws it with the reason as `startupFailureReason`.
-const sandboxHead = "Sandbox required but unavailable"
-const sandboxTail =
-  ". Set sandbox.failIfUnavailable=false to allow unsandboxed execution."
-
 /**
  * The first line of a failure of Claude Code or the SDK, with no secret:
  * the owner reads it in the thread and can share it. For a thread with no
@@ -437,25 +467,6 @@ function causeOf(error: unknown, folderless = false): string {
   )
   if (!folderless || !sandboxUnavailable(error)) return safe
   return `This thread has no folder, so it runs in a sandbox, and the sandbox cannot start here: ${sandboxCause(safe)}. Start the thread in a folder.`
-}
-
-function sandboxUnavailable(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "startupFailureReason" in error &&
-    error.startupFailureReason === "sandbox_required_unavailable"
-  )
-}
-
-/** The cause that Claude Code gives, with no head and no advice to turn it off. */
-function sandboxCause(line: string): string {
-  const at = line.indexOf(sandboxHead)
-  let cause = at < 0 ? line : line.slice(at + sandboxHead.length)
-  const end = cause.lastIndexOf(sandboxTail)
-  if (end >= 0) cause = cause.slice(0, end)
-  cause = cause.replace(/^:\s*/, "").replace(/\.$/, "").trim()
-  return cause === "" ? "Claude Code gave no cause" : cause
 }
 
 /**
@@ -538,6 +549,16 @@ function permissionModeOf(message: SDKMessage): string | null {
 
 /** The hook matcher of the runner tools: `mcp__thread__send` and the rest. */
 const TOOL_MATCHER = `^mcp__(${TOOL_SERVERS.join("|")})__`
+
+/** The hook matcher of the tools of the `run` server. */
+const RUN_MATCHER = "^mcp__run__"
+
+/** Runs the work in a task of its own, after the step that asks for it. */
+function later<T>(work: () => Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    setTimeout(() => void work().then(resolve, reject), 0)
+  })
+}
 
 /** The plan mode of Claude Code. */
 const PLAN_MODE = "plan" satisfies PermissionMode
@@ -649,6 +670,24 @@ function questionResult(
 /** True once the runner logged a failed read of the slash commands. */
 let commandsFailed = false
 
+/**
+ * The reads of the checkout rules that run now, by folder. The drivers of
+ * one folder whose first queries start together share one read, as when a
+ * restart of the runner resumes many cut turns. A read leaves the map as it
+ * settles, so the driver that starts next reads again.
+ */
+const checkoutReads = new Map<string, Promise<string[]>>()
+
+function sharedCheckoutDeny(cwd: string): Promise<string[]> {
+  const running = checkoutReads.get(cwd)
+  if (running !== undefined) return running
+  const read = readCheckoutDeny(cwd).finally(() => {
+    checkoutReads.delete(cwd)
+  })
+  checkoutReads.set(cwd, read)
+  return read
+}
+
 export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   const { threadTools } = config
   // Scrub before the sink can persist SDK text, including tool inputs,
@@ -704,6 +743,24 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       )
       return {}
     }
+
+  /**
+   * Allows the tools of the `run` server while the process has it. No rule
+   * of `allowedTools` does: those are fixed at the start of the process, and
+   * this server comes and goes with the turns. The owner can have a server
+   * with the same name.
+   */
+  const runHook =
+    (q: Live): HookCallback =>
+    async () =>
+      q.run === null
+        ? {}
+        : {
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "allow",
+            },
+          }
 
   const canUseTool =
     (q: Live): CanUseTool =>
@@ -882,6 +939,10 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   function setTasks(q: Live, list: readonly ThreadTask[]) {
     const changed = JSON.stringify(list) !== JSON.stringify(q.tasks)
     q.tasks = list
+    // A stopped task that left the list can take no second stop.
+    for (const id of q.stopped) {
+      if (!list.some((task) => task.id === id)) q.stopped.delete(id)
+    }
     if (changed && q === current) sink.tasks(list)
   }
 
@@ -1009,9 +1070,9 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     q.notice = false
     const took = (taken: boolean) => tookTask(turn, taken)
     void fits(q)
-      .then(async (fit) => {
-        if (!fit) {
-          unfit(turn)
+      .then(async (unsafe) => {
+        if (unsafe !== null) {
+          unfit(turn, unsafe)
           return
         }
         // A message of the owner took the messages of the turn first.
@@ -1031,18 +1092,18 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
    * in `joins`, so a swap during them counts. A change that needs a new
    * process waits for the next message of the owner (see `liveOptions`).
    */
-  async function fits(q: Live): Promise<boolean> {
+  async function fits(q: Live): Promise<EndCause | null> {
     // A process that loaded the hooks of the folder runs no turn of its own
     // after the owner took the mark back (runner spec 5.11): before the
     // changes, which wait on the process, and after them.
-    if (!keepsMark(q)) return false
+    if (!keepsMark(q)) return { reason: "trust" }
     const mode = () => ({ ...q.options, mode: live(q).mode })
-    if (!(await settles(change(q, mode)))) return false
+    if (!(await settles(change(q, mode)))) return { reason: "refused" }
     // A model or an effort that Claude Code refused is no risk: the turn
     // runs with the value before.
     await settles(change(q, () => live(q)))
-    if (!keepsMark(q)) return false
-    return filesFolder() === q.files
+    if (!keepsMark(q)) return { reason: "trust" }
+    return filesFolder() === q.files ? null : { reason: "folder" }
   }
 
   /** False when the process loaded the settings of a folder whose mark the owner took back. */
@@ -1099,14 +1160,44 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
 
   // A task turn that cannot run safely in the live query ends it, with its
   // tasks, as a message of the owner would. The turn never shows.
-  function unfit(turn: Turn) {
+  function unfit(turn: Turn, cause: EndCause) {
     if (turn.waiting === null || turn.finished) return
     turn.waiting = null
     turn.take()
     drop(turn)
     const q = turn.live
     q.orphan = true
+    tellEnded(q, cause)
     end(q)
+  }
+
+  // One stop line for each stop of the owner that took effect. A task that
+  // got its line and stays in the list gets no second one when the owner
+  // sends the stop again. A query that ends, or that a new one replaced,
+  // tells no stop: the end of its tasks has its own `tasks.ended` entry,
+  // and a task that left its list may have ended by itself.
+  function tellStopped(q: Live, task: string) {
+    const stop = q.stops.get(task)
+    if (stop === undefined) return
+    q.stops.delete(task)
+    if (q.over || q.ending || q !== current || q.stopped.has(task)) return
+    if (q.tasks.some((one) => one.id === task)) q.stopped.add(task)
+    sink.taskStopped({ task, description: stop.description })
+  }
+
+  // The owner sees why a task went away (thread screens issue 13): the
+  // thread host writes one `tasks.ended` entry for the tasks that the end
+  // of this query takes with it.
+  function tellEnded(q: Live, cause: EndCause) {
+    if (q.tasks.length === 0) return
+    sink.tasksEnded({
+      ...cause,
+      tasks: q.tasks.map(({ id, kind, description }) => ({
+        id,
+        kind,
+        description,
+      })),
+    })
   }
 
   function tookTask(turn: Turn, taken: boolean) {
@@ -1245,6 +1336,14 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     }
   }
 
+  /** The cause of a failure. One of the sandbox makes the runner check again. */
+  function startFailure(failure: unknown): string {
+    if (config.folderless && sandboxUnavailable(failure)) {
+      config.onNoSandbox?.()
+    }
+    return causeOf(failure, config.folderless)
+  }
+
   // The turn fails and names each message that Claude Code never read.
   // A failure of Claude Code comes first: the thread shows the first error,
   // and Claude Code, the Agent SDK and Codex CLI each lead with the cause.
@@ -1257,11 +1356,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       turn,
       failure === null || turn.live.abort.signal.aborted
         ? endResult("driver_failed", unread)
-        : endResult(
-            "driver_failed",
-            causeOf(failure, config.folderless),
-            unread,
-          ),
+        : endResult("driver_failed", startFailure(failure), unread),
     )
     // A Claude Code that did not read a message is stuck: the next message
     // starts a new one.
@@ -1292,7 +1387,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           "driver_failed",
           failure === null
             ? "The Claude Code process ended with no result."
-            : causeOf(failure, config.folderless),
+            : startFailure(failure),
         ),
       )
     }
@@ -1329,12 +1424,64 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     ...denyLaterRun(),
   ]
   // The git folders of the thread's checkout and the files that the global
-  // git config includes, read once with the runner's git as the driver
-  // starts. Each query awaits it. It rejects only for a git config that the
-  // runner cannot read, and then each turn ends with the reason.
-  const checkoutDeny = readCheckoutDeny(config.cwd)
-  // A rejection before the first query is not an unhandled one.
-  checkoutDeny.catch(() => undefined)
+  // git config includes, read once with the runner's git at the first query
+  // of the driver. Not as the driver starts: the runner opens the driver of
+  // each thread at its start, and the read runs git several times. Each
+  // later query reuses the read. It rejects only for a git config that the
+  // runner cannot read. That turn ends with the reason, and the next query
+  // reads again, so a fixed config needs no restart of the runner.
+  // A worktree that the thread host makes before the first turn may not
+  // exist yet: a read of a folder that is missing is not kept, so the next
+  // query reads the git folders of the worktree once it exists.
+  let checkoutDeny: Promise<string[]> | null = null
+
+  /** The `run` server of the turn that starts now, or null. */
+  function runUrl(): string | null {
+    return config.threadTools?.urls.run ?? null
+  }
+
+  function serverConfig(url: string): McpHttpServerConfig {
+    const headers = {
+      Authorization: `Bearer ${config.threadTools?.token ?? ""}`,
+    }
+    return { type: "http", url, headers, timeout: 3_900_000 }
+  }
+
+  /**
+   * The `run` server as Claude Code gets it. The first message can name its
+   * tools, so they are in the prompt and not behind the tool search.
+   */
+  function runServer(url: string | null): Record<string, McpHttpServerConfig> {
+    return url === null
+      ? {}
+      : { run: { ...serverConfig(url), alwaysLoad: true } }
+  }
+
+  /**
+   * Gives a live process the `run` server of the turn that starts, or takes
+   * it away. A new process would end the background tasks of the thread.
+   * Claude Code drops only a server that an earlier call named, so one of
+   * the start of the process goes in two calls (measured on claude 2.1.332).
+   * A change that fails is only a missing tool: the turn goes on, and the
+   * tool server refuses a tool that the turn does not have.
+   */
+  function serveRun(q: Live, url: string | null): Promise<boolean> {
+    const link = q.changes.then(async () => {
+      const running = q.query
+      if (running === null || url === q.run) return
+      const before = runServer(q.run)
+      if (url === null) q.run = null
+      if (url === null && !q.runNamed) await running.setMcpServers(before)
+      const { errors } = await running.setMcpServers(runServer(url))
+      q.runNamed = true
+      if (errors.run !== undefined) throw new Error(errors.run)
+      q.run = url
+    })
+    q.changes = link.catch(() => {
+      console.error("Claude Code did not take the tools of an automation.")
+    })
+    return settles(link)
+  }
 
   function queryOptions(
     q: Live,
@@ -1351,10 +1498,16 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     // `allowedTools` pre-approves the tools: the server itself refuses a
     // tool that changes something in the narrowest mode.
     const tools = config.threadTools
-    const headers = { Authorization: `Bearer ${tools?.token ?? ""}` }
-    const timeout = 3_900_000
+    const served =
+      tools === undefined
+        ? []
+        : servedTools(tools).filter(({ name }) => name !== "run")
+    q.run = runUrl()
     return {
       cwd: config.cwd,
+      ...(config.projectConfigRoot === undefined
+        ? {}
+        : { projectConfigRoot: config.projectConfigRoot }),
       ...(files === null ? {} : { additionalDirectories: [files] }),
       // The data folder stays outside every folder the agent can write
       // (runner spec 5.9). A deny rule holds in every mode, bypass too, and
@@ -1368,11 +1521,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
             // there too, in every mode. Where the sandbox cannot start,
             // Claude Code refuses to start (`failIfUnavailable`).
             permissions: { deny, blockWritesOutsideWorkingDirectories: true },
-            sandbox: {
-              enabled: true,
-              failIfUnavailable: true,
-              allowUnsandboxedCommands: false,
-            },
+            sandbox: FOLDERLESS_SANDBOX,
           }
         : { permissions: { deny } },
       // The settings of the owner, as Claude Code in the same folder loads
@@ -1396,7 +1545,12 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       // 15). Runner issue 16 left it off, so a cancel ends a subagent.
       abortController: q.abort,
       canUseTool: canUseTool(q),
-      hooks: { PreToolUse: [{ matcher: TOOL_MATCHER, hooks: [modeHook(q)] }] },
+      hooks: {
+        PreToolUse: [
+          { matcher: TOOL_MATCHER, hooks: [modeHook(q)] },
+          { matcher: RUN_MATCHER, hooks: [runHook(q)] },
+        ],
+      },
       spawnClaudeCodeProcess: spawnInGroup(
         (group) => {
           q.groups.push(group)
@@ -1418,19 +1572,19 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       ...(tools === undefined
         ? {}
         : {
-            // One server for each name of TOOL_SERVERS, the same list that
-            // THREAD_TOOL_RULES pre-approves.
-            mcpServers: Object.fromEntries(
-              TOOL_SERVERS.map((name) => [
-                name,
-                { type: "http", url: tools.urls[name], headers, timeout },
-              ]),
-            ),
+            mcpServers: {
+              ...Object.fromEntries(
+                served.map(({ name, url }) => [name, serverConfig(url)]),
+              ),
+              ...runServer(q.run),
+            },
             mcpServersDelivery: "initialize",
             // The tools check the mode and ask the owner themselves, and
             // chat.show checks its path itself (runner spec 5.10). See
-            // shadow-warning.ts for the warning that the SDK gives here.
-            allowedTools: [...THREAD_TOOL_RULES],
+            // shadow-warning.ts for the warning that the SDK gives here. Only
+            // the servers of the runner get a rule: a server of the owner
+            // can have the name of one that the runner does not serve now.
+            allowedTools: served.map(({ name }) => toolRule(name)),
           }),
     }
   }
@@ -1469,11 +1623,16 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     q.input.close()
   }
 
-  // `resumed` is the saved data of a resume. It becomes the session only
-  // here, after the query before it ended, so the tail of a stopped turn
-  // cannot write its own step count into it.
-  async function run(q: Live, resumed: ClaudeData | null) {
-    if (resumed !== null) session = { ...resumed }
+  // `from` is the saved data of a resume. It becomes the session only here,
+  // after the query before it ended, so the tail of a stopped turn cannot
+  // write its own step count into it. A fresh session has no id yet, and
+  // its steps go on after those of the thread. The save of that makes a
+  // turn after a restart start no older session.
+  async function run(q: Live, from: ClaudeData | "fresh" | null) {
+    if (from === "fresh") {
+      session = { sessionId: "", nextStep: session?.nextStep ?? 1 }
+      sink.saved({ ...session })
+    } else if (from !== null) session = { ...from }
     // A stop before the query started ended the turn: no query starts.
     if (q.turn === null) return noQuery(q)
     q.turn.mapper = mapperOf(q)
@@ -1485,7 +1644,14 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       const files = filesFolder()
       q.files = files
       await config.beforeQuery?.()
-      const deny = [...fixedDeny, ...(await checkoutDeny)]
+      const read =
+        checkoutDeny ??
+        sharedCheckoutDeny(config.cwd).catch((error: unknown) => {
+          checkoutDeny = null
+          throw error
+        })
+      if (checkoutDeny === null && existsSync(config.cwd)) checkoutDeny = read
+      const deny = [...fixedDeny, ...(await read)]
       // A stop during the restore of the CLI starts no query.
       if (q.turn === null) return noQuery(q)
       // The query starts with the options of now. An option change between
@@ -1499,7 +1665,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       quietExpectedShadow()
       const running = query({
         prompt: q.input.iterable,
-        options: queryOptions(q, session?.sessionId ?? null, files, deny),
+        options: queryOptions(q, session?.sessionId || null, files, deny),
       })
       q.query = running
       // The rows of the slash menu come from the start of the query, and
@@ -1560,7 +1726,23 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           rest(q)
           continue
         }
+        // The stop of the owner took effect, also after the stop grace: one
+        // stop line names the task (thread screens issue 13). A task that
+        // stopped by itself, as at a restart of the worker, gets none.
+        // A task that ended by itself while a stop was out takes no line
+        // when its stop answers after: the notice says how it ended. The
+        // driver keys this on the notice and not on the list, because the
+        // order of the list and the answer of a stop is not measured.
+        if (
+          message.type === "system" &&
+          message.subtype === "task_notification"
+        ) {
+          if (message.status === "stopped") tellStopped(q, message.task_id)
+          else q.stops.delete(message.task_id)
+        }
         if (message.type === "system" && message.subtype === "init") {
+          // A turn that names no model runs the default of Claude Code.
+          if (q.options.model === undefined) reportDefaultModel(message.model)
           commandList.tags({
             skills: message.skills,
             terminal: message.terminal_slash_commands ?? [],
@@ -1598,7 +1780,12 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   }
 
   // A task turn has no message.
-  function makeTurn(id: string, q: Live, message: Message | null): Turn {
+  function makeTurn(
+    id: string,
+    q: Live,
+    message: Message | null,
+    ready?: Promise<unknown>,
+  ): Turn {
     const { promise: ended, resolve: end } = Promise.withResolvers<void>()
     const { promise: taken, resolve: take } = Promise.withResolvers<void>()
     const prompt: UUID = randomUUID()
@@ -1620,6 +1807,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       final: false,
       answered: false,
       called: false,
+      sent: null,
       ended,
       end,
     }
@@ -1630,7 +1818,12 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     // one that it entered by itself in an earlier turn.
     if (q.mode !== null) sink.mode(id, q.mode)
     if (message !== null) {
-      q.input.push(userMessage(message.content, { uuid: prompt }))
+      const send = () => {
+        if (turn.finished || turn.stopped || !q.input.open) return
+        q.input.push(userMessage(message.content, { uuid: prompt }))
+      }
+      if (ready === undefined) send()
+      else turn.sent = ready.then(send)
     }
     return turn
   }
@@ -1692,19 +1885,32 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   // The folder of the copies counts too: the agent can put a link in its
   // place after a turn, and a process keeps the folder that it started with
   // in `additionalDirectories`.
-  function needsNewProcess(
+  function newProcessCause(
     q: Live,
     options: ClaudeThreadOptions,
     files: string | null,
-  ): boolean {
+  ): EndCause | null {
+    if (files !== q.files) return { reason: "folder" }
+    const waiting = waitingOptions(q, options)
+    return waiting.length === 0 ? null : { reason: "option", options: waiting }
+  }
+
+  // The options whose change only a new process can take, in the order of
+  // the composer.
+  function waitingOptions(q: Live, options: ClaudeThreadOptions): string[] {
     const was = q.options
-    return (
-      files !== q.files ||
-      (options.mode === "bypassPermissions" && !q.bypass) ||
-      (was.model !== undefined && options.model === undefined) ||
-      (was.mode !== undefined && options.mode === undefined) ||
-      (was.effort !== undefined && options.effort === undefined)
-    )
+    return [
+      ...(was.model !== undefined && options.model === undefined
+        ? ["model"]
+        : []),
+      ...((options.mode === "bypassPermissions" && !q.bypass) ||
+      (was.mode !== undefined && options.mode === undefined)
+        ? ["mode"]
+        : []),
+      ...(was.effort !== undefined && options.effort === undefined
+        ? ["effort"]
+        : []),
+    ]
   }
 
   // Whether the next turn can go into the live query. A change that
@@ -1712,13 +1918,16 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   // agent can swap the folder of the copies for a link during the changes,
   // so the check of the folder runs again after them: the gap is then no
   // wider than at the start of a new process.
+  // It gives null when the turn joins, or why it needs a new process.
   async function joins(
     q: Live,
     options: ClaudeThreadOptions,
-  ): Promise<boolean> {
-    if (needsNewProcess(q, options, filesFolder())) return false
-    if (!(await settles(change(q, () => live(q))))) return false
-    return filesFolder() === q.files && joinable(q)
+  ): Promise<EndCause | null> {
+    const cause = newProcessCause(q, options, filesFolder())
+    if (cause !== null) return cause
+    if (!(await settles(change(q, () => live(q))))) return { reason: "refused" }
+    if (filesFolder() !== q.files) return { reason: "folder" }
+    return joinable(q) ? null : { reason: "other" }
   }
 
   function takesInput(id: string): { turn: Turn; q: Live } {
@@ -1739,7 +1948,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   async function begin(
     id: string,
     message: Message,
-    resumed: ClaudeData | null,
+    from: ClaudeData | "fresh" | null,
   ) {
     if (turns.has(id)) throw new Error(`The turn ${id} exists already.`)
     // A task turn that waits for the queue gives way: the queue started
@@ -1751,12 +1960,19 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     // new query reads them again when it starts (see `run`).
     const options = { ...config.options() }
     const open = current
-    if (resumed === null && joinable(open)) {
-      if (await joins(open, options)) {
+    if (from === null && joinable(open)) {
+      const cause = await joins(open, options)
+      if (cause === null) {
         // The next message goes into the live query: no new process. It
         // takes the steps of a turn of Claude Code that ran first.
         const own = adopt(open)
-        const turn = makeTurn(id, open, message)
+        // The tools of the turn change while its message waits. Claude Code
+        // asks the tool server for them, which answers only a turn that the
+        // thread runs, so `start` does not wait for it.
+        const run = runUrl()
+        const ready =
+          run === open.run ? undefined : later(() => serveRun(open, run))
+        const turn = makeTurn(id, open, message, ready)
         turn.mapper = own.mapper ?? mapperOf(open)
         for (const early of own.messages) {
           if (turn.finished) break
@@ -1765,9 +1981,13 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         return
       }
       // A new process: the tasks of the live query end.
+      tellEnded(open, cause)
       end(open)
-    } else if (resumed !== null && open !== null && !open.over) {
-      // A resume names a saved session: the live query of another one ends.
+    } else if (from !== null && open !== null && !open.over) {
+      // A resume names a saved session, and a fresh one is new: the live
+      // query of another one ends, and the owner sees which tasks went
+      // with it.
+      tellEnded(open, { reason: from === "fresh" ? "session" : "resume" })
       end(open)
     }
     const q: Live = {
@@ -1776,12 +1996,16 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       bypass: options.mode === "bypassPermissions",
       mode: null,
       files: null,
+      run: null,
+      runNamed: false,
       project: false,
       input: makeInput<SDKUserMessage>(),
       abort: new AbortController(),
       query: null,
       groups: [],
       tasks: [],
+      stops: new Map(),
+      stopped: new Set(),
       costBase: 0,
       turn: null,
       notice: false,
@@ -1798,27 +2022,34 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     }
     makeTurn(id, q, message)
     current = q
+    // The new process takes each option that waited for it.
+    sink.pending([])
     // The tasks of the query before end with it.
     if (open !== null && open.tasks.length > 0) sink.tasks([])
     // The process of the query before still runs: it is about to exit. The
     // query of this turn waits for that end, so two Claude Code processes
     // never write one session.
-    q.done = last.then(() => run(q, resumed)).catch(() => undefined)
+    q.done = last.then(() => run(q, from)).catch(() => undefined)
     last = q.done
   }
 
   return {
     modes: claudeModes,
-    models: claudeModelOptions,
+    // The default row names the model that Claude Code runs, as "Opus 5.5".
+    models: claudeModelChoices(),
     attachments: true,
-    async start(turn, message: DriverDraft) {
+    async start(turn, message: DriverDraft, setup) {
       const content = await userContent(message)
       // The query goes on in the session of the turn before, which may
       // still end now: run() reads the session after that end.
-      await begin(turn, { id: message.id, content }, null)
+      await begin(
+        turn,
+        { id: message.id, content },
+        setup?.session === "fresh" ? "fresh" : null,
+      )
     },
     async resume(turn, data, note) {
-      if (!isClaudeData(data)) {
+      if (!isClaudeData(data) || data.sessionId === "") {
         throw new Error("The saved data names no Claude session.")
       }
       await begin(
@@ -1830,6 +2061,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     async steer(id, message: DriverDraft) {
       takesInput(id)
       const content = await userContent(message)
+      await turns.get(id)?.sent
       // The turn can end while the driver reads an image.
       const { turn, q } = takesInput(id)
       // A fresh uuid for each user message: its read-back names it.
@@ -1912,19 +2144,52 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     // one more try there.
     async optionsChanged() {
       const q = current
-      if (q === null || q.query === null || q.over || q.ending) return
+      // With no live query, no option waits: the next message starts a
+      // process with the options of then.
+      if (q === null || q.over || q.ending) {
+        sink.pending([])
+        return
+      }
+      if (q.query === null) return
       await settles(change(q, () => live(q)))
+      // What the live query cannot take waits for the next message, and
+      // the composer says so (thread screens issue 13).
+      if (q === current && !q.over && !q.ending) {
+        sink.pending(waitingOptions(q, { ...config.options() }))
+      }
     },
     // The process and the other tasks live on. Claude Code gives a notice
-    // with the status `stopped`, which starts no turn.
+    // with the status `stopped`, which starts no turn. The answer or the
+    // notice, whichever comes first, tells the sink of the stop, with no
+    // deadline: a stop that takes effect late still gets its line. It gives
+    // false when the task was gone or Claude Code refused the stop, so the
+    // owner can stop it again. Each call reaches Claude Code and gives its
+    // own answer, so a stop sent again after one that hangs still goes. The
+    // guard is on the line: a task gets one, however many stops took.
     async stopTask(task) {
       const q = current
       const running = q?.query
-      if (q === null || running == null || q.over) return
-      if (!q.tasks.some((known) => known.id === task)) return
-      await within(
-        running.stopTask(task).catch(() => undefined),
-        graceMs,
+      if (q === null || running == null || q.over) return false
+      const known = q.tasks.find((one) => one.id === task)
+      if (known === undefined) return false
+      const stop = q.stops.get(task) ?? {
+        description: known.description,
+        out: 0,
+      }
+      stop.out += 1
+      q.stops.set(task, stop)
+      return running.stopTask(task).then(
+        () => {
+          stop.out -= 1
+          tellStopped(q, task)
+          return true
+        },
+        () => {
+          stop.out -= 1
+          // A refusal leaves a stop that is still out to give the line.
+          if (stop.out === 0 && q.stops.get(task) === stop) q.stops.delete(task)
+          return false
+        },
       )
     },
   }
@@ -1940,7 +2205,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
 export class DataFolderRefused extends Error {
   constructor(path: string) {
     super(
-      `The data folder ${path} has one of * ? [ ] \\ in a folder above its last one, so the deny rule of a Claude thread cannot hold it. Set AGENTS_RUNNER_DATA to a folder with no such character above its last one.`,
+      `The data folder ${path} has one of * ? [ ] \\ in a folder above its last one, so the deny rule of a Claude thread cannot hold it. Set TILLER_RUNNER_DATA to a folder with no such character above its last one.`,
     )
     this.name = "DataFolderRefused"
   }

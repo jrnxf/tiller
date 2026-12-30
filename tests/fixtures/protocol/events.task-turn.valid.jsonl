@@ -1,2 +1,6 @@
 {"type":"run.start","model":"claude-sonnet-5-5","tools":["Bash","Read"],"sessionId":"sess-1","resumed":false,"origin":"task"}
 {"type":"run.start","model":"claude-sonnet-5-5","tools":["Bash","Read"],"sessionId":"sess-1","resumed":false,"origin":"schedule"}
+{"type":"task.stopped","task":"bg183bq00","description":"bun run dev"}
+{"type":"tasks.ended","reason":"option","options":["model"],"tasks":[{"id":"bg183bq00","kind":"shell","description":"bun run dev"}]}
+{"type":"tasks.ended","reason":"refused","tasks":[{"id":"a1","kind":"agent","description":"Review the diff"}]}
+{"type":"tasks.ended","reason":"later","tasks":[{"id":"a1","kind":"monitor","description":"watch the logs"}]}

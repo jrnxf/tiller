@@ -65,7 +65,7 @@ async function registered(key: string): Promise<boolean> {
 test.beforeAll(async () => {
   runner = await startFakeRunner({ script: true, threads: [] })
   hidden = await startHiddenApp({
-    env: { AGENTS_DESKTOP_RUNNER_SOCKET: runner.path },
+    env: { TILLER_DESKTOP_RUNNER_SOCKET: runner.path },
   })
   ;({ app, page } = hidden)
   await countCalls([
@@ -74,7 +74,7 @@ test.beforeAll(async () => {
     "removeRunner",
     "updateRunnerNow",
   ])
-  await page.goto("app://app/settings")
+  await page.goto("app://app/?settings=machines/this-mac")
 })
 
 test.afterAll(async () => {
@@ -133,6 +133,8 @@ test("the runner rows call the main process once, and Remove waits for the confi
 })
 
 test("a cleared shortcut frees its key, and a held key stays off", async () => {
+  // Shortcut is a section of its own (settings dialog spec 4).
+  await page.locator('[data-settings-section="shortcut"]').click()
   const row = page.locator('[data-slot="shortcut"]')
   const pick = row.locator('[data-slot="shortcut-pick"]')
 
@@ -171,6 +173,7 @@ test("a cleared shortcut frees its key, and a held key stays off", async () => {
 })
 
 test("open at login reads what the app holds, and Dark sets the native theme", async () => {
+  await page.locator('[data-settings-section="general"]').click()
   const login = page.getByRole("switch", { name: "Open the app at login" })
   await expect(login).not.toBeChecked()
   await login.click()

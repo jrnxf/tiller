@@ -46,7 +46,7 @@ The spec is a success when all of these are true:
 | A change that breaks rule 7 takes the next version. `GET /v1/info` gives the lowest and the highest version of a source. An app sends `Protocol-Version` on each request, and a source that does not speak it answers "update the app" or "update the server". How long a source keeps an old version belongs to the spec of the phone app | Thread protocol spec section 5.10, `chat/protocol/version.ts` (`PROTOCOL_VERSION = 1`) |
 | The app shows "Update the app to read this runner." or "Update the runner." when the versions do not meet, and keeps its last data, read only | Desktop shell spec section 5.5 (the Version row), `chat/client/threads/wire.ts` |
 | The desktop app carries the runner binary and installs it. The runner binary lives outside the app bundle | Desktop shell spec section 5.6 and its issue 14 |
-| The host of the agents service serves `GET /api/usage` from the samples of its runs. It does not use the experimental usage call of the SDK: a check saw an old copy for up to 2.5m and a reduced answer 2 times | `platform/http/routes/usage.ts`, `platform/budget/samples.ts` |
+| The host of the tiller service serves `GET /api/usage` from the samples of its runs. It does not use the experimental usage call of the SDK: a check saw an old copy for up to 2.5m and a reduced answer 2 times | `platform/http/routes/usage.ts`, `platform/budget/samples.ts` |
 | The quota bar of the Workspace row reads `GET /api/usage` of the host. With no hub, the bar does not show | Desktop shell spec section 5.12 |
 | The agent's plan reads the last `TodoWrite`, or the tasks of `TaskCreate` and `TaskUpdate`. It shows above the composer as "Agent's plan · 3 of 7" | Thread screens spec section 5.5, `chat/client/outline.ts` (`taskList`) |
 | The composer has a mode pick and a model pick, from the session options. It has no effort pick | Thread screens spec section 5.6 |
@@ -347,8 +347,8 @@ Each Codex turn also writes `rate_limit.sample` into the thread log, as Claude t
 
 Where the app shows them:
 
-- The quota bar of the Workspace row (desktop shell spec section 5.12) reads `GET /v1/limits` when no hub is there. It shows the weekly window of the provider with the highest use, for example "Codex 41% of week". The bar has room for one number, and the weekly window stops work for longer than the 5h window. No product was found that does this, so it is a pick of this spec.
-- "Usage" of the Workspace screens shows a "This Mac" section, with each window of each provider and its reset time ("Resets in 3h"). T3 Code shows the same windows on a usage screen and in Settings.
+- The quota bar of the sidebar foot (desktop shell spec section 5.12) shows the weekly window of the provider with the highest use, for example "41%" with the title "Codex weekly limit: 41% used." The bar has room for one number, and the weekly window stops work for longer than the 5h window. No product was found that does this, so it is a pick of this spec. The shell reads `GET /v1/limits`. A browser or a phone reads the last limits that each Mac sent to the hub (thread protocol spec 5.30).
+- The Usage section of the settings dialog shows each window of each provider and its reset time ("Resets in 3h"): under "This Mac" in the shell, and under "Plan limits" in a browser. T3 Code shows the same windows on a usage screen and in Settings.
 - The composer shows a line only when a window has the status `allowed_warning` or `rejected`: "Codex: 5h limit at 92%. Resets in 42m." or "Codex: 5h limit reached. Resets in 42m." Thread screens spec section 6.3, item 4, set "only when it is close". For Claude, the server decides `allowed_warning`. For Codex, the 90% above decides it. The draft of this spec had a flat 90% with no source.
 
 ### 5.9 The agent's plan

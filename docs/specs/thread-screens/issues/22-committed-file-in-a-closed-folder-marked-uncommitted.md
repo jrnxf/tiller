@@ -1,6 +1,6 @@
 # A committed file in a closed folder shows as uncommitted
 
-Status: open. Found in the security re-check of PR 826 (fix round 1), and left by its round 3 on purpose, because the fix is outside that round.
+Status: built in PR 930. The mark is `unsearchable` ("folder not readable"), and a file that is new in a commit in a closed folder gets it too. A staged change (a path that the index lacks, or a staged edit: `git diff --cached` lists it) keeps the dot, and both of its rows show "folder not readable" with no `deleted` mark: the work tree state is unknown (the file may be there, or gone).
 
 Spec: [the screens of a thread](../spec.md), section 5.7. In the branch view, a grey dot marks a file that is not committed.
 
@@ -30,7 +30,7 @@ The uncommitted view compares the work tree with `HEAD`. Git cannot search the c
 
 ## Tests
 
-One runner test, bug name "a committed file in a closed folder gets the not committed mark". It skips as root, as the other closed-folder tests do.
+One runner test, named for the fixed behavior: "a committed new file in a folder at mode 000 has a branch row and no not committed mark" (it joins the branch-row test of PR 826, at modes 644 and 000). A second test guards a file that `git rm --cached` staged for removal, at modes 644 and 000: it keeps the mark, as the index has no entry, and gets `unsearchable`. They skip as root, as the other closed-folder tests do.
 
 ## Dependencies
 

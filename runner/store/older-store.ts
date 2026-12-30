@@ -1,0 +1,28 @@
+// For the tests that fake a store of an older version: they undo what each
+// later step added, so the step can add it again.
+import type { Database } from "bun:sqlite"
+
+/** Takes the columns of the automatic settling (version 28) out. */
+export function dropSettleSettings(side: Database) {
+  for (const column of [
+    "settle_after_days",
+    "settle_on_pull_request_end",
+    "keep_open_pull_requests",
+  ]) {
+    side.exec(`ALTER TABLE settings DROP COLUMN ${column}`)
+  }
+}
+
+/** Takes the columns of the thread sections (versions 26 and 27) out. */
+export function dropSectionColumns(side: Database) {
+  for (const column of [
+    "settled_at",
+    "settled_seq",
+    "returned_at",
+    "kept_seq",
+    "snoozed_until",
+    "snoozed_at",
+  ]) {
+    side.exec(`ALTER TABLE threads DROP COLUMN ${column}`)
+  }
+}

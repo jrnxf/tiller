@@ -1,6 +1,6 @@
 # The effect line of an approval card is 19.5px high, not 20px
 
-Status: open. Found in the review of PR 657. Read, not measured. Not built.
+Status: built in PR 966. Measured at 18.57px before, not 19.5px: `leading-5` makes it 20px.
 
 Spec: [the screens of a thread](../spec.md), section 5.4, approval and question cards.
 

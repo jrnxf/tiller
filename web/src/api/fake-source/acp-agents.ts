@@ -11,7 +11,7 @@ import {
   runnerCommandSchema,
   type ProviderInfo,
   type Receipt,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 import { problem, type FakeModule } from "./http"
 
@@ -109,6 +109,7 @@ async function command(request: Request, store: FakeStore): Promise<Response> {
         : {}),
       models: [{ value: "", label: "Default", efforts: [] }],
       defaultModel: "",
+      attachments: false,
       modes: [{ value: "", label: "Default" }],
       defaultMode: "",
       agent: {

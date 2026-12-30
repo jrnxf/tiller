@@ -13,8 +13,8 @@ Wave 2. Spec: [the runner](../spec.md), sections 4 and 5.2. Protocol: [thread pr
 5. `thread.delete`: one transaction that removes each row of the thread.
 6. A script in the repository that measures an append of 5,000 entries and a read after a cursor on them. The entries have the sizes in `tests/fixtures/protocol`. Run it on the Bun version that the repository needs. Put the numbers in the pull request. The numbers of spec section 2 came from Bun 1.4.3 and a script outside the repository, so this run replaces them.
 7. The lint rules of the queries for `runner/**`. These changes are outside `docs/specs/runner/`, so the builder of this issue makes them:
-   - Add `runner/**/*.ts` to the block of `agents/no-raw-sql` in `.oxlintrc.json`.
-   - Give `runner/store` its own `run()`, or make the message of `agents/drizzle-run` in `scripts/lint/agents-plugin.ts` fit both helpers. Today it names `run()` from `platform/db/pool`, the Postgres helper.
+   - Add `runner/**/*.ts` to the block of `tiller/no-raw-sql` in `.oxlintrc.json`.
+   - Give `runner/store` its own `run()`, or make the message of `tiller/drizzle-run` in `scripts/lint/tiller-plugin.ts` fit both helpers. Today it names `run()` from `platform/db/pool`, the Postgres helper.
    - Change the Database line of `AGENTS.md` to say "`platform/db/` for the service, `runner/store/` for the runner".
    - A PRAGMA through `exec` does not trip either rule.
 

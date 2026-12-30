@@ -1,6 +1,17 @@
 # A parent folder at mode 000 or 644 may list rows that git status does not
 
-Status: open. Found in the review of PR 794. Measure first. Not built.
+Status: closed with no code change. Measured on main 28ed344b1 (git 2.54.0, macOS): the rows show, and they are kept on purpose. Found in the review of PR 794.
+
+The measure. A repository with `sub/.gitattributes` (`*.dat binary`) and a binary `sub/f.dat`, both committed. The folder `sub` set to mode 000, then to 644, each with no other change and with one edit of a top file:
+
+| `sub` mode | `git status --porcelain` | The read |
+| --- | --- | --- |
+| 000 | No row. It warns "Permission denied" for both files and "could not open directory 'sub/'". | `sub/.gitattributes` and `sub/f.dat`, both uncounted |
+| 644 | No row. It warns "Permission denied" for both files. | The same two rows, uncounted |
+
+With the edit, both sides add the row of the top file, with its counts.
+
+Why no fix: `git status` does not say these files are clean. It says that it cannot read them. The read then lists each one as uncounted, with no `deleted` mark, as `unreadable` and the deleted-row rule do on purpose: a commit can change a file in a closed folder, and a hidden row would hide that change before a push. The test "lists the changes with no counts when git cannot read a file or a folder" expects such a row for `sub/f.txt` in a folder at mode 644. The open flaw is the mark: such a row should say "folder not readable", not look like an uncommitted change. That is [thread screens issue 22](../../thread-screens/issues/22-committed-file-in-a-closed-folder-marked-uncommitted.md).
 
 Spec: [the thread protocol](../spec.md), section 5.3, the changes of the place.
 

@@ -33,7 +33,7 @@ function askpass(prompt: string, env: Record<string, string>) {
 }
 
 test("the askpass answers only the host key prompt, and only with the key that the owner saw", () => {
-  const trust = { AGENTS_TRUST_FINGERPRINT: FINGERPRINT }
+  const trust = { TILLER_TRUST_FINGERPRINT: FINGERPRINT }
   expect(askpass(KEY_PROMPT, trust)).toEqual({
     status: 0,
     out: `${FINGERPRINT}\n`,
@@ -61,7 +61,7 @@ test("the askpass answers only the host key prompt, and only with the key that t
   const folder = mkdtempSync(join(tmpdir(), "trust-"))
   folders.push(folder)
   const out = join(folder, "line")
-  expect(askpass(KEY_PROMPT, { AGENTS_TRUST_OUT: out }).status).toBe(1)
+  expect(askpass(KEY_PROMPT, { TILLER_TRUST_OUT: out }).status).toBe(1)
   expect(parseKeyLine(readFileSync(out, "utf8"))).toEqual({
     type: "ED25519",
     fingerprint: FINGERPRINT,

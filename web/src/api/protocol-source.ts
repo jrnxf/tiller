@@ -1,18 +1,132 @@
-// The thread source of the page that speaks the thread protocol. The desktop
+// The thread sources of the page that speak the thread protocol. The desktop
 // shell reads its runner through the bridge. A dev or test build serves the
-// fake source in the page (`./thread-sources.ts` picks, for the list too). A
-// production build in the browser has none yet. Without a source, each
-// thread opens on the run page (thread screens spec 6.3, item 8).
-import { queryOptions, type QueryClient } from "@tanstack/react-query"
+// fake source in the page as the runner (`./thread-sources.ts` picks, for
+// the list too). A page from the door of a runner reads that runner at its
+// own origin. Another production build in the browser has no source. Each
+// machine that the owner added has a client of its own.
+import { NoAnswer } from "@jrnxf/tiller/chat/client"
+import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query"
 
-import { shell } from "../lib/shell"
-import { makeProtocolClient, type ProtocolClient } from "./protocol-client"
-import { fakeSource, toBridge } from "./thread-sources"
+import { atDoor, shell } from "../lib/shell"
+import { HOME, otherMachines, type OtherMachine } from "./other-machines"
+import { outboxAt, sendLater } from "./outbox"
+import {
+  makeProtocolClient,
+  ProtocolError,
+  type CommandAnswer,
+  type ProtocolClient,
+} from "./protocol-client"
+import { shellMachines } from "./shell-machines"
+import {
+  appThreadList,
+  fakeSource,
+  sendTo,
+  toBridge,
+  toDoor,
+} from "./thread-sources"
+
+import type { ListThread } from "@jrnxf/tiller/chat/client"
+import type { Command, ThreadSummary } from "@jrnxf/tiller/chat/protocol"
+
+import type { RunnerFolder } from "./workspace-view"
+
+/** The most time that a command which cannot wait takes. */
+const NOW_MS = 15_000
+/** The same, for a machine that the thread list lost. */
+const AWAY_MS = 3000
+
+/**
+ * Sends a command once. A message or a new thread that got no answer can be on
+ * the machine: the bridge gives the same 503 for a connection that dropped
+ * before the send and after it. `NoAnswer` then tells the sender to keep the
+ * id, because the runner takes each id once.
+ */
+export async function sendOnce(
+  client: Pick<ProtocolClient, "command">,
+  command: Command,
+): Promise<CommandAnswer> {
+  try {
+    return await client.command(command)
+  } catch (error) {
+    if (command.type !== "message.send" && command.type !== "thread.create") {
+      throw error
+    }
+    // The machine said no. A 499 is a request that ended with no answer.
+    if (
+      error instanceof ProtocolError &&
+      error.status < 500 &&
+      error.status !== 499
+    ) {
+      throw error
+    }
+    throw new NoAnswer()
+  }
+}
+
+/**
+ * Sends a command that is true only now: a Stop, an answer to a card, a pick,
+ * a git step. Hours late, it would act on something else. So it never waits,
+ * and the owner hears at once that the machine does not answer.
+ */
+async function sendNow(
+  key: string,
+  send: (request: Request) => Promise<Response>,
+  command: Command,
+): Promise<CommandAnswer> {
+  const source = appThreadList()
+    .snapshot()
+    .sources.find(({ config }) => config.key === key)
+  const ms = source?.connection === "retrying" ? AWAY_MS : NOW_MS
+  // The end of the time ends the request too, so it does not land later.
+  const signal = AbortSignal.timeout(ms)
+  try {
+    const client = makeProtocolClient((request) =>
+      send(new Request(request, { signal })),
+    )
+    return await sendOnce(client, command)
+  } catch (error) {
+    if (error instanceof ProtocolError || error instanceof NoAnswer) throw error
+    const name = source?.info?.name ?? "The machine"
+    throw new Error(`${name} did not answer. Try again when it is back.`, {
+      cause: error,
+    })
+  }
+}
+
+/**
+ * The client of a machine at its door: the home, or another machine of this
+ * device. The door gives the folders and the
+ * providers in one answer with no secret in it (no argument of an agent, no
+ * step of a setup script), and has no path of the Mac app for them.
+ */
+function doorClient(
+  key: string,
+  send: (request: Request) => Promise<Response>,
+): ProtocolClient {
+  const client = makeProtocolClient(send, { keepalive: true })
+  return {
+    ...client,
+    command: (command) => {
+      const outbox = outboxAt(key)
+      return outbox !== null &&
+        (command.type === "message.send" || command.type === "thread.create")
+        ? sendLater(key, outbox, command)
+        : sendNow(key, send, command)
+    },
+    providers: async () => (await client.newThreadFacts())?.providers ?? [],
+    repositories: async () =>
+      (await client.newThreadFacts())?.repositories ?? null,
+  }
+}
 
 let loading: Promise<ProtocolClient | null> | null = null
 
 async function load(): Promise<ProtocolClient | null> {
-  if (shell) return makeProtocolClient(toBridge)
+  if (shell) {
+    const client = makeProtocolClient(toBridge)
+    return { ...client, command: (command) => sendOnce(client, command) }
+  }
+  if (atDoor) return doorClient(HOME, toDoor)
   // Vite makes this false in a production build, so the import and the fake
   // source leave the bundle (the package check proves it).
   if (import.meta.env.DEV) {
@@ -23,12 +137,12 @@ async function load(): Promise<ProtocolClient | null> {
 }
 
 /**
- * True when the page has a protocol source: the shell, or a dev build. It
- * answers at once, so a pending page can take the shape of the page that
- * will open.
+ * True when the page has a protocol source: the shell, the door of a runner,
+ * or a dev build. It answers at once, so a pending page can take the shape of
+ * the page that will open.
  */
 export function hasProtocolSource(): boolean {
-  return Boolean(shell) || import.meta.env.DEV
+  return Boolean(shell) || atDoor || import.meta.env.DEV
 }
 
 /** The protocol source of the page, or null. It loads once. */
@@ -36,6 +150,23 @@ export function protocolClient(): Promise<ProtocolClient | null> {
   loading ??= load()
   return loading
 }
+
+const otherClients = new WeakMap<OtherMachine, ProtocolClient>()
+
+/** The client of another machine of this device. Null: it is not added. */
+export function otherClient(key: string): ProtocolClient | null {
+  const machine = otherMachines.at(key)
+  if (machine === null) return null
+  const held = otherClients.get(machine)
+  if (held !== undefined) return held
+  const client = doorClient(key, sendTo(machine.origin, machine.fetch))
+  otherClients.set(machine, client)
+  return client
+}
+
+/** The client of a machine, by the key of its source. */
+export const machineClient = (key: string): Promise<ProtocolClient | null> =>
+  key === HOME ? protocolClient() : Promise.resolve(otherClient(key))
 
 /** The source and its id, for the place pill ("This Mac"). */
 export const protocolInfoQuery = queryOptions({
@@ -71,6 +202,43 @@ export const protocolProvidersQuery = queryOptions({
   },
 })
 
+/**
+ * The repository list of the protocol source, with its trust marks
+ * (`GET /v1/repositories`). Null for a source with no list. The new thread
+ * page reads it for the trust step, and again after each mark.
+ */
+export const protocolRepositoriesQuery = queryOptions({
+  queryKey: ["protocol", "repositories"],
+  queryFn: async () => {
+    const client = await protocolClient()
+    return client === null ? null : client.repositories()
+  },
+})
+
+/**
+ * The folders of the runner's list that are on the Mac. Null: the source
+ * has no list (a runner older than runner issue 12), or
+ * the first read failed. The list only adds rows, so a failed first read
+ * shows the screen without them at once, with no retry, instead of a
+ * skeleton. A failed read again (after "Trust and add") keeps the last
+ * rows: the caller shows the failure.
+ */
+export function useRunnerFolders(): RunnerFolder[] | null | undefined {
+  const { data, isError } = useQuery({
+    ...protocolRepositoriesQuery,
+    enabled: hasProtocolSource(),
+    retry: false,
+    select: (rows) =>
+      rows === null
+        ? null
+        : rows
+            .filter((row) => row.exists)
+            .map((row) => ({ folder: row.folder, repository: row.repository })),
+  })
+  if (!hasProtocolSource()) return null
+  return isError && data === undefined ? null : data
+}
+
 /** The archived threads of the protocol source (`archived=only`). */
 export const protocolArchivedThreadsQuery = queryOptions({
   queryKey: ["protocol", "threads", "archived"],
@@ -81,34 +249,156 @@ export const protocolArchivedThreadsQuery = queryOptions({
 })
 
 /**
- * Whether a thread id is one of the protocol source. The thread route asks
- * it first, and opens the run page for any other id.
+ * Whether the home machine holds a thread: `held`, `missing`, or `down` when
+ * its list does not answer.
  */
-export async function isProtocolThread(
+async function homeHolds(
   queries: QueryClient,
   threadId: string,
-): Promise<boolean> {
+): Promise<"held" | "missing" | "down"> {
+  // The thread list of the window follows the runner, so it holds each
+  // thread of the source that it has read. A thread that it holds needs no
+  // read: with 10,000 threads, the whole list is 6 MB, and its read and
+  // parse held each thread open for about 1s at 4x CPU slowdown.
+  const listed = appThreadList()
+    .snapshot()
+    .all.some(
+      (thread) => thread.source === HOME && thread.summary.id === threadId,
+    )
+  if (listed) return "held"
   try {
-    // A fresh list, so a thread that started since the last list counts.
-    // In the browser, a source that fails does not hold the thread: the run
-    // page opens, at once, with no retry.
+    // A fresh list, so a thread that started since the last list counts. The
+    // read has no retry: another machine can hold the thread.
     const fresh = { staleTime: 0, retry: false } as const
     const threads = await queries.fetchQuery({
       ...protocolThreadsQuery,
       ...fresh,
     })
-    if (threads.some((thread) => thread.id === threadId)) return true
+    if (threads.some((thread) => thread.id === threadId)) return "held"
     // The list leaves archived threads out: the Archived view opens them.
     const archived = await queries.fetchQuery({
       ...protocolArchivedThreadsQuery,
       ...fresh,
     })
     return archived.some((thread) => thread.id === threadId)
+      ? "held"
+      : "missing"
   } catch {
-    // In the shell, each thread is a thread of the runner: it has no host
-    // threads (desktop shell spec 5.4). A runner that is down shows its
-    // state in the thread view, which reads the thread again when it
-    // answers, not "No thread has this id." (spec 5.5).
-    return Boolean(shell)
+    // A runner that is down shows its state in the thread view, which reads
+    // the thread again when it answers, not "No such thread" (desktop shell
+    // spec 5.5).
+    return "down"
   }
+}
+
+/** The client of the source of a row of the thread list. */
+export const sourceClient = (
+  thread: Pick<ListThread, "source">,
+): Promise<ProtocolClient | null> => machineClient(thread.source)
+
+/** The source that opens a thread in the thread view. */
+export type ThreadSource = {
+  /** The key of its source in the thread list. */
+  machine: string
+  client: ProtocolClient
+  /** The summary that found it, for a thread that no list names. */
+  summary?: ThreadSummary
+}
+
+/** The source of a machine that this page follows. */
+export async function machineSource(key: string): Promise<ThreadSource | null> {
+  const client = await machineClient(key)
+  return client === null ? null : { machine: key, client }
+}
+
+/**
+ * A machine that is on says in this time whether it holds a thread. A silent
+ * one holds the page back for no longer, as on the new thread page.
+ */
+const HOLDS_MS = 1000
+
+async function otherHolds(
+  client: ProtocolClient,
+  threadId: string,
+): Promise<ThreadSummary | null> {
+  const late = new Promise<never>((_resolve, reject) => {
+    setTimeout(() => reject(new Error("No answer.")), HOLDS_MS)
+  })
+  for (const archived of ["exclude", "only"] as const) {
+    const threads = await Promise.race([client.threads(archived), late])
+    const found = threads.find((thread) => thread.id === threadId)
+    if (found !== undefined) return found
+  }
+  return null
+}
+
+/** What a machine says of a thread. `down`: it gave no answer. */
+type Held = ThreadSource | "down" | null
+
+/** Asks each other machine for a thread, all at once. */
+const askOthers = (threadId: string): { key: string; ask: Promise<Held> }[] => {
+  const ask = async (key: string): Promise<Held> => {
+    const source = await machineSource(key)
+    if (source === null) return null
+    try {
+      const summary = await otherHolds(source.client, threadId)
+      return summary === null ? null : { ...source, summary }
+    } catch {
+      return "down"
+    }
+  }
+  return otherMachines.open().map(({ key }) => ({ key, ask: ask(key) }))
+}
+
+/** The first one that holds the thread. No other one holds it back. */
+const firstHolder = (
+  asks: readonly Promise<Held>[],
+): Promise<ThreadSource | null> =>
+  Promise.any(
+    asks.map(async (ask) => {
+      const answer = await ask
+      if (answer === null || answer === "down") throw new Error("Not here.")
+      return answer
+    }),
+  ).catch(() => null)
+
+/**
+ * The source of a thread for the thread route, or null when no machine holds
+ * it. A row of the thread list already names its source: a tap opens it with
+ * no read of the lists.
+ *
+ * For a thread that no list of the page names, each machine says whether it
+ * holds it, and the first that does opens it: another one can be off. With
+ * none, a machine that gave no answer can still hold it, so the page then
+ * shows the state of that machine, the home first. The view reads the thread
+ * again when the machine answers (desktop shell spec 5.5).
+ */
+export async function threadSourceOf(
+  queries: QueryClient,
+  threadId: string,
+): Promise<ThreadSource | null> {
+  await shellMachines()
+  const { all, archived } = appThreadList().snapshot()
+  const row = [...all, ...archived].find(
+    (thread) => thread.summary.id === threadId,
+  )
+  if (row !== undefined) {
+    const source = await machineSource(row.source)
+    if (source !== null) return source
+  }
+  const home = async (): Promise<Held> => {
+    const holds = await homeHolds(queries, threadId)
+    return holds === "held"
+      ? machineSource(HOME)
+      : holds === "down"
+        ? holds
+        : null
+  }
+  const asks = [{ key: HOME, ask: home() }, ...askOthers(threadId)]
+  const found = await firstHolder(asks.map(({ ask }) => ask))
+  if (found !== null) return found
+  for (const { key, ask } of asks) {
+    if ((await ask) === "down") return machineSource(key)
+  }
+  return null
 }

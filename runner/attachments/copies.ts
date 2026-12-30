@@ -36,7 +36,7 @@ import { extname, join } from "node:path"
 import { folderCalls, type FolderCalls } from "./copy-at"
 import { isAttachmentId, type AttachmentStore } from "./store"
 
-import type { AttachmentRef } from "@jrnxf/agents/chat/protocol"
+import type { AttachmentRef } from "@jrnxf/tiller/chat/protocol"
 
 import type { DriverFile } from "../queue/types"
 

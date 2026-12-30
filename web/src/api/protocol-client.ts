@@ -1,48 +1,77 @@
 // The client of a thread source that speaks the thread protocol (protocol
-// 5.4, 5.5, 5.8 and 5.11): a runner, a hub, or the fake source of a dev
+// 5.4, 5.5, 5.8 and 5.11): a runner, or the fake source of a dev
 // build. It sends the `Protocol-Version` header on each request, and the
 // cursor of a stream in the `Last-Event-ID` header, as the runner reads it.
 import {
+  addRepository,
+  approveGitCommands,
+  approveSetup,
   parseSseFrame,
+  readGitCommandApprovals,
+  readGitCommands,
   readLimits,
   readProviders,
-} from "@jrnxf/agents/chat/client"
+  readRepositories,
+  removeRepository,
+} from "@jrnxf/tiller/chat/client"
 import {
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
-  REFUSAL,
-  commandAnswerSchema,
+  ICON_MAX_BYTES,
+  iconTypeOf,
+  receiptSchema,
+  folderCommandsAnswerSchema,
   fileAnswerSchema,
   SessionGoneError,
+  automationDraftAnswerSchema,
   sourceInfoSchema,
   threadSummarySchema,
   uploadAnswerSchema,
   type AttachmentRef,
+  type AutomationDraftAnswer,
+  type AutomationDraftRequest,
   type Command,
-  type CommandAnswer,
+  type Receipt,
   historyPageSchema,
   VIEW_TAIL,
+  COMMANDS_HEADER,
+  COMMANDS_ON_CHANGE,
   type Cursor,
   type FileAnswer,
+  type GitCommand,
+  type GitCommandApproval,
+  type GitCommandList,
   type HistoryPage,
   type PlanLimits,
   type ProviderInfo,
+  type Repository,
   type SessionFrame,
   type ArchivedFilter,
   type SessionSource,
+  type SlashCommand,
   type SourceInfo,
   type ThreadSummary,
   terminalCreatedSchema,
   terminalFrameSchema,
   terminalListSchema,
+  newThreadAnswerSchema,
+  type NewThreadFacts,
+  threadHomeAnswerSchema,
+  type ThreadHome,
   type TerminalFrame,
   type TerminalRow,
   type TerminalSize,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
 /** Answers one request: `fetch` of the network, or a source in the page. */
 export type ProtocolFetch = (request: Request) => Promise<Response>
+
+/**
+ * What a command gets back: the receipt of the runner, or `waiting` for a
+ * message that waits on this device (`./outbox.ts`).
+ */
+export type CommandAnswer = Receipt | { command: string; state: "waiting" }
 
 export type ProtocolClient = {
   info(): Promise<SourceInfo>
@@ -53,22 +82,64 @@ export type ProtocolClient = {
    */
   limits(): Promise<PlanLimits[]>
   /**
+   * The repository list of the runner, with its trust marks
+   * (`GET /v1/repositories`). Null for a source with no list: an older
+   * runner.
+   */
+  repositories(): Promise<Repository[] | null>
+  /**
+   * Adds a folder to the list of the runner, and sets its mark with
+   * `trust` (`POST /v1/repositories`). Only the socket of the Mac takes it.
+   * A non-2xx answer throws a `RepositoryRefusal`.
+   */
+  addRepository(folder: string, trust: boolean): Promise<Repository>
+  /**
+   * Takes a row off the list of the runner, with its mark (`DELETE
+   * /v1/repositories/:id`). Only the socket of a machine takes it.
+   */
+  removeRepository(id: string): Promise<void>
+  /**
+   * Approves the setup script of a row by its hash (`PATCH
+   * /v1/repositories/:id`, runner issue 30). Only the socket of the Mac
+   * takes it. A non-2xx answer throws a `RepositoryRefusal`.
+   */
+  approveSetup(id: string, hash: string): Promise<Repository>
+  /**
+   * The shell settings of the repository of a folder (`GET
+   * /v1/repository-commands`, runner spec 5.11). Null for a source with no
+   * such path: an older runner. Only the socket of the Mac
+   * answers, so the screen offers "Review" only when this is not null.
+   */
+  gitCommands(folder: string): Promise<GitCommandList | null>
+  /**
+   * Approves the texts that the screen showed (`POST
+   * /v1/repository-commands`). A non-2xx answer throws a
+   * `RepositoryRefusal`: 409 `command_changed`, 400 `command_blocked`.
+   */
+  approveGitCommands(
+    folder: string,
+    commands: readonly Pick<GitCommand, "key" | "file" | "value" | "files">[],
+  ): Promise<GitCommandList>
+  /**
+   * Each approval of the runner (`GET /v1/repository-commands`), for the
+   * time of a text approved before. Null for a source with no such path.
+   */
+  gitCommandApprovals(): Promise<GitCommandApproval[] | null>
+  /**
    * The summaries of the threads of the source: those out of the archive,
    * or only the archived ones with `only` (protocol 5.21).
    */
   threads(archived?: ArchivedFilter): Promise<ThreadSummary[]>
   /**
-   * Sends a command, and gives back its receipt. A hub answers a command
-   * for a runner whose line is closed with `waiting`: the command waits in
-   * its mailbox, and the receipt comes later (protocol 5.5 and 5.6).
+   * What a new thread on the machine can take (`GET /v1/new-thread`, thread
+   * protocol 5.28). Null: the runner is too old to say.
+   */
+  newThreadFacts(signal?: AbortSignal): Promise<NewThreadFacts | null>
+  /**
+   * Sends a command, and gives back its receipt. `waiting`: a message for a
+   * machine that is away waits on this device (`./outbox.ts`).
    */
   command(command: Command): Promise<CommandAnswer>
-  /**
-   * Takes back a command that waits in the mailbox of the hub, or removes
-   * one that the runner refused (`DELETE /v1/threads/:thread/mailbox/:command`).
-   * A command that the hub sent throws `mailbox_sent`.
-   */
-  takeBack(thread: string, command: string): Promise<void>
   /**
    * The source of one thread for the chat stream. It opens with the tail of
    * the view (`tail=1`, thread protocol 5.13). A source that does not know
@@ -85,11 +156,45 @@ export type ProtocolClient = {
     signal?: AbortSignal,
   ): Promise<HistoryPage>
   /**
+   * Reads a sentence into a draft of an automation (`POST
+   * /v1/automations/draft`, automations spec 5.13). It saves nothing. An
+   * abort ends the read on the runner too.
+   */
+  automationDraft(
+    request: AutomationDraftRequest,
+    signal?: AbortSignal,
+  ): Promise<AutomationDraftAnswer>
+  /**
    * The best files of the thread's folder for `q`, for the @ list
    * (`GET /v1/threads/:thread/files`, thread protocol 5.25). A source with
    * no such path gives no files.
    */
   files(thread: string, q: string, signal?: AbortSignal): Promise<FileAnswer>
+  /**
+   * The same list for a folder that has no thread yet, for the new thread
+   * page (`GET /v1/folder-files`, thread protocol 5.27).
+   */
+  folderFiles(
+    folder: string,
+    q: string,
+    signal?: AbortSignal,
+  ): Promise<FileAnswer>
+  /**
+   * The last slash commands of a provider in a folder (`GET
+   * /v1/folder-commands`, thread protocol 5.27). Null: a thread with no
+   * folder. A source with no such path gives none.
+   */
+  folderCommands(
+    provider: string,
+    folder: string | null,
+    signal?: AbortSignal,
+  ): Promise<SlashCommand[]>
+  /**
+   * The own folder of a thread with no folder, with its count of files
+   * (`GET /v1/threads/:thread/home`, no-folder threads spec 4.3). Null for a
+   * thread that has none, and for a source that is too old to say.
+   */
+  threadHome(thread: string, signal?: AbortSignal): Promise<ThreadHome | null>
   /**
    * Sends the bytes of a file (`POST /v1/attachments`), and gives back the
    * reference that a draft holds.
@@ -103,8 +208,7 @@ export type ProtocolClient = {
   /**
    * A file of a message, for the screen (`GET /v1/attachments/:id`). With
    * `bytes` false the read stops at the answer: a file of 50 MiB is not
-   * read to show its chip. A file that the hub names and the Mac has not
-   * sent yet is `pending` (hub copy issue 11).
+   * read to show its chip.
    */
   attachmentFile(
     id: string,
@@ -112,8 +216,14 @@ export type ProtocolClient = {
     signal?: AbortSignal,
   ): Promise<AttachmentFile>
   /**
+   * The icon of a repository, an SVG (`GET /v1/repository-icon`). Null when
+   * the machine has none, or one that is too large. The machine is not
+   * trusted: only an `<img>` may show it.
+   */
+  repositoryIcon(repository: string, signal: AbortSignal): Promise<Blob | null>
+  /**
    * The terminals of a thread (runner spec 5.17). Only the socket of a
-   * runner serves them: a hub answers 404.
+   * runner serves them: a door answers 404.
    */
   terminals: TerminalClient
 }
@@ -139,9 +249,7 @@ export type TerminalClient = {
 }
 
 /** What `attachmentFile` found. `blob` is null when no bytes were asked. */
-export type AttachmentFile =
-  | { state: "held"; blob: Blob | null }
-  | { state: "pending" }
+type AttachmentFile = { blob: Blob | null }
 
 /** An error answer of the source: `{code, message}`. */
 export class ProtocolError extends Error {
@@ -173,9 +281,30 @@ async function failure(response: Response): Promise<ProtocolError> {
       )
 }
 
-/** The SSE messages of a body, as name, id and data. */
+/** The bytes of a body, or null for more than `limit`. */
+async function readUpTo(
+  response: Response,
+  limit: number,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (response.body === null) return new Uint8Array()
+  const parts: Uint8Array<ArrayBuffer>[] = []
+  let size = 0
+  for await (const part of response.body) {
+    size += part.byteLength
+    // The break of the loop ends the body.
+    if (size > limit) return null
+    parts.push(part)
+  }
+  return new Uint8Array(await new Blob(parts).arrayBuffer())
+}
+
+/**
+ * The SSE messages of a body, as name, id and data. `heard` runs for each
+ * part of the body, so for a keepalive too.
+ */
 async function* messages(
   body: ReadableStream<Uint8Array>,
+  heard?: () => void,
 ): AsyncGenerator<{ name: string; id: string | null; data: string }> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
@@ -184,6 +313,7 @@ async function* messages(
     for (;;) {
       const chunk = await reader.read()
       if (chunk.done) return
+      heard?.()
       buffer += decoder.decode(chunk.value, { stream: true })
       for (let cut = buffer.indexOf("\n\n"); cut !== -1;) {
         const message = buffer.slice(0, cut)
@@ -207,8 +337,13 @@ async function* messages(
 
 export function makeProtocolClient(
   send: ProtocolFetch,
-  base = "http://source.invalid",
+  how: {
+    base?: string
+    /** The source sends a keepalive on each quiet stream. */
+    keepalive?: boolean
+  } = {},
 ): ProtocolClient {
+  const { base = "http://source.invalid", keepalive = false } = how
   const request = (
     path: string,
     init: RequestInit & { cursor?: Cursor | null } = {},
@@ -227,16 +362,47 @@ export function makeProtocolClient(
     return response.json()
   }
 
+  /** A file list. An older runner has no such path: no files. */
+  async function fileList(
+    path: string,
+    signal: AbortSignal | undefined,
+  ): Promise<FileAnswer> {
+    const response = await request(path, signal === undefined ? {} : { signal })
+    if (response.status === 404) return { files: [], truncated: false }
+    if (!response.ok) throw await failure(response)
+    return fileAnswerSchema.parse(await response.json())
+  }
+
   return {
     async info() {
       return sourceInfoSchema.parse(await json("/v1/info"))
     },
     providers: () => readProviders(request),
     limits: () => readLimits(request),
+    repositories: () => readRepositories(request),
+    addRepository: (folder, trust) => addRepository(request, folder, trust),
+    removeRepository: (id) => removeRepository(request, id),
+    approveSetup: (id, hash) => approveSetup(request, id, hash),
+    gitCommands: (folder) => readGitCommands(request, folder),
+    approveGitCommands: (folder, commands) =>
+      approveGitCommands(request, folder, commands),
+    gitCommandApprovals: () => readGitCommandApprovals(request),
     async threads(archived = "exclude") {
       const path =
         archived === "only" ? "/v1/threads?archived=only" : "/v1/threads"
       return listSchema.parse(await json(path)).threads
+    },
+    async newThreadFacts(signal) {
+      const response = await request(
+        "/v1/new-thread",
+        signal === undefined ? {} : { signal },
+      )
+      if (response.status === 404) {
+        await response.body?.cancel()
+        return null
+      }
+      if (!response.ok) throw await failure(response)
+      return newThreadAnswerSchema.parse(await response.json()).facts
     },
     async command(command) {
       const answer = await json(
@@ -247,14 +413,16 @@ export function makeProtocolClient(
           body: JSON.stringify(command),
         },
       )
-      return commandAnswerSchema.parse(answer)
+      return receiptSchema.parse(answer)
     },
-    async takeBack(thread, command) {
-      const response = await request(
-        `/v1/threads/${encodeURIComponent(thread)}/mailbox/${encodeURIComponent(command)}`,
-        { method: "DELETE" },
-      )
-      if (!response.ok) throw await failure(response)
+    async automationDraft(sentence, signal) {
+      const answer = await json("/v1/automations/draft", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(sentence),
+        ...(signal === undefined ? {} : { signal }),
+      })
+      return automationDraftAnswerSchema.parse(answer)
     },
     async upload(file, name, signal) {
       const body = await json(
@@ -278,15 +446,37 @@ export function makeProtocolClient(
       )
       return historyPageSchema.parse(page)
     },
-    async files(thread, q, signal) {
-      const response = await request(
+    files: (thread, q, signal) =>
+      fileList(
         `/v1/threads/${encodeURIComponent(thread)}/files?q=${encodeURIComponent(q)}`,
+        signal,
+      ),
+    folderFiles: (folder, q, signal) =>
+      fileList(
+        `/v1/folder-files?${new URLSearchParams({ folder, q }).toString()}`,
+        signal,
+      ),
+    async folderCommands(provider, folder, signal) {
+      const query = new URLSearchParams({
+        provider,
+        ...(folder === null ? {} : { folder }),
+      })
+      const response = await request(
+        `/v1/folder-commands?${query.toString()}`,
         signal === undefined ? {} : { signal },
       )
-      // An old runner or a hub with no such path: no files, only threads.
-      if (response.status === 404) return { files: [], truncated: false }
+      if (response.status === 404) return []
       if (!response.ok) throw await failure(response)
-      return fileAnswerSchema.parse(await response.json())
+      return folderCommandsAnswerSchema.parse(await response.json()).commands
+    },
+    async threadHome(thread, signal) {
+      const response = await request(
+        `/v1/threads/${encodeURIComponent(thread)}/home`,
+        signal === undefined ? {} : { signal },
+      )
+      if (response.status === 404) return null
+      if (!response.ok) throw await failure(response)
+      return threadHomeAnswerSchema.parse(await response.json()).home
     },
     async attachmentText(id, signal) {
       const response = await request(
@@ -301,18 +491,30 @@ export function makeProtocolClient(
         `/v1/attachments/${encodeURIComponent(id)}`,
         signal === undefined ? {} : { signal },
       )
-      if (!response.ok) {
-        const error = await failure(response)
-        if (error.code === REFUSAL.filePending) return { state: "pending" }
-        throw error
-      }
-      if (bytes) return { state: "held", blob: await response.blob() }
+      if (!response.ok) throw await failure(response)
+      if (bytes) return { blob: await response.blob() }
       await response.body?.cancel().catch(() => undefined)
-      return { state: "held", blob: null }
+      return { blob: null }
+    },
+    async repositoryIcon(repository, signal) {
+      const response = await request(
+        `/v1/repository-icon?repository=${encodeURIComponent(repository)}`,
+        { signal },
+      )
+      if (response.status === 404) {
+        await response.body?.cancel().catch(() => undefined)
+        return null
+      }
+      if (!response.ok) throw await failure(response)
+      const bytes = await readUpTo(response, ICON_MAX_BYTES)
+      // The type is not the one of the answer: the page draws it as an image.
+      return bytes === null
+        ? null
+        : new Blob([bytes], { type: iconTypeOf(bytes) ?? "image/svg+xml" })
     },
     thread(id) {
       return {
-        async *subscribe(from, signal): AsyncGenerator<SessionFrame> {
+        async *subscribe(from, signal, heard): AsyncGenerator<SessionFrame> {
           // The tail goes with each request: a cursor wins over it, and a
           // reset then sends the tail of the new log.
           const response = await request(
@@ -320,7 +522,10 @@ export function makeProtocolClient(
             {
               cursor: from,
               signal,
-              headers: { accept: "text/event-stream" },
+              headers: {
+                accept: "text/event-stream",
+                [COMMANDS_HEADER]: COMMANDS_ON_CHANGE,
+              },
             },
           )
           if (!response.ok) {
@@ -332,7 +537,8 @@ export function makeProtocolClient(
             throw error
           }
           if (response.body === null) return
-          for await (const message of messages(response.body)) {
+          const parts = messages(response.body, keepalive ? heard : undefined)
+          for await (const message of parts) {
             const frame = parseSseFrame(message.name, message.id, message.data)
             if (frame !== null) yield frame
           }

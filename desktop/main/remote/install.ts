@@ -30,8 +30,10 @@ export type Probe = {
   agents: string[]
   /**
    * logind ends the processes of a session at logout
-   * (`KillUserProcesses=yes`). The runner stays in the session scope of the
-   * ssh login, so it stops at logout whether linger is on or off.
+   * (`KillUserProcesses=yes`). A runner that starts outside a user scope
+   * stays in the session scope of the ssh login, so it stops at logout
+   * whether linger is on or off. With linger on, the start puts it in a user
+   * scope (`start_runner`).
    */
   stopsAtLogout: boolean
 }
@@ -152,11 +154,133 @@ function binaryOf(version: string): string {
 }
 
 /**
+ * The command that tells a runner about this Mac (`home.ts`). Its input holds
+ * the private push key, so it is no script: `sh -s` would take the key as text
+ * of the script, and some shells keep a here-document in a file. The login
+ * shell of the host reads the words.
+ */
+export function homeCommand(version: string): string[] {
+  return [binaryOf(version), "home", "--json"]
+}
+
+/**
+ * A sh function that runs `"$1" start --json` and sets LINE and RC (runner
+ * issue 39). The line goes through the file `$2`, not a pipe: the detached
+ * runner holds no end of it open. On Linux with systemd-run and linger on, it runs it in a user
+ * scope under the user manager, so logind does not end the runner at logout,
+ * and prints `scope kept`. Each start gets its own unit name, as a second
+ * start with one name fails with "already loaded". With no XDG_RUNTIME_DIR, it
+ * takes the folder of the user under /run/user, which linger keeps. With
+ * linger off, the user manager stops after the last session and takes each
+ * scope with it, so the runner starts as before and the line is
+ * `scope no-linger`. When the user manager does not answer, or systemd-run
+ * fails before `start` runs (the inner shell writes a mark file first), the
+ * runner starts as before and the line is `scope none <error>`. A `start` that
+ * ran in the scope never runs twice.
+ */
+const START_RUNNER = `start_runner() {
+  if [ "$(uname -s)" = Linux ] && command -v systemd-run >/dev/null 2>&1; then
+    case "$(loginctl show-user "$(id -u)" --property=Linger --value 2>/dev/null)" in
+      yes)
+        if [ -z "\${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+          XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export XDG_RUNTIME_DIR
+        fi
+        if bus=$(systemctl --user show-environment 2>&1 >/dev/null) && mark=$(mktemp 2>/dev/null); then
+          rm -f "$mark"
+          systemd-run --user --scope --quiet --collect --unit="tiller-runner-$$-$(date +%s)" /bin/sh -c ': >"$1" && shift && exec "$1" start --json' sh "$mark" "$1" </dev/null >"$2"
+          RC=$?
+          LINE=$(cat "$2")
+          if [ -e "$mark" ]; then
+            rm -f "$mark"
+            printf 'scope kept\\n'
+            return
+          fi
+          bus="systemd-run did not start the runner (status $RC)."
+        fi
+        printf 'scope none %s\\n' "$(printf '%s\\n' "$bus" | grep . | tail -n 1)" ;;
+      no) printf 'scope no-linger\\n' ;;
+    esac
+  fi
+  "$1" start --json </dev/null >"$2"
+  RC=$?
+  LINE=$(cat "$2")
+}`
+
+/**
+ * Removes the old runner versions after a start that answers `up` (issue
+ * 23). It keeps the folder of this version, the newest other folder with
+ * a runner binary (the version before, so a step back needs no download),
+ * each folder whose binary a process still runs or that the start line
+ * names, and each folder that an install may still write: one with a
+ * download or a download error changed in the last 60 minutes, or one
+ * with no binary that changed in that time. Each install writes in its
+ * folder, so the time of a folder is the time of its last install. A
+ * folder name that is no version, and anything outside `versions/`,
+ * stays. With no process list the script removes nothing. The store is in
+ * the data folder of runner spec 5.2, so no thread goes.
+ */
+const PRUNE = `# Whether a process runs the binary $1: its path in the arguments (the
+# runner starts its server by its own executable path), or its executable
+# on Linux.
+runs() {
+  case "$PS" in *"$1"*) return 0 ;; esac
+  case "$EXES" in *"
+$1
+"*) return 0 ;; esac
+  return 1
+}
+# Whether the path $1 changed in the last 60 minutes. A find that cannot
+# tell counts as yes.
+fresh() {
+  [ -e "$1" ] || return 1
+  recent=$(find "$1" -prune -mmin -60 2>/dev/null) || return 0
+  [ -n "$recent" ]
+}
+# Whether an install may still write in the folder $1.
+busy() {
+  fresh "$1/tiller-runner.part" || fresh "$1/fetch.err" && return 0
+  [ -x "$1/tiller-runner" ] && return 1
+  fresh "$1"
+}
+prune() {
+  PS=$(ps -eo args= 2>/dev/null) || return 0
+  [ -n "$PS" ] || return 0
+  EXES="
+"
+  for exe in /proc/[0-9]*/exe; do
+    path=$(readlink "$exe" 2>/dev/null) && EXES="$EXES$path
+"
+  done
+  before=""
+  for name in $(ls -t "$HOME/${REMOTE_FOLDER}/versions" 2>/dev/null); do
+    case "$name" in
+      ''|*[!0-9A-Za-z.+-]*) continue ;;
+      "$VERSION") continue ;;
+    esac
+    old="$HOME/${REMOTE_FOLDER}/versions/$name"
+    [ -d "$old" ] && [ ! -L "$old" ] || continue
+    if [ -z "$before" ] && [ -f "$old/tiller-runner" ] && [ -x "$old/tiller-runner" ]; then
+      before=$name
+      continue
+    fi
+    case "$START" in *"/versions/$name/tiller-runner"*) continue ;; esac
+    busy "$old" && continue
+    real="$(cd "$old" 2>/dev/null && pwd -P)/tiller-runner"
+    if runs "$old/tiller-runner" || runs "$real"; then continue; fi
+    rm -rf "$old" && printf 'pruned %s\\n' "$name"
+  done
+  return 0
+}`
+
+/**
  * Downloads the binary of `version` and SHA256SUMS, checks the line of the
- * asset, sets mode 700, puts it in place, then runs `start --json`. A file
+ * asset, sets mode 700, puts it in place, then runs `start --json`. After a
+ * start that answers `up`, it removes the old versions (PRUNE). A file
  * that passes the check is not downloaded again. Lines of the form
- * `step <name>` and `fail <kind> <text>` tell the app where it is. The last
- * line is the JSON line of `start`.
+ * `step <name>` and `fail <kind> <text>` tell the app where it is, and a
+ * line `pruned <version>` names each removed version. The last line is the
+ * JSON line of `start`.
  */
 export function installScript(options: {
   version: string
@@ -235,8 +359,16 @@ else
   mv -f "$DIR/tiller-runner.part" "$BIN"
 fi
 rm -f "$DIR/check.sum" "$DIR/fetch.err"
+${PRUNE}
 printf 'step start\\n'
-exec "$BIN" start --json
+${START_RUNNER}
+# Two starts can run at once, so each one has a file of its own.
+start_runner "$BIN" "$DIR/start.$$.out"
+START=$LINE
+rm -f "$DIR/start.$$.out"
+case "$START" in *'"status":"up"'*) PRUNED=$(prune) && [ -n "$PRUNED" ] && printf '%s\\n' "$PRUNED" ;; esac
+printf '%s\\n' "$START"
+exit "$RC"
 `
 }
 
@@ -254,8 +386,19 @@ export function versionOf(binary: string): string | null {
   return VERSION.test(version) ? version : null
 }
 
-/** Runs `start --json` with the binary of `version`, as Reconnect does. */
-export function startScript(version: string): string {
+/**
+ * The start of a runner for its connection (`tunnel.ts`): the start script,
+ * then a wait for the end of stdin. The wait keeps ssh open, and the end of
+ * the app closes stdin.
+ */
+export const tunnelScript = (version: string) =>
+  startScript(version, `[ "$RC" -eq 0 ] || exit "$RC"\nexec cat >/dev/null`)
+
+/**
+ * Runs `start --json` with the binary of `version`, as Reconnect does. `end`
+ * runs after the start line.
+ */
+export function startScript(version: string, end = 'exit "$RC"'): string {
   const bin = binaryOf(version)
   return `set -u
 [ -n "\${HOME:-}" ] || { printf 'fail other HOME is not set.\\n'; exit 3; }
@@ -263,7 +406,12 @@ if [ ! -x ${bin} ]; then
   printf 'fail missing The runner is not on the host.\\n'
   exit 3
 fi
-exec ${bin} start --json
+${START_RUNNER}
+OUT="$(dirname ${bin})/start.$$.out"
+start_runner ${bin} "$OUT"
+rm -f "$OUT"
+printf '%s\\n' "$LINE"
+${end}
 `
 }
 
@@ -302,21 +450,58 @@ stop_runner() {
 }`
 
 /**
+ * Removes the service that a runner installed itself for an automation (no
+ * server spec 5.8). It comes before the stop: a service that stays starts the
+ * runner again at the next boot, with nobody who knows of it. An older version
+ * does not know the command and prints its usage. A service of the owner
+ * stays, and the stop then says so.
+ */
+const REMOVE_SERVICE = `remove_service() {
+  for bin in "$ROOT"/versions/*/tiller-runner; do
+    [ -x "$bin" ] || continue
+    line=$("$bin" service remove --added --json 2>/dev/null </dev/null)
+    case "$line" in
+      *'"ok":true'*) return 0 ;;
+      *'"error":"Usage:'*) ;;
+      *) printf 'fail stop %s\\n' "\${line:-The remove of the service by $bin printed nothing.}"; exit 3 ;;
+    esac
+  done
+  return 0
+}`
+
+/**
+ * The runner forgets this Mac and the push key of it (no server spec 5.7).
+ * Only a runner that runs can do it, so it comes before the stop. It names the
+ * version that this Mac told of itself: an older one takes the word as a start.
+ */
+const leaveHome = (version: string | null) =>
+  version === null
+    ? ""
+    : `line=$(printf '{"leave":true}' | ${binaryOf(version)} home --json 2>/dev/null)
+case "$line" in *'"ok":true'*) printf 'left home\\n' ;; esac`
+
+/**
  * Stops the runner, then removes the runner binaries. The data folder, with
  * the store, stays. `removed` comes only after a checked stop.
  */
-export const REMOVE_SCRIPT = `set -u
+export const removeScript = (homeVersion: string | null) => `set -u
 [ -n "\${HOME:-}" ] || { printf 'fail other HOME is not set.\\n'; exit 3; }
+${leaveHome(homeVersion)}
 ${STOP_LOOP}
+${REMOVE_SERVICE}
+remove_service
 stop_runner
 rm -rf "$ROOT"
 printf 'removed\\n'
 `
 
 /** Stops the runner and leaves its binaries, before the app forgets it. */
-export const STOP_SCRIPT = `set -u
+export const stopScript = (homeVersion: string | null) => `set -u
 [ -n "\${HOME:-}" ] || { printf 'fail other HOME is not set.\\n'; exit 3; }
+${leaveHome(homeVersion)}
 ${STOP_LOOP}
+${REMOVE_SERVICE}
+remove_service
 stop_runner
 exit 0
 `
@@ -341,6 +526,11 @@ export const startLineSchema = z.discriminatedUnion("status", [
       .union([z.literal(-1), z.literal(0), z.literal(1)])
       .nullable()
       .default(null),
+    // What a reboot does to the automations. An older runner does not say.
+    atReboot: z.enum(["starts", "stops"]).nullable().default(null),
+    lostEnv: z.array(z.string()).default([]),
+    // Whether the command of the runner knows `home --json`.
+    takesHome: z.boolean().default(false),
   }),
   z.object({
     ok: z.literal(true),
@@ -361,19 +551,40 @@ export type StartLine = z.infer<typeof startLineSchema>
  * line of `start`.
  */
 export type ScriptOutput = {
+  /** The runner forgot the home, with its push key (`leaveHome`). */
+  leftHome: boolean
   fail: { kind: string; text: string } | null
   start: StartLine | null
   /** A JSON line of `start` with `ok: false`, or one with a wrong shape. */
   startError: string | null
+  /**
+   * Where the start ran on Linux with systemd-run: in a user scope with
+   * linger on (`kept`), outside one with linger off (`no-linger`), outside
+   * one as the user manager did not answer (`none`), or null with no
+   * systemd-run or no linger answer.
+   */
+  scope: "kept" | "no-linger" | "none" | null
+  /** The last line of the user manager probe, or the status of systemd-run. */
+  scopeError: string | null
 }
 
 export function parseScript(stdout: string): ScriptOutput {
+  let leftHome = false
   let fail: ScriptOutput["fail"] = null
   let start: StartLine | null = null
   let startError: string | null = null
+  let scope: ScriptOutput["scope"] = null
+  let scopeError: string | null = null
   for (const raw of stdout.split("\n")) {
     const line = raw.trim()
-    if (line.startsWith("fail ")) {
+    if (line === "scope kept" || line === "scope no-linger") {
+      scope = line === "scope kept" ? "kept" : "no-linger"
+    } else if (line === "scope none" || line.startsWith("scope none ")) {
+      scope = "none"
+      scopeError = line.slice("scope none".length).trim() || null
+    } else if (line === "left home") {
+      leftHome = true
+    } else if (line.startsWith("fail ")) {
       const rest = line.slice(5)
       const space = rest.indexOf(" ")
       fail =
@@ -399,5 +610,5 @@ export function parseScript(stdout: string): ScriptOutput {
       }
     }
   }
-  return { fail, start, startError }
+  return { leftHome, fail, start, startError, scope, scopeError }
 }

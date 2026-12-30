@@ -45,7 +45,7 @@ The owner picked a command that they name, as Zed and T3 Code offer (spec sectio
 - A cut stderr tail with no newline in it shows nothing: the cut can split a key, and the scrub cannot find a part of one. Values of the environment under 8 characters stay out of the scrub, as before: they match common words (`1`, `true`, `debug`), and an API key is longer.
 - The store step of this issue is version 11: main took each number before it while the branch was open. A step runs by its place in the list, so a dev store from an earlier build of this branch skipped a step of main. Delete such a store. It opens, but it is broken.
 - The two lines in `runner/server/server.ts` that serve `/v1/commands` and pass the agents to `GET /v1/providers` wait for the release of a claim on that file. The logic is in `runner/server/runner-commands.ts`.
-- The dev variable `AGENTS_RUNNER_ACP_AGENTS` of issue 09 is gone: the store replaces it.
+- The dev variable `TILLER_RUNNER_ACP_AGENTS` of issue 09 is gone: the store replaces it.
 
 ## Follow-ups
 

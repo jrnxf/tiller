@@ -12,7 +12,7 @@ import {
   type LogCursor,
   type OpenState,
   type ThreadState,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 import type { Store } from "../store/store"
 import type { HostFrame, ThreadHost } from "./host"

@@ -5,6 +5,16 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
+/**
+ * True inside a sheet or a drawer. Base UI drops the backdrop of a dialog that
+ * opens inside another one. That is right over a centered dialog, which has
+ * dimmed the whole screen already. But a sheet or a drawer covers only part of
+ * the screen, so a dialog opened from one draws its own backdrop, or the sheet
+ * behind it stays bright. Each dialog sets it back to false, so only a sheet
+ * or a drawer turns it on, and a hand-built popup keeps the default.
+ */
+const NestedBackdropContext = React.createContext(false)
+
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
 }
@@ -28,8 +38,9 @@ function DialogOverlay({
   return (
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
+      forceRender={React.useContext(NestedBackdropContext)}
       className={cn(
-        "fixed inset-0 isolate z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 isolate z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:pointer-events-none data-closed:animate-out data-closed:fade-out-0",
         className,
       )}
       {...props}
@@ -54,13 +65,13 @@ function DialogContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:pointer-events-none data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           container && "absolute",
           className,
         )}
         {...props}
       >
-        {children}
+        <NestedBackdropContext value={false}>{children}</NestedBackdropContext>
         {showCloseButton && (
           <DialogPrimitive.Close
             data-slot="dialog-close"
@@ -97,12 +108,12 @@ function DialogWideContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          "fixed inset-0 z-50 flex flex-col overflow-hidden bg-background text-sm text-foreground shadow-2xl duration-200 ease-out outline-none md:inset-4 md:rounded-xl md:ring-1 md:ring-foreground/15 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-[0.98] data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-[0.98]",
+          "fixed inset-0 z-50 flex flex-col overflow-hidden bg-background text-sm text-foreground shadow-2xl duration-200 ease-out outline-none md:inset-4 md:rounded-xl md:ring-1 md:ring-foreground/15 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-[0.98] data-closed:pointer-events-none data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-[0.98]",
           className,
         )}
         {...props}
       >
-        {children}
+        <NestedBackdropContext value={false}>{children}</NestedBackdropContext>
       </DialogPrimitive.Popup>
     </DialogPortal>
   )
@@ -186,4 +197,5 @@ export {
   DialogTitle,
   DialogTrigger,
   DialogWideContent,
+  NestedBackdropContext,
 }

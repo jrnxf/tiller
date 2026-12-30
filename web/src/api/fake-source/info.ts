@@ -1,6 +1,6 @@
 // `GET /v1/info`: what the source is. It takes any protocol version, as the
 // app reads the versions here.
-import { PROTOCOL_VERSION, sourceInfoSchema } from "@jrnxf/agents/chat/protocol"
+import { PROTOCOL_VERSION, sourceInfoSchema } from "@jrnxf/tiller/chat/protocol"
 
 import type { FakeModule } from "./http"
 

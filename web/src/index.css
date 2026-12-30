@@ -15,6 +15,16 @@
   }
 }
 
+/* streamdown fills its word fades `both`. Each keyframe ends on the value
+   the word has anyway, so a forward fill shows nothing, but it keeps every
+   finished fade alive: a long answer holds thousands, and each new delta
+   pays for them. `backwards` keeps the hold before a delayed start and lets
+   a finished fade go. */
+[data-sd-animate],
+[data-sd-animate-marker]::marker {
+  animation-fill-mode: backwards;
+}
+
 /* Fonts: Latin subsets only. The build preloads both files (preload-fonts.ts)
    and adds a size-matched fallback face for each (fontaine, vite.config.ts). */
 @font-face {
@@ -62,6 +72,11 @@
   --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
+  /* The quiet text of the sidebar (the tokens are at :root). */
+  --color-sidebar-title: var(--sidebar-title);
+  --color-sidebar-title-open: var(--sidebar-title-open);
+  --color-sidebar-title-new: var(--sidebar-title-new);
+  --color-sidebar-icon: var(--sidebar-icon);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -157,6 +172,17 @@
       opacity: 0;
     }
   }
+  /* The tiller leaf of a running turn: opacity only, so it never moves. */
+  --animate-leaf-pulse: leaf-pulse 1.6s ease-in-out infinite;
+  @keyframes leaf-pulse {
+    0%,
+    100% {
+      opacity: 0.45;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
   /* The quiet live dot of Home: no ring and no scale, only a slow fade. */
   @keyframes live-pulse {
     0%,
@@ -175,16 +201,6 @@
     55%,
     100% {
       opacity: 0;
-    }
-  }
-  @keyframes bar-in {
-    from {
-      opacity: 0;
-      transform: translateY(6px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
     }
   }
 }
@@ -221,7 +237,19 @@
   --border-strong: oklch(0.86 0 0);
   --sidebar: oklch(0.985 0 0);
   /* The selected thin row of the sidebar. */
-  --sidebar-accent: oklch(0.948 0 0);
+  --sidebar-accent: oklch(0.935 0 0);
+  /* The text of the sidebar steps back, so a row with news stands out: a
+     title at rest, of the open row, and with news. Then the small text, on
+     the sidebar and on the open row, and the icons. Each text keeps a
+     contrast of 4.5 on its own background. */
+  --sidebar-title: oklch(0.46 0 0);
+  --sidebar-title-open: oklch(0.28 0 0);
+  --sidebar-title-new: oklch(0.2 0 0);
+  --sidebar-small: oklch(0.53 0 0);
+  --sidebar-small-open: oklch(0.49 0 0);
+  --sidebar-icon: oklch(0.6 0 0);
+  --sidebar-live: oklch(0.5 0.13 255);
+  --sidebar-attn: oklch(0.52 0.11 80);
   /* The segmented control: the pressed segment. */
   --seg-on: oklch(1 0 0);
   /* The states: working, needs you, passed, failed. */
@@ -291,17 +319,6 @@
   --link: var(--foreground);
   /* A selected row: the same fill as the selected thin row. */
   --selected: var(--sidebar-accent);
-
-  /* The agent diagram: the neutral ink of the console, no hue. */
-  --dg-paper: oklch(0.985 0 0);
-  --dg-node: oklch(1 0 0);
-  --dg-ink: oklch(0.145 0 0);
-  --dg-muted: oklch(0.47 0 0);
-  --dg-soft: oklch(0.5 0 0);
-  --dg-rule: oklch(0.87 0 0);
-  --dg-accent: oklch(0.205 0 0);
-  --dg-tint: oklch(0.97 0 0);
-  --dg-tag: oklch(0.82 0 0);
 }
 
 /* The native controls and scroll bars follow the theme too. The tokens that
@@ -320,7 +337,15 @@
   --border: oklch(1 0 0 / 10%);
   --border-strong: oklch(1 0 0 / 16%);
   --sidebar: oklch(0.17 0 0);
-  --sidebar-accent: oklch(0.25 0 0);
+  --sidebar-accent: oklch(0.265 0 0);
+  --sidebar-title: oklch(0.67 0 0);
+  --sidebar-title-open: oklch(0.82 0 0);
+  --sidebar-title-new: oklch(0.9 0 0);
+  --sidebar-small: oklch(0.6 0 0);
+  --sidebar-small-open: oklch(0.68 0 0);
+  --sidebar-icon: oklch(0.55 0 0);
+  --sidebar-live: oklch(0.7 0.12 252);
+  --sidebar-attn: oklch(0.8 0.12 90);
   --seg-on: oklch(0.36 0 0);
   --live: oklch(0.8 0.11 250);
   --live-dot: oklch(0.72 0.15 250);
@@ -360,16 +385,46 @@
   --merged: oklch(0.71 0.16 293);
   --tool: oklch(0.71 0.14 255);
   --track: oklch(0.23 0 0);
+}
 
-  --dg-paper: oklch(0.17 0 0);
-  --dg-node: oklch(0.205 0 0);
-  --dg-ink: oklch(0.985 0 0);
-  --dg-muted: oklch(0.72 0 0);
-  --dg-soft: oklch(0.66 0 0);
-  --dg-rule: oklch(1 0 0 / 16%);
-  --dg-accent: oklch(0.922 0 0);
-  --dg-tint: oklch(0.25 0 0);
-  --dg-tag: oklch(1 0 0 / 22%);
+/* The dark themes (DARK_THEMES of desktop/contract.ts). `.dark` above is
+   Ink, the near-black theme. Charcoal and Smoke change only the surfaces.
+   public/theme.js sets data-dark-theme before the first paint. --page of
+   each one is in DARK_PAGE_COLORS of the contract, for the desktop window. */
+.dark[data-dark-theme="charcoal"] {
+  /* One flat grey across the sidebar and the main pane. */
+  --page: #171717;
+  --bg: #181818;
+  --card: #1c1c1c;
+  --muted: #262626;
+  --subtle: #171717;
+  --sidebar: #171717;
+  --sidebar-accent: #2a2a2a;
+  --popover: #1f1f1f;
+  --secondary: #262626;
+  --accent: #262626;
+  --seg-on: #333333;
+  --border: oklch(1 0 0 / 8%);
+}
+
+.dark[data-dark-theme="smoke"] {
+  /* A soft grey main pane, framed by a lighter sidebar. */
+  --page: #202020;
+  --bg: #191919;
+  --card: #232323;
+  --muted: #2c2c2c;
+  --subtle: #202020;
+  --sidebar: #202020;
+  --sidebar-accent: #303030;
+  /* A lighter sidebar needs lighter small text for the same contrast. */
+  --sidebar-title: oklch(0.69 0 0);
+  --sidebar-small: oklch(0.63 0 0);
+  --sidebar-icon: oklch(0.58 0 0);
+  --popover: #262626;
+  --secondary: #2c2c2c;
+  --accent: #2c2c2c;
+  --seg-on: #3a3a3a;
+  --border: oklch(1 0 0 / 9%);
 }
 
 @layer base {
@@ -427,11 +482,6 @@
 /* The 11px of the meta text of the sidebar: the state word and its age. */
 @utility meta-size {
   font-size: 0.6875rem;
-}
-
-/* The 10.5px of the place chip of a thin row ("Mac", "Host"). */
-@utility chip-size {
-  font-size: 0.65625rem;
 }
 
 /* The dashed ring of a running thin row: 1.25px, in the color of its text.
@@ -515,6 +565,17 @@
 }
 
 @layer components {
+  /* The parts that the sidebar shares with other screens (the place, the
+     state, the quota) take its quiet text here, so they need no variant. */
+  [data-slot="sidebar"] {
+    --muted-foreground: var(--sidebar-small);
+    --live: var(--sidebar-live);
+    --attn: var(--sidebar-attn);
+  }
+  [data-slot="sidebar"] [data-slot="thin-row"][data-selected] {
+    --muted-foreground: var(--sidebar-small-open);
+  }
+
   /* ------------------------------------------------------------------
    The review page around the mocks. Plain CSS, quiet sans.
 ------------------------------------------------------------------ */
@@ -811,8 +872,117 @@
     background: var(--foreground);
     animation: caret-blink 1s steps(1) infinite;
   }
-  .bar-in {
-    animation: bar-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
+
+  /* The light of a live label (components/ai/shimmer.tsx). It draws the
+     sweep of the shadcn shimmer utility, but moves only by transform, so
+     Chrome runs it on the compositor. The shimmer utility moves the
+     background position, which recalcs the style of each frame.
+
+     A copy of the text sits on top, seen through a soft band. The band
+     slides across the label, and the copy slides back by the same amount, so
+     the text stays still. The band layer is three times as wide as its
+     track, so it covers the label at each point of the pass. */
+  [data-slot="shimmer"] {
+    --shimmer-spread: calc(3ch + 40px);
+    /* Bright: the copy, in the light color, shows through the band. */
+    --shimmer-mask: linear-gradient(
+      calc(90deg + var(--shimmer-angle)),
+      transparent calc(50% - var(--shimmer-spread)),
+      rgb(0 0 0 / 0.5) calc(50% - var(--shimmer-spread) * 0.5),
+      #000 50%,
+      rgb(0 0 0 / 0.5) calc(50% + var(--shimmer-spread) * 0.5),
+      transparent calc(50% + var(--shimmer-spread))
+    );
+    position: relative;
+    display: inline-block;
+    overflow: hidden;
+    vertical-align: bottom;
+    white-space: nowrap;
+  }
+  /* The faint light of a light theme is a dip: the text fades to 20% of its
+     alpha in the band. The text itself turns clear and the copy draws it,
+     full outside the band. */
+  [data-slot="shimmer"]:not([data-strong]):not(:where(.dark, .dark *)) {
+    --shimmer-mask: linear-gradient(
+      calc(90deg + var(--shimmer-angle)),
+      #000 calc(50% - var(--shimmer-spread)),
+      rgb(0 0 0 / 0.6) calc(50% - var(--shimmer-spread) * 0.5),
+      rgb(0 0 0 / 0.2) 50%,
+      rgb(0 0 0 / 0.6) calc(50% + var(--shimmer-spread) * 0.5),
+      #000 calc(50% + var(--shimmer-spread))
+    );
+    -webkit-text-fill-color: transparent;
+  }
+  [data-slot="shimmer-light"] {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(-1 * var(--shimmer-spread));
+    right: calc(-1 * var(--shimmer-spread));
+    pointer-events: none;
+    user-select: none;
+    animation: shimmer-track var(--shimmer-duration, 2s) linear infinite;
+  }
+  [data-slot="shimmer-light"] > span {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -100%;
+    right: -100%;
+    mask-image: var(--shimmer-mask);
+  }
+  [data-slot="shimmer-light"] > span > span {
+    position: absolute;
+    top: 0;
+    left: calc(100% / 3);
+    width: calc(100% / 3);
+    padding-inline: var(--shimmer-spread);
+    /* The faint light of a dark theme: brighter than the text. */
+    color: var(
+      --shimmer-color,
+      oklch(from currentColor max(0.8, calc(l + 0.4)) c h / calc(alpha + 0.4))
+    );
+    -webkit-text-fill-color: currentColor;
+    animation: shimmer-copy var(--shimmer-duration, 2s) linear infinite;
+  }
+  [data-slot="shimmer"]:not([data-strong]):not(:where(.dark, .dark *))
+    > [data-slot="shimmer-light"]
+    > span
+    > span {
+    color: inherit;
+  }
+  :where([dir="rtl"], [dir="rtl"] *) > [data-slot="shimmer-light"],
+  :where([dir="rtl"], [dir="rtl"] *)
+    > [data-slot="shimmer-light"]
+    > span
+    > span {
+    animation-direction: reverse;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-slot="shimmer"]:not([data-strong]):not(:where(.dark, .dark *)) {
+      -webkit-text-fill-color: currentColor;
+    }
+    [data-slot="shimmer-light"] {
+      display: none;
+    }
+  }
+}
+
+@keyframes shimmer-track {
+  from {
+    transform: translateX(-50%);
+  }
+  to {
+    transform: translateX(50%);
+  }
+}
+
+@keyframes shimmer-copy {
+  from {
+    transform: translateX(50%);
+  }
+  to {
+    transform: translateX(-50%);
   }
 }
 
@@ -829,31 +999,11 @@
   }
 }
 
-/* The agent diagram during a trace (web/src/components/agent-diagram.tsx).
-   The parts that the run did not touch drop to half at once, with no fade.
-   The lit boxes take a mid stroke and the tint, the lit arrows a high one. */
-[data-slot="agent-diagram"] {
-  --dg-mid: color-mix(in oklab, var(--dg-accent) 30%, var(--dg-rule));
-  --dg-hi: color-mix(in oklab, var(--dg-accent) 55%, var(--dg-rule));
-}
-[data-slot="agent-diagram"][data-tracing] [data-node]:not([data-lit]),
-[data-slot="agent-diagram"][data-tracing] path[data-edge]:not([data-lit]) {
-  opacity: 0.5;
-}
-[data-slot="agent-diagram"][data-tracing]
-  [data-node]:not([data-node="agent"])[data-lit]
-  > [data-box] {
-  stroke: var(--dg-mid);
-  fill: var(--dg-tint);
-}
-[data-slot="agent-diagram"][data-tracing] path[data-edge][data-lit] {
-  stroke: var(--dg-hi);
-}
-
 /* The desktop shell (desktop/) hides the title bar (desktop shell spec 5.4).
    The top row of the sidebar is 52px tall, as each screen header, and holds
    the traffic lights (desktop/main/window.ts puts them 16px from the left,
-   on its center line), so its lockup starts at 88px, 20px after them. That
+   on its center line), so its sidebar button starts at 86px, 18px after
+   them. That
    row and the top bar of each screen are the drag area. A control in them
    still takes clicks: each element opts out, as a wrapper of
    `display: contents` has no box. A picture (role="img", as the lockup) is
@@ -893,33 +1043,12 @@
     padding-left: 16px;
   }
 }
-/* The run header has no window bar. With the sidebar hidden, it starts
-   after the window corner, so the corner never covers its text. */
-@media (width >= 48rem) {
-  :root:has([data-slot="sidebar-show"]) [data-slot="run-header"] {
-    padding-left: 112px;
-  }
-}
-:root[data-shell]:has([data-slot="sidebar-show"]) [data-slot="run-header"] {
-  padding-left: 184px;
-}
 /* With the sidebar hidden (⌘B), the top bar of the screen holds the
    traffic lights: the space under the window corner starts at 88px. */
 :root[data-shell]
   [data-slot="main"]
   header:has([data-slot="hidden-sidebar-bar"]) {
   padding-left: 88px;
-}
-
-/* A thin row out of view skips its style, layout and paint: a list of
-   thousands of rows then costs only the rows in view at each change. A thin
-   row is 50px high, and a row keeps its last height once drawn. The 4px
-   clip margin keeps the 3px focus ring of the row link. The full list draws
-   each card, since its bands move. */
-[data-slot="sidebar"]:not([data-banded]) [data-slot="thread-row"] {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 50px;
-  overflow-clip-margin: 4px;
 }
 
 /* The full list (desktop shell spec 5.8 and 5.9, issue 06). The sidebar of
@@ -934,7 +1063,11 @@
   left: 0;
   z-index: 20;
   /* The aside keeps its 1px border at the right. */
-  width: calc(var(--spacing) * 58 - 1px);
+  width: calc(var(--sidebar-width) - 1px);
+}
+/* Only a grow or a shrink moves the width slowly: a drag of the edge sets it
+   at once. */
+[data-slot="sidebar"][data-grows][data-banded] {
   transition:
     width 280ms cubic-bezier(0.32, 0.72, 0, 1),
     background-color 220ms ease-out;
@@ -961,21 +1094,91 @@
   opacity: 1;
   transition: opacity 220ms ease-out 140ms;
 }
-/* The status of line 1: part 1 holds the same state. */
-[data-slot="sidebar"] [data-slot="row-status"] {
+/* The background of a thread row with no alpha: its buttons lie over its
+   fields, and fade them out at their left edge. */
+[data-slot="thread-row"] {
+  --row-bg: var(--sidebar);
+}
+[data-slot="thread-row"]:is(
+  :hover,
+  :has([data-slot="row-actions"] [aria-expanded="true"])
+) {
+  --row-bg: color-mix(in oklab, var(--sidebar-accent) 60%, var(--sidebar));
+}
+[data-slot="thread-row"]:has([data-holds]) {
+  --row-bg: color-mix(in oklab, var(--sidebar-accent) 40%, var(--sidebar));
+}
+[data-slot="thread-row"]:has([data-selected]) {
+  --row-bg: var(--sidebar-accent);
+}
+[data-slot="sidebar"]:not([data-full])
+  [data-buttons="over"]
+  > [data-slot="row-actions"] {
+  border-radius: 6px;
+  background-color: var(--row-bg);
+}
+[data-slot="sidebar"]:not([data-full])
+  [data-buttons="over"]
+  > [data-slot="row-actions"]::before {
+  position: absolute;
+  inset-block: 0;
+  right: 100%;
+  width: 12px;
+  background: linear-gradient(to right, transparent, var(--row-bg));
+  content: "";
+  pointer-events: none;
+}
+/* The lines from a thread to its child threads. The color has no alpha, so
+   two lines that meet are not darker. They lie over the rows, because a row
+   under the pointer has a background. */
+:is([data-slot="tree-line"], [data-slot="tree-elbow"]) {
+  position: absolute;
+  z-index: 1;
+  border-color: color-mix(in oklab, var(--foreground) 24%, var(--sidebar));
+  border-left-width: 1px;
+  pointer-events: none;
+}
+[data-slot="tree-elbow"] {
+  border-bottom-width: 1px;
+  border-bottom-left-radius: 6px;
+}
+/* A row of the wide list is a card with room between, so no line shows. */
+[data-slot="sidebar"][data-full]
+  :is([data-slot="tree-line"], [data-slot="tree-elbow"]) {
+  opacity: 0;
+}
+/* The status of a row, and its mark beside it: part 1 holds the same state. A
+   mark that leads its row stays, and so does the mark of a hidden child. */
+[data-slot="sidebar"]
+  :is(
+    [data-slot="row-status"],
+    [data-slot="row-above"] [data-slot="state-mark"],
+    [data-slot="row-below"] [data-slot="state-mark"],
+    [data-slot="row-tail"] [data-slot="state-mark"]
+  ) {
   transition: opacity 120ms ease-out;
 }
-[data-slot="sidebar"][data-full] [data-slot="row-status"] {
+[data-slot="sidebar"][data-full]
+  :is(
+    [data-slot="row-status"],
+    [data-slot="row-above"] [data-slot="state-mark"]:not([data-of-child]),
+    [data-slot="row-below"] [data-slot="state-mark"]:not([data-of-child]),
+    [data-slot="row-tail"] [data-slot="state-mark"]:not([data-of-child])
+  ) {
   opacity: 0;
 }
 /* A row grows into a card: 1px border, 6px corners, the card background,
    no shadow, 4px between cards. Its main column leaves 57% to the parts at
    its right. */
 [data-slot="sidebar"][data-banded] [data-slot="thread-row"] {
-  transition: margin 300ms cubic-bezier(0.32, 0.72, 0, 1);
+  transition:
+    margin 300ms cubic-bezier(0.32, 0.72, 0, 1),
+    grid-template-columns 300ms cubic-bezier(0.32, 0.72, 0, 1);
 }
+/* The last column of the row is the room of the parts at its right. */
 [data-slot="sidebar"][data-full] [data-slot="thread-row"] {
-  margin-top: 2px;
+  margin-block: 2px;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, auto) 57%;
 }
 [data-slot="sidebar"][data-banded] [data-slot="thin-row"] {
   box-shadow: inset 0 0 0 1px transparent;
@@ -988,12 +1191,12 @@
 /* Part 1 keeps the width of its column in the wide list while the list
    grows, so its text does not wrap again as the width moves. The list is
    the width of the window, less the 8px sides of the nav; the card leaves
-   57% of that to the right parts and 14px at its left. */
+   57% of that to the right parts and 10px at its left. */
 [data-slot="sidebar"][data-grows] {
-  --band-lead-min: calc((100vw - 16px) * 0.43 - 14px);
+  --band-lead-min: calc((100vw - 16px) * 0.43 - 10px);
 }
 [data-slot="sidebar"][data-full] [data-slot="thin-row"] {
-  padding: 12px 57% 12px 14px;
+  padding-block: 12px;
   border-radius: 6px;
   background-color: var(--card);
   box-shadow: inset 0 0 0 1px var(--border);
@@ -1001,7 +1204,8 @@
 [data-slot="sidebar"][data-full] [data-slot="thin-row"]:hover {
   background-color: color-mix(in oklch, var(--muted) 45%, var(--card));
 }
-[data-slot="sidebar"][data-full] [data-slot="thin-row"][data-marked] {
+[data-slot="sidebar"][data-full] [data-slot="thin-row"][data-marked],
+[data-slot="sidebar"][data-full] [data-slot="profile-wait-row"][data-marked] {
   box-shadow: inset 0 0 0 1.5px
     color-mix(in oklch, var(--foreground) 28%, transparent);
 }
@@ -1024,16 +1228,26 @@
   :is([data-slot="band-lead"], [data-slot="band-side"]) {
   grid-template-rows: 1fr;
 }
-/* A closed part 1 cancels the 2px gap of the row lines above it, so the
-   rows do not move when the bands mount or unmount. */
+/* A closed part 1 has no gap over it, so the rows do not move when the bands
+   mount or unmount. */
 [data-slot="sidebar"] [data-slot="band-lead"] {
-  margin-top: calc(var(--spacing) * -0.5);
+  margin-top: 0;
   transition:
     grid-template-rows 300ms cubic-bezier(0.32, 0.72, 0, 1),
     margin-top 300ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 [data-slot="sidebar"][data-full] [data-slot="band-lead"] {
-  margin-top: 0;
+  margin-top: 4px;
+}
+/* The parts beside the link move with the padding of the row. */
+[data-slot="sidebar"][data-banded]
+  :is([data-slot="row-kids"], [data-slot="row-actions"]) {
+  transition:
+    margin 300ms cubic-bezier(0.32, 0.72, 0, 1),
+    top 300ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+[data-slot="sidebar"][data-full] [data-slot="row-kids"] {
+  margin-top: calc(12px + var(--row-above, 0px));
 }
 /* Parts 2 and 3: 55% of the card, inside its padding. */
 [data-slot="sidebar"] [data-slot="band-side"] {
@@ -1048,8 +1262,11 @@
       [data-slot="full-list-keys"],
       [data-slot="band-fade"],
       [data-slot="row-status"],
+      [data-slot="state-mark"],
       [data-slot="thread-row"],
       [data-slot="thin-row"],
+      [data-slot="row-kids"],
+      [data-slot="row-actions"],
       [data-slot="band-lead"],
       [data-slot="band-side"]
     ) {
@@ -1069,12 +1286,12 @@
     background: transparent;
   }
 }
-[data-slot="thread-group"][data-flash] {
+[data-slot="group-flash"] {
   border-radius: calc(var(--radius) * 0.8);
   animation: group-flash 1200ms ease-out;
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-slot="thread-group"][data-flash] {
+  [data-slot="group-flash"] {
     animation-duration: 1ms;
     outline: 2px solid var(--color-ring);
   }

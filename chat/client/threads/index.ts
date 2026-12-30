@@ -5,11 +5,13 @@
 export * from "./band"
 export * from "./gaps"
 export * from "./groups"
-export * from "./host"
 export * from "./join"
 export * from "./marks"
 export * from "./needs-you"
+export * from "./list-rows"
+export * from "./row-marks"
 export * from "./search"
+export * from "./sections"
 export * from "./sources"
 export * from "./sse"
 export * from "./store"
@@ -25,3 +27,7 @@ export * from "./answers"
 export * from "./phone"
 // The list as a tree of parents and children (thread tools issue 09).
 export * from "./tree"
+// The child rows of a parent in the sidebar (thread family issue 03).
+export * from "./child-rows"
+// The starters of the new thread page.
+export * from "./starters"

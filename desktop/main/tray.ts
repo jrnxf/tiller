@@ -14,7 +14,7 @@
 //
 // Only a shell that runs for the owner on a Mac touches the menu bar and the
 // policy. A hidden check keeps the item in memory, so no icon shows in the
-// menu bar of the Mac, and it reads the item through `agentsMenuBar` on the
+// menu bar of the Mac, and it reads the item through `tillerMenuBar` on the
 // global object of the main process.
 
 import {
@@ -267,6 +267,6 @@ export const trayFeature: Feature = {
     }
     const started = bar
     stopWatch = watchNeedsYou((needsYou) => started.draw(needsYou))
-    if (context.hidden) Object.assign(globalThis, { agentsMenuBar: menuBarNow })
+    if (context.hidden) Object.assign(globalThis, { tillerMenuBar: menuBarNow })
   },
 }

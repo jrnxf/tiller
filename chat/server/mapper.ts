@@ -20,6 +20,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk"
 
 import type {
+  BackgroundAgentsEvent,
   Json,
   JsonObject,
   PlatformEvent,
@@ -73,7 +74,7 @@ export type EventMapper = {
    * Gives a steer event of the runner its seq number. The SDK stream does
    * not echo a steer, so the runner tells the mapper. JS runs one callback
    * at a time, so a call from steer() outside the pump cannot split a map.
-   * A line of the service, as a refusal of the model proxy, takes a seq in
+   * A line of the runner, as a refusal of the model proxy, takes a seq in
    * the same way.
    */
   record(
@@ -164,7 +165,7 @@ export const initialMapperState: MapperState = {
 
 export function createEventMapper(options: {
   state?: MapperState
-  /** Milliseconds. The service passes Date.now, the tests a fake clock. */
+  /** Milliseconds. The runner passes Date.now, the tests a fake clock. */
   now: () => number
   /**
    * False for a stream from the sandbox (M4 6.11). Code in the sandbox can
@@ -175,7 +176,7 @@ export function createEventMapper(options: {
    */
   trusted?: boolean
   /**
-   * The lowest seq of the stream, over the saved one: the service can write
+   * The lowest seq of the stream, over the saved one: the runner can write
    * events after the saved state, as at the open of the sandbox.
    */
   firstSeq?: number
@@ -209,7 +210,7 @@ export function createEventMapper(options: {
 
   // A waiting tool of a resume gets its result before the first model call
   // of the stream, as the call that the owner answered runs first. A call
-  // that a stop of the service cut off gets no result, so it stops at that
+  // that a stop of the runner cut off gets no result, so it stops at that
   // model call.
   const waitsForResult = new Set(tools.keys())
 
@@ -493,7 +494,7 @@ export function createEventMapper(options: {
       if (!background.has(part.tool_use_id)) endSubagentCalls(part.tool_use_id)
       // A background Agent call that fails starts no subagent, so no
       // task_notification ends it.
-      else if (isError) endBackgroundAgent(part.tool_use_id)
+      else if (isError) endBackgroundAgent(part.tool_use_id, "error")
     }
   }
 
@@ -501,14 +502,26 @@ export function createEventMapper(options: {
   // ended, so its open calls stop as at the end of a foreground Agent call.
   function onTaskNotification(message: SDKMessage): void {
     const toolUseId = field(message, "tool_use_id")
-    if (typeof toolUseId === "string") endBackgroundAgent(toolUseId)
+    if (typeof toolUseId !== "string") return
+    const status = field(message, "status")
+    endBackgroundAgent(
+      toolUseId,
+      status === "failed"
+        ? "error"
+        : status === "stopped"
+          ? "stopped"
+          : undefined,
+    )
   }
 
-  function endBackgroundAgent(toolUseId: string): void {
+  function endBackgroundAgent(
+    toolUseId: string,
+    end?: BackgroundAgentsEvent["end"],
+  ): void {
     if (!backgroundAgents.has(toolUseId)) return
     backgroundAgents.delete(toolUseId)
     endSubagentCalls(toolUseId)
-    if (liveAgents.delete(toolUseId)) emitBackgroundAgents()
+    if (liveAgents.delete(toolUseId)) emitBackgroundAgents(end)
   }
 
   function addBackgroundAgent(toolUseId: string): void {
@@ -520,8 +533,13 @@ export function createEventMapper(options: {
     emitBackgroundAgents()
   }
 
-  function emitBackgroundAgents(): void {
-    emit({ type: "background.agents", count: liveAgents.size })
+  function emitBackgroundAgents(end?: BackgroundAgentsEvent["end"]): void {
+    emit({
+      type: "background.agents",
+      count: liveAgents.size,
+      ids: [...liveAgents],
+      ...(end === undefined ? {} : { end }),
+    })
   }
 
   // True for a call of a background subagent that still runs, or of a
@@ -834,7 +852,7 @@ export function createEventMapper(options: {
     // The end of `claude` ends its subagents.
     if (liveAgents.size > 0) {
       liveAgents.clear()
-      emitBackgroundAgents()
+      emitBackgroundAgents("stopped")
     }
     const ended = out
     out = []

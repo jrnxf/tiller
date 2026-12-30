@@ -1,11 +1,8 @@
-import { afterEach, expect, jest, test } from "bun:test"
+import { afterEach, jest, test } from "bun:test"
 
-import { initialLiveRuns, parseLiveFrame, reduceLiveRuns } from "./live-frames"
 import { followLive } from "./live-stream"
-import { snapshotWatch } from "./sse"
 
-import type { Connection, Fetch } from "@jrnxf/agents/chat/client"
-import type { ApiLiveRun } from "@platform/http/api-types"
+import type { Fetch } from "@jrnxf/tiller/chat/client"
 
 afterEach(() => {
   jest.useRealTimers()
@@ -19,73 +16,38 @@ async function until(check: () => boolean, what: string): Promise<void> {
   throw new Error(`Never reached: ${what}`)
 }
 
-const liveRun = (id: string): ApiLiveRun => ({
-  id,
-  agentId: "echo",
-  number: 1,
-  title: `Echo ${id}`,
-  state: "running",
-  chain: id,
-  threadTitle: `Echo ${id}`,
-  threadRuns: 1,
-  continues: null,
-  step: null,
-  startedAt: null,
-  createdAt: "2026-12-20T09:00:00.000Z",
-})
-
-// The bug: after the move off EventSource, the live list stops after one
-// dropped connection: a service restart leaves it on the runs of before.
-test("the live runs come back after the service restarts, and the lists read again", async () => {
+// The bug: after one dropped connection, such as a restart of the runner, the
+// open Phone page never shows a change of the devices again.
+test("the page follows the stream again after the runner restarts", async () => {
   jest.useFakeTimers()
-  const encoder = new TextEncoder()
   const bodies: ReadableStreamDefaultController<Uint8Array>[] = []
-  const fetch: Fetch = async () => {
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        bodies.push(controller)
-      },
-    })
-    return new Response(body, {
-      headers: { "content-type": "text/event-stream" },
-    })
-  }
-  const snapshot = (id: string) =>
-    encoder.encode(
-      `event: snapshot\ndata: ${JSON.stringify({ type: "snapshot", runs: [liveRun(id)] })}\n\n`,
+  const fetch: Fetch = async () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          bodies.push(controller)
+        },
+      }),
+      { headers: { "content-type": "text/event-stream" } },
     )
+  const devices = new TextEncoder().encode("event: devices\ndata: {}\n\n")
 
-  let runs = initialLiveRuns
-  let resyncs = 0
-  const connections: Connection[] = []
-  const isResync = snapshotWatch()
+  const frames: string[] = []
   const stop = followLive({
     fetch,
-    url: "/api/events",
-    onFrame: (name, event) => {
-      const frame = parseLiveFrame(name, event.data)
-      if (frame === null) return "continue"
-      runs = reduceLiveRuns(runs, frame)
-      if (isResync(frame)) resyncs += 1
-      return "continue"
-    },
-    onConnection: (connection) => connections.push(connection),
+    url: "/v1/devices/events",
+    onFrame: (name) => frames.push(name),
   })
-
   await until(() => bodies.length === 1, "the first request")
-  bodies[0]?.enqueue(snapshot("r1"))
-  await until(() => runs[0]?.id === "r1", "the first snapshot")
+  bodies[0]?.enqueue(devices)
+  await until(() => frames.length === 1, "the first frame")
 
-  // The service restarts: the body fails, and the next try waits 1s.
+  // The runner restarts: the body fails, and the next try waits 1s.
   bodies[0]?.error(new TypeError("network error"))
-  await until(() => connections.at(-1) === "connecting", "connecting")
+  await until(() => jest.getTimerCount() === 1, "the wait")
   jest.advanceTimersByTime(1000)
   await until(() => bodies.length === 2, "the second request")
-  bodies[1]?.enqueue(snapshot("r2"))
-  await until(() => runs[0]?.id === "r2", "the second snapshot")
-
-  expect(runs.map((run) => run.id)).toEqual(["r2"])
-  expect(resyncs).toBe(1)
-  expect(connections).toEqual(["open", "connecting", "open"])
+  bodies[1]?.enqueue(devices)
+  await until(() => frames.length === 2, "the frame after the restart")
   stop()
 })

@@ -1,6 +1,6 @@
 # The Needs you count with profiles has no caller
 
-Status: open. Found in the repro of PR 835 (a deleted profile waits for approval). It was the same before that PR, and it is the same on main after it.
+Status: built in PR 999. Option 1: a waiting profile counts in Needs you, and leads its filter. Found in the repro of PR 835 (a deleted profile waits for approval).
 
 Spec: [the desktop shell](../spec.md), section 5.10 (Needs you). The row "Needs you" shows the number of threads that need the owner.
 

@@ -1,13 +1,15 @@
 # Settings → Hub in the Mac app, and the two measures
 
-Status: not built.
+Status: built. Item 8 (the Keychain prompt after a second ad-hoc build) waits for the owner: the check can open a Keychain prompt on the owner's Mac, so the owner runs it.
+
+Item 7, measured on 2026-12-26 in the hidden Electron check, two runs: 8 streams through `app://app/hub/` all reached the fake hub and gave their first bytes in 6ms to 16ms, and 12 streams in 4ms to 24ms. No 7th or 8th stream waited: Chromium does not put a request of the custom scheme handler in its pool of 6.
 
 Wave 4. Spec: [sign-in and pairing](../spec.md), sections 5.7 ("Pair a hub" and the two "Not verified" notes) and 5.11 (Settings → Hub), questions 2 and 3 of section 7, and "done when" item 4.
 
 ## What
 
 1. Settings → Hub in the shell (`web/src/routes/settings.tsx`). With no hub: "Pair a hub", with two fields, the URL of the hub and the pairing code. A pasted link fills both.
-2. Before the redeem, the screen shows the name that `GET /v1/info` gave: "Pair with agents-hub?" Then it calls `pair` of issue 10.
+2. Before the redeem, the screen shows the name that `GET /v1/info` gave: "Pair with tiller-hub?" Then it calls `pair` of issue 10.
 3. With a hub: its name and URL, and the state of the device and of the runner: "This Mac is paired. The runner line is open." "Leave the hub" calls `leave` of issue 10.
 4. After `pair` or `leave` succeeds, call `syncHubSource()` (`web/src/api/thread-sources.ts`, from hub copy issue 06). The thread lists then add or drop the hub source with no reload.
 5. A 401 from the hub shows "The hub removed this Mac. Pair again." with the button "Pair again".

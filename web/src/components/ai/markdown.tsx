@@ -1,6 +1,8 @@
 import * as React from "react"
 import remarkBreaks from "remark-breaks"
 import {
+  Block,
+  type BlockProps,
   type Components,
   defaultRemarkPlugins,
   Streamdown,
@@ -302,6 +304,135 @@ function withCaret(plugins: Plugins): Plugins {
 const lastCaretOnly =
   "[&>:not(:last-child)_.caret]:hidden [&>.caret:not(:last-child)]:hidden"
 
+const closingFence = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
+
+/**
+ * The fences and the text of a block that is one fenced code block, open or
+ * closed, or null for any other block. It reads only a fence at the start
+ * of the line. Remark reads every other case.
+ */
+function fencedCode(content: string): { fences: string; value: string } | null {
+  if (content.includes("\r")) return null
+  const lines = content.split("\n")
+  const open = /^(`{3,}|~{3,})(.*)$/.exec(lines[0] ?? "")
+  const mark = open?.[1]
+  if (mark === undefined) return null
+  // A backtick in the info string of a backtick fence makes it text.
+  if (mark[0] === "`" && open?.[2]?.includes("`") === true) return null
+  let end = lines.length
+  for (let at = 1; at < lines.length; at++) {
+    const close = closingFence.exec(lines[at] ?? "")?.[1]
+    if (
+      close !== undefined &&
+      close[0] === mark[0] &&
+      close.length >= mark.length
+    ) {
+      end = at
+      break
+    }
+  }
+  if (end === lines.length) {
+    // An open fence runs to the end of the text, less its last line end.
+    if (lines.length > 1 && lines.at(-1) === "") end -= 1
+  } else if (lines.slice(end + 1).some((line) => line.trim() !== "")) {
+    return null
+  }
+  return {
+    fences: `${lines[0] ?? ""}\n${mark}`,
+    value: lines.slice(1, end).join("\n"),
+  }
+}
+
+const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/gm
+
+/**
+ * True when the text ends inside a fenced code block. Remend repairs no
+ * Markdown there: it only drops one space at the end.
+ */
+function endsInCode(text: string): boolean {
+  let open: string | null = null
+  for (const [, mark = "", info = ""] of text.matchAll(fenceLine)) {
+    if (open === null) {
+      if (mark[0] !== "`" || !info.includes("`")) open = mark
+    } else if (
+      mark[0] === open[0] &&
+      mark.length >= open.length &&
+      info.trim() === ""
+    ) {
+      open = null
+    }
+  }
+  return open !== null
+}
+
+// The text of the code block that a TextBlock renders.
+const CodeValue = React.createContext("")
+
+// The code element of a fenced code block, with the text of CodeValue.
+// Its children are what the rehype plugins added, such as the caret.
+function CodeText({
+  node: _node,
+  children,
+  ...props
+}: React.ComponentProps<"code"> & { node?: unknown }) {
+  const value = React.useContext(CodeValue)
+  const parts = React.useMemo(() => codeParts(value), [value])
+  return (
+    <code {...props}>
+      {parts.map((part, index) => (
+        <CodePart key={index} text={part} />
+      ))}
+      {children}
+    </code>
+  )
+}
+
+// Lines of code in one part. The browser lays out each part on its own, so
+// a new line of a streaming code block lays out only the last part.
+const PART_LINES = 50
+
+/** The text of a code block in parts of PART_LINES lines, each with its line end. */
+function codeParts(value: string): string[] {
+  if (value === "") return []
+  const text = `${value}\n`
+  const parts: string[] = []
+  let start = 0
+  while (start < text.length) {
+    let end = start
+    for (let line = 0; line < PART_LINES && end < text.length; line++) {
+      end = text.indexOf("\n", end) + 1
+    }
+    parts.push(text.slice(start, end))
+    start = end
+  }
+  return parts
+}
+
+const CodePart = React.memo(function CodePart({ text }: { text: string }) {
+  return <span className="block">{text}</span>
+})
+
+/**
+ * A block of the text. Streamdown parses the last block again for each
+ * chunk, so a code block that streams cost more with each line: 68ms a
+ * chunk at 2,000 lines, on a CPU 4 times slower. Here a fenced code block
+ * goes to streamdown as its two fences only, so the plugins still style its
+ * pre and add the caret, and its text comes through CodeValue with no parse.
+ */
+const TextBlock = React.memo(function TextBlock(props: BlockProps) {
+  const code = React.useMemo(() => fencedCode(props.content), [props.content])
+  const components = React.useMemo(
+    () => ({ ...props.components, code: CodeText }),
+    [props.components],
+  )
+  if (code === null) return <Block {...props} />
+  return (
+    <CodeValue.Provider value={code.value}>
+      <Block {...props} content={code.fences} components={components} />
+    </CodeValue.Provider>
+  )
+})
+
 // Words fade in over 300ms, in the 150 to 600ms range of the streaming
 // survey. They start at 40% (sd-wordIn in index.css), not 0, so the first
 // word of a text shows at once where the live step was.
@@ -369,12 +500,21 @@ export function MarkdownText({
   fadeIn?: boolean
   className?: string
 }) {
-  const shown = streaming ? holdPartialTableRow(text) : text
+  const held = streaming ? holdPartialTableRow(text) : text
+  // Inside a code block, the repair would scan the whole text for each
+  // chunk and change nothing but one space at the end. A plugin of the
+  // caller sees the text that remend gives, as before.
+  const plain = rehypePlugins === undefined
+  const skipRepair = streaming && plain && endsInCode(held)
+  const shown =
+    skipRepair && held.endsWith(" ") && !held.endsWith("  ")
+      ? held.slice(0, -1)
+      : held
   return (
     <>
       <Streamdown
         mode={whole ? "static" : "streaming"}
-        parseIncompleteMarkdown={streaming}
+        parseIncompleteMarkdown={streaming && !skipRepair}
         remend={remendOptions}
         remarkPlugins={breaks ? remarkPluginsWithBreaks : remarkPlugins}
         rehypePlugins={
@@ -385,6 +525,8 @@ export function MarkdownText({
         animated={fadeIn ? fadeInWords : undefined}
         isAnimating={streaming && fadeIn}
         components={components}
+        // A plugin of the caller must see each code block.
+        BlockComponent={plain ? TextBlock : undefined}
         controls={false}
         linkSafety={noLinkDialog}
         className={cn(

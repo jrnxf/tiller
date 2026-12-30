@@ -17,12 +17,11 @@ import {
   type PullRequestChip,
   type ThreadListSnapshot,
   type WorkLine,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 import {
   ArrowUpIcon,
   CheckIcon,
   CircleCheckIcon,
-  ClockIcon,
   CircleHelpIcon,
   CircleXIcon,
   FileIcon,
@@ -32,8 +31,9 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
-import { protocolClient } from "@/api/protocol-source"
+import { sourceClient } from "@/api/protocol-source"
 import { ShownText } from "@/components/shown-text"
+import { TaskMark } from "@/components/task-mark"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { reducedMotion } from "@/hooks/use-media-query"
@@ -170,10 +170,11 @@ export function useFullList(): FullList {
 
 /**
  * ↑ and ↓ (or k and j) move the keyboard mark, Enter opens the marked row,
- * S snoozes it, and Esc shrinks the list (spec 5.8). The keys work only while the list is
- * wide, outside a field and with no open layer. The list covers the page,
- * so it takes each one-key shortcut first (capture) and the page under it
- * does not get it: a question card does not take Esc or a number.
+ * S snoozes it, E settles it, and Esc shrinks the list (spec 5.8). The keys
+ * work only while the list is wide, outside a field and with no open layer.
+ * The list covers the page, so it takes each one-key shortcut first
+ * (capture) and the page under it does not get it: a question card does not
+ * take Esc or a number.
  */
 export function useFullListKeys({
   active,
@@ -183,6 +184,7 @@ export function useFullListKeys({
   open,
   shrink,
   snooze,
+  settle,
 }: {
   active: boolean
   /** The ids of the rows, in the order they show. */
@@ -193,6 +195,8 @@ export function useFullListKeys({
   shrink: () => void
   /** S: snoozes the marked thread until tomorrow (spec 5.17). */
   snooze?: (id: string) => void
+  /** E: settles the marked thread, or takes a settled one back. */
+  settle?: (id: string) => void
 }) {
   React.useEffect(() => {
     if (!active) return
@@ -226,6 +230,11 @@ export function useFullListKeys({
         snooze(mark)
         return
       }
+      if (isKey(key, "settle") && mark !== null && settle !== undefined) {
+        event.preventDefault()
+        settle(mark)
+        return
+      }
       // Enter on a focused link or button clicks it by itself.
       const target = event.target
       const onControl =
@@ -237,7 +246,7 @@ export function useFullListKeys({
     }
     window.addEventListener("keydown", onKey, { capture: true })
     return () => window.removeEventListener("keydown", onKey, { capture: true })
-  }, [active, rows, mark, setMark, open, shrink, snooze])
+  }, [active, rows, mark, setMark, open, shrink, snooze, settle])
 }
 
 // --- The top row --------------------------------------------------------------
@@ -282,7 +291,7 @@ export function KeyHint() {
     <span
       data-slot="full-list-keys"
       aria-hidden
-      className="ml-auto flex shrink-0 items-center gap-1 pr-2 text-xs whitespace-nowrap text-muted-foreground"
+      className="ml-auto flex shrink-0 items-center gap-1 pr-2 pl-3 text-xs whitespace-nowrap text-muted-foreground"
     >
       <Kbd size="sm">↑</Kbd>
       <Kbd size="sm">↓</Kbd>
@@ -301,7 +310,7 @@ export function KeyHint() {
 
 // --- Part 1 -----------------------------------------------------------------
 
-function Ring({ className }: { className?: string }) {
+export function Ring({ className }: { className?: string }) {
   return (
     <span
       aria-hidden
@@ -328,6 +337,12 @@ function leadLook(band: Band, openCard: OpenCard | null) {
     case "failed":
       return { icon: <CircleXIcon className="text-attn" />, tone: "text-attn" }
     case "idle":
+      if (band.label.word === "Quiet") {
+        return {
+          icon: <CircleCheckIcon className="text-muted-foreground" />,
+          tone: "text-muted-foreground",
+        }
+      }
       return {
         icon: <CircleCheckIcon className="text-pass" />,
         tone: "text-foreground",
@@ -372,7 +387,7 @@ export function BandLead({
       <span className="min-h-0 overflow-hidden">
         <span
           data-slot="band-fade"
-          className="flex min-w-(--band-lead-min) items-start gap-1.75 pt-1.5 text-ui leading-4.5 [&>span:first-child]:mt-0.5 [&>svg]:mt-0.5 [&>svg]:size-3.5 [&>svg]:shrink-0"
+          className="flex min-w-[calc(var(--band-lead-min)+10px-var(--row-start,10px))] items-start gap-1.75 pt-1.5 text-ui leading-4.5 [&>span:first-child]:mt-0.5 [&>svg]:mt-0.5 [&>svg]:size-3.5 [&>svg]:shrink-0"
         >
           {look.icon}
           <span className="line-clamp-2 min-w-0 text-soft-foreground">
@@ -442,7 +457,7 @@ function PullRequestsSummary({ text }: { text: string }) {
   )
 }
 
-function WorkRow({ line }: { line: WorkLine }) {
+export function WorkRow({ line }: { line: WorkLine }) {
   switch (line.kind) {
     case "uncommitted":
       return (
@@ -552,22 +567,17 @@ function OwnerMark({ who }: { who: OwnerLabel["who"] }) {
 /**
  * The command that an action sends from the list: only a retry, the answer
  * of an approval and the choice of a one-question card, which need nothing
- * more. Every other action opens
- * the thread: one with no command, a message (it needs a draft), a stop (it
- * needs the id of the turn), and each action of a host thread, which has no
- * command path in the app yet.
+ * more. Every other action opens the thread: one with no command, a message
+ * (it needs a draft) and a stop (it needs the id of the turn).
  */
 type ListCommand = Extract<
   OwnerCommand,
   { type: "turn.retry" | "approval.answer" | "question.answer" }
 >
 
-function listCommand(
-  thread: ListThread,
-  action: OwnerAction,
-): ListCommand | null {
+function listCommand(action: OwnerAction): ListCommand | null {
   const { command } = action
-  if (command === null || thread.sourceKind !== "runner") return null
+  if (command === null) return null
   if (
     command.type === "turn.retry" ||
     command.type === "approval.answer" ||
@@ -590,7 +600,7 @@ const rowCommands = createCommandGate()
 
 /** What a sent command gave: the row shows it under its buttons. */
 type Sent =
-  | { key: string; state: "pending" | "accepted" | "waiting" }
+  | { key: string; state: "pending" | "accepted" }
   | { key: string; state: "refused"; reason: string }
 
 export type RowCommands = {
@@ -609,8 +619,7 @@ export type RowCommands = {
  * action opens
  * the thread. A sent command keeps the buttons off until its receipt. An
  * accepted one keeps them off until the actions change: the thread moved
- * on. A waiting one waits in the mailbox of the hub: the Mac sleeps. A
- * refused one says why in the row. The thread view does the same
+ * on. A refused one says why in the row. The thread view does the same
  * (`thread-lines.tsx`, `thread-cards.tsx`).
  */
 export function useRowCommands(
@@ -644,7 +653,7 @@ export function useRowCommands(
   const current = sent !== null && sent.key === shownKey ? sent : null
 
   const run = (action: OwnerAction) => {
-    const command = listCommand(thread, action)
+    const command = listCommand(action)
     if (command === null) {
       onOpen()
       return
@@ -655,7 +664,8 @@ export function useRowCommands(
     void rowCommands.once(rowCommandKey(id, command), async () => {
       setSent({ key: shownKey, state: "pending" })
       try {
-        const client = await protocolClient()
+        // The machine of the row takes its command.
+        const client = await sourceClient(thread)
         if (client === null) {
           setSent(null)
           onOpen()
@@ -673,7 +683,7 @@ export function useRowCommands(
                 state: "refused",
                 reason: receipt.reason.message,
               }
-            : { key: shownKey, state: receipt.state },
+            : { key: shownKey, state: "accepted" },
         )
       } catch (cause) {
         setSent({ key: shownKey, state: "refused", reason: failure(cause) })
@@ -684,7 +694,14 @@ export function useRowCommands(
 }
 
 /** The buttons of part 3 and the receipt of the last command. */
-export function OwnerButtons({ commands }: { commands: RowCommands }) {
+export function OwnerButtons({
+  commands,
+  wrap = false,
+}: {
+  commands: RowCommands
+  /** The buttons wrap and cut their label, for a narrow card (the board). */
+  wrap?: boolean
+}) {
   const { actions, keys, sent, run } = commands
   // Off from the click to the receipt, and after it until the thread moves
   // on. A refusal turns them on again.
@@ -694,7 +711,10 @@ export function OwnerButtons({ commands }: { commands: RowCommands }) {
       {actions.length > 0 && (
         <div
           data-slot="owner-actions"
-          className="pointer-events-auto flex gap-1.5"
+          className={cn(
+            "pointer-events-auto flex max-w-full min-w-0 gap-1.5",
+            wrap && "flex-wrap",
+          )}
         >
           {actions.map((action, at) => (
             <Button
@@ -703,13 +723,20 @@ export function OwnerButtons({ commands }: { commands: RowCommands }) {
               variant={action.primary ? "default" : "outline"}
               disabled={off}
               onClick={() => run(action)}
+              className={cn(
+                wrap
+                  ? "max-w-full min-w-0 justify-start"
+                  : "last:min-w-0 last:shrink",
+              )}
             >
-              <ShownText
-                text={action.label}
-                parts={action.labelParts}
-                interactive={false}
-                filled={action.primary}
-              />
+              <span className="truncate">
+                <ShownText
+                  text={action.label}
+                  parts={action.labelParts}
+                  interactive={false}
+                  filled={action.primary}
+                />
+              </span>
             </Button>
           ))}
         </div>
@@ -722,16 +749,6 @@ export function OwnerButtons({ commands }: { commands: RowCommands }) {
         >
           <CheckIcon aria-hidden className="size-3 shrink-0" />
           Sent
-        </span>
-      )}
-      {sent?.state === "waiting" && (
-        <span
-          data-slot="owner-receipt"
-          data-state="waiting"
-          className="flex items-center gap-1.5 text-xs text-muted-foreground"
-        >
-          <ClockIcon aria-hidden className="size-3 shrink-0" />
-          Waiting for the Mac
         </span>
       )}
       {sent?.state === "refused" && (
@@ -770,7 +787,7 @@ export function BandSide({
   return (
     <div
       data-slot="band-side"
-      className="pointer-events-none relative z-10 col-start-1 row-start-1 grid self-start justify-self-end"
+      className="pointer-events-none relative z-10 col-span-full row-start-1 grid self-start justify-self-end"
     >
       <div className="min-h-0 overflow-hidden">
         <div
@@ -787,17 +804,20 @@ export function BandSide({
             className="flex min-w-0 flex-col items-start gap-2"
           >
             <div className="flex max-w-full min-w-0 flex-col items-start gap-1">
-              <span
-                data-slot="owner-label"
-                data-who={owner.who}
-                data-case={owner.case}
-                className={cn(
-                  "inline-flex h-5 shrink-0 items-center gap-1.5 rounded-sm pr-1.75 pl-1.5 text-xs font-semibold whitespace-nowrap",
-                  ownerFill[owner.who],
-                )}
-              >
-                <OwnerMark who={owner.who} />
-                {owner.label}
+              <span className="flex max-w-full items-center gap-1.5">
+                <span
+                  data-slot="owner-label"
+                  data-who={owner.who}
+                  data-case={owner.case}
+                  className={cn(
+                    "inline-flex h-5 shrink-0 items-center gap-1.5 rounded-sm pr-1.75 pl-1.5 text-xs font-semibold whitespace-nowrap",
+                    ownerFill[owner.who],
+                  )}
+                >
+                  <OwnerMark who={owner.who} />
+                  {owner.label}
+                </span>
+                <TaskMark tasks={thread.summary.tasks} />
               </span>
               <span
                 data-slot="owner-text"

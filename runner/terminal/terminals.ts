@@ -15,7 +15,7 @@ import {
   type TerminalRow,
   type TerminalSize,
   type ThreadSummary,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 import { randomUUID } from "node:crypto"
 import { statSync } from "node:fs"
 import { constants, homedir, userInfo } from "node:os"
@@ -24,7 +24,7 @@ import { constants, homedir, userInfo } from "node:os"
 type ListFrame =
   | { type: "thread"; summary: Pick<ThreadSummary, "id" | "archived"> }
   | { type: "gone"; thread: string }
-  | { type: "reset" | "live" | "info" }
+  | { type: "reset" | "live" | "info" | "automations" }
 
 /** The runner core as the terminals read it. */
 export type TerminalCore = {

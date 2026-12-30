@@ -1,16 +1,18 @@
 // The tests of the store (runner issue 02). Each test opens a store in a
 // folder of its own.
-import { entrySchema } from "@jrnxf/agents/chat/protocol"
+import { entrySchema } from "@jrnxf/tiller/chat/protocol"
 import { Database } from "bun:sqlite"
 import { afterEach, describe, expect, test } from "bun:test"
+import { drizzle } from "drizzle-orm/bun-sqlite"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { SCHEMA_VERSION, sqliteFloorProblem } from "./migrate"
+import { migrate, SCHEMA_VERSION, sqliteFloorProblem, STEPS } from "./migrate"
+import { dropSectionColumns, dropSettleSettings } from "./older-store"
 import { openStore, STORE_FILE, StoreLocked } from "./store"
 
-import type { Command, Receipt } from "@jrnxf/agents/chat/protocol"
+import type { Command, Receipt } from "@jrnxf/tiller/chat/protocol"
 
 import type { Store } from "./store"
 
@@ -316,7 +318,10 @@ describe("the store", () => {
     side.exec("DROP TABLE repository_settings")
     side.exec("DROP TABLE acp_agents")
     side.exec("DROP TABLE runner_receipts")
+    side.exec("DROP TABLE approved_commands")
     side.exec("DROP INDEX entries_turn")
+    side.exec("DROP TABLE automation_runs")
+    dropSectionColumns(side)
     side.exec("PRAGMA user_version = 1")
     side.close()
 
@@ -330,7 +335,146 @@ describe("the store", () => {
     const id = again.runnerId()
     expect(id).toMatch(/^[0-9a-f-]{36}$/)
     open.pop()?.close()
-    expect(store(at).runnerId()).toBe(id)
+    const last = store(at)
+    expect(last.runnerId()).toBe(id)
+    expect(last.approvedCommands.list()).toEqual([])
+  })
+
+  // A step that the version does not count: the update of the runner skips it,
+  // and each read of its tables throws.
+  test("a store of the version before gets the newest step", () => {
+    const at = folder()
+    const before = new Database(join(at, STORE_FILE))
+    migrate(before, drizzle({ client: before }), Date.now, STEPS.slice(0, -1))
+    before.close()
+    const fresh = folder()
+    const shapes = [at, fresh].map((where) => {
+      store(where)
+      open.pop()?.close()
+      const side = new Database(join(where, STORE_FILE), { readonly: true })
+      const version = side.query("PRAGMA user_version").get()
+      const shape = side
+        .query("SELECT name, sql FROM sqlite_master ORDER BY name")
+        .all()
+      side.close()
+      return { version, shape }
+    })
+    expect(shapes[0]).toEqual(shapes[1])
+    expect(shapes[0]?.version).toEqual({ user_version: STEPS.length })
+  })
+
+  // The bug: after the update, every old thread sat in my active list.
+  test("the update settles the threads with no entry for 7 days", () => {
+    const at = folder()
+    const s = store(at)
+    const [old, fresh, waits, archived] = [THREAD, OTHER, "waits", "archived"]
+    for (const thread of [old, fresh, waits, archived]) create(s, thread)
+    open.pop()?.close()
+
+    const side = new Database(join(at, STORE_FILE))
+    dropSectionColumns(side)
+    dropSettleSettings(side)
+    side.exec(
+      `UPDATE entries SET body = json_set(body, '$.at', ${Date.now()}) WHERE thread = '${fresh}'`,
+    )
+    side.exec("UPDATE threads SET state_name = 'waiting' WHERE id = 'waits'")
+    side.exec("UPDATE threads SET archived = 1 WHERE id = 'archived'")
+    side.exec("PRAGMA user_version = 25")
+    side.close()
+
+    const again = openStore({ folder: at, now: Date.now })
+    open.push(again)
+    const last = again.log(old)?.entries.at(-1)
+    expect(again.sectionMarks(old).settled).toMatchObject({
+      at: last?.at,
+      seq: last?.seq,
+    })
+    for (const thread of [fresh, waits, archived]) {
+      expect([thread, again.sectionMarks(thread).settled]).toEqual([
+        thread,
+        null,
+      ])
+    }
+  })
+
+  // The bug: the step that drops the holds of the hub deletes a file that a
+  // thread shows, or a thread, an automation or a device with it.
+  test("the end of the hub loses a file of a thread, or another row", () => {
+    const at = folder()
+    const s = store(at)
+    create(s)
+    const file = (id: string) => {
+      const none = { mediaType: null, width: null, height: null }
+      s.attachments.add({ id, kind: "file", bytes: 1, name: id, ...none }, 1)
+    }
+    file("both")
+    file("hub-only")
+    const lane = s.lane(THREAD)
+    lane.append(undefined, { type: "thread.update", title: "Fix the build" })
+    lane.commit({ holds: ["both"] })
+    s.access.addPairing({ digest: "code", expiresAt: 10 }, 1)
+    const device = { id: OTHER, name: "Safari", client: "browser" }
+    expect(
+      s.access.usePairing("code", { ...device, digest: "key", madeAt: 2 }),
+    ).toBe(true)
+    s.automations.add({
+      id: OTHER,
+      kind: "reminder",
+      name: "Standup",
+      prompt: "Write the notes.",
+      trigger: {
+        kind: "time",
+        rule: { type: "cron", cron: "0 9 * * *", timeZone: "UTC" },
+      },
+      state: "active",
+      nextAt: new Date(9),
+      thread: THREAD,
+      madeBy: { kind: "page" },
+      createdAt: new Date(1),
+      updatedAt: new Date(1),
+      place: null,
+      result: null,
+      provider: null,
+      model: null,
+      effort: null,
+      permissionMode: null,
+      quiet: null,
+      dailyCap: null,
+      note: null,
+      noteAt: null,
+      deletedAt: null,
+      eventsSince: null,
+    })
+    open.pop()?.close()
+
+    const side = new Database(join(at, STORE_FILE))
+    side.exec(
+      "INSERT INTO attachment_refs (owner, hash) VALUES ('hub', 'both'), ('hub', 'hub-only')",
+    )
+    side.exec("PRAGMA user_version = 24")
+    const rows = () =>
+      side
+        .query<{ name: string }, []>(
+          "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+        )
+        .all()
+        .map(({ name }) => ({
+          name,
+          rows: side.query(`SELECT * FROM "${name}"`).all(),
+        }))
+    const before = rows()
+    migrate(side, drizzle({ client: side }), Date.now, STEPS.slice(0, 25))
+    const after = rows()
+    side.close()
+
+    const kept = (name: string) => after.find((t) => t.name === name)?.rows
+    expect(kept("attachment_refs")).toEqual([{ owner: THREAD, hash: "both" }])
+    for (const name of ["threads", "entries", "automations", "devices"]) {
+      expect([name, kept(name)?.length]).not.toEqual([name, 0])
+    }
+    const others = (all: typeof after) =>
+      all.filter(({ name }) => name !== "attachment_refs")
+    expect(others(after)).toEqual(others(before))
   })
 
   // An older runner must leave a newer store as it is: the schema version is
@@ -373,6 +517,7 @@ describe("the store", () => {
     ]) {
       side.exec(`DROP TABLE ${table}`)
     }
+    side.exec("DROP TABLE automation_runs")
     side.exec("PRAGMA user_version = 9")
     side.close()
 
@@ -764,6 +909,9 @@ describe("the store", () => {
       side.exec("DROP TABLE search_threads")
       side.exec("DROP TABLE acp_agents")
       side.exec("DROP TABLE runner_receipts")
+      side.exec("DROP TABLE automation_runs")
+      dropSectionColumns(side)
+      dropSettleSettings(side)
       side.exec("PRAGMA user_version = 9")
       side.close()
 

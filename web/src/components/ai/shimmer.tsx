@@ -1,10 +1,12 @@
 import * as React from "react"
 
-import { cn } from "@/lib/utils"
-
 /**
- * Text with a light that moves across it, for a live state. It uses the
- * `shimmer` utility of shadcn, which stops for reduced motion.
+ * Text with a light that moves across it, for a live state. It draws the
+ * sweep of the shadcn `shimmer` utility, but a copy of the text under a moving
+ * band makes the light, and only `transform` moves. So Chrome runs it on the
+ * compositor, with no style recalc in each frame (the CSS is in `index.css`).
+ * The copy is hidden from screen readers and from a text selection. It stops
+ * for reduced motion.
  */
 export function Shimmer({
   children,
@@ -27,7 +29,8 @@ export function Shimmer({
   return (
     <Component
       data-slot="shimmer"
-      className={cn("shimmer", className)}
+      data-strong={strong ? "" : undefined}
+      className={className}
       style={
         {
           "--shimmer-duration": `${duration * 1000}ms`,
@@ -36,6 +39,11 @@ export function Shimmer({
       }
     >
       {children}
+      <span data-slot="shimmer-light" aria-hidden="true">
+        <span>
+          <span>{children}</span>
+        </span>
+      </span>
     </Component>
   )
 }

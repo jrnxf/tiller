@@ -7,11 +7,15 @@
 // At most 5 thread streams are open at once for each source, the stream of
 // the open thread included: a browser opens 6 connections to one origin over
 // HTTP/1.1, and the list stream takes one. A source can set a lower cap, as
-// the hub of a browser page does when its origin shares those 6 with the
-// streams of the host API. A row in view comes first, then
+// a page at a door does over HTTP/1.1. A row in view comes first, then
 // the newest last entry. No DOM: the web layer passes the ids of the rows in
 // view.
-import { PROTOCOL_VERSION, PROTOCOL_VERSION_HEADER } from "../../protocol"
+import {
+  COMMANDS_HEADER,
+  COMMANDS_ON_CHANGE,
+  PROTOCOL_VERSION,
+  PROTOCOL_VERSION_HEADER,
+} from "../../protocol"
 import { seqOf, turnOf } from "../entry-frame"
 import { openCardOf, type OpenCard, type OpenCardEntry } from "../open-card"
 import { sleep } from "../sleep"
@@ -22,9 +26,8 @@ import { sourceUrl, type Fetch } from "./wire"
 export const TAIL_CAP = 5
 
 /**
- * The cap of the hub of a browser page over HTTP/1.1: the hub list stream,
- * the host event stream (`/api/events`) and the stream of a run page share
- * the 6 connections of the origin, so 2 thread streams leave one for reads.
+ * The cap of a page at a door over HTTP/1.1: the list stream and the Archived
+ * view share the 6 connections of the origin with each read and command.
  */
 export const HTTP1_SHARED_TAIL_CAP = 2
 
@@ -149,6 +152,8 @@ export async function followTail(options: {
         headers: {
           [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION),
           accept: "text/event-stream",
+          // The card needs no slash commands, so the list comes once.
+          [COMMANDS_HEADER]: COMMANDS_ON_CHANGE,
         },
         cache: "no-store",
         signal,

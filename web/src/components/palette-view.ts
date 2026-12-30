@@ -1,36 +1,62 @@
 // The items of the palette (desktop shell spec 5.11, issue 08): "Go to",
-// then threads, then the hits of the log search, then agents. Pure, so the
+// then threads, then the hits of the log search. The automations
+// have a group too, and a sentence that asks for one gives the first row
+// (automations spec 5.15). Pure, so the
 // palette reads it on each key press: the thread search runs in the shared
 // core (`searchThreads`), and the palette passes in what the log search
 // (thread protocol 5.22) gave so far.
 import {
   bandLabelOf,
-  repositoryLabel,
+  placeLabel,
   searchThreads,
   titleOf,
   wordsOf,
   type ListThread,
   type LogSearch,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
+import { isSettled, isSnoozeHeld } from "@jrnxf/tiller/chat/protocol"
 import {
   ArchiveIcon,
+  BotIcon,
+  ChartGanttIcon,
   InboxIcon,
   Maximize2Icon,
+  MessageSquareIcon,
+  NetworkIcon,
+  PauseIcon,
+  PlusIcon,
+  SquareDashedIcon,
   type LucideIcon,
 } from "lucide-react"
 
+import { activeCount, runLabel, runOff } from "@/api/automation-rows"
+import { asksForAutomation } from "@/api/sentence-cue"
 import { newThreadPage, screens, settingsScreen } from "@/components/nav"
+
+import type { Automation } from "@jrnxf/tiller/chat/protocol"
 
 import type { KeyId } from "@/lib/keys"
 
 /** A "Go to" item that is not a route: the shell does it. */
-export type PaletteAction = "full-list" | "needs-you" | "archived"
+export type PaletteAction =
+  | "new-thread-no-folder"
+  | "full-list"
+  | "needs-you"
+  | "archived"
+  | "settings"
+  | "machines"
+  | "usage"
+  | "repositories"
+  // Only while the open thread has child threads (thread family spec 5.7).
+  | "thread-view-chat"
+  | "thread-view-tree"
+  | "thread-view-timeline"
+  | "family-subagents"
 
 /** The routes of the "Go to" group (spec 5.15). */
 export type GoToRoute =
   | (typeof screens)[keyof typeof screens]["to"]
   | typeof newThreadPage.to
-  | typeof settingsScreen.to
 
 export type GoTo = {
   id: string
@@ -42,8 +68,7 @@ export type GoTo = {
 
 /**
  * The "Go to" group, in its order (spec 5.11): the four of the owner's
- * mocks, the Workspace screens, the routes that left the sidebar, and last
- * the Archived view. The screens come from the one list of `nav.ts`. The
+ * mocks, the sections of the settings dialog, and last the Archived view. The screens come from the one list of `nav.ts`. The
  * keys task (issue 11) takes this table over with the key table.
  */
 export const goToTable: readonly GoTo[] = [
@@ -53,17 +78,56 @@ export const goToTable: readonly GoTo[] = [
     icon: Maximize2Icon,
     action: "full-list",
   },
+  {
+    id: "thread-view-chat",
+    label: "Chat of this thread",
+    icon: MessageSquareIcon,
+    action: "thread-view-chat",
+  },
+  {
+    id: "thread-view-tree",
+    label: "Tree of this thread",
+    icon: NetworkIcon,
+    action: "thread-view-tree",
+  },
+  {
+    id: "thread-view-timeline",
+    label: "Timeline of this thread",
+    icon: ChartGanttIcon,
+    action: "thread-view-timeline",
+  },
+  {
+    id: "family-subagents",
+    label: "Show or hide the subagents",
+    icon: BotIcon,
+    action: "family-subagents",
+  },
   { id: "needs-you", label: "Needs you", icon: InboxIcon, action: "needs-you" },
-  screens.agents,
+  { ...screens.automations, key: "automations" },
+  screens.board,
   { ...newThreadPage, key: "new-thread" },
-  screens.machines,
-  screens.usage,
-  screens.repositories,
-  { ...settingsScreen, key: "settings" },
-  screens.runs,
-  screens["known-issues"],
-  screens.schedule,
-  screens.tickets,
+  {
+    id: "new-thread-no-folder",
+    label: "New thread with no project",
+    icon: SquareDashedIcon,
+    key: "new-thread-no-folder",
+    action: "new-thread-no-folder",
+  },
+  // The settings dialog opens over the page, each row at its section
+  // (settings dialog spec 5.2).
+  ...(["machines", "usage", "repositories"] as const).map((id): GoTo => ({
+    id: screens[id].id,
+    label: screens[id].label,
+    icon: screens[id].icon,
+    action: id,
+  })),
+  {
+    id: settingsScreen.id,
+    label: settingsScreen.label,
+    icon: settingsScreen.icon,
+    key: "settings",
+    action: "settings",
+  },
   {
     id: "archived",
     label: "Archived threads",
@@ -72,11 +136,48 @@ export const goToTable: readonly GoTo[] = [
   },
 ]
 
+/** A command of the "Automations" group. */
+export type AutomationCommand = "new-automation" | "pause-automations"
+
+const automationCommands: readonly {
+  id: AutomationCommand
+  label: string
+  icon: LucideIcon
+}[] = [
+  { id: "new-automation", label: "New automation", icon: PlusIcon },
+  { id: "pause-automations", label: "Pause all automations", icon: PauseIcon },
+]
+
 /**
  * An item of the palette. `value` is its key; `label` is the text the field
  * shows when the item is picked.
  */
 export type PaletteItem =
+  | {
+      /** The sentence in the field, read as an automation. */
+      kind: "sentence"
+      value: "sentence"
+      label: string
+      hint: null
+    }
+  | {
+      kind: "command"
+      value: string
+      label: string
+      command: AutomationCommand
+      icon: LucideIcon
+      hint: string | null
+    }
+  | {
+      /** "Run now: Write my standup". */
+      kind: "run"
+      value: string
+      label: string
+      automation: Automation
+      /** Why it starts nothing now, or null. */
+      off: string | null
+      hint: string | null
+    }
   | {
       kind: "go"
       value: string
@@ -89,8 +190,8 @@ export type PaletteItem =
       value: string
       label: string
       thread: ListThread
-      /** The repository label of the place, or null with none. */
-      place: string | null
+      /** The name of the place (`placeLabel`). */
+      place: string
       hint: string | null
     }
   | {
@@ -101,21 +202,14 @@ export type PaletteItem =
       thread: ListThread
       /** The entry of the hit: the thread opens there. */
       seq: number
-      /** The repository label of the place, or null with none. */
-      place: string | null
+      /** The name of the place (`placeLabel`). */
+      place: string
       /** The title of the thread. */
-      hint: string | null
-    }
-  | {
-      kind: "agent"
-      value: string
-      label: string
-      agentId: string
       hint: string | null
     }
 
 export type PaletteGroup = {
-  value: "Go to" | "Threads" | "Messages" | "Agents"
+  value: "Sentence" | "Go to" | "Automations" | "Threads" | "Messages"
   items: PaletteItem[]
   /** The matches past the cap that the group does not draw. */
   more: number
@@ -165,17 +259,64 @@ export function hitLabel(snippet: string, query: string): string {
  */
 export const PALETTE_THREADS = 20
 
-/** An agent of the hub, as the palette lists it. */
-export type PaletteAgent = { id: string; description: string }
-
 function holds(words: readonly string[], ...fields: string[]): boolean {
   const text = fields.join("\n").toLowerCase()
   return words.every((word) => text.includes(word))
 }
 
+/** The word of a thread that is out of the active list, before its place. */
+function hintOf({ summary }: ListThread, now: number): string | null {
+  if (summary.state === "ended") return bandLabelOf(summary, now).text
+  if (isSnoozeHeld(summary, now)) return "Snoozed"
+  return isSettled(summary) ? "Settled" : null
+}
+
 /** The last row of a capped threads group: "12 more threads. Type to narrow." */
 export function moreLabel(more: number): string {
   return `${more} more ${more === 1 ? "thread" : "threads"}. Type to narrow.`
+}
+
+/**
+ * The commands of the automations, and one row for each automation whose
+ * name the owner types. An empty field lists no automation.
+ */
+function automationItems(
+  query: string,
+  automations: readonly Automation[] | undefined,
+): PaletteItem[] {
+  const words = wordsOf(query)
+  const active = automations === undefined ? null : activeCount(automations)
+  const commands = automationCommands
+    // The plural too, or "automations" does not find "New automation".
+    .filter(({ label }) => holds(words, label, "automations"))
+    .map(({ id, label, icon }): PaletteItem => ({
+      kind: "command",
+      value: `command:${id}`,
+      label,
+      command: id,
+      icon,
+      hint:
+        id === "pause-automations" && active !== null
+          ? `${active} active`
+          : null,
+    }))
+  if (words.length === 0) return commands
+  const runs = (automations ?? []).flatMap((automation): PaletteItem[] => {
+    const label = `${runLabel(automation)}: ${automation.name}`
+    if (!holds(words, label)) return []
+    const off = runOff(automation)
+    return [
+      {
+        kind: "run",
+        value: `run:${automation.id}`,
+        label,
+        automation,
+        off,
+        hint: off,
+      },
+    ]
+  })
+  return [...commands, ...runs]
 }
 
 /**
@@ -188,12 +329,15 @@ export function paletteGroups(input: {
   query: string
   /** Each thread of the sources, archived and ended ones too. */
   threads: readonly ListThread[]
-  agents: readonly PaletteAgent[]
   needsCount: number
   actions: ReadonlySet<PaletteAction>
   now: number
   /** The log search of the query. Left out, the palette has none. */
   logSearch?: PaletteLogSearch
+  /** False with no machine: nothing makes or runs an automation then. */
+  hasAutomations?: boolean
+  /** The automations of each machine that gave its list. */
+  automations?: readonly Automation[] | undefined
 }): PaletteGroup[] {
   const words = wordsOf(input.query)
   const go: PaletteItem[] = goToTable
@@ -216,17 +360,14 @@ export function paletteGroups(input: {
   const threads: PaletteItem[] = found
     .slice(0, PALETTE_THREADS)
     .map((thread) => {
-      const place = repositoryLabel(thread.summary.place) ?? null
+      const place = placeLabel(thread.summary.place)
       return {
         kind: "thread",
         value: `thread:${thread.source}:${thread.summary.id}`,
         label: titleOf(thread.summary),
         thread,
         place,
-        hint:
-          thread.summary.state === "ended"
-            ? bandLabelOf(thread.summary, input.now).text
-            : place,
+        hint: hintOf(thread, input.now) ?? place,
       }
     })
   // A hit of a thread that the threads group draws already, or that the
@@ -273,28 +414,48 @@ export function paletteGroups(input: {
               label: hitLabel(hit.snippet, input.query),
               thread,
               seq: hit.seq,
-              place: repositoryLabel(thread.summary.place) ?? null,
+              place: placeLabel(thread.summary.place),
               hint: titleOf(thread.summary),
             } satisfies PaletteItem,
           ]
         })
-  const agents: PaletteItem[] = input.agents
-    .filter((agent) => holds(words, agent.id, agent.description))
-    .map((agent) => ({
-      kind: "agent",
-      value: `agent:${agent.id}`,
-      label: agent.id,
-      agentId: agent.id,
-      hint: agent.description === "" ? null : agent.description,
-    }))
+  const automations: PaletteGroup = {
+    value: "Automations",
+    items:
+      input.hasAutomations === true
+        ? automationItems(input.query, input.automations)
+        : [],
+    more: 0,
+  }
+  // "New automation" comes before the threads. A pause or a run does not: Enter
+  // on the words of a thread opens it, and acts on no automation.
+  const early = automations.items.some(
+    (item) => item.kind === "command" && item.command === "new-automation",
+  )
+  const sentence: PaletteItem[] =
+    input.hasAutomations === true &&
+    // The words of a thread are a search, and a read costs a model turn.
+    found.length === 0 &&
+    asksForAutomation(input.query)
+      ? [
+          {
+            kind: "sentence",
+            value: "sentence",
+            label: input.query,
+            hint: null,
+          },
+        ]
+      : []
   const groups: PaletteGroup[] = [
+    { value: "Sentence", items: sentence, more: 0 },
     { value: "Go to", items: go, more: 0 },
+    ...(early ? [automations] : []),
     {
       value: "Threads",
       items: threads,
       more: Math.max(0, found.length - PALETTE_THREADS),
     },
-    { value: "Agents", items: agents, more: 0 },
+    ...(early ? [] : [automations]),
     {
       value: "Messages",
       items: hits,

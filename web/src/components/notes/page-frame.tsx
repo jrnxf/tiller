@@ -12,7 +12,7 @@
 // the popover of the app. No message of the frame sends one.
 
 import { Popover } from "@base-ui/react/popover"
-import { addDraftNote } from "@jrnxf/agents/chat/client"
+import { addDraftNote } from "@jrnxf/tiller/chat/client"
 import { MessageSquarePlusIcon } from "lucide-react"
 import * as React from "react"
 import { flushSync } from "react-dom"

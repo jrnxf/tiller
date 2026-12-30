@@ -4,34 +4,53 @@
 // runner/thread). Each entry, state and summary passes the schema of
 // `chat/protocol` before it goes in, so a fixture or a module that writes a
 // wrong frame fails at once, not in the page.
-import { CLAUDE_PROVIDER, runningTurnOf } from "@jrnxf/agents/chat/client"
+import { CLAUDE_PROVIDER, runningTurnOf } from "@jrnxf/tiller/chat/client"
 import {
   checkEvent,
   deltaEventSchema,
   effortOption,
+  EMPTY_PLACE_FOLD,
+  EMPTY_QUIET_FOLD,
   firstLine,
+  foldPlace,
+  foldQuiet,
+  isAutomationFrom,
+  needsYouOf,
+  placeOf,
   summaryFactsOf,
   threadStateSchema,
   threadSummarySchema,
   type DeltaEvent,
   type Entry,
   type KeptCommand,
+  type PlaceFold,
+  type SlashCommand,
   type ThreadPlace,
   type ThreadStartEvent,
   type ThreadState,
   type ThreadSummary,
   type UserMessageEvent,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
-import { fakeModels } from "./providers"
+import { fakeFiles, fakeModels } from "./providers"
 
-import type { SummaryGaps } from "@jrnxf/agents/chat/client"
+import type { SummaryGaps } from "@jrnxf/tiller/chat/client"
 
 /**
  * The fields of a summary that a fixture sets: the gaps of spec 5.24, and
  * the start of the state, which a fixture puts in the past.
  */
-export type FakeGaps = SummaryGaps & { stateSince?: number }
+export type FakeGaps = SummaryGaps & {
+  stateSince?: number
+  /** The live tasks of the agent (runner spec 5.13). */
+  tasks?: ThreadSummary["tasks"]
+  /** The options that wait for a new process. */
+  pending?: ThreadSummary["pending"]
+  /** The marks of a settle, a return and a snooze (thread sections spec 4.1). */
+  settled?: ThreadSummary["settled"]
+  returnedAt?: ThreadSummary["returnedAt"]
+  snooze?: ThreadSummary["snooze"]
+}
 
 /** What a reader of one thread gets after its replay. */
 export type ThreadFrame =
@@ -58,6 +77,42 @@ export type FakeThread = {
   gaps: FakeGaps
 }
 
+/** A short slash menu with each source, as the Claude driver gives it. */
+export const fakeCommands: SlashCommand[] = [
+  {
+    name: "clear",
+    description: "Start a new conversation",
+    source: "agent",
+  },
+  {
+    name: "compact",
+    description: "Summarize the conversation so far",
+    hint: "[instructions]",
+    source: "agent",
+  },
+  {
+    name: "review",
+    description: "Review the changes of this branch",
+    source: "repository",
+  },
+  {
+    name: "release-notes",
+    description: "Write the notes of a release",
+    hint: "<version>",
+    source: "user",
+  },
+  {
+    name: "docs:check",
+    description: "Check the links of the docs",
+    source: "plugin",
+  },
+  {
+    name: "frontend-design",
+    description: "Design a page that does not look generic",
+    source: "skill",
+  },
+]
+
 /** The state of a runner thread, as `ThreadHost.state()` gives it. */
 export function runnerState(
   state: ThreadState["state"],
@@ -73,7 +128,7 @@ export function runnerState(
       send: { whileBusy: "queue", interrupt: true },
       cancel: state === "running" || state === "waiting",
       approvals: true,
-      attachments: false,
+      attachments: fakeFiles,
     },
     options: [
       {
@@ -94,7 +149,7 @@ export function runnerState(
           CLAUDE_PROVIDER.models.some((m) => m.value === options.model)
             ? []
             : [{ value: options.model, label: options.model }]),
-          { value: "", label: "Default" },
+          { value: "", label: "Opus 5.5" },
           ...CLAUDE_PROVIDER.models.map((m) => ({
             value: m.value,
             label: m.label,
@@ -104,41 +159,7 @@ export function runnerState(
       ...(effort ? [effort] : []),
     ],
     queued: [],
-    // A short slash menu with each source, as the Claude driver gives it.
-    commands: [
-      {
-        name: "clear",
-        description: "Start a new conversation",
-        source: "agent",
-      },
-      {
-        name: "compact",
-        description: "Summarize the conversation so far",
-        hint: "[instructions]",
-        source: "agent",
-      },
-      {
-        name: "review",
-        description: "Review the changes of this branch",
-        source: "repository",
-      },
-      {
-        name: "release-notes",
-        description: "Write the notes of a release",
-        hint: "<version>",
-        source: "user",
-      },
-      {
-        name: "docs:check",
-        description: "Check the links of the docs",
-        source: "plugin",
-      },
-      {
-        name: "frontend-design",
-        description: "Design a page that does not look generic",
-        source: "skill",
-      },
-    ],
+    commands: fakeCommands,
   }
 }
 
@@ -152,6 +173,7 @@ type Facts = {
   provider: string
   model: string
   parent?: string
+  startedBy?: { id: string; name: string }
 }
 
 function factsOf(entries: readonly Entry[]): Facts | null {
@@ -177,7 +199,12 @@ function factsOf(entries: readonly Entry[]): Facts | null {
       if (update.archived !== undefined) facts.archived = update.archived
       if (update.model !== undefined) facts.model = update.model
     } else if (event.type === "user.message" && facts !== null) {
-      facts.firstLine ??= firstLine((event as UserMessageEvent).text)
+      const { text, from } = event as UserMessageEvent
+      // Only the first message says who started the thread.
+      if (facts.firstLine === undefined && from && isAutomationFrom(from)) {
+        facts.startedBy = { id: from.automation, name: from.name }
+      }
+      facts.firstLine ??= firstLine(text)
     }
   }
   return facts
@@ -193,6 +220,17 @@ function titleOf(facts: Facts): { title?: string } {
     return { title: facts.title }
   }
   return facts.firstLine ? { title: facts.firstLine } : {}
+}
+
+/** The place of the thread in the list, by the rule of the runner. */
+function listPlaceOf(entries: readonly Entry[]): PlaceFold {
+  let quiet = EMPTY_QUIET_FOLD
+  let place = EMPTY_PLACE_FOLD
+  for (const entry of entries) {
+    quiet = foldQuiet(quiet, entry)
+    place = foldPlace(place, quiet, entry)
+  }
+  return place
 }
 
 export type FakeStore = ReturnType<typeof makeFakeStore>
@@ -212,30 +250,36 @@ export function makeFakeStore(options: { runner: string }) {
     const state = thread.state.state
     // The facts of the log, with the fold of the runner: the latest event,
     // the last result, its limit and the last card answer.
-    const logFacts = summaryFactsOf(thread.entries)
+    const { subagents, ...logFacts } = summaryFactsOf(thread.entries)
     // The active turn, for the Stop of a child row, as the runner names it.
     const turn =
       state === "running" || state === "waiting"
         ? runningTurnOf(thread.entries)
         : null
-    return threadSummarySchema.parse({
+    const summary = threadSummarySchema.parse({
       ...thread.gaps,
       ...logFacts,
+      ...(subagents === null ? {} : { subagents }),
       id: thread.id,
       runner: options.runner,
       ...titleOf(facts),
       state,
-      needsYou: state === "waiting" || state === "failed",
+      needsYou: false,
       place: facts.place,
       provider: facts.provider,
       model: facts.model,
       ...(facts.parent === undefined ? {} : { parent: facts.parent }),
+      ...(facts.startedBy === undefined ? {} : { startedBy: facts.startedBy }),
       ...(turn === null ? {} : { turn }),
       firstAt: thread.entries[0]?.at ?? null,
-      lastAt: thread.entries.at(-1)?.at ?? null,
+      ...placeOf(listPlaceOf(thread.entries), state),
       seq: thread.entries.length,
       archived: facts.archived,
     })
+    // The mark of the runner (protocol 5.18), with the seen mark of the
+    // summary.
+    const seen = { seenSeq: summary.seenSeq ?? 0, now: Date.now() }
+    return { ...summary, needsYou: needsYouOf(summary, seen) }
   }
 
   /** Writes the summary of a thread on the list path when it changed. */
@@ -341,6 +385,11 @@ export function makeFakeStore(options: { runner: string }) {
     /** Sets the state of a thread, and sends the `session` frame. */
     setState(id: string, patch: Partial<ThreadState>) {
       const thread = get(id)
+      // A new state name starts a new time, as the runner keeps it
+      // (protocol 5.17), so the list row counts from the send.
+      if (patch.state !== undefined && patch.state !== thread.state.state) {
+        thread.gaps = { ...thread.gaps, stateSince: Date.now() }
+      }
       thread.state = threadStateSchema.parse({ ...thread.state, ...patch })
       emit(id, { type: "state", state: thread.state })
       show(thread)

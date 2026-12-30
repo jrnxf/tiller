@@ -16,8 +16,8 @@ test("a tool call written just before stdin closes still gets its answer", async
     stdout.on("data", (chunk) => (text += String(chunk)))
     const run = runBridge({
       env: {
-        AGENTS_MCP_URL: access.urls.thread,
-        AGENTS_MCP_TOKEN: access.token,
+        TILLER_MCP_URL: access.urls.thread,
+        TILLER_MCP_TOKEN: access.token,
       },
       stdin,
       stdout,

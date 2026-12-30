@@ -3,10 +3,13 @@ import { renderToStaticMarkup } from "react-dom/server"
 
 import { MarkdownText } from "./markdown"
 
+// A code block shows its text in parts of 50 lines, each part a block.
+const parts = /<span class="block">([^<]*)<\/span>/g
+
 function render(text: string, streaming = false) {
   return renderToStaticMarkup(
     <MarkdownText text={text} streaming={streaming} />,
-  )
+  ).replace(parts, "$1")
 }
 
 describe("MarkdownText", () => {
@@ -108,5 +111,41 @@ describe("MarkdownText", () => {
       text(render(`${head}| --- | --- |\n| 1 | 1:02 |\n\nAll`, true)),
     ).toContain("All")
     expect(text(render("Done.\n\n| Spl"))).toContain("| Spl")
+  })
+
+  // The bug: a code block in a reply shows other text, or loses its caret
+  // or its fade, while it streams or after. With no rehype plugins of the
+  // caller, a code block skips the Markdown parse, and a text that ends in
+  // code skips the repair, so both paths must render the same page at each
+  // step of the stream.
+  test("a code block renders the same with no parse at each step", () => {
+    const reply = [
+      "Here is the file:\n\n```ts\nconst a = 1\n\n\tconst b = `x`\n````\n```\n",
+      "\n~~~ c\\+\\+ meta\n```\n~~~~\n\n``` `text`\n\n   ```\nindented\n   ```\n",
+      "\n```\n```   \nafter **bold\n```diff\n+a \n ctx  \n\n",
+      `\n\n\`\`\`ts\n${"l\n".repeat(55)}\`\`\`\n`,
+    ].join("")
+    for (let end = 0; end <= reply.length; end++) {
+      for (const [streaming, caret] of [
+        [true, true],
+        [true, false],
+        [false, false],
+      ] as const) {
+        const props = {
+          text: reply.slice(0, end),
+          streaming,
+          caret,
+          fadeIn: !caret,
+        }
+        expect(
+          renderToStaticMarkup(<MarkdownText {...props} />).replace(
+            parts,
+            "$1",
+          ),
+        ).toBe(
+          renderToStaticMarkup(<MarkdownText {...props} rehypePlugins={[]} />),
+        )
+      }
+    }
   })
 })

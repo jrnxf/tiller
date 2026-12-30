@@ -1,6 +1,6 @@
 # After a new receipt key, a retry gets "sent before with another body"
 
-Status: open. Found in the review of PR 864. Not built.
+Status: done in PR 948. Each digest now starts with a short id of the key (an HMAC of a fixed text), so no store change was needed. Measured before the fix: the new test got "This command id was sent before with another body." after the key file was removed.
 
 Spec: [the runner](../spec.md), section 5.2, the store.
 

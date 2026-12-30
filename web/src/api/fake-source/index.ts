@@ -8,20 +8,25 @@
 //
 // Each path family is one module. A later issue adds its module to
 // `modules` with one line, and its fixtures as files of `./fixtures`.
-import { readRequestVersion } from "@jrnxf/agents/chat/protocol"
+import { readRequestVersion } from "@jrnxf/tiller/chat/protocol"
 
 import { acpAgentsModule } from "./acp-agents"
 import { attachmentsModule, seedFile } from "./attachments"
-import { filesModule } from "./files"
-import { asleep } from "./fixtures/asleep"
+import { automationDraftModule } from "./automation-draft"
+import { automationsModule } from "./automations"
+import { filesModule, threadHomeModule } from "./files"
+import { automationRuns } from "./fixtures/automation-runs"
 import { cards } from "./fixtures/cards"
 import { bugChild, childSteps, testsChild } from "./fixtures/child-steps"
 import { noCancel, sendOff, takesFiles } from "./fixtures/controls"
 import { cutRetry, cutWaits } from "./fixtures/cut-turns"
 import { entryLimit } from "./fixtures/entry-limit"
 import { failed } from "./fixtures/failed"
+import { family } from "./fixtures/family"
 import { folderOnly } from "./fixtures/folder-only"
+import { fromPhone } from "./fixtures/from-phone"
 import { ownerCases } from "./fixtures/owner-cases"
+import { ownerGit, ownerGitZone } from "./fixtures/owner-git"
 import { plans } from "./fixtures/plan"
 import {
   panelChild,
@@ -29,16 +34,21 @@ import {
   runningChild,
 } from "./fixtures/pull-requests"
 import { questions } from "./fixtures/questions"
+import { receiptThreads } from "./fixtures/receipts"
+import { reminderThreads } from "./fixtures/reminders"
 import { splitTimer } from "./fixtures/split-timer"
 import { stops } from "./fixtures/stops"
+import { taskThreads } from "./fixtures/tasks"
 import { untitled } from "./fixtures/untitled"
+import { gitCommandsModule } from "./git-commands"
 import { problem, type FakeModule } from "./http"
 import { infoModule } from "./info"
 import { limitsModule } from "./limits"
 import { listModule } from "./list"
-import { mailboxModule } from "./mailbox"
 import { FAKE_SOURCE_MARK } from "./mark"
+import { phoneModule } from "./phone"
 import { providersModule } from "./providers"
+import { repositoriesModule, setRepository, trustAll } from "./repositories"
 import { searchModule } from "./search"
 import { settingsModule } from "./settings"
 import { makeFakeStore, runnerState, type FakeStore } from "./store"
@@ -53,8 +63,6 @@ const modules: FakeModule[] = [
   infoModule,
   providersModule,
   listModule,
-  // Before the thread module: it takes the commands of a Mac that sleeps.
-  mailboxModule,
   threadModule,
   attachmentsModule,
   // The settings path of the runner (tools for threads issue 07).
@@ -63,10 +71,22 @@ const modules: FakeModule[] = [
   searchModule,
   // The files of the @ list (thread screens issue 18).
   filesModule,
+  // The own folder of a thread with no folder (no-folder threads issue 03).
+  threadHomeModule,
   // The plan limits of the runner (more drivers issue 10).
   limitsModule,
   // The ACP agents of the owner (more drivers issue 11).
   acpAgentsModule,
+  // The repository list and the trust marks (thread screens issue 12).
+  repositoriesModule,
+  // The approvals of the git shell settings (runner spec 5.11).
+  gitCommandsModule,
+  // A sentence into a draft of an automation (automations issue 12).
+  automationDraftModule,
+  // The list and the settings of the automations (no server issue 13).
+  automationsModule,
+  // The phone access of Settings (no server issue 05).
+  phoneModule,
 ]
 
 /** The fixture threads. */
@@ -86,7 +106,7 @@ export const fixtures: FakeFixture[] = [
   ...plans,
   cutWaits,
   cutRetry,
-  asleep,
+  fromPhone,
   failed,
   // The owner label cases that no fixture above gives (desktop shell
   // issue 07).
@@ -97,6 +117,17 @@ export const fixtures: FakeFixture[] = [
   testsChild,
   // The size limit of an entry (thread protocol issue 15).
   entryLimit,
+  // The owner's git buttons (owner git issue 05).
+  ownerGit,
+  ownerGitZone,
+  // The background tasks of the agent (thread screens issue 13).
+  ...taskThreads,
+  ...reminderThreads,
+  // The threads that automations started (automations issue 16).
+  ...automationRuns,
+  ...receiptThreads,
+  // A parent with many children (thread family issue 03).
+  ...family,
 ]
 
 /** The id of the fake runner. */
@@ -107,6 +138,13 @@ export type FakeSource = {
   fetch(request: Request): Promise<Response>
   /** The memory of the source: a test writes entries and states here. */
   store: FakeStore
+  /** Marks each folder, so a check starts a thread with no trust step. */
+  trustAll(): void
+  /** Gives a folder a mark and a setup script, for a dev check. */
+  setRepository(
+    folder: string,
+    options: Parameters<typeof setRepository>[2],
+  ): void
   mark: typeof FAKE_SOURCE_MARK
 }
 
@@ -153,6 +191,8 @@ export function createFakeSource(
   return {
     mark: FAKE_SOURCE_MARK,
     store,
+    trustAll: () => trustAll(store),
+    setRepository: (folder, options) => setRepository(store, folder, options),
     async fetch(request) {
       const url = new URL(request.url)
       if (url.pathname !== "/v1/info") {

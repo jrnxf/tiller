@@ -1,6 +1,6 @@
 # The saved run-now row can draw a stale time label
 
-Status: open. Found in the review of PR 841. Needs an owner decision. Not built.
+Status: built in PR 1018. Changed from the plan: the owner picked option 1 as "Drop the time first" (2026-12-26), so the row drops a time when the chips do not fit, not below a fixed width. Found in the review of PR 841.
 
 Spec: [app shape](../spec.md). The app-shape spec has no run-now section. The new thread page is in [the screens of a thread](../../thread-screens/spec.md), section 5.13.
 
@@ -27,7 +27,9 @@ Needs an owner decision. The options:
 
 In both options, save the time, not the text. If a fresh time is needed, compute it from the schedule with a maintained cron library. The service already uses croner (`platform/triggers/slots.ts`).
 
-Recommended: no data.
+Picked (2026-12-26): option 1, as "Drop the time first". The row stays one line at its fixed height. When the chips do not fit, the last chip that shows drops its time, then it moves into "more". A chip with no time keeps the time in its title, and the more list shows it too.
+
+Recommended before the pick: no data.
 
 - Comparable products: Jenkins computes the next run from the cron spec and shows an absolute time, "would next run at ..." ([TimerTrigger.java](https://github.com/jenkinsci/jenkins/blob/2677f34e0b9e2ebdd205f723efcd98e86367674f/core/src/main/java/hudson/triggers/TimerTrigger.java)). How products fit the time in a narrow row: not checked.
 - In-app data: none. No measure compares the two options.

@@ -1,6 +1,6 @@
 # Start the remote runner in a user scope, so a logout does not end it
 
-Status: open. The owner asked for this follow-up after PR 816. PR 816 only warns about the logout (it reads `KillUserProcesses` and shows a notice). This issue keeps the runner alive.
+Status: built in the PR of branch `fix/remote-runner-user-scope`. The owner asked for this follow-up after PR 816.
 
 Spec: [the runner](../spec.md), section 5.19, the start and stop commands (added by PR 816).
 
@@ -46,6 +46,21 @@ For the two rows with a user bus, the measure installed `dbus-user-session` insi
 4. **Linger.** A scope lives past logout only with linger on. Decide in the pull request whether the app turns linger on (`loginctl enable-linger`) or asks the owner to. It is unknown whether `loginctl enable-linger` works with no root on each host. Measure it.
 5. **The JSON line of `start --json`.** `runRemote` writes the line with `process.stdout.write` (`runner/remote/start.ts:517`), in its own short-lived process, outside `useLog`. So the stdout error listener of `useLog` (PR 836) does not cover it. If ssh closes before the line is written, the start process can die from EPIPE while the runner it started lives. Add an error listener on stdout in `runRemote`, or say in the pull request why none is needed.
 6. Update the logout notice and section 5.19: with a scope start and linger on, a logout does not end the runner. Runner issue 40 changes the same notice text. The one that lands second rebases on the other.
+
+## How it was built
+
+Measured on 2026-12-26 in a Debian trixie container with systemd 257, sshd, polkitd 126 and `KillUserProcesses=yes`, with a linux-arm64 runner built from main and the start script of this branch:
+
+1. With linger on, the start printed `scope kept`. The runner lived at 0s, 5s and 30s after the ssh session ended, in `user@1000.service/app.slice/tiller-runner-<pid>-<time>.scope`.
+2. With linger off, a runner in a scope was gone at 30s: the user manager stops after the last session and takes each scope in it. So with linger off the script starts the runner as before and prints `scope no-linger`, and on a `KillUserProcesses=no` host the runner keeps running as on main (choice, from the review: a scope there would end a runner that lives now). Basis: measured for the scope, read for the user manager stop.
+3. A second start while the runner ran gave `started: false` with no "already loaded": each start names its unit `tiller-runner-<shell pid>-<time>` (choice: a unique name).
+4. A start with `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` unset took `/run/user/1000` and ran in a scope.
+
+After the review moved the scope behind linger and a `systemctl --user show-environment` probe, the final `start_runner` ran over a plain ssh command session on a Linux host with linger on, with a binary that printed its cgroup and exited 4. With `XDG_RUNTIME_DIR` set and with it unset, it printed `scope kept`, the binary ran in `user@1000.service/app.slice/tiller-runner-<pid>-<time>.scope`, and RC was 4. With no `XDG_RUNTIME_DIR` and no `/run/user` fallback, the probe fails with the same "Failed to connect to user scope bus" line as `systemd-run`. A second review found that a `systemd-run` that fails before `start` runs (such as systemd 232, which has no `--collect`) left the host with no runner. So the inner shell writes a mark file before it runs `start`: with no mark, the script starts the runner as before, and a `start` that ran in the scope never runs twice. The final function ran again on the Linux host with the same result.
+5. `stop` gave `stopped` and the scope unit went away. The remove script removed `~/.tiller/runner` and kept `store.db`.
+6. **A start that finds the runner running.** It does not move the runner, so the app keeps the scope that it saved at the start that started it (choice, from the review). A runner that an older app started stays in its session scope until it next starts.
+7. **Linger (choice: the app does not turn it on).** A plain user over ssh ran `loginctl enable-linger` with rc 0 while polkitd ran: the systemd 257 policy has `allow_any yes` for `set-self-linger`. With no polkitd, it failed with "Could not enable linger: Access denied". The `service` command does not turn linger on either (spec section 5.18), and Claude Code desktop documents the limit. So the card names `loginctl enable-linger`, and `sudo loginctl enable-linger <user>` for a host with no polkit.
+8. **The JSON line (item 5).** No listener is needed now: the script runs `start` in a `$(...)` capture, so the stdout of `start` is a pipe to the shell, not to ssh. The shell holds that pipe until `start` ends. Basis: read.
 
 ## Acceptance check
 

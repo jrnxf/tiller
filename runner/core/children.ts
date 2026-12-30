@@ -8,6 +8,8 @@
 // notice row, never as the owner's words. Its command id comes from its cause
 // (`notice:<child>:<turn>`), so a second send gets the first receipt (rule 8).
 
+import { childNoticeText } from "@jrnxf/tiller/chat/protocol"
+
 import { causeId } from "../tools/ids"
 import { NOTICE_ANSWER_CHARS, oneLine } from "../tools/limits"
 import { turnAnswer } from "../tools/read"
@@ -19,7 +21,7 @@ import type {
   Receipt,
   ResultEvent,
   ThreadSummary,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 export type ChildDeps = {
   threads(): ThreadSummary[]
@@ -75,21 +77,18 @@ export type Children = {
 }
 
 /** The text of a notice. The title and the answer are text of an agent. */
-export function noticeText(
+function noticeText(
   title: string | undefined,
   result: Pick<ResultEvent, "status" | "subtype">,
   answer: string | null,
 ): string {
-  const name = JSON.stringify(oneLine(title ?? "") || "Untitled")
   const body =
     answer === null || answer.trim() === ""
       ? "(no answer)"
       : answer.length > NOTICE_ANSWER_CHARS
         ? `${answer.slice(0, NOTICE_ANSWER_CHARS)}… (cut)`
         : answer
-  return result.status === "success"
-    ? `Child thread ${name} finished: ${body}`
-    : `Child thread ${name} ended with no success (${result.subtype}): ${body}`
+  return childNoticeText(oneLine(title ?? "") || "Untitled", result, body)
 }
 
 export function makeChildren(deps: ChildDeps): Children {

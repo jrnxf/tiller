@@ -45,10 +45,10 @@ function ageSince(at: number | null | undefined, now: number): string | null {
  */
 export type ThinStatus = { state: SessionState; text: string; ring: boolean }
 
-/** The bold label of part 1: "Working 4m", "Waiting 22m", "Done 3h". */
+/** The bold label of part 1: "Working 4m", "Waiting 22m", "Done 3h", "Quiet 18m". */
 export type BandLabel = {
   state: SessionState
-  word: "Working" | "Waiting" | "Failed" | "Done" | "Ended"
+  word: "Working" | "Waiting" | "Failed" | "Done" | "Quiet" | "Ended"
   /** The age, or null when the summary has no time. */
   age: string | null
   text: string
@@ -72,6 +72,40 @@ export function shownState(summary: ThreadRow, now: number): SessionState {
     lastTurnFailed(ownerInputOf(summary, { seenSeq: 0, now }))
     ? "failed"
     : summary.state
+}
+
+/**
+ * The last turn was a run of an automation with nothing to report
+ * (automations spec 5.7), and nothing runs or failed after it. A thread that
+ * needs the owner for something else, as a failed check, is not quiet.
+ */
+export function isQuiet(summary: ThreadRow): boolean {
+  return (
+    summary.state === "idle" &&
+    !summary.needsYou &&
+    summary.lastResult?.quiet === true
+  )
+}
+
+/**
+ * The row of a thread has news for the owner: it waits for an answer, or its
+ * last turn ended past the seen mark. A running thread has none yet. A turn
+ * that the owner stopped and a quiet run are no news.
+ */
+export function hasNews(summary: ThreadRow, seenSeq: number): boolean {
+  const { state, lastResult } = summary
+  if (state === "waiting") return true
+  if (state !== "idle" && state !== "failed") return false
+  if (isQuiet(summary) || lastResult?.cancelled === true) return false
+  return (summary.workSeq ?? summary.seq) > seenSeq
+}
+
+/**
+ * When the work of a thread at rest ended. A quiet run moves no thread, so
+ * its own end goes before `lastAt`.
+ */
+export function restedAt({ lastResult, lastAt }: ThreadRow): number | null {
+  return (lastResult?.quiet === true ? lastResult.at : null) ?? lastAt
 }
 
 function joined(...parts: (string | null)[]): string {
@@ -110,7 +144,9 @@ export function thinStatusOf(
     case "idle":
       return {
         state,
-        text: ageSince(summary.lastAt, now) ?? "",
+        text: isQuiet(summary)
+          ? "Quiet"
+          : (ageSince(restedAt(summary), now) ?? ""),
         ring: false,
       }
     case "ended":
@@ -118,11 +154,14 @@ export function thinStatusOf(
   }
 }
 
-/** The label of part 1 with its age: the time the state began, else the last entry. */
+/**
+ * The label of part 1 with its age: the time the state began, else the last
+ * end of its work.
+ */
 export function bandLabelOf(summary: ThreadRow, now: number): BandLabel {
   const state = shownState(summary, now)
-  const word = WORDS[state]
-  const age = ageSince(summary.stateSince ?? summary.lastAt, now)
+  const word = isQuiet(summary) ? "Quiet" : WORDS[state]
+  const age = ageSince(summary.stateSince ?? restedAt(summary), now)
   return { state, word, age, text: joined(word, age) }
 }
 

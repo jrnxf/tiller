@@ -1,6 +1,6 @@
 # The push and the pull request
 
-Status: not built.
+Status: built.
 
 Wave 2. Spec: [the owner's git buttons](../spec.md), section 5.3.
 

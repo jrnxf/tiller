@@ -7,7 +7,7 @@ Wave 4. Spec: [sign-in and pairing](../spec.md), section 5.7 ("Pair a hub" steps
 ## What
 
 1. `desktop/main/hub.ts` (new), in the main process:
-   - `pair(url, code)`: reads `GET /v1/info` of the URL and checks that the kind is `hub`. It redeems the code with `{ code, kind: "device", client: "mac-app", name }`. The name is "Agents on <computer name>".
+   - `pair(url, code)`: reads `GET /v1/info` of the URL and checks that the kind is `hub`. It redeems the code with `{ code, kind: "device", client: "mac-app", name }`. The name is "tiller on <computer name>".
    - It keeps the credential, the URL and the id of the hub with `safeStorage`, in a file of the user data folder of the app.
    - With the device credential, it makes a pairing of the kind `runner` and sends its code and the hub URL to its own runner with `PUT /v1/hub` (issue 09).
    - `leave()`: sends `DELETE /v1/devices/current` to the hub, sends `DELETE /v1/hub` to the runner, and deletes the file.

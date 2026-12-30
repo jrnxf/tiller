@@ -12,7 +12,7 @@ import {
   matchesArchived,
   type ArchivedFilter,
   type ThreadSummary,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
 export type ListFrame =
   /** The cursor is from another start: the reader drops its list. */
@@ -20,10 +20,16 @@ export type ListFrame =
   | { type: "thread"; cursor: string; summary: ThreadSummary }
   /** The owner deleted the thread. */
   | { type: "gone"; cursor: string; thread: string }
-  /** The list is complete: each frame after it is live. */
-  | { type: "live" }
+  /**
+   * The list is complete: each frame after it is live. `automations` is the
+   * version of the automations, so a reader knows whether a read before this
+   * stream is still good.
+   */
+  | { type: "live"; automations: string }
   /** The info of `GET /v1/info` changed: the reader reads it again. */
   | { type: "info" }
+  /** An automation, its history or the settings changed: read them again. */
+  | { type: "automations"; automations: string }
 
 export type ListFollow = {
   frames: AsyncIterable<ListFrame>
@@ -39,6 +45,8 @@ export type ThreadList = {
    * filter, or each one with no filter.
    */
   summaries(filter?: ArchivedFilter): ThreadSummary[]
+  /** The summary of one thread, or null for a thread that the list lacks. */
+  summary(thread: string): ThreadSummary | null
   /**
    * The list after a cursor, then each change. From no cursor (or a
    * `reset`), only the threads that match the filter, or each one with no
@@ -50,6 +58,16 @@ export type ThreadList = {
    * the list: a reader that comes later reads the info first.
    */
   info(): void
+  /**
+   * Tells each live reader that the automations changed. A reader that comes
+   * later sees it in the version of its `live`.
+   */
+  automations(): void
+  /**
+   * The version of the automations: the id of this start, and the count of
+   * their changes. A read that takes it first holds each change up to it.
+   */
+  automationsVersion(): string
 }
 
 type Change = { n: number; summary: ThreadSummary | null; text: string }
@@ -59,6 +77,7 @@ export function makeThreadList(): ThreadList {
   const changes = new Map<string, Change>()
   const readers = new Set<(frame: ListFrame) => void>()
   let last = 0
+  let automationChanges = 0
 
   const cursorOf = (n: number) => `${start}:${n}`
 
@@ -94,6 +113,15 @@ export function makeThreadList(): ThreadList {
     info() {
       for (const reader of readers) reader({ type: "info" })
     },
+    automations() {
+      automationChanges += 1
+      const frame = {
+        type: "automations",
+        automations: cursorOf(automationChanges),
+      } as const
+      for (const reader of readers) reader(frame)
+    },
+    automationsVersion: () => cursorOf(automationChanges),
     summaries(filter) {
       const list: ThreadSummary[] = []
       for (const { summary } of changes.values()) {
@@ -102,6 +130,9 @@ export function makeThreadList(): ThreadList {
         list.push(summary)
       }
       return list.toSorted((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0))
+    },
+    summary(thread) {
+      return changes.get(thread)?.summary ?? null
     },
     follow(cursor, filter) {
       const after = cursor === null ? null : parse(cursor)
@@ -124,12 +155,22 @@ export function makeThreadList(): ThreadList {
         } else if (change.n <= after) continue
         pending.push(frameOf(thread, change))
       }
-      pending.push({ type: "live" })
+      pending.push({
+        type: "live",
+        automations: cursorOf(automationChanges),
+      })
 
       let wake: (() => void) | null = null
       let done = false
       const reader = (frame: ListFrame) => {
         if (done) return
+        // One read covers each change before it.
+        if (
+          frame.type === "automations" &&
+          pending.at(-1)?.type === "automations"
+        ) {
+          pending.pop()
+        }
         pending.push(frame)
         wake?.()
       }

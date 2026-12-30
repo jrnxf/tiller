@@ -1,6 +1,6 @@
 # Send is on during the reopen hold, and the runner refuses the message
 
-Status: open. Found in the review of PR 843. Needs an owner decision. Not built.
+Status: built in PR 1032. Found in the review of PR 843. The owner picked option 1 on 2026-12-26.
 
 Spec: [the runner](../spec.md), section 5.5, the restart rule, and section 6, a cancel and the queue.
 
@@ -16,7 +16,11 @@ The owner types a message, sends it, and loses it, with no sign before the send 
 
 ## What to do
 
-Needs an owner decision. The options:
+The owner's pick, 2026-12-26: option 1. A message sent during the reopen hold is queued, and it goes out when the thread opens again, as Claude Code does with a queued message. The runner must not refuse it with `HostStopped`.
+
+The build: the core keeps a wait for each thread that opens again after a failed step. A command of that thread waits until the new host is in place, then goes to it, behind its restart rule. Each command keeps its place in the order.
+
+The options were:
 
 1. Keep the message and send it after the reopen. **Recommended.**
 2. Turn off Send during the hold, as `viewOf` turns off cancel.

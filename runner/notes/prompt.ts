@@ -10,7 +10,7 @@
 // out, and the anchor field that names it goes in its place: the note still
 // holds its copy, so the agent still reads the part (rule 1).
 
-import { knownAnchor, type Entry, type Note } from "@jrnxf/agents/chat/protocol"
+import { knownAnchor, type Entry, type Note } from "@jrnxf/tiller/chat/protocol"
 import remarkGfm from "remark-gfm"
 import remarkParse from "remark-parse"
 import { unified } from "unified"

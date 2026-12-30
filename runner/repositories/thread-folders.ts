@@ -12,9 +12,9 @@ import type { Store } from "../store/store"
 /**
  * The distinct real folders of the threads that are not archived and have
  * a folder, of each provider. A folder that is gone counts for nothing. A
- * thread with no folder does not count: a Codex or ACP thread runs in the
- * home folder, and as a writer it would refuse each repository there, and
- * a Claude thread runs in an empty folder of its own (issue 29, case 2).
+ * thread with no folder does not count: a Codex thread runs in the home
+ * folder, and as a writer it would refuse each repository there, and a
+ * Claude or ACP thread runs in a folder of its own (issues 24 and 29).
  */
 export function threadFolders(store: Pick<Store, "threads">): string[] {
   const folders = new Set<string>()

@@ -4,7 +4,7 @@
 // The stream takes its cursor from `after=` or the `Last-Event-ID` header,
 // and its tail from `tail=`. A command gets its receipt, and writes its
 // entries to the log.
-import { CLAUDE_PROVIDER } from "@jrnxf/agents/chat/client"
+import { CLAUDE_PROVIDER } from "@jrnxf/tiller/chat/client"
 import {
   commandErrorMessage,
   commandSchema,
@@ -27,12 +27,15 @@ import {
   type Entry,
   type Receipt,
   type RunCancelCause,
-} from "@jrnxf/agents/chat/protocol"
+} from "@jrnxf/tiller/chat/protocol"
 
+import { ownerGit } from "./git"
+import { unapprovedCreate } from "./git-commands"
 import { cursorOf, problem, sse, stream, type FakeModule } from "./http"
 import { fakeModels } from "./providers"
 import { answerQuestion, cancelQuestions, questionViews } from "./question"
 import { playReply, resultEvent, runningTurn, stopReply } from "./reply"
+import { untrustedCreate } from "./repositories"
 import { runnerState } from "./store"
 
 import type { FakeStore, FakeThread, ThreadFrame } from "./store"
@@ -299,6 +302,11 @@ function cancelTurn(
   }
 }
 
+/** How long the fake agent takes to stop a task. */
+const TASK_STOP_MS = 600
+/** The stops that are out, by store, then by thread and task. */
+const taskStops = new WeakMap<FakeStore, Set<string>>()
+
 function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
   const turn = runningTurn(thread)
   const decision = decide(
@@ -325,6 +333,14 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
         ...(notes === undefined ? {} : { notes }),
       }
       if (turn === null) {
+        // The message starts a new process, which takes each option that
+        // waited for it, as `begin` on the runner.
+        if ((thread.gaps.pending?.length ?? 0) > 0) {
+          // The runner leaves an empty list out of the summary.
+          const { pending: _, ...gaps } = thread.gaps
+          thread.gaps = gaps
+          store.setGaps(thread.id, {})
+        }
         return accepted(
           command,
           startTurn(store, thread, command.draft.text, extra).seq,
@@ -402,6 +418,32 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
           : { archived: command.archived }),
       })
       return accepted(command, entry.seq)
+    }
+    // As the runner: the children go with their parent.
+    case "thread.settle":
+    case "thread.snooze": {
+      const at = Date.now()
+      for (const row of store.summaries()) {
+        const child = row.parent === thread.id && !row.archived
+        const one = store.thread(row.id)
+        if (one === undefined || (one !== thread && !child)) continue
+        const inTurn = row.state === "running" || row.state === "waiting"
+        const settles = command.type === "thread.settle" && command.settled
+        if (one !== thread && settles && inTurn) continue
+        const { settled: _was, snooze, returnedAt: _back, ...gaps } = one.gaps
+        if (command.type === "thread.snooze") {
+          one.gaps =
+            command.until === null
+              ? { ...one.gaps, returnedAt: at, snooze: undefined }
+              : { ...gaps, snooze: { until: command.until, at } }
+        } else {
+          one.gaps = command.settled
+            ? { ...gaps, settled: { at, seq: row.newsSeq ?? row.seq } }
+            : { ...gaps, returnedAt: at, snooze }
+        }
+        store.setGaps(row.id, {})
+      }
+      return accepted(command)
     }
     case "option.set": {
       // As in the host, a listed choice or a custom model name.
@@ -485,16 +527,55 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
       })
       return accepted(command)
     }
-    // The fake source runs no task: a stop of an unknown task has no
-    // effect, as on the runner.
-    case "task.stop":
+    // A stop ends the task and writes a stop entry with no turn, as the
+    // runner does (runner/thread/host.ts). A stop of an unknown task has no
+    // effect.
+    // The agent takes the stop a moment later, so the row shows its
+    // pending state; a stop that is out takes no second one.
+    case "task.stop": {
+      const task = (thread.gaps.tasks ?? []).find(
+        (one) => one.id === command.task,
+      )
+      const key = `${thread.id} ${command.task}`
+      const stops = taskStops.get(store) ?? new Set<string>()
+      taskStops.set(store, stops)
+      if (task === undefined || stops.has(key)) return accepted(command)
+      stops.add(key)
+      setTimeout(() => {
+        stops.delete(key)
+        // The thread went in the meantime: nothing is left to stop.
+        if (store.thread(thread.id) !== thread) return
+        // The runner leaves the list out when no task lives.
+        const { tasks: listed = [], ...gaps } = thread.gaps
+        const left = listed.filter((one) => one.id !== task.id)
+        thread.gaps = left.length === 0 ? gaps : { ...gaps, tasks: left }
+        store.setGaps(thread.id, {})
+        store.append(thread.id, {
+          type: "task.stopped",
+          task: task.id,
+          description: task.description,
+        })
+      }, TASK_STOP_MS)
       return accepted(command)
-    case "turn.retry":
-    case "thread.delete":
+    }
+    // One entry with no turn, as the runner writes it.
+    case "reminder.post": {
+      const entry = store.append(thread.id, {
+        type: "reminder",
+        text: command.text,
+        dueAt: command.dueAt,
+        automation: command.automation.id,
+        name: command.automation.name,
+      })
+      return accepted(command, entry.seq)
+    }
     case "git.draft":
     case "git.commit":
     case "git.push":
     case "pr.create":
+      return ownerGit(store, thread, command, { accepted, refused })
+    case "turn.retry":
+    case "thread.delete":
       return notYet(command)
   }
 }
@@ -528,6 +609,9 @@ function create(
   const entry = startTurn(store, thread, command.message.text, {
     draftId: command.message.id,
     command: command.id,
+    ...(command.message.attachments === undefined
+      ? {}
+      : { attachments: command.message.attachments }),
   })
   return { thread, receipt: accepted(command, entry.seq) }
 }
@@ -595,17 +679,13 @@ async function commands(
         refused(command, THREAD_UNKNOWN, "This runner holds no such thread."),
       )
     }
-    // As `runner/thread/host.ts`: the runner sends no attachments to the
-    // agent yet, so a create with one makes no thread.
-    if ((command.message.attachments?.length ?? 0) > 0) {
-      return Response.json(
-        refused(
-          command,
-          "attachments_unsupported",
-          "This runner sends no attachments to the agent yet.",
-        ),
-      )
-    }
+    // As `runner/thread/host.ts`: no thread in a folder with no mark.
+    const untrusted = untrustedCreate(store, command)
+    if (untrusted !== null) return Response.json(untrusted)
+    // As `runner/thread/host.ts`: no thread while a git shell setting of
+    // the repository waits for the owner's yes.
+    const unapproved = unapprovedCreate(store, command)
+    if (unapproved !== null) return Response.json(unapproved)
     const made = create(store, command)
     made.thread.kept.set(command.id, { command, receipt: made.receipt })
     return Response.json(made.receipt)

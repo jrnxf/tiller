@@ -4,7 +4,7 @@ import {
   type ListThread,
   type OpenCardEntry,
   type ThreadRow,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 import { expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 
@@ -51,7 +51,6 @@ test("a thread row shows a hidden character as a chip that model text cannot fak
   }
   const thread: ListThread = {
     source: "runner",
-    sourceKind: "runner",
     place: "mac",
     summary,
   }

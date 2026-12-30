@@ -9,7 +9,7 @@ import {
   needsYouOf,
   type ThreadAlert,
   type ThreadList,
-} from "@jrnxf/agents/chat/client"
+} from "@jrnxf/tiller/chat/client"
 
 import { appThreadList } from "../api/thread-sources"
 import {

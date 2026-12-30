@@ -22,7 +22,7 @@ import { openStore, STORE_FILE } from "../store/store"
 import { threadTools } from "./index"
 import { MAX_CHAIN, MAX_RUNNING_CHILDREN, MAX_SENDS_PER_TURN } from "./limits"
 
-import type { Command, Entry, ThreadPlace } from "@jrnxf/agents/chat/protocol"
+import type { Command, Entry, ThreadPlace } from "@jrnxf/tiller/chat/protocol"
 
 import type { ProcessTable } from "../thread/process"
 
@@ -361,7 +361,7 @@ describe("the child thread tools", () => {
       prompt: "Go.",
     })
     expect(started.error).toBe(
-      "The runner refused it: This folder is not trusted, or it failed the trust check. Trust it again on the Mac.",
+      "The runner refused it: This folder is not trusted. Trust it on the machine that runs the agents.",
     )
     expect(s.runner.threads()).toHaveLength(1)
   })
@@ -1289,5 +1289,149 @@ describe("a wait for a thread with a queued message", () => {
     await endTurn(c, child)
     expect(c.runner.state(child)?.queued).toHaveLength(1)
     expect(c.runner.startsLater(child)).toBe(true)
+  })
+})
+
+describe("the tools that change threads", () => {
+  /** The approval cards of a thread that have no answer yet. */
+  const openCards = (s: Setup, thread: string) => {
+    const log = s.runner.log(thread) ?? []
+    return log.filter(
+      (entry) =>
+        entry.event.type === "approval" &&
+        !log.some(
+          (later) =>
+            later.event.type === "approval.update" &&
+            (later.event as { id?: string }).id ===
+              (entry.event as { id?: string }).id,
+        ),
+    )
+  }
+
+  async function answerCard(
+    s: Setup,
+    thread: string,
+    answer: "approve" | "deny",
+  ) {
+    await waitFor(() => openCards(s, thread).length > 0, "the approval card")
+    const receipt = await s.runner.command({
+      id: crypto.randomUUID(),
+      thread,
+      type: "approval.answer",
+      approval: String(openCards(s, thread)[0]?.event.id),
+      answer,
+    })
+    expect(receipt.state).toBe("accepted")
+  }
+
+  const exists = (s: Setup, thread: string) =>
+    s.runner.threads().some((one) => one.id === thread)
+
+  // Bug: an agent in a mode that allows all tools deletes the owner's
+  // threads, and their logs are gone for good, with no card.
+  test("a delete waits for the owner's card, even in bypass mode", async () => {
+    const s = setup()
+    const caller = await ownerThread(s, "bypassPermissions")
+    const target = await ownerThread(s, "default")
+    await endTurn(s, target)
+
+    const denied = call(s, caller, "delete", { threads: [target] })
+    await answerCard(s, caller, "deny")
+    expect((await denied).error).toContain("Nothing was deleted")
+    expect(exists(s, target)).toBe(true)
+
+    const approved = call(s, caller, "delete", { threads: [target] })
+    await answerCard(s, caller, "approve")
+    expect((await approved).error).toBeNull()
+    expect(exists(s, target)).toBe(false)
+  })
+
+  // Bug: "archive the settled ones" archives, snoozes or deletes the thread
+  // of the agent that runs, or its parent, and the owner loses the turn.
+  test("an agent cannot archive, snooze or delete its own thread or its parent", async () => {
+    const s = setup()
+    const parent = await ownerThread(s, "bypassPermissions")
+    const child = await startChild(s, parent)
+
+    const archived = await call(s, child, "update", {
+      threads: [child],
+      action: "archive",
+    })
+    expect(archived.error).toContain("your own thread")
+    const later = new Date(Date.now() + 3_600_000).toISOString()
+    const snoozed = await call(s, child, "update", {
+      threads: [parent],
+      action: "snooze",
+      until: later,
+    })
+    expect(snoozed.error).toContain("a parent of your thread")
+    const deleted = await call(s, parent, "delete", { threads: [parent] })
+    expect(deleted.error).toContain("your own thread")
+
+    const summary = (id: string) =>
+      s.runner.threads().find((one) => one.id === id)
+    expect(summary(child)?.archived).toBe(false)
+    expect(summary(parent)?.snooze).toBeUndefined()
+    expect(summary(child)?.snooze).toBeUndefined()
+    expect(exists(s, parent)).toBe(true)
+    expect(openCards(s, parent)).toHaveLength(0)
+  })
+
+  // Bug: one stale id in a batch leaves half of the threads archived, and
+  // the agent cannot tell which half.
+  test("a batch with one bad id changes nothing", async () => {
+    const s = setup()
+    const caller = await ownerThread(s, "default")
+    const a = await ownerThread(s, "default")
+    const b = await ownerThread(s, "default")
+    const gone = crypto.randomUUID()
+    const archived = (id: string) =>
+      s.runner.threads().find((one) => one.id === id)?.archived
+
+    const bad = await call(s, caller, "update", {
+      threads: [a, gone, b],
+      action: "archive",
+    })
+    expect(bad.error).toContain(gone)
+    expect(archived(a)).toBe(false)
+    expect(archived(b)).toBe(false)
+
+    const good = await call(s, caller, "update", {
+      threads: [a, b],
+      action: "archive",
+    })
+    expect(good.error).toBeNull()
+    expect(archived(a)).toBe(true)
+    expect(archived(b)).toBe(true)
+  })
+})
+
+describe("a top-level thread from start", () => {
+  // Bug: an agent in default mode starts a top-level thread of the owner in
+  // bypass mode, and that thread runs shell commands with no prompt.
+  test("a top-level thread never gets a mode wider than the caller's", async () => {
+    const s = setup()
+    const caller = await ownerThread(s, "default")
+    const before = s.runner.threads().length
+
+    const wide = await call(s, caller, "start", {
+      title: "Release",
+      prompt: "Go.",
+      top: true,
+      mode: "bypassPermissions",
+    })
+    expect(wide.error).toContain("wider than your mode")
+    expect(s.runner.threads()).toHaveLength(before)
+
+    const started = await call(s, caller, "start", {
+      title: "Release",
+      prompt: "Go.",
+      top: true,
+    })
+    expect(started.error).toBeNull()
+    const thread = (started.value as { thread: string }).thread
+    const summary = s.runner.threads().find((one) => one.id === thread)
+    expect(summary?.parent).toBeUndefined()
+    expect(modeOf(s, thread)).toBe("default")
   })
 })

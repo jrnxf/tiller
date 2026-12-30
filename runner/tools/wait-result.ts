@@ -5,7 +5,7 @@
 
 import { z } from "zod"
 
-import type { Entry } from "@jrnxf/agents/chat/protocol"
+import type { Entry } from "@jrnxf/tiller/chat/protocol"
 
 /** The name of `thread.wait` in a log, as Claude Code names a tool of MCP. */
 export const WAIT_TOOL_NAME = "mcp__thread__wait"

@@ -1,6 +1,6 @@
 # The line count follows a swapped link, or waits on a FIFO
 
-Status: open. Found in the review of PR 826. Not measured.
+Status: done in PR 984. Measured on main 28ed344b1 before the fix: with a loop that swaps the file for a link by rename, 25 of 151 reads showed the line count of the target outside the work tree. With a FIFO, the first read never ended. After the fix: 0 of 175 and 0 of 199, and no read waits. `countFile` opens with `O_NOFOLLOW | O_NONBLOCK`, and reads only the regular file with the device and inode that the `lstat` saw, so a folder swapped for a link reaches nothing outside either. A changed file throws, so the memo keeps no uncounted result. `unreadable` drops its link branch (step 4, first choice). Still open, read and not measured: a tracked file goes to `countAgainstBlob`, whose `git diff --no-index` reads the path itself, so a FIFO swapped in there waits until the time limit of the read (the read then ends with a timeout). `dropSameBinaries` hands paths to `git hash-object` after an `lstat` in the same way. Found in the review of PR 826.
 
 Spec: [the thread protocol](../spec.md), section 5.3, "The changes of the place". The fields are `added`, `removed` and `uncounted`.
 

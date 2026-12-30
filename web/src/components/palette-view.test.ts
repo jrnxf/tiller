@@ -6,7 +6,7 @@ import {
   type PaletteLogSearch,
 } from "./palette-view"
 
-import type { ListThread } from "@jrnxf/agents/chat/client"
+import type { ListThread } from "@jrnxf/tiller/chat/client"
 
 const DAY = 86_400_000
 
@@ -18,7 +18,6 @@ function thread(
 ): ListThread {
   return {
     source: "runner",
-    sourceKind: "runner",
     place: "mac",
     summary: {
       id,
@@ -41,13 +40,19 @@ function thread(
 function groups(
   query: string,
   threads: ListThread[] = [],
-  actions: PaletteAction[] = ["full-list", "needs-you"],
+  actions: PaletteAction[] = [
+    "full-list",
+    "needs-you",
+    "settings",
+    "machines",
+    "usage",
+    "repositories",
+  ],
   logSearch?: PaletteLogSearch,
 ) {
   return paletteGroups({
     query,
     threads,
-    agents: [{ id: "pr-agent", description: "Opens a pull request" }],
     needsCount: 0,
     actions: new Set(actions),
     now: 2 * DAY,
@@ -56,9 +61,9 @@ function groups(
 }
 
 describe("palette", () => {
-  // The bug: Runs, Known issues, Schedule or Tickets left the sidebar, and
-  // the palette lost its item, so the screen has no way in.
-  test("a screen that left the sidebar has no way in", () => {
+  // The bug: a screen or a section of the settings loses its item, so the
+  // palette has no way in, or an item of a removed screen comes back.
+  test("the palette lists each screen and no removed one", () => {
     const go = groups("")[0]
     expect(go?.value).toBe("Go to")
     const routes = go?.items.map((item) =>
@@ -71,17 +76,32 @@ describe("palette", () => {
     expect(routes).toEqual([
       "full-list",
       "needs-you",
-      "/agents",
+      "/automations",
+      "/board",
       "/",
-      "/machines",
-      "/usage",
-      "/repositories",
-      "/settings",
-      "/runs",
-      "/known-issues",
-      "/schedule",
-      "/tickets",
+      "machines",
+      "usage",
+      "repositories",
+      "settings",
     ])
+  })
+
+  // The bug: the owner looks for a thread and presses Enter, and tiller pauses
+  // each automation, or reads the title as a sentence with a model turn.
+  test("the words of a thread act on an automation", () => {
+    const first = (query: string, title: string) =>
+      paletteGroups({
+        query,
+        threads: [thread("a", title, "main")],
+        needsCount: 0,
+        actions: new Set(),
+        now: 2 * DAY,
+        hasAutomations: true,
+        automations: [],
+      })[0]?.items[0]?.kind
+    expect(first("pause", "Fix the pause button")).toBe("thread")
+    expect(first("every day at 9", "Send mail every day at 9")).toBe("thread")
+    expect(first("every day at 9", "Fix the login")).toBe("sentence")
   })
 
   // The bug: a word of a title finds its thread under the threads whose
@@ -142,12 +162,7 @@ describe("palette", () => {
         more: true,
       },
     })
-    expect(found.map((group) => group.value)).toEqual([
-      "Go to",
-      "Threads",
-      "Agents",
-      "Messages",
-    ])
+    expect(found.map((group) => group.value)).toEqual(["Threads", "Messages"])
     const messages = found.find((group) => group.value === "Messages")
     expect(
       messages?.items.map((item) =>

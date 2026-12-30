@@ -128,13 +128,13 @@ function readKey(file: string): Uint8Array {
         `The receipt key ${file} is not a file. Move it away, and put the key file back. With no key file, only move it away: ${NEW_KEY}`,
       )
     }
+    // No name: the file was removed after the open, whatever its size.
+    if (stat.nlink === 0) throw new Error(changed)
     if (stat.size !== KEY_BYTES) {
       throw new Error(
         `The receipt key ${file} has ${stat.size} bytes, not ${KEY_BYTES}. Put back the key file from a backup. With no backup, remove it: ${NEW_KEY}`,
       )
     }
-    // No name: the file was removed after the open.
-    if (stat.nlink === 0) throw new Error(changed)
     if (stat.nlink !== 1) {
       throw new Error(
         `The receipt key ${file} has another name (a hard link), so another path holds the key. Remove it and its other name: ${NEW_KEY}`,

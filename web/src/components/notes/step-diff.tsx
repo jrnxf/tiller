@@ -9,7 +9,7 @@ import { DiffSurface } from "./diff-surface"
 import { type StepDiffData } from "./step-file"
 import { DiffCounts } from "@/components/chat/diff-block"
 
-import type { StreamStep } from "@jrnxf/agents/chat/client"
+import type { StreamStep } from "@jrnxf/tiller/chat/client"
 
 /** What the row of the step needs to open and close its diff. */
 export type StepToggle = {

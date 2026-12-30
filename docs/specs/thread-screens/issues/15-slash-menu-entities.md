@@ -1,6 +1,6 @@
 # Decode the HTML escapes of a command description
 
-Status: not built.
+Status: built in PR 966. The runner decodes the escapes with the `entities` library (strict mode, so "AT&T" stays), not a hand-written table.
 
 Follow-up of [issue 14](14-slash-menu.md) (the slash menu).
 
