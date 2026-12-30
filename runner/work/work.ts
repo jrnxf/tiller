@@ -229,7 +229,7 @@ export function makeWork(options: WorkOptions): Work {
     const wrote = new Set(ids.filter(hasTasks))
     try {
       const next = await readFacts(folder, asked(ids), {
-        others: () => others(folder),
+        taken: () => takenElsewhere(folder),
         mergedHeads: options.merged(),
       })
       if (stopped) return
@@ -283,19 +283,17 @@ export function makeWork(options: WorkOptions): Work {
     })
   }
 
-  /** What the threads of the other folders have. */
-  function others(folder: string) {
-    const folders = new Set<string>()
+  /** The commits that the threads of the other folders have as their own. */
+  function takenElsewhere(folder: string): Set<string> {
     const taken = new Set<string>()
     for (const id of options.threads()) {
       const other = options.thread(id)
       if (!other?.folder || other.folder === folder) continue
-      folders.add(other.folder)
       for (const one of all.get(id)?.commits ?? []) {
         if (!one.shared) taken.add(one.sha)
       }
     }
-    return { folders, taken }
+    return taken
   }
 
   /** The folders that a read can change something in, one after the other. */

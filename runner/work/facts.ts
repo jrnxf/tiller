@@ -72,13 +72,11 @@ export type Asked = {
 }
 
 export type Around = {
-  /** The other threads of the runner. The answer costs a look at each one. */
-  others: () => {
-    /** The folder of each one. */
-    folders: ReadonlySet<string>
-    /** The commits that they have as their own. */
-    taken: ReadonlySet<string>
-  }
+  /**
+   * The commits that the threads of other folders have as their own. The
+   * answer costs a look at each thread.
+   */
+  taken: () => ReadonlySet<string>
   mergedHeads: readonly string[]
 }
 
@@ -221,13 +219,23 @@ async function readRepo(
     remoteRefs(top),
   ])
 
-  const others = around.others()
-  const folders = await Promise.all([...others.folders].map(real))
-  const taken = new Set(folders.flatMap((folder) => treeOf(folder) ?? []))
-  const { sides, ours, fresh } = await sidesOf(repo, asked, turns, taken)
+  /**
+   * The other work trees in which another thread worked at the same time: a
+   * read of that thread has what is there. The tree of an idle one is not
+   * among them, so what this thread left there is of this thread.
+   */
+  const theirs = new Map(
+    asked.map(({ id, busy }) => [
+      id,
+      new Set(busy.flatMap((at) => treeOf(at) ?? []).filter((t) => t !== top)),
+    ]),
+  )
+  const isTheirs = (id: string, tree: string) =>
+    theirs.get(id)?.has(tree) === true
+  const { sides, ours, fresh } = await sidesOf(repo, asked, turns, isTheirs)
   const seen = await seenIn(repo, { loose, made, ours, turns, oldest })
   const foreign = await foreignOf(repo, oldest, asked, treeOf)
-  for (const sha of others.taken) foreign.add(sha)
+  for (const sha of around.taken()) foreign.add(sha)
 
   // What a reset, a rewrite or a `stash pop` took out frees its files: they
   // can be changes again.
@@ -329,7 +337,7 @@ async function readRepo(
       for (const { tree, paths: all } of dirty) {
         const alone = one.worktree && tree === top
         const changed = new Set(
-          one.from === null || alone
+          one.from === null || alone || isTheirs(one.id, tree)
             ? []
             : await changedSince(tree, all, one.from),
         )
@@ -357,7 +365,9 @@ async function readRepo(
           paths,
           sides:
             key === undefined
-              ? trees.filter((tree) => used.has(tree) && !taken.has(tree))
+              ? trees.filter(
+                  (tree) => used.has(tree) && !isTheirs(one.id, tree),
+                )
               : one.facts.sides,
         },
       }
@@ -394,14 +404,13 @@ async function readRepo(
 
 /**
  * The other work trees that can hold work of these threads: those that git
- * wrote to during the turns, and those with work of an earlier turn. A tree
- * of another thread has a read of its own.
+ * wrote to during the turns, and those with work of an earlier turn.
  */
 async function sidesOf(
   repo: Repo,
   asked: readonly Asked[],
   turns: number | null,
-  taken: ReadonlySet<string>,
+  isTheirs: (id: string, tree: string) => boolean,
 ) {
   const { touched, made: fresh } =
     turns === null
@@ -409,15 +418,15 @@ async function sidesOf(
       : await touchedTrees(repo, turns)
   const sides: Tree[] = []
   for (const tree of repo.others) {
-    if (taken.has(tree.path) || !(await isTree(tree.path))) continue
+    if (!(await isTree(tree.path))) continue
     const start = `${latin1(tree.path)}/`
-    const wanted =
-      touched.has(tree.path) ||
-      asked.some(
-        ({ facts, from }) =>
-          (from !== null && facts.sides.includes(tree.path)) ||
-          facts.paths.some(({ path }) => path.startsWith(start)),
-      )
+    const wanted = asked.some(
+      ({ id, facts, from }) =>
+        (from !== null &&
+          !isTheirs(id, tree.path) &&
+          (touched.has(tree.path) || facts.sides.includes(tree.path))) ||
+        facts.paths.some(({ path }) => path.startsWith(start)),
+    )
     if (wanted) sides.push(tree)
   }
   // The pushed commits of a tree that the threads did not make are of someone

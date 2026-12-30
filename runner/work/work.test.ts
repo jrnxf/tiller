@@ -395,3 +395,19 @@ test("work of a shell in the background is left when the shell ends", async () =
   await it.turn("a", () => {})
   await it.until("a", { ...known, pushed: 1, unpushed: 1, uncommitted: 2 })
 })
+
+test("work in the worktree of an idle thread is of the thread that wrote it", async () => {
+  const folder = clone()
+  const side = join(folder, "../side")
+  git(folder, ["worktree", "add", "-q", "-b", "side", side])
+  const it = setup({ a: { folder }, b: { folder: side, worktree: true } })
+  await scheduler.wait(1_000)
+  await it.turn("a", () => {
+    commit(folder, "b.txt", "b\n")
+    git(folder, ["push", "-q", "origin", "topic"])
+    write(side, "left.txt", "left\n")
+    write(side, "a.txt", "two\n")
+    git(side, ["add", "a.txt"])
+  })
+  await it.until("a", { ...known, pushed: 1, uncommitted: 2 })
+})
