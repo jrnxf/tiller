@@ -52,7 +52,7 @@ export function FileMark({
   room?: { text: string; icon: string }
 }) {
   const color =
-    tone === "pass" ? "bg-pass/12 text-pass" : "bg-fail/12 text-fail"
+    tone === "pass" ? "bg-pass-soft text-pass" : "bg-fail-soft text-fail"
   const Icon = word === "new" ? PlusIcon : MinusIcon
   return (
     <>
