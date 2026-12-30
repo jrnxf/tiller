@@ -63,6 +63,7 @@ import { PAIR_PATH, SignInPage } from "@/routes/sign-in"
 
 import type { AutomationFormStart } from "@/api/automation-form-start"
 import type { MachineFacts } from "@/api/other-machines"
+import type { NewThreadPath } from "@/components/thread/unsent-draft"
 
 // A page at a door with no valid cookie shows the sign-in page in place of its
 // screen, at its own URL (sign-in spec 5.5). The shell adds its machines in
@@ -127,6 +128,8 @@ const shellRoute = createRoute({
 const newThreadLoader = async () => {
   const client = await protocolClient()
   if (client === null) throw new Error("This window has no source of threads.")
+  // A draft can start on an added machine.
+  await shellMachines()
   // A machine that is off can take a minute to fail. The kept list of this
   // device says enough for a first message that waits.
   const kept = (await savedList()) !== null
@@ -144,9 +147,20 @@ const newThreadLoader = async () => {
 
 type NewThreadData = Awaited<ReturnType<typeof newThreadLoader>>
 
-function NewThreadBody({ data: { client, down } }: { data: NewThreadData }) {
+/** The address of an unsent thread of this device (draft threads spec 3.6). */
+const draftSearch = (search: Record<string, unknown>): { draft?: string } =>
+  typeof search.draft === "string" ? { draft: search.draft } : {}
+
+function NewThreadBody({
+  path,
+  data: { client, down },
+}: {
+  path: NewThreadPath
+  data: NewThreadData
+}) {
   return (
     <ProtocolNewThreadPage
+      path={path}
       client={client}
       settings={appSettings}
       chooseFolder={appChooseFolder}
@@ -175,6 +189,7 @@ function NewThreadFailed({ error }: { error: unknown }) {
 const newThreadRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/",
+  validateSearch: draftSearch,
   loader: () => (isPhoneNow() ? null : newThreadLoader()),
   pendingComponent: function NewThreadPending() {
     return useIsPhone() ? <PhoneHomeSkeleton /> : <ProtocolNewThreadSkeleton />
@@ -196,7 +211,7 @@ const newThreadRoute = createRoute({
     }, [missing, router])
     if (phone) return <PhoneHome />
     if (data === null) return <ProtocolNewThreadSkeleton />
-    return <NewThreadBody data={data} />
+    return <NewThreadBody path="/" data={data} />
   },
 })
 
@@ -478,11 +493,17 @@ const shellTableRoutes = [machineMovedRoute, repositoriesRoute] as const
 const phoneNewThreadRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/threads/new",
+  validateSearch: draftSearch,
   loader: newThreadLoader,
   pendingComponent: ProtocolNewThreadSkeleton,
   errorComponent: NewThreadFailed,
   component: function PhoneNewThreadRoute() {
-    return <NewThreadBody data={phoneNewThreadRoute.useLoaderData()} />
+    return (
+      <NewThreadBody
+        path="/threads/new"
+        data={phoneNewThreadRoute.useLoaderData()}
+      />
+    )
   },
 })
 // --- End of the phone home list block ---------------------------------------
@@ -656,11 +677,6 @@ declare module "@tanstack/history" {
      * spec 4.1).
      */
     noFolder?: boolean
-    /**
-     * The Mac and the folder that the new thread page opens on: those of a
-     * first message that the owner took back before the Mac made its thread.
-     */
-    startsIn?: { runner: string; folder: string }
     /**
      * The entry that the thread page opens at: the `seq` of a hit of the
      * log search of the palette (thread protocol 5.22), and a key of the

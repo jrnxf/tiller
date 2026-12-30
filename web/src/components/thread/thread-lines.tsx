@@ -14,7 +14,7 @@ import {
   ClockIcon,
   RotateCwIcon,
   SendIcon,
-  XCircleIcon,
+  XIcon,
   type LucideIcon,
 } from "lucide-react"
 import * as React from "react"
@@ -165,10 +165,7 @@ export function FailedTurnLine({ line }: { line: FailedLine }) {
   return (
     <div data-slot="thread-failed-line">
       <p role="status" className="flex items-center gap-1.5 text-xs">
-        <XCircleIcon
-          aria-hidden
-          className="size-3.5 shrink-0 text-destructive"
-        />
+        <XIcon aria-hidden className="size-3.5 shrink-0 text-destructive" />
         <span className="min-w-0 wrap-break-word text-destructive">
           {line.text}
         </span>
