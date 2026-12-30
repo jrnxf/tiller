@@ -74,6 +74,7 @@ import {
 import * as React from "react"
 import { flushSync } from "react-dom"
 
+import { useHasUnsentThreads } from "@/api/unsent-threads"
 import { useReportShown, useThreadListSnapshot } from "@/app/thread-list"
 import {
   bandsOpenMs,
@@ -119,6 +120,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { UnsentRows } from "@/components/unsent-rows"
 import { SearchRow, SidebarTop } from "@/components/window-bar"
 import { GROUP_FLASH_MS, useGroupFlasher } from "@/components/workspace/parts"
 import { quietAnnouncements, useDragEscape } from "@/hooks/use-drag"
@@ -757,6 +759,7 @@ export function ThinSidebar({
 }) {
   const snapshot = useThreadListSnapshot()
   const settings = useSettings()
+  const hasDrafts = useHasUnsentThreads()
   const { folds, toggle } = useFolds(FOLDS_KEY)
   const openChildren = useFolds(OPEN_CHILDREN_KEY, OPEN_CHILDREN_MAX)
   /** The parents whose finished children show. A reload closes them. */
@@ -1213,6 +1216,19 @@ export function ThinSidebar({
     listNode.current = node
     if (node !== null) setListTop(node.offsetTop)
   }, [])
+  // The groups over the list come, go and change their height.
+  const aboveRef = React.useCallback((node: HTMLDivElement | null) => {
+    if (node === null) return
+    const observer = new ResizeObserver(() => {
+      if (listNode.current !== null) setListTop(listNode.current.offsetTop)
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+  // "Needs you" takes the groups away, and the observer with them.
+  React.useLayoutEffect(() => {
+    if (listNode.current !== null) setListTop(listNode.current.offsetTop)
+  }, [needsOnly])
   const estimateSize = React.useCallback(
     (index: number) => estimateOf(items[index], shapeOf),
     [items, shapeOf],
@@ -1696,16 +1712,24 @@ export function ThinSidebar({
           className="relative mt-1 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2 outline-none"
         >
           {!needsOnly && (
-            <WaitingThreads
-              selected={selectedThread}
-              onNavigate={onRowNavigate}
-            />
+            <div
+              ref={aboveRef}
+              className="group/above flex shrink-0 flex-col gap-2 empty:hidden"
+            >
+              <WaitingThreads
+                selected={selectedThread}
+                onNavigate={onRowNavigate}
+              />
+              <LostCommands />
+              <UnsentRows onNavigate={onRowNavigate} />
+            </div>
           )}
-          {!needsOnly && <LostCommands />}
           {!snapshot.loaded ? (
             <SkeletonRows />
           ) : items.length === 0 ? (
-            slots.quiet !== true && (
+            slots.quiet !== true &&
+            // The drafts are in the list, so it is not empty.
+            (needsOnly || strip.length > 0 || !hasDrafts) && (
               <p
                 data-slot="sidebar-empty"
                 className="px-2.5 py-1 text-xs text-muted-foreground"

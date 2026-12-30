@@ -73,6 +73,10 @@ export * from "./sender"
 // thread.
 export * from "./drafts"
 
+// The new threads that were not sent (draft threads issue 01): their fields
+// and the bytes of their files, on this device.
+export * from "./unsent-threads"
+
 // The settings screens (desktop shell issue 10): the settings path of the
 // runner, its defaults, and the merge of a patch for the fake source.
 export * from "./runner-settings"

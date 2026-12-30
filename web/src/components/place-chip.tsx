@@ -16,7 +16,7 @@ export function PlaceLabel({
   iconOnly = false,
   className,
 }: {
-  thread: ListThread
+  thread: Pick<ListThread, "source" | "place">
   /** The icon with its name in the tooltip. */
   iconOnly?: boolean
   /** Over the look of the label with its name: a row cuts a long name. */
