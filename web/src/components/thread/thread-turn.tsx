@@ -68,7 +68,7 @@ import { AnsweredQuestionCard } from "./question-card"
 import { QuietChevron, QuietRow, QuietTime, quietButton } from "./quiet-row"
 import { ReminderRow } from "./reminder-row"
 import { ChildCard } from "./thread-cards"
-import { ThreadFiles } from "./thread-files"
+import { ShownFiles, ThreadFiles } from "./thread-files"
 import { CutTurnLine, FailedTurnLine } from "./thread-lines"
 import { ThreadMessage } from "./thread-reference"
 import { ThreadCallDetail, useWholeText } from "./whole-text"
@@ -1137,6 +1137,17 @@ function Steers({ turn, after }: { turn: ThreadTurn; after: number | null }) {
     ))
 }
 
+/** What stands after one text of the turn, or before each text at null. */
+function After({ turn, step }: { turn: ThreadTurn; step: number | null }) {
+  const shown = turn.shown.filter((one) => one.after === step)
+  return (
+    <>
+      {shown.length > 0 && <ShownFiles shown={shown} />}
+      <Steers turn={turn} after={step} />
+    </>
+  )
+}
+
 const NONE: readonly ThreadTurn[] = []
 
 /**
@@ -1250,7 +1261,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
           <SystemLine key={index} line={line} />
         ),
       )}
-      <Steers turn={turn} after={null} />
+      <After turn={turn} step={null} />
       {/* The texts before the answer stay in view, while the turn runs and after it ends. */}
       {turn.notes.map((note) => (
         <React.Fragment key={note.step}>
@@ -1260,7 +1271,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
             text={note.text}
             streaming={false}
           />
-          <Steers turn={turn} after={note.step} />
+          <After turn={turn} step={note.step} />
         </React.Fragment>
       ))}
       {turn.answer !== null && (
@@ -1287,9 +1298,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
           )}
         </div>
       )}
-      {turn.answerStep !== null && (
-        <Steers turn={turn} after={turn.answerStep} />
-      )}
+      {turn.answerStep !== null && <After turn={turn} step={turn.answerStep} />}
       <Receipts receipts={turn.receipts} />
       {/* Under the text, where new text comes, as Codex and Claude Code place their live line. */}
       <LiveStep draw={live} close={!ended} />

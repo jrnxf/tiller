@@ -243,6 +243,8 @@ function Stage({ file, close }: { file: ViewFile; close: () => void }) {
             full
               ? "max-w-none cursor-zoom-out"
               : "max-h-full max-w-full rounded-md",
+            // The dark lines of an image with no background need a light one.
+            "bg-white",
             larger && !full && "cursor-zoom-in",
           )}
         />
