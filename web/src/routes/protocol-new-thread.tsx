@@ -1897,17 +1897,24 @@ function NewThreadPage({
                       <Pick
                         pick={providerPick}
                         label="Provider"
+                        field={field}
                         onPick={pickProvider}
                       />
                       {modePick && (
                         <Pick
                           pick={modePick}
                           label="Mode"
+                          field={field}
                           icon={<ShieldIcon className="size-3.5" />}
                           onPick={pickMode}
                         />
                       )}
-                      <Pick pick={modelPick} label="Model" onPick={pickModel} />
+                      <Pick
+                        pick={modelPick}
+                        label="Model"
+                        field={field}
+                        onPick={pickModel}
+                      />
                     </>
                   )
                 )
@@ -1922,6 +1929,7 @@ function NewThreadPage({
                 value={item}
                 open={foldersOpen}
                 onOpenChange={setFoldersOpen}
+                field={field}
                 noFolderOff={noFolder}
                 onPick={(next) => {
                   setWentBack(false)
@@ -1935,6 +1943,7 @@ function NewThreadPage({
                 <PlaceChip
                   value={runner}
                   choices={facts.runners.map(macChoice)}
+                  field={field}
                   onPick={pickMac}
                 />
               )}
@@ -1942,6 +1951,7 @@ function NewThreadPage({
                 <PlaceChip
                   value={THIS_MAC.value}
                   choices={[THIS_MAC]}
+                  field={field}
                   onPick={() => undefined}
                 />
               )}

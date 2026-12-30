@@ -32,6 +32,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { InputGroupButton } from "@/components/ui/input-group"
+import { usePickFocus } from "@/lib/pick-focus"
 
 import type { RepositoryItem } from "@jrnxf/tiller/chat/client"
 
@@ -134,6 +135,7 @@ export function RepositoryChip({
   value,
   open,
   onOpenChange,
+  field,
   onPick,
   onChoose,
   noFolderOff,
@@ -142,6 +144,8 @@ export function RepositoryChip({
   value: RepositoryItem | null
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** The text field, which gets the focus after a pick. */
+  field: React.RefObject<HTMLElement | null>
   onPick: (item: RepositoryItem) => void
   /** Opens the folder dialog. Null: the window has no dialog. */
   onChoose: (() => void) | null
@@ -159,6 +163,7 @@ export function RepositoryChip({
     [items, onChoose],
   )
   const hints = React.useMemo(() => clashHints(items), [items])
+  const focus = usePickFocus(field)
   return (
     <Combobox<MenuItem>
       items={groups}
@@ -167,6 +172,7 @@ export function RepositoryChip({
       onOpenChange={(next) => onOpenChange(next)}
       onValueChange={(item) => {
         if (item === null) return
+        focus.picked()
         if (item.choose === true) onChoose?.()
         else onPick(item)
       }}
@@ -202,6 +208,7 @@ export function RepositoryChip({
         side="bottom"
         align="start"
         sideOffset={8}
+        finalFocus={focus.finalFocus}
         className="w-80"
       >
         <ComboboxSearch
@@ -297,12 +304,16 @@ export const THIS_MAC: PlaceChoice = {
 export function PlaceChip({
   value,
   choices,
+  field,
   onPick,
 }: {
   value: string | null
   choices: readonly PlaceChoice[]
+  /** The text field, which gets the focus after a pick. */
+  field: React.RefObject<HTMLElement | null>
   onPick: (value: string) => void
 }) {
+  const focus = usePickFocus(field)
   const place = choices.find((choice) => choice.value === value)
   if (place === undefined) return null
   return (
@@ -321,7 +332,12 @@ export function PlaceChip({
         <span className="truncate">{place.label}</span>
         <Chevron />
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="bottom" align="start" className="w-48">
+      <DropdownMenuContent
+        side="bottom"
+        align="start"
+        finalFocus={focus.finalFocus}
+        className="w-48"
+      >
         <DropdownMenuGroup>
           <DropdownMenuLabel>Runs on</DropdownMenuLabel>
           <DropdownMenuRadioGroup
@@ -333,6 +349,7 @@ export function PlaceChip({
                 key={choice.value}
                 value={choice.value}
                 closeOnClick
+                onClick={focus.picked}
               >
                 {choice.icon}
                 <span className="truncate">{choice.label}</span>
