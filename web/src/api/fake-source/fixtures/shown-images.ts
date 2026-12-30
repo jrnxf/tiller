@@ -102,7 +102,8 @@ const TURNS: { ask: string; before: string; after: string; images: Image[] }[] =
           name: "phone.png",
           width: 780,
           height: 1688,
-          caption: "The list on a phone",
+          caption:
+            "The list on a phone, with the name of each runner, the time of each lap and the gap to the lap before it. The slowest lap has a mark, and the row of the leader stays at the top when the list scrolls.",
           draw: page(780, 1688, 20),
         },
         {
