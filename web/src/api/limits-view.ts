@@ -119,7 +119,7 @@ export type LimitMeter = {
   percent: number
   /** The window is at its limit: the meter turns red. */
   reached: boolean
-  /** "Resets in 3h", or "Resets Mon 09:00" past a day. */
+  /** "Resets in 3h", or "Resets Mon 9:00 AM" past a day. */
   reset: string
   /** "3h ago" when the number is not live. */
   age: string | null
@@ -198,13 +198,13 @@ export type Quota = {
   percent: number
   /** The week is at its limit: the bar turns red. */
   atCeiling: boolean
-  /** "Mon 09:00". */
+  /** "Mon 9:00 AM". */
   resets: string
   /** "3h ago" when the number is not live. */
   age: string | null
   /** "Codex week: 41% used, read 3h ago", for a screen reader. */
   label: string
-  /** "Codex weekly limit: 41% used. It resets Mon 09:00." */
+  /** "Codex weekly limit: 41% used. It resets Mon 9:00 AM." */
   title: string
 }
 
@@ -233,7 +233,7 @@ export function quotaOfLimits(
   if (top === null) return null
   const name = providerLabelOf(top.entry.provider)
   const percent = Math.round(top.window.utilization * 100)
-  const resets = resetLabel(top.window.resetsAt * 1000)
+  const resets = resetLabel(top.window.resetsAt * 1000, nowMs)
   const age = readingAge(top.entry, top.window, nowMs)
   const used = usedWords(percent, age)
   return {

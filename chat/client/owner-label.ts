@@ -208,15 +208,15 @@ export function limitWindowName(window: string | null): string | null {
 }
 
 /**
- * "18:00", the time of a limit reset: 24 hours, in `timeZone`, else in the
- * local zone. The owner label and the limit line of a turn share it.
+ * "6:00 PM", the time of a limit reset in the form of the device, as each
+ * other time of the app: in `timeZone`, else in the local zone. The owner
+ * label and the limit line of a turn share it.
  */
 export function resetClockTime(unixSeconds: number, timeZone?: string): string {
   const format = (zone: string | undefined): string =>
-    new Intl.DateTimeFormat("en-GB", {
-      hour: "2-digit",
+    new Intl.DateTimeFormat([], {
+      hour: "numeric",
       minute: "2-digit",
-      hourCycle: "h23",
       ...(zone === undefined ? {} : { timeZone: zone }),
     }).format(new Date(unixSeconds * 1000))
   try {

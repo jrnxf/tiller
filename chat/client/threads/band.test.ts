@@ -204,7 +204,7 @@ test("part 2 sums two or more pull requests and gives a chip each", () => {
   ])
 })
 
-// Bug: after a limit reset, the row still said "5h limit · resets 18:00",
+// Bug: after a limit reset, the row still said "5h limit · resets 6:00 PM",
 // counted as needs you, and its status said the turn was done.
 test("a limit that stopped the turn holds until its reset time", () => {
   const resetsAt = NOW + 6 * 60 * MINUTE
@@ -234,7 +234,7 @@ test("a limit that stopped the turn holds until its reset time", () => {
   expect(at(resetsAt - 1)).toEqual([
     "6h",
     "Done 6h",
-    "5h limit · resets 18:00",
+    "5h limit · resets 6:00 PM",
     true,
   ])
   expect(at(resetsAt)).toEqual(["Failed", "Failed 7h", "The run failed", false])

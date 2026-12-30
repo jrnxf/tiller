@@ -376,7 +376,7 @@ export type ThreadTurnsInput = {
     Partial<Pick<ThreadLog, "before">>
   /** The time now, on the clock of the runner. */
   now: number
-  /** Formats a reset time ("18:00"). Unset: the local hour and minute. */
+  /** Formats a reset time ("6:00 PM"). Unset: the local hour and minute. */
   clock?: (ms: number) => string
   /**
    * The folder of the place from the summary of the thread, for a tail that
@@ -451,7 +451,7 @@ function field(event: SessionEvent, name: string): unknown {
   return (event as Record<string, unknown>)[name]
 }
 
-/** "18:00", in the local time zone, as the owner label writes it. */
+/** "6:00 PM", in the local time zone, as the owner label writes it. */
 function clockTime(ms: number): string {
   return resetClockTime(ms / 1000)
 }
