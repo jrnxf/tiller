@@ -250,7 +250,11 @@ function QuestionBody({
   onEnter: () => void
 }) {
   return (
-    <div role="group" aria-label={item.question} className="contents">
+    <div
+      role="group"
+      aria-label={plainTitle(item.question) ?? undefined}
+      className="contents"
+    >
       {item.options.map((option, index) => (
         <OptionRow
           key={option.label}
@@ -755,7 +759,7 @@ export function AnsweredQuestionCard({ card }: { card: AnsweredQuestion }) {
     <section
       data-slot="question-answered"
       data-question-id={card.id}
-      aria-label={card.title}
+      aria-label={plainTitle(card.title) ?? undefined}
       className="overflow-hidden rounded-xl border bg-card"
     >
       <header className="flex items-center gap-2.5 px-3.5 pt-3 pb-0.5 text-ui font-medium text-soft-foreground">
