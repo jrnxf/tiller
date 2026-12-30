@@ -1,6 +1,6 @@
 # Spec: diagrams and images in replies
 
-Status: planned on 2026-12-30. The diagrams ([issue 01](issues/01-mermaid-diagrams.md)) were built on 2026-12-30. The images that an agent attaches ([issue 02](issues/02-local-images-plan.md)) were built the same day, in PR 1236. It follows the [review screen](../review-screen/spec.md) build, and the same rule of the owner of 2026-12-30 holds: a reversible choice is taken with its reason, and a choice that is costly to undo waits for the owner.
+Status: planned on 2026-12-30. The diagrams ([issue 01](issues/01-mermaid-diagrams.md)) were built on 2026-12-30, in PR 1239. The images that an agent attaches ([issue 02](issues/02-local-images-plan.md)) were built the same day, in PR 1236. It follows the [review screen](../review-screen/spec.md) build, and the same rule of the owner of 2026-12-30 holds: a reversible choice is taken with its reason, and a choice that is costly to undo waits for the owner.
 
 Each task has its own file in [issues/](issues/).
 

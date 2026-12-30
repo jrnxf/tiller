@@ -1,6 +1,6 @@
 # Mermaid diagrams in replies
 
-Status: built on 2026-12-30 (pull request PRNUM).
+Status: built on 2026-12-30 (pull request 1239).
 
 Spec: [diagrams and images in replies](../spec.md), sections 3.1 and 6. Depends on: the review screen build is merged, so that its workers are free.
 
