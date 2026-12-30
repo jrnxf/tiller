@@ -729,11 +729,14 @@ The owner picked "not by default" (section 6, the picks of the second round, que
 
 Reversible: a new path. A reader that does not know it never calls it, and the index is a cache that the runner can drop and build again.
 
-- `GET /v1/search?q=<text>`: the threads whose log text holds the words, best first, at most 50. There is no cursor: a rank order changes with each new entry, so a rank cursor is not stable. Past 50, the palette says "Refine your search". `q` is 3 to 200 characters. Another length answers 400 `query_invalid`. A trigram index matches no text with fewer than 3 characters ([SQLite FTS5](https://www.sqlite.org/fts5.html), the trigram tokenizer, read through Context7 on 2026-12-21).
-- The search takes `archived` as the list does (section 5.21), `exclude` by default. The palette shows no archived thread, so a page of archived hits would show as empty.
-- The answer is `{ hits, more }`. A hit is `{ thread, seq, snippet }`: the best entry of the thread, and up to 240 characters around the match. `more` is true when more than 50 threads match.
-- The text is that of `user.message`, of `step.end`, of `question` and of the title. Tool output is not in it: it is large, and a search of it finds noise.
-- The runner keeps an FTS5 table with the trigram tokenizer. So a part of a word matches, as in a file name or a branch name. It adds each entry of those types at append time. The hub index is the hub copy spec.
+- `GET /v1/search?q=<text>`: the threads whose log text holds the words, the thread with the newest match first, at most 50. There is no cursor: past 50, the palette says "Refine your search". `q` is 1 to 200 characters. Another length answers 400 `query_invalid`.
+- An entry matches when it holds each word of `q`, in any order. A part of a word matches. Case does not count, and an accent does. A trigram index finds no word with fewer than 3 characters ([SQLite FTS5](https://www.sqlite.org/fts5.html), the trigram tokenizer, read through Context7 on 2026-12-21). So a shorter word only filters what the longer ones found, and a `q` of 1 or 2 characters finds only titles of archived threads.
+- The search covers the archived threads too. The default list leaves them out (section 5.21), so the answer carries their summaries.
+- The answer is `{ hits, archived, more }`. A hit is `{ thread, seq, at, snippet }`: the newest entry of the thread that matches, its time, and up to 240 characters around the match. `archived` holds the summary of each archived thread that a hit names or that the words find by its title, its first message or its facts. `more` is true when more than 50 threads match.
+- The newest match comes first, not the best one. A rank (`bm25`) reads each match of the index, and took 231ms for "the" in 200,000 entries. The runner is one process for all threads, so a search must not hold it (issue 14, "Measured cost").
+- The runner reads 50,000 matches at most, from the thread that started last to the first one. Past them, `more` is true. So a word in more entries than that can miss an old thread, and one more word finds it.
+- The text is that of `user.message`, of `steer`, of the text of `step.end` and of `question`. Tool output is not in it: it is large, and a search of it finds noise. Thinking is not in it: it is not a message. The title is in the index for the search tool of an agent. The palette finds a title in the summaries.
+- The runner keeps an FTS5 table with the trigram tokenizer. It adds each entry of those types at append time. The hub index is the hub copy spec.
 - A source with no such path answers `path_unknown`. The palette then searches only the summaries, as today (desktop shell spec section 5.11).
 - T3 Code and Codex search the text on the server and give a snippet. OpenCode has an FTS search of messages. Claude Code searches session names only (section 5.12).
 

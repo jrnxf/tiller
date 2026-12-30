@@ -13,7 +13,7 @@ import type {
   Entry,
   PrLinkEvent,
   Receipt,
-  SearchAnswer,
+  SearchHits,
   SearchQuery,
   ThreadState,
   ThreadSummary,
@@ -203,7 +203,7 @@ export type ToolRunner = {
   /** The whole log of a thread, archived ones too, or null. */
   log(thread: string): Entry[] | null
   /** The search of log text (protocol 5.22), from the index of the store. */
-  search(query: SearchQuery): SearchAnswer
+  search(query: SearchQuery): SearchHits
   /** A queued message of the thread starts a turn later (ThreadHost). */
   startsLater(thread: string): boolean
   /**

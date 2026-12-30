@@ -1060,15 +1060,15 @@ export function startServer(options: ServerOptions): RunnerServer {
     }
     if (url.pathname === "/v1/search" && method === "GET") {
       // The search of log text (thread protocol 5.22).
-      const query = readSearchQuery(url.searchParams)
-      if (query === null) {
+      const q = readSearchQuery(url.searchParams)
+      if (q === null) {
         return problem(
           400,
           "query_invalid",
-          "q must have 3 to 200 characters and no control character, and archived must be exclude or only.",
+          "q must have 1 to 200 characters and no control character.",
         )
       }
-      return Response.json(core.search(query))
+      return Response.json(core.searchAll(q))
     }
     if (url.pathname === "/v1/repository-icon" && method === "GET") {
       return repositoryIcon(url)

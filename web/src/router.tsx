@@ -727,10 +727,10 @@ declare module "@tanstack/history" {
     startIn?: GroupStart & { key: string }
     /**
      * The entry that the thread page opens at: the `seq` of a hit of the
-     * log search of the palette (thread protocol 5.22), and a key of the
-     * pick, so a second hit of the open thread jumps again.
+     * log search of the palette (thread protocol 5.22), its words, and a key
+     * of the pick, so a second hit of the open thread jumps again.
      */
-    openAt?: { seq: number; key: string }
+    openAt?: { seq: number; words?: string; key: string }
     /**
      * The entry under this one is the thread of this review
      * (lib/review-route): the review closes with a step back.
