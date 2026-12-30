@@ -142,7 +142,7 @@ The terms of the protocol spec (section 3) and the runner spec (section 3) hold.
 | `version()` | Reads the version of the app | 01 |
 | `openExternal(url)` | Opens an `https:` or `mailto:` link in the browser. Each other scheme is refused | 01 |
 | `setTheme(theme)` | Writes the theme to the copy of the main process (section 5.20) | 01 |
-| `notify({ thread, title, line })` | Shows an alert (section 5.18) | 12 |
+| `notify({ thread, title, line })` | Shows an alert (section 5.18). The target is a thread, a section or an automation. The answer says whether the system showed it | 12 |
 | `setNeedsYou({ count, threads })` | Sets the count and the threads that need you (at most 5). The main process draws the Dock badge, the Dock menu and the menu bar item from it | 12. Issues 11 and 16 read it |
 | `onGo(callback)` | The main process tells the window to open a path: from an alert, the Dock menu, the menu bar item, a link or the global shortcut | 12. Issues 10, 11, 13 and 16 send it |
 | `onMenu(callback)` | The main process sends a menu command that the web UI does | 11 |
@@ -523,6 +523,7 @@ The menus are web menus (Base UI `Menu`) inside the window, except the app menu 
 - A click on an alert opens the window on that thread.
 - The Dock badge is the needs-you count. No badge at 0.
 - The window decides when to alert, from the summary stream of the shared core. It asks the main process to show it through the preload (`notify`). The main process shows it with the Electron `Notification`. A closed window is hidden, not gone, so it still decides (section 5.2).
+- A reminder alerts too, while the switch "Alert on this Mac when a thread needs you" is on. The runner sends it on a stream, and the window answers with whether the alert showed (no-server spec 5.8). A click opens the thread of the reminder, or its automation.
 - With the app quit, no Mac alert shows. Push to the phone is the hub's (the spec of the hub copy).
 
 ### 5.19 Links into a thread

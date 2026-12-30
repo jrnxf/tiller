@@ -920,6 +920,8 @@ export const placeChangesSchema = z.looseObject({
   filtered: z.array(z.string()).optional(),
   head: commitShaSchema.optional(),
   current: z.string().optional(),
+  unborn: z.literal(true).optional(),
+  offGithub: z.literal(true).optional(),
 })
 
 export const changesErrorSchema = z.looseObject({

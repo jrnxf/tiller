@@ -62,14 +62,15 @@ export function setWindowSettings(change: Partial<WindowSettings>): void {
   for (const listener of listeners) listener()
 }
 
-function subscribe(listener: () => void) {
+/** Calls the listener after each change. Returns the stop. */
+export function followWindowSettings(listener: () => void): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
 
 export function useWindowSettings(): WindowSettings {
   return React.useSyncExternalStore(
-    subscribe,
+    followWindowSettings,
     windowSettings,
     () => DEFAULT_WINDOW_SETTINGS,
   )
