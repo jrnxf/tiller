@@ -179,10 +179,16 @@ function toolOf(
       if (!one.success) return null
       const { command, status, aggregatedOutput, exitCode } = one.data
       const code = exitCode ?? null
+      const text = aggregatedOutput ?? ""
       return {
         name: "Bash",
         input: { command: innerCommand(command) },
-        output: aggregatedOutput ?? "",
+        // The last line says how a failed command ended, as Claude Code writes
+        // it, so its terminal shows the exit code.
+        output:
+          code === null || code === 0
+            ? text
+            : `${text.replace(/\n$/, "")}\nExit code ${code}`,
         isError:
           status === "failed" ||
           status === "declined" ||
