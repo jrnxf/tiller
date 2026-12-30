@@ -106,12 +106,10 @@ export type ComposerShellProps = (PlainField | HostField) & {
   /** More items for the menu of the plus button. */
   menuItems?: React.ReactNode
   /**
-   * The plus button opens this in place of its menu, as the sheet of the
-   * phone. A drop or a paste still gives files.
+   * The phone layout: the plus button opens the file picker with no menu, and
+   * the foot is one row, where the names of the options give way.
    */
-  plus?: () => void
-  /** The plus button of `plus`, which its sheet gives the focus back. */
-  plusRef?: React.Ref<HTMLButtonElement>
+  phone?: boolean
   /** More buttons after the plus button. */
   tools?: React.ReactNode
   /** The options before Send, as a model menu. */
@@ -149,8 +147,7 @@ export function ComposerShell({
   tray,
   attachments,
   menuItems,
-  plus,
-  plusRef,
+  phone = false,
   tools,
   options,
   above,
@@ -174,8 +171,7 @@ export function ComposerShell({
     : disabled !== undefined ||
       send.pending ||
       (send.first === undefined && (!send.ready || empty))
-  const hasPlus =
-    plus !== undefined || files !== undefined || Boolean(menuItems)
+  const hasPlus = files !== undefined || Boolean(menuItems)
   const stopLabel = cancel?.label ?? "Cancel the run"
   const sendLabel = send.label ?? "Send"
 
@@ -294,8 +290,12 @@ export function ComposerShell({
               tool that wraps takes the full width below it. So the plus
               never sits alone on a row above its tools, and a label that
               never shrinks ("No repository") still fits on its own row. */}
-          <PromptInputFooter className="flex-wrap">
-            <PromptInputTools className="relative min-h-8">
+          <PromptInputFooter
+            className={cn("flex-wrap", phone && "flex-nowrap gap-0.5")}
+          >
+            <PromptInputTools
+              className={cn("relative min-h-8", phone && "shrink-0")}
+            >
               {files !== undefined && (
                 <input
                   ref={fileInput}
@@ -315,18 +315,17 @@ export function ComposerShell({
                     Boolean(tools) && "absolute top-0 left-0",
                   )}
                 >
-                  {plus !== undefined ? (
+                  {phone ? (
                     <PromptInputButton
-                      ref={plusRef}
-                      aria-label="Add files and more"
+                      aria-label="Add files"
                       size="icon-md"
-                      aria-haspopup="dialog"
+                      disabled={!takesFiles}
                       data-slot="composer-plus"
                       // On a touch screen it takes taps in a 44px area, with
                       // no change to its look: 8px over and under it, up to
                       // the field, and more on the left, which is free.
                       className="relative pointer-coarse:after:absolute pointer-coarse:after:-inset-y-2.25 pointer-coarse:after:-right-1.25 pointer-coarse:after:-left-3.25"
-                      onClick={plus}
+                      onClick={() => fileInput.current?.click()}
                     >
                       <PlusIcon />
                     </PromptInputButton>
@@ -368,7 +367,12 @@ export function ComposerShell({
                 </div>
               )}
             </PromptInputTools>
-            <PromptInputTools className="ml-auto min-h-8 flex-wrap justify-end-safe">
+            <PromptInputTools
+              className={cn(
+                "ml-auto min-h-8 flex-wrap justify-end-safe",
+                phone && "flex-nowrap gap-0.5",
+              )}
+            >
               {options}
               {renderSend?.(sendButton, stop) ?? sendButton}
             </PromptInputTools>
