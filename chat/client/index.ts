@@ -56,6 +56,7 @@ export * from "./question-card"
 export * from "./new-thread"
 export * from "./branch-chip"
 export * from "./settings"
+export * from "./page-picks"
 export * from "./trust"
 // The repository list of the runner and its trust marks (thread screens
 // issue 12).
@@ -76,6 +77,7 @@ export * from "./sender"
 // The phone thread screen (thread screens issue 10): the draft of each
 // thread.
 export * from "./drafts"
+export * from "./queue-edits"
 
 // The new threads that were not sent (draft threads issue 01): their fields
 // and the bytes of their files, on this device.

@@ -49,7 +49,11 @@ import { openFileLists } from "../files/file-list"
 import { GitError } from "../github/git"
 import { SOCKET_FILE } from "../launchd/paths"
 import { readLimits } from "../limits/read"
-import { providers } from "../providers"
+import {
+  providers,
+  providersForSettings,
+  type ClaudeChecks,
+} from "../providers"
 import { pushPath } from "../push/paths"
 import { startPush, type PushOptions } from "../push/push"
 import { ICON_FRESH_MS, openRepositoryIcons } from "../repositories/icons"
@@ -87,6 +91,8 @@ export const MAX_SOCKET_PATH_BYTES = 103
 export type ServerOptions = {
   /** Whether a Claude thread with no folder can start. None: it can. */
   sandbox?: Pick<SandboxCheck, "reason"> | null
+  /** The checks of Claude Code for Settings. None: a fake runner. */
+  claude?: ClaudeChecks | null
   /** The data folder of the runner. The core opened its store there first. */
   folder: string
   core: Runner
@@ -969,6 +975,15 @@ export function startServer(options: ServerOptions): RunnerServer {
       return problem(400, `version_${version.update}`, version.message)
     }
     if (url.pathname === "/v1/providers" && method === "GET") {
+      if (url.searchParams.get("status") === "1") {
+        return Response.json({
+          providers: providersForSettings(
+            core.acpAgents,
+            options.sandbox?.reason() ?? null,
+            options.claude ?? null,
+          ),
+        })
+      }
       return Response.json({
         providers: await providers(
           core.acpAgents,
@@ -1060,15 +1075,15 @@ export function startServer(options: ServerOptions): RunnerServer {
     }
     if (url.pathname === "/v1/search" && method === "GET") {
       // The search of log text (thread protocol 5.22).
-      const query = readSearchQuery(url.searchParams)
-      if (query === null) {
+      const q = readSearchQuery(url.searchParams)
+      if (q === null) {
         return problem(
           400,
           "query_invalid",
-          "q must have 3 to 200 characters and no control character, and archived must be exclude or only.",
+          "q must have 1 to 200 characters and no control character.",
         )
       }
-      return Response.json(core.search(query))
+      return Response.json(core.searchAll(q))
     }
     if (url.pathname === "/v1/repository-icon" && method === "GET") {
       return repositoryIcon(url)

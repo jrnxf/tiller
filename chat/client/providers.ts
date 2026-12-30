@@ -10,8 +10,9 @@ const listSchema = z.looseObject({ providers: z.array(providerInfoSchema) })
 /** A runner predating this path serves Claude with the previous app defaults. */
 export async function readProviders(
   get: (path: string) => Promise<Response>,
+  path = "/v1/providers",
 ): Promise<ProviderInfo[]> {
-  const response = await get("/v1/providers")
+  const response = await get(path)
   if (response.status === 404) return [CLAUDE_PROVIDER]
   if (!response.ok) throw new Error(`The source answered ${response.status}.`)
   return listSchema.parse(await response.json()).providers
@@ -89,9 +90,17 @@ export function providerIn(
   const folder = place?.worktree?.main ?? place?.folder
   // Only the settings of Claude Code differ by folder.
   if (provider.kind !== "claude" || !folder) return provider
-  const known = rows?.find((row) => row.folder === folder)?.defaults?.[
-    provider.id
-  ]
+  return withDefaultRow(
+    provider,
+    rows?.find((row) => row.folder === folder)?.defaults?.[provider.id],
+  )
+}
+
+/** The provider with a known default model, or a plain "Default" row. */
+function withDefaultRow(
+  provider: ProviderInfo,
+  known: { model: string; effort?: string | undefined } | undefined,
+): ProviderInfo {
   const named = provider.models.find(({ value }) => value === known?.model)
   return {
     ...provider,
@@ -107,6 +116,31 @@ export function providerIn(
         : { ...row, ...(defaultEffort === undefined ? {} : { defaultEffort }) },
     ),
   }
+}
+
+/** What a new thread runs when the owner picked no model. */
+const defaultRunOf = (provider: ProviderInfo) => {
+  const row = provider.models.find(({ value }) => value === "")
+  return JSON.stringify([row?.label, row?.defaultEffort])
+}
+
+/**
+ * The provider for a page that shows no folder, as Settings does. When one of
+ * the folders runs another default model or effort, no name is right for all
+ * of them, so the default row is only "Default". Null: the folders are not
+ * known, and the same holds.
+ */
+export function providerAnywhere(
+  provider: ProviderInfo,
+  rows: readonly Pick<Repository, "folder" | "defaults">[] | null,
+): ProviderInfo {
+  if (provider.kind !== "claude") return provider
+  const run = defaultRunOf(provider)
+  const same = rows?.every(
+    ({ folder }) =>
+      defaultRunOf(providerIn(provider, { folder }, rows)) === run,
+  )
+  return same === true ? provider : withDefaultRow(provider, undefined)
 }
 
 type ModelRow = { value: string; label: string }

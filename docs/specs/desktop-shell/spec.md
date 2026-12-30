@@ -366,11 +366,14 @@ The needs-you sidebar spec decided which threads need the owner, and why. It had
 ### 5.11 Search and the palette
 
 - ⌘K opens the palette. Codex opens its command menu on ⌘K, and Slack starts a search on ⌘K (section 2).
-- The palette has three groups: "Go to", then threads, then agents.
+- The palette has the groups "Go to", "Threads", then "Agents". A query adds "Messages" as the last group.
 - "Go to", in the order of the owner's mocks: Full list of threads, Needs you, Automations, Agents, New thread. Then Machines, Usage, Repositories, Settings. Then the routes that left the sidebar: Runs, Known issues, Schedule, Tickets. Last, Archived threads (section 5.17).
 - The palette shows 12 rows at most, and its list scrolls past that. ↑ and ↓ move, Enter opens, Esc closes.
-- The search is over the summaries that the app holds: the title, the repository, the branch, the provider and the model. It runs in the shared core, with no request.
-- A search of the text inside the logs is a gap (section 5.24).
+- "Threads" is over the summaries that the app holds: the title, the title that the agent wrote, the first message, the repository, the branch, the provider and the model. It runs in the shared core, with no request. For a query, it also holds the archived threads that the log search answers (protocol section 5.22).
+- "Messages" is the log search: the words of the owner and the answers of the agent, from 3 characters. A row has the title of the thread and the line of the message, with the words marked. Enter opens the thread at that message. A thread that shows by its title has no row in "Messages".
+- An archived thread has the label "Archived" in both groups. With no query, the palette shows none.
+- Each connected machine answers for its own threads. The palette shows each answer as it comes, and a slow or absent machine does not hold the rest. A machine that gives no answer in 5s has a line that says so.
+- A late answer does not move the row under the highlight, nor the rows above it. Its rows that belong above come after them, until the next letter.
 
 ### 5.12 The Workspace row and the quota
 
@@ -517,7 +520,7 @@ The new routes are `/agents`, `/machines` and `/repositories`, one for each Work
 - **Rename by a click.** A click on the title in the top bar of a thread edits the name in its place. Enter and a press outside save, and Esc cancels. An empty name changes nothing. A name over 120 characters stays in the field, with the words of the rename dialog. When another thread opens, a toast says why the name was not saved. When the runner refuses the name, a toast says why, and the field opens again with the words. The name goes to the thread of the click, also when another thread opens before it is saved. A phone has only the row menu. The title is not a drag area, and the space around it is.
 - **Snooze.** "Snooze until" opens a menu of four times, and each row shows its time: In 1 hour, This evening (18:00), Tomorrow (09:00) and Next week (the next Monday, 09:00). "This evening" goes at 18:00. On a Sunday, Tomorrow stands for Next week too. A time counts from the press, in the calendar of the device. The key ⌘⌥Z on the open thread and `S` in the full list snooze until tomorrow, and the row Tomorrow shows the key that works on it. A snoozed thread has the item "Wake now". The runner of the thread holds the snooze, so each device shows the same. A snooze ends at its time, or when the thread asks, needs an approval or fails. The rule is in the [thread sections](../thread-sections/spec.md) spec (section 4.4), and the reasons are in [decision 0025](../../decisions/0025-a-thread-settles-and-snoozes-in-the-runner.md).
 - **The project menu** (⋯ and right-click on a group header): "New thread in <project>", "Open folder", Move up and Move down. The header also has a + for the first item. The + and the ⋯ show on hover and on keyboard focus, over the end of the header, so nothing moves. A phone shows no +, and the menu has the item. The new thread starts in the main checkout of the project, on the machine of its newest thread. It opens a fresh page, and a draft with words stays in the list. The group "No project" has "New thread with no project". A project with no known folder has neither. A machine whose address another runner took starts no thread, so a project that is only there has neither too.
-- **Open folder** shows only in the desktop app, for a project on this Mac with a thread in its checkout. The page names a thread, never a path, and the main process asks the runner for the folder. It opens in the Finder.
+- **Open folder** shows only in the desktop app, for a project on this Mac with a thread in its checkout or in a worktree of it. It opens the main checkout for a thread in a worktree. The page names a thread, never a path, and the main process asks the runner for the folder. It opens in the Finder.
 - **Settle.** One item, with the key ⌘⌥E on the open thread and `E` in the full list. It replaced "Dismiss", which archived the thread. A settled thread leaves the groups and shows at the end of the list ([thread sections](../thread-sections/spec.md), sections 4.3 to 4.7).
 - **The Archived view.** The palette entry "Archived threads" opens the list of archived threads. Its row menu has Unarchive (`thread.update` with `archived` off) in place of Archive. Esc goes back to the list.
 - **An archived thread says so.** Its page has one line above the field, also on a phone: "Archived 2d ago" and the button Unarchive. A message also takes the thread out of the archive. The conversation does not move when the line goes.
@@ -632,7 +635,7 @@ Two fakes serve the tests, each for its own layer. The fake runner of issue 02 t
 | Part 3: "Agent fixing", "Ready for you", "Waiting for CI", "Merge #n", "Merge when green", "Ask to fix #n" | Gap |
 | Needs you count, filter, Dock badge, Dock menu, menu bar item | `ownerOf` in the shared core (local). The protocol rule of the mark: gap until protocol issue 11 |
 | Seen: a row is no longer new | `PUT /v1/threads/:thread/seen` when the thread view is open, the window has focus and the last entry is in view, at most once each 2s for each thread (protocol section 5.16). A gap until protocol issue 09 (section 5.16). Fallback: a local mark for each device, and no seen write |
-| Search | The summaries in the shared core (local). Log text: gap |
+| Search | The summaries in the shared core (local), and `GET /v1/search` for the log text and the archived threads |
 | Row menu: rename, archive, unarchive, delete | `thread.update`, `thread.delete` (wire) |
 | Row menu: settle, snooze | `thread.settle` and `thread.snooze` (wire) |
 | Archived view | `GET /v1/threads?archived=only` and its stream (wire, protocol section 5.21, issue 12). Until issue 12 lands, the summaries with the archived mark: the runner lists each thread, archived ones too |
@@ -677,7 +680,7 @@ The wire is frozen. Each gap below is not in the protocol or the runner spec. Ea
 | The hub copy of threads | The thread list of the browser build | The host-thread source on `/api/threads` (section 5.4) | The spec of the hub copy |
 | The numbers of a machine over SSH (live runs, load, memory, disk) | Machines | The card shows the state of the last connect and no numbers (section 5.26) | The runner part is built: `GET /v1/machine` (protocol section 5.31), over the connection of section 5.26. The card waits for the owner's pick on mocks ([issue 24](issues/24-numbers-on-remote-machine-cards.md)) |
 | Pause new runs on a machine ("Pause new runs", "Take new runs") | Machines | Hidden | The runner spec, through the protocol spec (This Mac). The host API (Host) |
-| A search of log text | Search | Titles, repositories, branches, providers and models only | Protocol section 5.22, issue 14 |
+| A search of log text | Search | Titles, repositories, branches, providers and models only | Built: protocol section 5.22, issue 14 |
 | Whether `GET /v1/threads` lists archived threads | The Archived view | The archived threads that the list gives, and the threads archived in this session | Protocol section 5.21, issue 12: the list leaves them out, and `archived=only` gives them |
 | A settings path on the runner: keep-awake, resume a cut turn and its override for each repository | Settings | A row whose field the runner leaves out shows its default, off, and reads "Needs a newer runner" | Built: `GET` and `PATCH /v1/settings` give `keepAwake`, `resumeCutTurn` and `repositories` (tools for threads spec 5.11), and the runner acts on each one (runner spec 5.5 and 5.6) |
 | The list of modes of a driver | The default mode of a repository | Only the fixed provider list of the thread screens (its issue 02). The app sends the provider's default mode by name | The drivers spec, through the protocol spec |

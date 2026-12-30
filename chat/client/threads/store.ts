@@ -108,6 +108,11 @@ export type ThreadListOptions = {
    * once, and the list of the source takes their place.
    */
   seed?: (config: SourceConfig) => Promise<ListSeed | null>
+  /**
+   * A source said that a thread is deleted. A thread that only left the list
+   * can be archived, and a machine that is off says nothing.
+   */
+  onDeleted?: (thread: string) => void
 }
 
 /**
@@ -185,11 +190,17 @@ export type ThreadList = {
   /** Deletes a thread: `thread.delete`. */
   remove(thread: string): Promise<void>
   /**
-   * Searches the log text of each protocol source (`GET /v1/search`,
-   * protocol 5.22). Null when no source serves the path: the palette then
-   * searches only the summaries. A source that fails gives no hits.
+   * Searches the messages and the archived threads of each protocol source
+   * (`GET /v1/search`, protocol 5.22). Null when no source serves the path:
+   * the palette then searches only the summaries. A source that fails is
+   * `silent`. `onPart` gets what the sources gave so far, at each answer
+   * before the last one, so a slow machine does not hold the others.
    */
-  searchLog(q: string, signal: AbortSignal): Promise<LogSearch | null>
+  searchLog(
+    q: string,
+    signal: AbortSignal,
+    onPart?: (part: LogSearch) => void,
+  ): Promise<LogSearch | null>
   /**
    * Settles a thread with its children (thread sections spec 4.2):
    * `thread.settle`. The row moves at once, and goes back on a refusal.
@@ -204,10 +215,18 @@ export type LogHit = SearchHit & { source: string }
 
 /**
  * The log search of the protocol sources (protocol 5.22): the hits of each
- * source in the order of the sources, each thread once. `more` is true when
- * a source has more than it gave.
+ * source in the order of the answers, each thread once. `more` is true when
+ * a source has more than it gave. `archived` holds the archived threads that
+ * the words find, or that a hit names: the list has none of them. `silent`
+ * holds the keys of the sources that failed, or that took too long: what they
+ * have is not known.
  */
-export type LogSearch = { hits: LogHit[]; more: boolean }
+export type LogSearch = {
+  hits: LogHit[]
+  more: boolean
+  archived: ListThread[]
+  silent: string[]
+}
 
 /** The band of a row of a snapshot, at a time. */
 export function bandIn(
@@ -249,7 +268,7 @@ const MAX_RETRY_MS = 2000
 const INFO_MS = 10_000
 /** The same for the list, which can be long. */
 const LIST_MS = 30_000
-/** A source that does not answer a search in this time gives no hits. */
+/** A source that does not answer a search in this time is silent. */
 const SEARCH_MS = 5000
 
 const within = (ms: number, signal: AbortSignal) =>
@@ -372,10 +391,16 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     return kept
   }
 
+  /** The id of the runner of this Mac, or null. */
+  function ownRunnerId(): string | null {
+    const sources = [...states.values()]
+    return runnerSourceOf({ sources })?.info?.id ?? null
+  }
+
   function build(): ThreadListSnapshot {
     const at = now()
     const sources = [...states.values()]
-    const ownRunner = runnerSourceOf({ sources })?.info?.id ?? null
+    const ownRunner = ownRunnerId()
     const joined = joinLists(
       sources.map((state) => ({
         source: state.config.key,
@@ -985,6 +1010,9 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
             case "reset":
               catchUp = true
               break
+            case "thread.gone":
+              options.onDeleted?.(frame.thread)
+              break
             case "info":
               // The stream goes on while the info is read again.
               refreshInfo()
@@ -1218,8 +1246,12 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       }
     },
 
-    async searchLog(q, signal) {
-      const answers = await Promise.all(
+    async searchLog(q, signal, onPart) {
+      const seen = new Set<string>()
+      const parts: LogSearch[] = []
+      const silent: string[] = []
+      let left = configs.length
+      await Promise.all(
         configs.map(async (config) => {
           const answer = await searchLog(
             fetch,
@@ -1227,23 +1259,42 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
             q,
             within(SEARCH_MS, signal),
           )
-            // A source that is down gives no hits, and the others still show.
-            .catch(() => ({ hits: [], more: false }))
-          return answer === null ? null : { source: config.key, answer }
+            // The others still show.
+            .catch(() => {
+              silent.push(config.key)
+              return { hits: [], more: false, archived: [] }
+            })
+          left -= 1
+          if (answer === null) return
+          const last = parts.at(-1)
+          const hits = answer.hits
+            .filter((hit) => !seen.has(hit.thread))
+            .map((hit) => ({ ...hit, source: config.key }))
+          for (const hit of hits) seen.add(hit.thread)
+          const found: LogSearch = {
+            hits: [...(last?.hits ?? []), ...hits],
+            more: last?.more === true || answer.more,
+            // A thread lives on one runner: the first source keeps it.
+            archived: joinLists(
+              [
+                ...(last?.archived ?? []).map((thread) => ({
+                  source: thread.source,
+                  summaries: [thread.summary],
+                })),
+                { source: config.key, summaries: answer.archived },
+              ],
+              ownRunnerId(),
+            ),
+            silent: [...silent],
+          }
+          parts.push(found)
+          // A source with nothing says nothing: "No match." waits for the rest.
+          if (left > 0 && hits.length + answer.archived.length > 0) {
+            onPart?.(found)
+          }
         }),
       )
-      const served = answers.filter((one) => one !== null)
-      if (served.length === 0) return null
-      const seen = new Set<string>()
-      const hits: LogHit[] = []
-      for (const { source, answer } of served) {
-        for (const hit of answer.hits) {
-          if (seen.has(hit.thread)) continue
-          seen.add(hit.thread)
-          hits.push({ ...hit, source })
-        }
-      }
-      return { hits, more: served.some(({ answer }) => answer.more) }
+      return parts.at(-1) ?? null
     },
 
     followArchived() {

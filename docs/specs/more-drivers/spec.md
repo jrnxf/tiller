@@ -314,11 +314,20 @@ type ProviderInfo = {
 }
 ```
 
-`notReady` is optional. Claude gives only `not_installed`, because the runner cannot see the sign-in of Claude. A runner before this field leaves it out. A newer runner can add a value, so a client reads a value it does not know as no value, and still reads the list.
+`notReady` is optional. Claude gives only `not_installed`: a signed-out Claude can still start a thread, and Settings shows its sign-in (below). A runner before this field leaves it out. A newer runner can add a value, so a client reads a value it does not know as no value, and still reads the list.
 
 - **Claude.** The models are the hand list of `choices.ts`, each with the efforts `low`, `medium`, `high`, `xhigh` and `max`. The runner checks that the `claude` CLI exists. It does not start a query to call `supportedModels()`, because a query costs a turn.
 - **Codex.** The runner starts a short-lived `codex app-server`, calls `initialize`, `account/read`, `model/list` and `account/rateLimits/read`, and ends the process. T3 Code probes the same way, apart from the process of a thread (section 2.5). The runner keeps the answer for 10m, and a new Codex process reads it again. The measured cost is 21ms warm and about 101 MB for the short life of the probe. The 10m has no source: this spec did not find the refresh time of T3 Code.
 - **ACP.** The models and the modes come from the last session of the agent (its `modes` and its config options of the category `model`). Before the first session, the list holds only "Default".
+
+**The state for Settings.** `GET /v1/providers?status=1` gives the same list, and each provider has a `status`: the version, whether the agent is signed in, and for a problem its words and the command that fixes it. Only Settings asks for it. The plain list and the answers of the door have no `status`.
+
+- The runner asks the agent itself, and reads no credential file. Claude: `claude --version`, then `claude auth status`, of which the runner keeps only `loggedIn`. Codex: the probe above. ACP: `initialize`, which gives a version but no sign-in, so the row says "Ready". When `claude auth status` gives no answer that the runner can read, the row shows the version alone.
+- The answer never waits for a check. It gives the last result, and starts a check when that result is old: 60s for a good one, 4s for a problem (or two times the time that the check took, when that is longer). One check of an agent runs at a time. Each one has a time limit: 10s for Claude, 5s for Codex, 15s for an ACP agent. The check of Codex and of an ACP agent also ends at 1 MB of output: a whole check of Codex 0.172.0 is 14 KB, `initialize` of ACP is one line of some KB, and an agent that prints with no end stops the event loop of the runner.
+- So a row follows a fix in a terminal with no restart: an open Settings page reads again each 5s while a problem shows, each 15s when all is well, and at a window focus.
+- A command shows only when the runner knows that it is right. An old Codex gets the update command of its installer, by its real path: Homebrew, or npm in a folder that the owner can write. Any other path, and an agent that is not installed, gets no command.
+- An agent that ends by itself gets the command that the check ran, with the path of that copy when a terminal finds another one. An agent that does not answer, or that the runner refuses to start, gets no command: in a terminal it can start normally.
+- When the runner does not answer in 2s, the page says so and shows no earlier state.
 
 `thread.create` gets an optional `effort`. The session frame gets an `effort` option with the efforts of the current model, when the list is not empty. `option.set` with the id `effort` writes `thread.update` with the new effort. Each is an added optional field, so it needs no version of its own (rule 7).
 
@@ -383,7 +392,7 @@ The agent's plan above the composer (thread screens spec section 5.5) reads the 
 
 The owner adds an ACP agent in Settings → Providers → Add agent (section 7.2). The form has a name, a command, its arguments and its environment. Two new commands carry it: `acp_agent.add` and `acp_agent.remove`, sent like the other commands of the protocol. Each is a new command type (rule 7).
 
-The runner stores the list in a table `acp_agents` of its store: an id, the name, the command, the arguments and the environment. It checks each command at its start and at each add: it runs `initialize` and keeps the answer. A failed check shows the error under the agent, and the provider is not ready. The runner never downloads an agent.
+The runner stores the list in a table `acp_agents` of its store: an id, the name, the command, the arguments and the environment. It checks each command at its start and at each add: it runs `initialize` and keeps the answer. An open Settings page checks again (section 5.7). A failed check shows the error under the agent, and the provider is not ready. The runner never downloads an agent.
 
 The environment is stored as plain text in the store of the runner, as Zed keeps `env` in its settings file. The form says so under the field: "Stored as plain text on this Mac. Sign in through the agent when you can."
 

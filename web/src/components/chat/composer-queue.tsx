@@ -52,6 +52,8 @@ export type QueueEntry = {
   waiting?: boolean
   /** The turn that runs can take the message (`steer`). */
   steers?: boolean
+  /** The message can go back to the field (`edit`). */
+  edits?: boolean
 }
 
 /** An action on one message of the queue, by its id. */
@@ -95,6 +97,7 @@ export function ComposerQueue({
   outgoing = null,
   sendNow,
   steer,
+  edit,
   remove,
   inFlow = false,
 }: {
@@ -114,6 +117,8 @@ export function ComposerQueue({
   sendNow?: QueueAction & { can: boolean }
   /** Sends a queued message into the turn that runs. Unset: no Steer. */
   steer?: QueueAction
+  /** Takes a queued message back to the field. Unset: no pencil. */
+  edit?: QueueAction
   /** Takes back a queued message. Unset: no remove button. */
   remove?: QueueAction
   /**
@@ -168,6 +173,12 @@ export function ComposerQueue({
                       : undefined
                   }
                   steering={steer?.pending === item.id}
+                  onEdit={
+                    edit !== undefined && item.edits === true
+                      ? () => edit.run(item.id)
+                      : undefined
+                  }
+                  editing={edit?.pending === item.id}
                   removing={remove?.pending === item.id}
                   waiting={item.waiting === true}
                   onRemove={
@@ -424,12 +435,19 @@ function SteerText({ item }: { item: { text: string; notes?: number } }) {
   return <span className="text-muted-foreground">Files only</span>
 }
 
+// On a touch screen, each icon takes taps in a 44px area, and the icons stand
+// 20px apart.
+const iconArea =
+  "relative aria-disabled:pointer-events-none aria-disabled:opacity-40 pointer-coarse:mx-2 pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5"
+
 function QueuedSteer({
   item,
   onSendNow,
   sending,
   onSteer,
   steering = false,
+  onEdit,
+  editing = false,
   onRemove,
   removing,
   waiting = false,
@@ -441,6 +459,9 @@ function QueuedSteer({
   /** Unset: the turn that runs cannot take the message. */
   onSteer?: (() => void) | undefined
   steering?: boolean
+  /** Unset: the message cannot go back to the field. */
+  onEdit?: (() => void) | undefined
+  editing?: boolean
   /** Unset: the host cannot take back a message. */
   onRemove: (() => void) | undefined
   removing: boolean
@@ -450,8 +471,10 @@ function QueuedSteer({
   // After the interrupt result, the steer waits for its turn. Its button
   // has nothing more to do.
   const sent = sending || waiting || item.cut === true
+  const busy = removing || steering || editing || waiting
   return (
-    <QueueItem data-slot="queued-steer">
+    // On a touch screen the row is as high as the area of its icons.
+    <QueueItem data-slot="queued-steer" className="pointer-coarse:min-h-11">
       <QueueItemIndicator />
       <QueueItemContent>
         <SteerText item={item} />
@@ -479,7 +502,7 @@ function QueuedSteer({
             size="xs"
             variant="outline"
             title="Send it into the turn that runs"
-            disabled={steering || waiting}
+            disabled={busy}
             onClick={onSteer}
           >
             {steering ? (
@@ -490,13 +513,25 @@ function QueuedSteer({
             Steer
           </Button>
         )}
+        {onEdit !== undefined && (
+          <QueueItemAction
+            aria-label="Edit the queued message"
+            title="Put the message back in the field"
+            data-command="edit-queued-message"
+            aria-disabled={busy}
+            className={iconArea}
+            onClick={busy ? undefined : onEdit}
+          >
+            <PencilIcon />
+          </QueueItemAction>
+        )}
         {onRemove !== undefined && (
           <QueueItemAction
             aria-label="Remove the queued message"
             title="Remove the queued message"
-            aria-disabled={removing || steering || waiting}
-            className="aria-disabled:pointer-events-none aria-disabled:opacity-40"
-            onClick={removing || steering || waiting ? undefined : onRemove}
+            aria-disabled={busy}
+            className={iconArea}
+            onClick={busy ? undefined : onRemove}
           >
             <XIcon />
           </QueueItemAction>

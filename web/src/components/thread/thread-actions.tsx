@@ -5,6 +5,8 @@
 // both read it.
 import * as React from "react"
 
+import type { ThreadTurn } from "@jrnxf/tiller/chat/client"
+
 import type { ProtocolClient } from "@/api/protocol-client"
 
 export type ThreadActions = {
@@ -37,6 +39,15 @@ const FieldEmptyContext = React.createContext<{
   report: (empty: boolean) => void
 }>({ empty: false, report: () => undefined })
 
+/** Puts a message of the thread back in the field of the composer. */
+export type EditMessage = (message: ThreadTurn["messages"][number]) => void
+
+/** What the pencil of a message does. Null while no composer takes it. */
+const EditContext = React.createContext<{
+  edit: EditMessage | null
+  serve: (edit: EditMessage | null) => void
+}>({ edit: null, serve: () => undefined })
+
 export function ThreadActionsProvider({
   client,
   threadId,
@@ -62,9 +73,18 @@ export function ThreadActionsProvider({
   )
   const [empty, report] = React.useState(false)
   const draft = React.useMemo(() => ({ empty, report }), [empty])
+  const [edit, setEdit] = React.useState<EditMessage | null>(null)
+  // One identity, as the effect of the composer reads it.
+  const serve = React.useCallback(
+    (next: EditMessage | null) => setEdit(() => next),
+    [],
+  )
+  const edits = React.useMemo(() => ({ edit, serve }), [edit, serve])
   return (
     <ThreadActionsContext value={value}>
-      <FieldEmptyContext value={draft}>{children}</FieldEmptyContext>
+      <FieldEmptyContext value={draft}>
+        <EditContext value={edits}>{children}</EditContext>
+      </FieldEmptyContext>
     </ThreadActionsContext>
   )
 }
@@ -87,4 +107,23 @@ export function useReportFieldEmpty(empty: boolean): void {
     report(empty)
     return () => report(false)
   }, [empty, report])
+}
+
+/** What the pencil of a message does, or null for no pencil. */
+export function useEditMessage(): EditMessage | null {
+  return React.use(EditContext).edit
+}
+
+/** The composer takes the messages of the pencils. `on` false: it takes none. */
+export function useServeEdit(edit: EditMessage, on: boolean): void {
+  const { serve } = React.use(EditContext)
+  const now = React.useRef(edit)
+  React.useLayoutEffect(() => {
+    now.current = edit
+  })
+  React.useLayoutEffect(() => {
+    if (!on) return
+    serve((message) => now.current(message))
+    return () => serve(null)
+  }, [on, serve])
 }

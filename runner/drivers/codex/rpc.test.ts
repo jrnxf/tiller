@@ -1,5 +1,5 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -86,6 +86,27 @@ test("a probe of a Codex that leaves a process outside its group answers unrespo
     }
   }
 }, 15_000)
+
+// The bug: a Codex that prints with no end keeps the event loop busy, so the
+// time limit of the check never comes and the runner stops.
+test("the probe of a Codex that prints with no end stops it, and a thread has no limit", async () => {
+  const at = folder()
+  const path = join(at, "codex")
+  const lines = `head -c 2000000 /dev/zero | tr '\\0' x | fold -w 60`
+  writeFileSync(path, `#!/bin/sh\n${lines}\nsleep 30\n`, { mode: 0o755 })
+  expect((await probeCodex(path)).fault).toContain("too much")
+
+  writeFileSync(
+    path,
+    `#!/bin/sh\n${lines}\necho; echo '{"id":1,"result":1}'\nsleep 30\n`,
+  )
+  const rpc = startCodex(path, { log: () => undefined })
+  try {
+    expect(await rpc.request("first")).toBe(1)
+  } finally {
+    await rpc.close()
+  }
+})
 
 test("a Codex CLI older than the driver supports shows as ready", async () => {
   const path = makeFakeCodex(folder(), [
