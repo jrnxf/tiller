@@ -1650,6 +1650,7 @@ function NewThreadPage({
   // An error does not come back with the page.
   useDraftBox(empty || error !== null ? null : session.id, composerSlot)
   const [plusOpen, setPlusOpen] = React.useState(false)
+  const [foldersOpen, setFoldersOpen] = React.useState(false)
   const plusButton = React.useRef<HTMLButtonElement>(null)
   // The slash commands and the files of the picked folder, which a thread
   // gets from its own state (thread protocol 5.27).
@@ -1875,6 +1876,12 @@ function NewThreadPage({
               send={{
                 pending: sending,
                 ready: ready && !(remote && untrusted),
+                // No press of Send is dead: with no folder it opens the list.
+                ...(item === null &&
+                  !missing && {
+                    label: "Pick a folder first",
+                    first: () => setFoldersOpen(true),
+                  }),
               }}
               className={LIFTED_BOX}
               {...composerFiles}
@@ -1913,6 +1920,8 @@ function NewThreadPage({
               <RepositoryChip
                 items={items}
                 value={item}
+                open={foldersOpen}
+                onOpenChange={setFoldersOpen}
                 noFolderOff={noFolder}
                 onPick={(next) => {
                   setWentBack(false)

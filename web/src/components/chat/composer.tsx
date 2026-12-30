@@ -49,7 +49,10 @@ type HostField = {
 }
 
 export type ComposerShellProps = (PlainField | HostField) & {
-  /** Sends the message. The shell calls it only when Send is on. */
+  /**
+   * Sends the message. The shell calls it only when Send is on and no
+   * `send.first` is set.
+   */
   onSubmit(): void
   placeholder: string
   /** The name of the field, for a screen reader. */
@@ -63,6 +66,11 @@ export type ComposerShellProps = (PlainField | HostField) & {
     ready: boolean
     /** The name of the button. Unset: "Send". */
     label?: string
+    /**
+     * What the message needs before it can go, as a folder. Send and Enter
+     * then run this, also with an empty field, and `label` names it.
+     */
+    first?: () => void
   }
   /**
    * Cancels the turn. It takes the place of Send while the field is empty.
@@ -156,7 +164,9 @@ export function ComposerShell({
   // An off field turns off Send only: a turn that runs can still stop.
   const idle = stop
     ? cancel.pending || !cancel.can
-    : disabled !== undefined || send.pending || !send.ready || empty
+    : disabled !== undefined ||
+      send.pending ||
+      (send.first === undefined && (!send.ready || empty))
   const hasPlus =
     plus !== undefined || files !== undefined || Boolean(menuItems)
   const stopLabel = cancel?.label ?? "Cancel the run"
@@ -164,7 +174,8 @@ export function ComposerShell({
 
   function submit() {
     if (stop || idle) return
-    onSubmit()
+    if (send.first !== undefined) send.first()
+    else onSubmit()
   }
 
   return (

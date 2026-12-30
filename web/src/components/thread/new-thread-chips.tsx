@@ -132,12 +132,16 @@ export function clashHints(
 export function RepositoryChip({
   items,
   value,
+  open,
+  onOpenChange,
   onPick,
   onChoose,
   noFolderOff,
 }: {
   items: readonly RepositoryItem[]
   value: RepositoryItem | null
+  open: boolean
+  onOpenChange: (open: boolean) => void
   onPick: (item: RepositoryItem) => void
   /** Opens the folder dialog. Null: the window has no dialog. */
   onChoose: (() => void) | null
@@ -159,6 +163,8 @@ export function RepositoryChip({
     <Combobox<MenuItem>
       items={groups}
       value={value}
+      open={open}
+      onOpenChange={(next) => onOpenChange(next)}
       onValueChange={(item) => {
         if (item === null) return
         if (item.choose === true) onChoose?.()
