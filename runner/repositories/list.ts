@@ -170,8 +170,18 @@ async function repositoryOf(folder: string): Promise<string | null> {
   }
 }
 
+/** The models that the settings of a folder name, by agent. */
+function defaultsView(folder: string): Repository["defaults"] {
+  try {
+    const claude = claudeDefault(folder)
+    return claude === null ? {} : { claude }
+  } catch {
+    // One folder with bad settings must not end the read of the others.
+    return {}
+  }
+}
+
 function view(row: StoredRepository): Repository {
-  const claude = claudeDefault(row.folder)
   return {
     id: row.id,
     folder: row.folder,
@@ -181,7 +191,7 @@ function view(row: StoredRepository): Repository {
     trustedAt: row.trustedAt,
     exists: exists(row.folder),
     setup: setupView(row),
-    defaults: claude === null ? {} : { claude },
+    defaults: defaultsView(row.folder),
   }
 }
 

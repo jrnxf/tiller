@@ -1,7 +1,13 @@
 // The default row of the model list names the model that Claude Code runs.
 // A wrong reading shows the owner a model that the thread will not run.
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -137,6 +143,46 @@ describe("the default of a folder", () => {
     put("one/.claude", "settings.json", { model: "haiku" })
     expect(modelIn("one")).toBe("claude-haiku-5-5")
   })
+})
+
+// Bug: a settings file in a listed folder, also one with no trust, stopped
+// the runner. A pipe held it, and deep JSON ended the read of all folders.
+test("a settings file that is a pipe or deep JSON stops nothing", () => {
+  const root = mkdtempSync(join(tmpdir(), "tiller-bad-settings-"))
+  try {
+    for (const name of ["user", "pipe", "deep", "link"]) {
+      mkdirSync(join(root, name, ".claude"), { recursive: true })
+    }
+    const fileIn = (name: string) => join(root, name, ".claude/settings.json")
+    writeFileSync(join(root, "user/settings.json"), '{"model":"opus"}')
+    Bun.spawnSync(["mkfifo", fileIn("pipe")])
+    const deep = `${'{"a":'.repeat(20_000)}1${"}".repeat(20_000)}`
+    writeFileSync(fileIn("deep"), `{"model":"haiku","a":${deep}}`)
+    writeFileSync(join(root, "dotfile.json"), '{"model":"sonnet"}')
+    symlinkSync(join(root, "dotfile.json"), fileIn("link"))
+    // The read of a pipe waits in the kernel, so a timeout of the test
+    // cannot end it: another process reads.
+    const read = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        "-e",
+        `const { claudeDefault } = await import(${JSON.stringify(join(import.meta.dir, "default-model.ts"))})
+         const [root, ...names] = process.argv.slice(1)
+         const env = { CLAUDE_CONFIG_DIR: root + "/user" }
+         console.log(names.map((one) => claudeDefault(root + "/" + one, env)?.model).join())`,
+        root,
+        "pipe",
+        "deep",
+        "link",
+      ],
+      timeout: 10_000,
+    })
+    expect(read.stdout.toString().trim()).toBe(
+      "claude-opus-5-5,claude-haiku-5-5,claude-sonnet-5-5",
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test("the default row keeps the empty value and takes the name", () => {

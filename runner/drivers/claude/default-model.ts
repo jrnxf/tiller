@@ -9,10 +9,10 @@
 // then the effort of the model in the settings, then their `effortLevel`.
 // With none, no effort shows, as the default effort of a model is not known
 // here.
-import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
+import { readSmallFile } from "../../launchd/starts"
 import { claudeModelOptions } from "./choices"
 
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk"
@@ -23,6 +23,9 @@ export type ClaudeDefault = { model: string; effort?: EffortLevel }
 /** The levels that a settings file holds: `max` is session-only. */
 const SETTINGS_LEVELS: readonly string[] = ["low", "medium", "high", "xhigh"]
 const ENV_LEVELS: readonly string[] = [...SETTINGS_LEVELS, "max"]
+
+/** The most of a settings file that the runner reads, as of a setup file. */
+const SETTINGS_BYTES = 256 * 1024
 
 type Env = Record<string, string | undefined>
 
@@ -69,13 +72,28 @@ function levelOf(
     : undefined
 }
 
-/** The settings of `over` on top of those of `under`, key by key. */
+/**
+ * The settings of `over` on top of those of `under`, key by key. It takes
+ * only the keys that this file reads, each at its own depth: the file of a
+ * folder is not of the owner, and can nest as deep as it wants.
+ */
 function merged(under: unknown, over: unknown): Record<string, unknown> {
-  const result = { ...record(under) }
-  for (const [key, value] of Object.entries(record(over))) {
-    result[key] = isRecord(value) ? merged(result[key], value) : value
+  const [low, high] = [record(under), record(over)]
+  const models = record(low.modelSettings)
+  return {
+    model: "model" in high ? high.model : low.model,
+    effortLevel: "effortLevel" in high ? high.effortLevel : low.effortLevel,
+    env: { ...record(low.env), ...record(high.env) },
+    modelSettings: {
+      ...models,
+      ...Object.fromEntries(
+        Object.entries(record(high.modelSettings)).map(([id, one]) => [
+          id,
+          { ...record(models[id]), ...record(one) },
+        ]),
+      ),
+    },
   }
-  return result
 }
 
 /** The env of a session: Claude Code puts the `env` of its settings on top. */
@@ -113,11 +131,18 @@ export function claudeDefaultOf(input: {
   return effort === undefined ? { model } : { model, effort }
 }
 
+/**
+ * One settings file, or null when it gives nothing. The runner reads it for
+ * each folder of the list, also one with no trust, so a pipe, a device or a
+ * huge file must not hold the runner. A link counts: dotfiles use them.
+ */
 function readSettings(path: string): unknown {
+  const text = readSmallFile(path, SETTINGS_BYTES, { follow: true })
+  if (text === null) return null
   try {
-    return JSON.parse(readFileSync(path, "utf8"))
+    return JSON.parse(text)
   } catch {
-    // No file, or Claude Code cannot read it either.
+    // Claude Code cannot read it either.
     return null
   }
 }
