@@ -378,7 +378,13 @@ function ShellBody() {
 
   // What the palette does to the open thread. Each command has a row only
   // while it can run.
-  const [renaming, setRenaming] = React.useState(false)
+  /**
+   * The thread that the open Rename dialog names, or null while it is closed.
+   * Back can show another thread under the dialog. The dialog then closes, so
+   * a name never goes to a thread that the owner did not pick.
+   */
+  const [renaming, setRenaming] = React.useState<ListThread | null>(null)
+  if (renaming !== null && renaming.summary.id !== openId) setRenaming(null)
   /** What had the focus before the palette, which is gone at the close. */
   const renamedFrom = React.useRef<HTMLElement | null>(null)
   const hasTerminal = useHasTerminal(openId)
@@ -400,7 +406,7 @@ function ShellBody() {
     return {
       "rename-thread": (from) => {
         renamedFrom.current = from
-        setRenaming(true)
+        setRenaming(openThread)
         return false
       },
       ...(hasFolder ? { "open-folder": () => openFolder() } : {}),
@@ -899,15 +905,25 @@ function ShellBody() {
             onOpenChange={setMenuOpen}
             actions={paletteActions}
           />
-          {openThread !== undefined && (
-            <RenameDialog
-              open={renaming}
-              onOpenChange={setRenaming}
-              title={openThread.summary.title?.trim() || "New thread"}
-              onRename={(title) => void rowActions.rename(openThread, title)}
-              finalFocus={() => renamedFrom.current ?? true}
-            />
-          )}
+          <RenameDialog
+            open={renaming !== null}
+            onOpenChange={(open) => {
+              if (!open) setRenaming(null)
+            }}
+            title={renaming?.summary.title?.trim() || "New thread"}
+            onRename={(title) => {
+              if (renaming !== null) void rowActions.rename(renaming, title)
+            }}
+            // Back can take the field away with its page, or no field had the
+            // focus. The body then gives the focus to the first button of the
+            // window, and the Enter that was for the dialog presses it.
+            finalFocus={() => {
+              const from = renamedFrom.current
+              return from?.isConnected === true && from !== document.body
+                ? from
+                : false
+            }}
+          />
           <KeyList open={keysOpen} onOpenChange={setKeysOpen} />
           <SettingsDialog />
         </SidebarHiddenContext.Provider>
