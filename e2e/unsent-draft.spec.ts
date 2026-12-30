@@ -47,9 +47,12 @@ test("a draft that opens again during its send starts one thread", async ({
   await send.click()
   await asked
   await page.getByRole("link", { name: /Another thread/ }).click()
-  await expect(page).toHaveURL(/\/threads\//)
+  // The address changes first. The page of the draft closes with the view.
+  await expect(page.locator('[data-slot="thread-view"]')).toBeVisible()
   await page.goBack()
   await expect(field(page)).toHaveText("Start once")
+  // Send turns while the first send is on its way.
+  await expect(send.getByRole("status")).toBeVisible()
   await field(page).press("Enter")
   answer()
   await expect(page).toHaveURL(/\/threads\/[0-9a-f-]{36}$/)
