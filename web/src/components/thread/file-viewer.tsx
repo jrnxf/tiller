@@ -92,6 +92,13 @@ export function FileViewerProvider({
 const MOTION =
   "duration-150 ease-out data-open:animate-in data-open:fade-in-0 data-closed:pointer-events-none data-closed:animate-out data-closed:fade-out-0"
 
+/**
+ * A title of the lightbox: up to four lines, and then it scrolls. The half of
+ * a fifth line says that there is more.
+ */
+const TITLE =
+  "max-h-22.5 max-w-3xl overflow-hidden text-sm font-medium wrap-anywhere"
+
 function Lightbox({
   files,
   index,
@@ -146,25 +153,46 @@ function Lightbox({
           else if (event.key === "ArrowLeft") step(-1)
         }}
       >
-        <div className="flex h-13 shrink-0 items-center gap-2.5 pr-3 pl-4.5">
-          <DialogPrimitive.Title className="truncate text-sm font-medium">
-            {file.name}
-          </DialogPrimitive.Title>
-          <span className="shrink-0 text-xs text-white/60 num">
-            {many && `${index + 1} of ${files.length} · `}
-            {sizeLabel(file.bytes)}
-          </span>
+        <div className="flex shrink-0 items-start gap-2.5 pt-2 pr-3 pb-1 pl-4.5">
+          <div className="grid min-w-0 flex-1 items-start *:col-start-1 *:row-start-1">
+            {/* Each title takes its place, with the line under it. So the bar
+                has the height of the longest one, and a step moves neither the
+                image nor a button. */}
+            {files.map((one, place) => (
+              <div
+                key={`${place} ${one.key}`}
+                aria-hidden
+                className="invisible pb-5"
+              >
+                <div className={TITLE}>{one.caption ?? one.name}</div>
+              </div>
+            ))}
+            <div>
+              <DialogPrimitive.Title
+                // A new title starts at its top.
+                key={index}
+                className={cn(TITLE, "scroll-fade-y overflow-y-auto")}
+              >
+                {file.caption ?? file.name}
+              </DialogPrimitive.Title>
+              <div className="pt-1 text-xs text-white/60 num">
+                {many && `${index + 1} of ${files.length} · `}
+                {sizeLabel(file.bytes)}
+              </div>
+            </div>
+          </div>
           <Button
             variant="overlay"
             size="icon"
             aria-label={`Download ${file.name}`}
-            className="ml-auto"
+            className="mt-0.5"
             onClick={() => void save(file)}
           >
             <DownloadIcon />
           </Button>
           <DialogPrimitive.Close
             ref={closeButton}
+            className="mt-0.5"
             render={<Button variant="overlay" size="icon" aria-label="Close" />}
           >
             <XIcon />
@@ -197,6 +225,11 @@ function Stage({ file, close }: { file: ViewFile; close: () => void }) {
   // The image is larger than its place, so a click shows its full size.
   const [larger, setLarger] = React.useState(false)
   const [full, setFull] = React.useState(false)
+  // A photo of 48 megapixels takes some frames to decode. The checkerboard
+  // comes with the image, so it does not flash in its place. An image that
+  // does not decode gets it too, and `onError` tells of a broken one.
+  const [decoded, setDecoded] = React.useState(false)
+  const showChecker = () => setDecoded(true)
   return (
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- Escape and the Close button do the same with the keyboard
     <div
@@ -227,14 +260,15 @@ function Stage({ file, close }: { file: ViewFile; close: () => void }) {
         // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- the full size is a zoom for a pointer: the keyboard has the zoom of the browser and Download
         <img
           src={url}
-          alt={file.name}
+          alt={file.caption ?? file.name}
           onError={() => setBroken(true)}
-          onLoad={({ currentTarget: img }) =>
+          onLoad={({ currentTarget: img }) => {
             setLarger(
               img.naturalWidth > img.clientWidth ||
                 img.naturalHeight > img.clientHeight,
             )
-          }
+            void img.decode().then(showChecker, showChecker)
+          }}
           onClick={() => {
             if (larger) setFull(!full)
           }}
@@ -243,8 +277,8 @@ function Stage({ file, close }: { file: ViewFile; close: () => void }) {
             full
               ? "max-w-none cursor-zoom-out"
               : "max-h-full max-w-full rounded-md",
-            // The dark lines of an image with no background need a light one.
-            "bg-white",
+            // Dark and white lines of an image with no background both show.
+            decoded && "bg-checker",
             larger && !full && "cursor-zoom-in",
           )}
         />

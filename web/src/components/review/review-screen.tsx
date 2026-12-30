@@ -15,6 +15,8 @@
 // - `use-viewed.ts`: which files the owner saw.
 // - `skeleton.tsx`: the shape before the data.
 // - `waiting-note.tsx`: the words of a note whose field has no place.
+// - `phone.tsx`: the list and the file screen of a phone, in place of the
+//   header and the rail.
 // - `dock.tsx`: the notes and the message, as the last part of the column.
 import { knownAnchor } from "@jrnxf/tiller/chat/protocol"
 import * as React from "react"
@@ -24,6 +26,17 @@ import { ReviewDock, ReviewFoot } from "./dock"
 import { FileBox } from "./file-box"
 import { ReviewHeader } from "./header"
 import { KeepLine } from "./keep-line"
+import {
+  FileBar,
+  FileHeader,
+  GoneFile,
+  ListHeader,
+  ListRows,
+  ListSkeleton,
+  ListTop,
+  PhoneFileSkeleton,
+  rowOf,
+} from "./phone"
 import { RailTree } from "./rail"
 import { RailFilter } from "./rail-filter"
 import { FilesSkeleton, RailSkeleton } from "./skeleton"
@@ -62,7 +75,11 @@ import { shortcutKey } from "@/lib/shortcut"
 import { clampWidth, readWidth, type Side, writeWidth } from "@/lib/side-width"
 import { cn } from "@/lib/utils"
 
-import type { ChangedFile, ChangesPanel } from "@jrnxf/tiller/chat/client"
+import type {
+  ChangedFile,
+  ChangesPanel,
+  ChangesView,
+} from "@jrnxf/tiller/chat/client"
 import type { DiffAnchor, Note } from "@jrnxf/tiller/chat/protocol"
 
 import type { ProtocolClient } from "@/api/protocol-client"
@@ -86,6 +103,9 @@ const SPLIT_FROM = 700
 const PATHS_BESIDE = 330
 const PATH_LETTER = 7.3
 
+/** The time after a file came to the screen in which "Viewed" waits. */
+const FRESH_MS = 400
+
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1)
 
 const NO_FILES: readonly ChangedFile[] = []
@@ -104,6 +124,9 @@ export type ReviewScreenProps = {
   pullRequest: string | null
   search: ReviewSearch
   onMove: (search: ReviewSearch) => void
+  /** Phone: opens a file over the list, and goes back to the list. */
+  onEnter: (search: ReviewSearch) => void
+  onLeave: () => void
   onClose: () => void
 }
 
@@ -118,6 +141,8 @@ export function ReviewScreen({
   pullRequest,
   search,
   onMove,
+  onEnter,
+  onLeave,
   onClose,
 }: ReviewScreenProps) {
   const root = React.useRef<HTMLDivElement>(null)
@@ -129,6 +154,8 @@ export function ReviewScreen({
   const scope = `${machine} ${threadId} ${view}`
   /** The toast that takes the last mark of this view off. */
   const undo = `review-viewed ${scope}`
+  /** The toast that says which marks did not hold. */
+  const lost = `review-lost ${scope}`
   const listed = panel.reading ? NO_FILES : panel.list.files
   const [files, setFiles] = React.useState(listed)
   const kept = keepFiles(files, listed)
@@ -164,19 +191,33 @@ export function ReviewScreen({
   )
   const empty = !panel.reading && all.length === 0
 
+  // --- The phone (spec 3.9) ---------------------------------------------------
+  // With no file in the address it shows the list, and else that file alone.
+  const phone = useIsPhone()
+  const { file } = search
+  const page = phone && file !== undefined ? at(file) : null
+  const onList = phone && page === null
+  const alone = React.useMemo(
+    () => all.filter(({ path }) => path === page),
+    [all, page],
+  )
+  const [lister, setLister] = React.useState<HTMLElement | null>(null)
+  /** The part that takes the keys. */
+  const rest = onList ? lister : scroller
+
   // --- The rail ---------------------------------------------------------------
   const [railPick, setRailPick] = React.useState<boolean | null>(null)
   const beside = width >= RAIL_BESIDE
-  const railOpen = !empty && (railPick ?? width >= RAIL_FROM)
+  const railOpen = !phone && !empty && (railPick ?? width >= RAIL_FROM)
   const [railWidth, setRailWidth] = React.useState(() => readWidth(RAIL))
   const paneWidth = width - (railOpen && beside ? railWidth : 0)
 
   // --- The rows ---------------------------------------------------------------
   const [chosen] = useDiffLayout()
   const fits = paneWidth >= SPLIT_FROM
-  const layout = chosen === "split" && fits ? "split" : "unified"
+  const layout = chosen === "split" && fits && !phone ? "split" : "unified"
   const [wrapPick, setWrapPick] = React.useState<boolean | null>(null)
-  const wrap = wrapPick ?? layout === "split"
+  const wrap = wrapPick ?? (phone || layout === "split")
 
   // --- The marks and the folds ------------------------------------------------
   const [said, setSaid] = React.useState("")
@@ -190,15 +231,23 @@ export function ReviewScreen({
     onLost: (paths) => {
       toast.close(undo)
       const [path = ""] = paths
-      setSaid(
-        paths.length === 1
-          ? `${nameOf(path)} is not viewed: its diff did not load`
-          : `${paths.length} files are not viewed: their diffs did not load`,
-      )
+      const one = paths.length === 1
+      const title = one ? "Not viewed" : `${paths.length} files are not viewed`
+      const description = one
+        ? `The diff of ${nameOf(path)} did not load.`
+        : "Their diffs did not load."
+      // On a phone the sheet of a note has the place of the toast.
+      const writing = held.read()
+      if (phone && writing !== null && !writing.parked)
+        setSaid(`${title}. ${description}`)
+      else toast.add({ id: lost, title, description, timeout: 8_000 })
     },
   })
   const folds = useFolds(scope, all, reads, viewed)
-  const { offers, isOpen } = folds
+  const { offers } = folds
+  // A press on a file of the phone asks for its diff, so nothing folds there.
+  const isOpen = (one: ReviewFile) =>
+    phone ? one.path === page : folds.isOpen(one)
   const shut = new Set(
     all.filter((one) => !isOpen(one)).map(({ path }) => path),
   )
@@ -222,6 +271,9 @@ export function ReviewScreen({
   const tree = React.useMemo(() => reviewTree(order), [order])
   const none = empty || order.length > 0 ? null : noneOf(all, words, viewed)
 
+  /** The files in the scroll: on a phone, only the open one. */
+  const pages = phone ? alone : order
+
   // --- The scroll -------------------------------------------------------------
   const held = openNotesOf(threadId)
   const openNote = React.useCallback(() => {
@@ -237,14 +289,15 @@ export function ReviewScreen({
     boxOf,
   } = useReviewScroll({
     scroller,
-    order,
+    order: pages,
     moved,
     noted: openNote,
-    filtered: words.trim() !== "",
+    filtered: !phone && words.trim() !== "",
     layout: `${layout} ${wrap} ${paneWidth}`,
+    sticks: !phone,
     landed: land,
   })
-  useUpdatedMarks({ updated, current, onSeen })
+  useUpdatedMarks({ updated, current: phone ? page : current, onSeen })
   const onBox = React.useCallback(
     (path: string, box: HTMLElement | null) => {
       placeBox(path, box)
@@ -259,14 +312,13 @@ export function ReviewScreen({
 
   // --- The place in the address -----------------------------------------------
   const asked = React.useRef<string | null>(null)
-  const { file } = search
   const goal = file === undefined ? undefined : at(file)
   const lists = all.some(({ path }) => path === goal)
-  const shows = order.some(({ path }) => path === goal)
+  const shows = pages.some(({ path }) => path === goal)
   React.useLayoutEffect(() => {
     // A page that opens again shows its kept list, then reads, then has the
     // new list. The reading takes the place away, so the next list answers.
-    if (panel.reading) asked.current = null
+    if (panel.reading || (phone && file === undefined)) asked.current = null
     if (file === undefined || panel.reading || scroller === null) return
     if (asked.current === `${view} ${file}`) return
     // The filter hides it, or just found it: its box comes later.
@@ -275,10 +327,19 @@ export function ReviewScreen({
     // not move the page under the owner.
     asked.current = `${view} ${file}`
     jump(at(file))
-  }, [file, view, jump, at, panel.reading, scroller, lists, shows])
+  }, [file, view, jump, at, panel.reading, scroller, lists, shows, phone])
+  // The open file of the phone is a renamed one now. The address takes the
+  // new path, so the screen stays on that file when the rename ends.
+  React.useLayoutEffect(() => {
+    if (page === null || file === undefined || page === file) return
+    asked.current = `${view} ${page}`
+    onMove({ changes: view, file: page })
+    // oxlint-disable-next-line react/set-state-in-effect -- the answer of the runner renames the open file, and a screen reader hears it once
+    setSaid(`${nameOf(file)} is renamed to ${nameOf(page)}`)
+  }, [page, file, view, onMove])
   const toDiffs = React.useCallback(
-    () => scroller?.focus({ preventScroll: true }),
-    [scroller],
+    () => rest?.focus({ preventScroll: true }),
+    [rest],
   )
   // The rail over the files takes the focus with it when it closes, so the
   // diffs get it: the arrow keys scroll them at once.
@@ -286,21 +347,34 @@ export function ReviewScreen({
     setRailPick(false)
     toDiffs()
   }, [toDiffs])
+  /** The file of a waiting note that the phone opens, until its rows come. */
+  const coming = React.useRef<string | null>(null)
   const goTo = React.useCallback(
     (path: string) => {
+      if (phone) {
+        coming.current = null
+        const to = { changes: view, file: path }
+        // The same file goes back to its start. Another one gets its box after
+        // the address, and the effect above jumps to it.
+        if (page === null) onEnter(to)
+        else if (!jump(path)) onMove(to)
+        const n = all.findIndex((one) => one.path === path) + 1
+        setSaid(`${nameOf(path)}, ${n} of ${all.length}`)
+        return
+      }
       // A file that the filter just found has no box yet: the effect above
       // goes to it when it has.
       asked.current = jump(path) ? `${view} ${path}` : null
       onMove({ changes: view, file: path })
     },
-    [view, jump, onMove],
+    [phone, page, all, view, jump, onMove, onEnter],
   )
   const go = React.useCallback(
     (path: string) => {
       goTo(path)
-      if (!beside) closeDrawer()
+      if (!beside && !phone) closeDrawer()
     },
-    [goTo, beside, closeDrawer],
+    [goTo, beside, phone, closeDrawer],
   )
 
   // --- A fold and a mark ------------------------------------------------------
@@ -316,11 +390,12 @@ export function ReviewScreen({
       setPressed({ path, viewed: viewed.has(path), press })
       folds.fold(path, open)
     })
-  const phone = useIsPhone()
   // On a phone the sheet of a note has the place of the toast.
   const onSheet = React.useCallback(() => {
-    if (phone) toast.close(undo)
-  }, [phone, undo])
+    if (!phone) return
+    toast.close(undo)
+    toast.close(lost)
+  }, [phone, undo, lost])
   const markFile = (path: string, on: boolean, press: Press) => {
     // The box leaves with its control, so the focus goes to the diffs.
     if (on && hides && boxOf(path)?.contains(document.activeElement)) toDiffs()
@@ -353,12 +428,51 @@ export function ReviewScreen({
       })
     else toast.close(undo)
   }
-  React.useEffect(() => () => toast.close(undo), [undo])
+  React.useEffect(
+    () => () => {
+      toast.close(undo)
+      toast.close(lost)
+    },
+    [undo, lost],
+  )
+  // A press on "Viewed" gives the thumb another file, or the list. The second
+  // press of a double tap was meant for the file before, so it does nothing.
+  const fresh = React.useRef(-Infinity)
+  const isFresh = () => performance.now() - fresh.current < FRESH_MS
+  React.useLayoutEffect(() => {
+    if (page === null) return
+    const start = () => {
+      fresh.current = performance.now()
+    }
+    start()
+    // The rows of a long file take time. The owner sees them from here on.
+    const frame = requestAnimationFrame(start)
+    return () => cancelAnimationFrame(frame)
+  }, [page])
+  /**
+   * "Viewed" on a phone goes on to the next file that is not viewed, from the
+   * end to the start again, and to the list when none is left.
+   */
+  const markPage = (on: boolean) => {
+    if (page === null || isFresh()) return
+    markFile(page, on, null)
+    if (!on) return
+    const from = all.findIndex(({ path }) => path === page)
+    const next = shownFiles([...all.slice(from + 1), ...all.slice(0, from)], {
+      filter: words,
+      hidden: viewed,
+    }).at(0)
+    if (next !== undefined) goTo(next.path)
+    else {
+      fresh.current = performance.now()
+      onLeave()
+    }
+  }
   // The box of a file draws only when its own values change, so these two
   // stay the same functions.
-  const latest = React.useRef({ foldFile, markFile, goTo })
+  const latest = React.useRef({ foldFile, markFile, goTo, go, isFresh })
   React.useLayoutEffect(() => {
-    latest.current = { foldFile, markFile, goTo }
+    latest.current = { foldFile, markFile, goTo, go, isFresh }
   })
   const onFold = React.useCallback(
     (path: string, open: boolean, press: Press) =>
@@ -370,6 +484,10 @@ export function ReviewScreen({
       latest.current.markFile(path, on, press),
     [],
   )
+
+  const onRow = React.useCallback((path: string) => {
+    if (!latest.current.isFresh()) latest.current.go(path)
+  }, [])
 
   // --- The notes --------------------------------------------------------------
   const composer = useComposerDock()
@@ -396,6 +514,8 @@ export function ReviewScreen({
   const showNote = (note: Note) => {
     // The editor of the pressed note is the open field now.
     held.park()
+    // The open composer of a phone covers the lines.
+    if (phone) setDockOpen(false)
     const on = knownAnchor(note.on)
     if (on?.kind !== "diff" || !("commit" in on.source)) return
     const shows = at(on.file)
@@ -406,7 +526,8 @@ export function ReviewScreen({
       // The other view can list it: it then opens at the file.
       const place = reviewPlaceOf(on, changes)
       if (place === null) return
-      onMove(place)
+      if (onList) onEnter(place)
+      else onMove(place)
     }
     setTarget(on)
   }
@@ -417,7 +538,9 @@ export function ReviewScreen({
   const note = React.useSyncExternalStore(held.subscribe, held.read)
   const noted = note && all.find(({ path }) => path === at(note.file))
   /** The filter and "Hide viewed" leave its file on the page. */
-  const notedShows = Boolean(noted && order.includes(noted))
+  const notedShows = Boolean(
+    noted && (phone ? noted.path === page : order.includes(noted)),
+  )
   const notedRead = noted && reads.get(noted.path)
   const notedRows = React.useMemo(
     () => Boolean(noted && hasRows(fileContent(noted, notedRead))),
@@ -441,8 +564,19 @@ export function ReviewScreen({
   React.useLayoutEffect(() => {
     if (note === null) return
     const path = at(note.on.file)
-    if (path !== note.file) held.move(path)
-  }, [note, at, held])
+    if (path === note.file) return
+    held.move(path)
+    // A phone shows one file, so the screen goes back with the open field.
+    if (
+      note.parked ||
+      page !== note.file ||
+      alone.length > 0 ||
+      !all.some((one) => one.path === path)
+    )
+      return
+    coming.current = path
+    onMove({ changes: view, file: path })
+  }, [note, at, held, page, alone, all, view, onMove])
   // The list that the field was placed in: a new one, or the review that
   // opens again, brings it back, unless the owner asked for another file.
   const placedIn = React.useRef<string | null>(null)
@@ -451,14 +585,24 @@ export function ReviewScreen({
     const isNew = placedIn.current !== scope
     placedIn.current = scope
     if (note === null) return
+    // "Continue" opened the file on a phone, and its rows are here now.
+    if (coming.current !== null && page === at(coming.current)) {
+      // oxlint-disable-next-line react/set-state-in-effect -- the lines go to the file box once for each new list or screen, after the boxes stand
+      if (note.parked ? bringBack() : notedRows) {
+        coming.current = null
+        if (!note.parked) setTarget(note.on)
+      } else if (!noted || notedRead !== undefined) held.park()
+      return
+    }
     if (isNew) {
       const other = file !== undefined && at(file) !== at(note.file)
       if (held.words().trim() === "") held.set(null)
-      // oxlint-disable-next-line react/set-state-in-effect -- the lines go to the file box once for each new list, after the boxes stand
       else if (other || !bringBack()) held.park()
       return
     }
     if (note.parked) return
+    // The screen goes to its file now, or an effect of this draw moved it.
+    if (page !== null && coming.current === at(note.on.file)) return
     if (!notedRows || !notedShows || (noted && !isOpen(noted))) held.park()
   })
 
@@ -475,16 +619,40 @@ export function ReviewScreen({
       toDiffs()
     setRailPick(!railOpen)
   }
-  const step = (by: 1 | -1) => {
-    if (current === null) return
-    const next = stepFile({
-      order: all,
+  /** The next or the previous file that shows. */
+  const neighbour = (by: 1 | -1): string | null => {
+    const from = phone ? page : current
+    if (from === null) return null
+    return stepFile({
+      // The open file of a phone can leave the list. It keeps its place in
+      // the order, so the steps go on from there.
+      order:
+        phone && alone.length === 0
+          ? reviewOrder(reviewTree([...all, unlisted(from)]))
+          : all,
       shown: order,
-      folded: shut,
-      from: current,
+      folded: phone ? undefined : shut,
+      from,
       by,
     })
+  }
+  const step = (by: 1 | -1) => {
+    const next = neighbour(by)
     if (next !== null) goTo(next)
+  }
+  const markable =
+    page !== null &&
+    alone.length > 0 &&
+    (viewed.has(page) || takesMark(page, reads.get(page)))
+  /** The keys of a phone with a keyboard: it has no rail and no fold. */
+  const runPhone = (key: string): boolean => {
+    if (isKey(key, "review-next-file")) step(1)
+    else if (isKey(key, "review-previous-file")) step(-1)
+    else if (isKey(key, "review-filter") && onList) field.current?.focus()
+    else if (isKey(key, "review-viewed") && page !== null) {
+      if (markable) markPage(!viewed.has(page))
+    } else return false
+    return true
   }
   const drawer = railOpen && !beside
   /** Runs the command of a key. False for a key of another part. */
@@ -493,10 +661,12 @@ export function ReviewScreen({
     if (isKey(key, "escape")) {
       if (drawer) closeDrawer()
       else if (dockOpen) setDockOpen(false)
+      else if (page !== null) onLeave()
       else return false
       return true
     }
     if (empty || panel.reading) return false
+    if (phone) return runPhone(key)
     const file = order.find(({ path }) => path === current)
     if (isKey(key, "review-next-file")) step(1)
     else if (isKey(key, "review-previous-file")) step(-1)
@@ -528,24 +698,32 @@ export function ReviewScreen({
   }, [])
 
   // --- The focus --------------------------------------------------------------
+  // The file that the phone showed last: the focus goes back to its row.
+  const left = React.useRef<string | null>(null)
   React.useEffect(() => {
-    if (scroller === null) return
+    if (page !== null) left.current = page
+  }, [page])
+  React.useEffect(() => {
+    if (rest === null) return
     // The focus that comes with the screen shows no ring. A Tab does.
     const onFocus = (event: FocusEvent) => {
       const from = event.relatedTarget as Node | null
-      scroller.toggleAttribute(
+      rest.toggleAttribute(
         "data-ring",
         from !== null && root.current?.contains(from) === true,
       )
     }
-    scroller.addEventListener("focus", onFocus)
-    setReviewFocus(scroller)
-    scroller.focus({ preventScroll: true })
+    rest.addEventListener("focus", onFocus)
+    setReviewFocus(rest)
+    const row =
+      onList && left.current !== null ? rowOf(rest, left.current) : null
+    row?.scrollIntoView({ block: "nearest" })
+    ;(row ?? rest).focus({ preventScroll: true })
     return () => {
-      scroller.removeEventListener("focus", onFocus)
+      rest.removeEventListener("focus", onFocus)
       setReviewFocus(null)
     }
-  }, [scroller])
+  }, [rest, onList])
   const openPath = React.useContext(OpenPathContext)
   const onOpen = React.useMemo(
     () =>
@@ -554,6 +732,81 @@ export function ReviewScreen({
         : (path: string) => openPath({ path, base: "top" }),
     [openPath],
   )
+
+  const views =
+    panel.reading || panel.views.length < 2
+      ? null
+      : {
+          view: panel.view,
+          base: panel.base ?? "",
+          onPick: (next: ChangesView) => {
+            asked.current = null
+            toStart()
+            lister?.scrollTo({ top: 0, behavior: "instant" })
+            onMove({ changes: next })
+          },
+        }
+  const sum = panel.reading || empty ? null : sumOf(panel, paired)
+  const count = all.length + paired.more
+  const waits = panel.reading && failure === null
+  const seen =
+    panel.reading || empty ? null : { viewed: viewed.size, files: count }
+  const filterRow = (
+    <RailFilter
+      field={field}
+      filter={filter}
+      onFilter={setFilter}
+      hides={hides}
+      onHide={setHides}
+      onEnter={() => {
+        // The files of the last letters can still be on their way.
+        const [hit] = shownFiles(all, { filter, hidden })
+        if (hit === undefined) return
+        go(hit.path)
+        toDiffs()
+      }}
+      onDown={() => {
+        if (phone) lister?.querySelector<HTMLElement>("[data-path]")?.focus()
+        else intoTree.current?.()
+      }}
+      onLeave={() => {
+        setFilter("")
+        if (drawer) closeDrawer()
+        else toDiffs()
+      }}
+      touch={phone}
+    />
+  )
+  const noFiles = empty ? (
+    <p className="flex h-full items-center justify-center px-6 text-center text-sm text-muted-foreground">
+      {panel.reading ? null : panel.empty}
+    </p>
+  ) : none === null ? null : (
+    <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-sm text-muted-foreground">
+      <p className="max-w-full wrap-anywhere">{none.page}</p>
+      <Button
+        variant="outline"
+        size={phone ? "touch" : "sm"}
+        onClick={() => {
+          if (none.act === "clear") setFilter("")
+          else setHides(false)
+          // The button goes away with its press.
+          toDiffs()
+        }}
+      >
+        {none.act === "clear" ? "Clear the filter" : "Show the viewed files"}
+      </Button>
+    </div>
+  )
+  // The bar goes while the owner writes: the keyboard needs its room.
+  const bar = page !== null && !dockOpen
+  const goneFile = page !== null && !panel.reading && alone.length === 0
+  const fills = goneFile || (!phone && noFiles !== null)
+  // The rows went, and the field of a note with them. The screen keeps the
+  // focus.
+  React.useEffect(() => {
+    if (goneFile && document.activeElement === document.body) toDiffs()
+  }, [goneFile, toDiffs])
 
   return (
     <div
@@ -566,103 +819,87 @@ export function ReviewScreen({
       style={{ "--rail-width": `${railWidth}px` } as React.CSSProperties}
       className="absolute inset-0 z-10 flex flex-col overflow-hidden bg-background"
     >
-      <ReviewHeader
-        title={title}
-        onClose={onClose}
-        rail={
-          empty
-            ? null
-            : {
-                open: railOpen,
-                onToggle: toggleRail,
-              }
-        }
-        views={
-          panel.reading || panel.views.length < 2
-            ? null
-            : {
-                view: panel.view,
-                base: panel.base ?? "",
-                onPick: (next) => {
-                  asked.current = null
-                  toStart()
-                  onMove({ changes: next })
-                },
-              }
-        }
-        sum={panel.reading || empty ? null : sumOf(panel, paired)}
-        seen={
-          panel.reading || empty
-            ? null
-            : { viewed: viewed.size, files: all.length + paired.more }
-        }
-        noSplit={fits ? undefined : `Side by side needs ${SPLIT_FROM}px`}
-        wrap={wrap}
-        onWrap={setWrapPick}
-        onRefresh={refresh}
-        pullRequest={pullRequest}
-      />
+      {!phone ? (
+        <ReviewHeader
+          title={title}
+          onClose={onClose}
+          rail={empty ? null : { open: railOpen, onToggle: toggleRail }}
+          views={views}
+          sum={sum}
+          seen={seen}
+          noSplit={fits ? undefined : `Side by side needs ${SPLIT_FROM}px`}
+          wrap={wrap}
+          onWrap={setWrapPick}
+          onRefresh={refresh}
+          pullRequest={pullRequest}
+        />
+      ) : page === null ? (
+        <ListHeader
+          seen={seen}
+          waits={waits}
+          onBack={onClose}
+          onRefresh={refresh}
+        />
+      ) : (
+        <FileHeader
+          path={page}
+          place={
+            panel.reading
+              ? null
+              : goneFile
+                ? ""
+                : `${all.findIndex(({ path }) => path === page) + 1} of ${count}`
+          }
+          waits={waits}
+          updated={updated.has(page)}
+          wrap={wrap}
+          onWrap={setWrapPick}
+          onBack={onLeave}
+        />
+      )}
       <Announce scope={scope} files={kept} count={all.length} />
       <span role="status" className="sr-only">
         {said}
       </span>
       <div className="relative min-h-0 flex-1">
-        <Rail
-          open={railOpen}
-          beside={beside}
-          width={railWidth}
-          room={width - 400}
-          root={root}
-          onWidth={setRailWidth}
-        >
-          {(!panel.reading || failure === null) && (
-            <RailFilter
-              field={field}
-              filter={filter}
-              onFilter={setFilter}
-              hides={hides}
-              onHide={setHides}
-              onEnter={() => {
-                // The files of the last letters can still be on their way.
-                const [hit] = shownFiles(all, { filter, hidden })
-                if (hit === undefined) return
-                go(hit.path)
-                toDiffs()
-              }}
-              onDown={() => intoTree.current?.()}
-              onLeave={() => {
-                setFilter("")
-                if (drawer) closeDrawer()
-                else toDiffs()
-              }}
-            />
-          )}
-          {panel.reading ? (
-            failure === null && <RailSkeleton />
-          ) : (
-            <RailTree
-              key={scope}
-              tree={tree}
-              more={paired.more}
-              current={current}
-              updated={updated}
-              viewed={viewed}
-              filtered={words.trim() !== ""}
-              empty={none?.rail ?? null}
-              entry={intoTree}
-              onPick={go}
-            />
-          )}
-        </Rail>
+        {!phone && (
+          <Rail
+            open={railOpen}
+            beside={beside}
+            width={railWidth}
+            room={width - 400}
+            root={root}
+            onWidth={setRailWidth}
+          >
+            {(!panel.reading || failure === null) && filterRow}
+            {panel.reading ? (
+              failure === null && <RailSkeleton />
+            ) : (
+              <RailTree
+                key={scope}
+                tree={tree}
+                more={paired.more}
+                current={current}
+                updated={updated}
+                viewed={viewed}
+                filtered={words.trim() !== ""}
+                empty={none?.rail ?? null}
+                entry={intoTree}
+                onPick={go}
+              />
+            )}
+          </Rail>
+        )}
         <div
           className={cn(
             "relative flex h-full flex-col",
             railOpen && beside && "ml-(--rail-width)",
           )}
         >
-          {failure}
+          {!onList && failure}
           <div
             ref={setScroller}
+            inert={onList}
             // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the scroll box takes the focus when the review opens, so the arrow keys scroll it
             tabIndex={0}
             role="group"
@@ -672,44 +909,29 @@ export function ReviewScreen({
             className={cn(
               "peer relative min-h-0 flex-1 scrollbar-thin overflow-y-auto outline-none",
               panel.reading && "overflow-y-hidden",
+              onList && "invisible",
             )}
           >
             {/* One box for each state: the scroll watches its size. */}
-            <div className={empty || none !== null ? "h-full" : undefined}>
+            <div className={fills ? "h-full" : undefined}>
               {panel.reading ? (
-                failure === null && <FilesSkeleton />
-              ) : empty ? (
-                <p className="flex h-full items-center justify-center px-6 text-center text-sm text-muted-foreground">
-                  {panel.empty}
-                </p>
-              ) : none !== null ? (
-                <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-sm text-muted-foreground">
-                  <p className="max-w-full wrap-anywhere">{none.page}</p>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      if (none.act === "clear") setFilter("")
-                      else setHides(false)
-                      // The button goes away with its press.
-                      toDiffs()
-                    }}
-                  >
-                    {none.act === "clear"
-                      ? "Clear the filter"
-                      : "Show the viewed files"}
-                  </Button>
-                </div>
+                failure === null &&
+                (phone ? <PhoneFileSkeleton /> : <FilesSkeleton />)
+              ) : goneFile ? (
+                <GoneFile path={page} more={paired.more > 0} onList={onLeave} />
+              ) : !phone && noFiles !== null ? (
+                noFiles
               ) : (
-                <KeepLine all={all} order={order} reads={reads} hold={hold}>
-                  {order.map((one, index) => (
+                <KeepLine all={all} order={pages} reads={reads} hold={hold}>
+                  {pages.map((one, index) => (
                     <FileBox
                       key={`${view} ${one.path}`}
                       file={one}
+                      alone={phone}
                       bothPaths={hasRoom(one, paneWidth)}
                       read={reads.get(one.path)}
                       open={isOpen(one)}
-                      offers={offers(one)}
+                      offers={!phone && offers(one)}
                       updated={updated.has(one.path)}
                       viewed={viewed.has(one.path)}
                       press={
@@ -718,7 +940,7 @@ export function ReviewScreen({
                           ? pressed.press
                           : null
                       }
-                      last={index === order.length - 1}
+                      last={!phone && index === order.length - 1}
                       layout={layout}
                       wrap={wrap}
                       scroller={scroller}
@@ -738,11 +960,64 @@ export function ReviewScreen({
                       onSheet={onSheet}
                     />
                   ))}
-                  <End left={all.length - viewed.size} more={paired.more} />
+                  {!phone && (
+                    <End left={all.length - viewed.size} more={paired.more} />
+                  )}
                 </KeepLine>
               )}
             </div>
           </div>
+          {/* The list stays under the open file, so it keeps its place, and
+              its viewed marks stay checked. */}
+          {phone && (
+            <div
+              inert={!onList}
+              className={cn(
+                "absolute inset-0 flex flex-col",
+                !onList && "invisible",
+              )}
+            >
+              {onList && failure}
+              <div
+                ref={setLister}
+                // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the scroll box takes the focus when the review opens, so the arrow keys scroll it
+                tabIndex={0}
+                role="group"
+                aria-label="Files"
+                aria-busy={panel.reading || undefined}
+                data-slot="review-list"
+                className="peer flex min-h-0 flex-1 scrollbar-thin flex-col overflow-y-auto overscroll-contain outline-none"
+              >
+                {(!panel.reading || failure === null) && (
+                  <ListTop
+                    waits={waits}
+                    views={views}
+                    sum={sum}
+                    pullRequest={pullRequest}
+                  >
+                    {!empty && filterRow}
+                  </ListTop>
+                )}
+                {panel.reading ? (
+                  failure === null && <ListSkeleton />
+                ) : noFiles !== null ? (
+                  <div className="min-h-48 flex-1">{noFiles}</div>
+                ) : (
+                  <ListRows
+                    files={order}
+                    more={paired.more}
+                    updated={updated}
+                    viewed={viewed}
+                    onPick={onRow}
+                  />
+                )}
+              </div>
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-0 hidden ring-2 ring-ring/50 ring-inset peer-data-ring:peer-focus-visible:block"
+              />
+            </div>
+          )}
           {/* Over the sticky headers, which cover a ring of the box. */}
           <span
             aria-hidden
@@ -757,11 +1032,18 @@ export function ReviewScreen({
             note={note}
             words={held.words()}
             onShow={
-              notedRows
+              // The list of a phone reads no diff, so its rows can still come.
+              notedRows || (phone && noted && notedRead === undefined)
                 ? () => {
                     // The button goes. The field takes the focus when it can.
                     toDiffs()
-                    reveal(at(note.file))
+                    const path = at(note.file)
+                    if (phone) {
+                      if (page !== path) goTo(path)
+                      if (page !== path || !bringBack()) coming.current = path
+                      return
+                    }
+                    reveal(path)
                     bringBack()
                   }
                 : null
@@ -778,9 +1060,20 @@ export function ReviewScreen({
           onOpen={setDockOpen}
           width={width}
           phone={phone}
-          rest={scroller}
+          atEnd={!bar}
+          rest={rest}
           onThread={onClose}
         />
+        {bar && (
+          <FileBar
+            path={page}
+            viewed={viewed.has(page)}
+            markable={markable}
+            onPrevious={neighbour(-1) === null ? null : () => step(-1)}
+            onNext={neighbour(1) === null ? null : () => step(1)}
+            onMark={markPage}
+          />
+        )}
       </ReviewFoot>
     </div>
   )
@@ -830,6 +1123,21 @@ function noneOf(
     act: "clear",
   }
 }
+
+/** A file of the address that the list does not have. */
+const unlisted = (path: string): ReviewFile => ({
+  path,
+  added: 0,
+  removed: 0,
+  isNew: false,
+  isDeleted: false,
+  binary: false,
+  uncounted: true,
+  uncommitted: false,
+  unreadable: false,
+  unsearchable: false,
+  stagedRemoval: false,
+})
 
 /** Whether both paths of a renamed file fit in its header. */
 function hasRoom({ path, from }: ReviewFile, width: number): boolean {

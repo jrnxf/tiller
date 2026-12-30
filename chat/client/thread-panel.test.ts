@@ -360,6 +360,8 @@ test("the branch lines follow the read, not the start of the thread", () => {
     "1 commit ahead of origin/main · in the checkout",
   )
   expect(lines({ branch })?.name).toBeNull()
+  // Git takes the branch off during a rebase, and puts it back at the end.
+  expect(lines({ branch, rebasing: "feat/x" })?.none).toBe("Rebasing feat/x")
   // No git, so no branch, whatever the start said.
   expect(branchLines(undefined, place)).toBeNull()
 })

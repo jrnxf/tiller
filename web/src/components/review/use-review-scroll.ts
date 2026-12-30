@@ -15,7 +15,7 @@ import * as React from "react"
 import { type FileRead, fileContent, nearestFile } from "@/api/review"
 import { movedRows } from "@/components/notes/diff-anchor"
 import { nearestRow } from "@/components/notes/diff-move"
-import { lineBelow, lineTop } from "@/components/notes/diff-place"
+import { layOutNear, lineBelow, lineTop } from "@/components/notes/diff-place"
 
 import type { ChangedFile, DiffLine } from "@jrnxf/tiller/chat/client"
 
@@ -76,6 +76,7 @@ export function useReviewScroll({
   noted,
   filtered,
   layout,
+  sticks,
   landed,
 }: {
   scroller: HTMLElement | null
@@ -89,6 +90,8 @@ export function useReviewScroll({
   filtered: boolean
   /** Changes when the rows take another shape: the layout, wrap, width. */
   layout: string
+  /** The header of a file stays at the top of the view. */
+  sticks: boolean
   /** A jump ended. */
   landed: () => void
 }): ReviewScroll {
@@ -309,7 +312,7 @@ export function useReviewScroll({
         const rect = boxes.current.get(one)?.getBoundingClientRect()
         const head = boxes.current.get(one)?.firstElementChild
         if (rect === undefined || rect.bottom <= top + 1) continue
-        edge = top + (head?.getBoundingClientRect().height ?? 0)
+        edge = top + (sticks ? (head?.getBoundingClientRect().height ?? 0) : 0)
         path = one
         if (rect.bottom > edge + 1) break
       }
@@ -320,10 +323,15 @@ export function useReviewScroll({
       const own = spotIn(path, line)
       const start = box.getBoundingClientRect().top
       // The lines of the open note go to the renamed file, or back to the old
-      // one, and the view goes with them.
+      // one, and the view goes with them. A phone shows that file alone, so the
+      // view follows it with no note too.
       const note = noted()
       const goes =
-        note?.file === path ? (moved.get(note.on.file) ?? note.on.file) : path
+        note?.file === path
+          ? (moved.get(note.on.file) ?? note.on.file)
+          : sticks
+            ? path
+            : (moved.get(path) ?? path)
       const follows =
         goes !== path && after.order.some((one) => one.path === goes)
       const noteSpot = follows ? spotIn(goes, noteRow() ?? line) : null
@@ -380,8 +388,10 @@ export function useReviewScroll({
           to === null || box === undefined ? null : lineTop(box, to.from)
         return () => {
           const next = boxes.current.get(file)
-          const line =
-            to === null || next === undefined ? null : lineTop(next, to.to)
+          if (to === null || next === undefined || scroller === null)
+            return null
+          layOutNear(next, to.to, scroller.clientHeight)
+          const line = lineTop(next, to.to)
           return line === null || from === null ? null : line - from
         }
       }
@@ -402,7 +412,7 @@ export function useReviewScroll({
           : null
       }
     },
-    [scroller, look, moved, noted],
+    [scroller, look, sticks, moved, noted],
   )
 
   const place = React.useCallback((path: string, box: HTMLElement | null) => {

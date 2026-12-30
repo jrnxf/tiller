@@ -69,7 +69,7 @@ No page read gives the size of Mermaid in a bundle. The diagram issue measures i
 - **Allowed places.** The folder of the thread, its folder of copies, and the temp folders. Agents save screenshots in a temp folder: Claude Code gives its agent one, and [Codex](https://developers.openai.com/codex/agent-approvals-security.md) counts `/tmp` as part of the workspace.
 - **Entry.** `chat.show` gets an optional `width` and `height`. An older app ignores them. An entry with no size gets a place of a fixed size.
 - **Door.** No change. `GET /v1/attachments/:id` needs a paired device, and sends the type of the content, `nosniff` and a policy with no script.
-- **View.** The image stands after the last text before the call, outside the fold. Its place comes from its size, at most 224px tall, so nothing moves when the bytes come. Under it is the caption or the file name. A press opens the full view of the attachments. A file that is gone shows "Image not available".
+- **View.** The image stands after the last text before the call, outside the fold. Its place comes from its size, at most 224px tall, so nothing moves when the bytes come. Under it is the caption or the file name. A press opens the full view of the attachments, with the caption as its title. A long one wraps to four lines, and then it scrolls. There, a quiet checkerboard is behind an image with no background. A file that is gone shows "Image not available".
 
 **The threats.**
 
@@ -77,13 +77,14 @@ No page read gives the size of Mermaid in a bundle. The diagram issue measures i
 |---|---|
 | A symbolic link, `..` or an absolute path out of the allowed places | The real path is checked, and the open follows no link |
 | A hard link to a file of another place | A file with more than one link is refused |
-| A path that changes after the check | One open. The checks and the read use that handle |
+| A path that changes after the check | One open. The checks and the read use that handle, and the kernel path of the open file must be in an allowed place |
 | A folder, a device, or a pipe with no end | Only a plain file, opened without a wait |
 | A file of another user in the temp folder, or the store of the runner in it | Refused |
 | A secret file named by mistake | The first bytes must be an image before the runner reads or stores more |
 | SVG or HTML, which can hold a script | Refused by content, whatever the name says |
 | An image header with other content after it | The runner walks the format to its end. A cut image is refused, and bytes after the end are not copied |
 | Few bytes with very many pixels | At most 50 million pixels, read from the header |
+| An animation of very many empty frames, or a file of very many empty blocks, which holds up the runner | At most 3,000 frames, and 50,000 blocks in all: the chunks of a PNG or WebP, the segments of a JPEG, the frames and extensions of a GIF |
 | A large file, or many | 10 MiB for an image, 20 images for a turn, 100 MiB for a thread |
 | Copies that stay on the disk | A delete of the thread frees them, and the next sweep removes them |
 

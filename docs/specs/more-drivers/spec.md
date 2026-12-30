@@ -268,7 +268,7 @@ A Codex command approval and a Codex file change approval each become one `appro
 | Option | Kind | Codex answer |
 |---|---|---|
 | Allow | `allow_once` | `accept` |
-| Allow for this session | `allow_always` | `acceptForSession` |
+| A session answer that names its grant, when a button can show it whole | `allow_always` | `acceptForSession` |
 | Deny | `reject_once` | `decline` |
 | Deny and stop | `reject_once` | `cancel` |
 

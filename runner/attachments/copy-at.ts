@@ -47,7 +47,7 @@ export type CopyAt = (
 /** The calls on an open folder that the copies need. */
 export type FolderCalls = {
   copy: CopyAt
-  /** The real path of the open folder, or null when the system has none. */
+  /** The real path of an open folder or file, or null when there is none. */
   pathOf(folder: number): Promise<string | null>
 }
 

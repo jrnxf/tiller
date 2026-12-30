@@ -11,7 +11,7 @@ import type { BranchLines } from "@jrnxf/tiller/chat/client"
 
 const NAME = "flex h-7 max-w-full items-center gap-1.5 self-start"
 
-export function PanelBranch({ name, detail }: BranchLines) {
+export function PanelBranch({ name, none, detail }: BranchLines) {
   const [copied, setCopied] = React.useState<string | null>(null)
   React.useEffect(() => {
     if (copied === null) return
@@ -27,7 +27,9 @@ export function PanelBranch({ name, detail }: BranchLines) {
             aria-hidden
             className="size-3.5 shrink-0 text-muted-foreground"
           />
-          No branch checked out
+          <span className="min-w-0 truncate" title={none}>
+            {none}
+          </span>
         </p>
       ) : (
         <button

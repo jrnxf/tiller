@@ -1,0 +1,134 @@
+// The name of a lasting grant: what "Always allow `git push` here" allows.
+// A grant is a security boundary, so the text of the button and the calls
+// that it lets through come from the one function below. It reads a command
+// only when each shell reads it the same way: one program with plain words.
+// When in doubt it gives no name, and the owner gets the question again.
+
+/** The longest command that a button names whole. */
+const NAME_MAX = 80
+
+// One word, up to the next space: bare, or in quotes with nothing in it
+// that a shell expands. Bare words take no `;`, `&`, `|`, `<`, `>`, `$`,
+// backtick, `~`, glob, brace, bracket, `#`, backslash or line break, and
+// quoted ones take printable ASCII only.
+const WORD =
+  /(?:([\w.,:@%+=/-]+)|'([\x20-\x26\x28-\x5B\x5D-\x7E]*)'|"([\x20\x23\x25-\x5B\x5D-\x5F\x61-\x7E]*)")(?: +|$)/y
+
+type Word = { text: string; bare: boolean }
+
+/** The words of a plain command, or null for each other command. */
+function wordsOf(command: string): Word[] | null {
+  const text = command.replace(/^ +/, "")
+  const words: Word[] = []
+  WORD.lastIndex = 0
+  while (WORD.lastIndex < text.length) {
+    const found = WORD.exec(text)
+    if (found === null) return null
+    const [, bare, single, double] = found
+    // zsh reads `=name` as the path of a program.
+    if (bare?.startsWith("=")) return null
+    words.push({
+      text: bare ?? single ?? double ?? "",
+      bare: bare !== undefined,
+    })
+  }
+  return words
+}
+
+// Programs that change the shell or run their words as a command, so the
+// name says less than what runs.
+const NOT_NAMED = new Set([
+  ".",
+  "alias",
+  "builtin",
+  "cd",
+  "command",
+  "eval",
+  "exec",
+  "export",
+  "popd",
+  "pushd",
+  "set",
+  "source",
+  "trap",
+  "unalias",
+  "unset",
+])
+
+const pushFlags = new Set([
+  "-u",
+  "--set-upstream",
+  "-q",
+  "--quiet",
+  "-v",
+  "--verbose",
+  "--porcelain",
+  "--progress",
+  "-n",
+  "--dry-run",
+])
+const addFlags = new Set(["-A", "--all", "-u", "--update", "-v", "--verbose"])
+const commitFlags = new Set(["-a", "--all", "-q", "--quiet"])
+const messageFlags = new Set(["-m", "-am", "--message"])
+
+/**
+ * The commands that a button names with no arguments, each with the
+ * arguments that the name covers. Another argument can do more than the name
+ * says: `git push --receive-pack=…` runs a program, `--force` and `:branch`
+ * remove work, and a remote that is a path runs the hooks of that folder.
+ */
+const named: Record<string, (args: readonly string[]) => boolean> = {
+  "git push": (args) => {
+    const [remote = "origin", ...refs] = args.filter(
+      (arg) => !pushFlags.has(arg),
+    )
+    return remote === "origin" && refs.every((ref) => /^\w[\w./-]*$/.test(ref))
+  },
+  "git add": (args) =>
+    args.every((arg) => addFlags.has(arg) || /^[^-]/.test(arg)),
+  "git commit": ([...left]) => {
+    for (let arg = left.shift(); arg !== undefined; arg = left.shift()) {
+      if (messageFlags.has(arg)) left.shift()
+      else if (!commitFlags.has(arg)) return false
+    }
+    return true
+  },
+}
+
+/** The words of a command that a name can stand for, or null. */
+function namedWords(command: string): Word[] | null {
+  const words = wordsOf(command)
+  const program = words?.[0]?.text ?? ""
+  // An assignment (`A=1 git push`) is no program.
+  return /^[\w./-]+$/.test(program) && !NOT_NAMED.has(program) ? words : null
+}
+
+/**
+ * The whole command as the name of a grant that allows this command and no
+ * other, or null when a button cannot name it.
+ */
+export function wholeName(command: string): string | null {
+  const words = namedWords(command)
+  // Quotes can hold a whole script (`sh -c '…'`), so a button names none.
+  if (words === null || !words.every((word) => word.bare)) return null
+  const whole = words.map((word) => word.text).join(" ")
+  return whole.length <= NAME_MAX ? whole : null
+}
+
+/**
+ * What a lasting grant of this command names, or null when no button can
+ * name it: `git push` for a push with common arguments, else the command
+ * itself, whole. Two commands with one name are one grant.
+ */
+export function grantName(command: string): string | null {
+  const [program, verb, ...rest] = namedWords(command) ?? []
+  if (program !== undefined && verb !== undefined) {
+    const name = `${program.text} ${verb.text}`
+    const covers = Object.hasOwn(named, name) ? named[name] : undefined
+    if (covers?.(rest.map((word) => word.text))) return name
+  }
+  return wholeName(command)
+}
+
+/** The button of a grant. It ends with the thread, or before it. */
+export const grantLabel = (name: string) => `Always allow \`${name}\` here`

@@ -80,6 +80,8 @@ export type DiffRowsProps = {
   onSheet?: () => void
   /** A long diff draws its rows in chunks (`diff-window`). */
   windowed?: boolean
+  /** The unified view has one column of numbers, as a phone needs. */
+  oneNumber?: boolean
   /** The scroll box of the rows, for `windowed`. */
   scroller?: HTMLElement | null
 }
@@ -94,6 +96,7 @@ export function DiffRows(props: DiffRowsProps) {
         layout={props.layout}
         gutter={null}
         windowed={props.windowed ?? false}
+        oneNumber={props.oneNumber ?? false}
         scroller={props.scroller ?? null}
       />
     )
@@ -290,6 +293,7 @@ function NotedRows({
   afterAdd,
   held,
   windowed,
+  oneNumber,
   scroller,
   target = null,
   onTarget,
@@ -824,6 +828,7 @@ function NotedRows({
         layout={layout}
         gutter={gutter}
         windowed={windowed ?? false}
+        oneNumber={oneNumber ?? false}
         scroller={scroller ?? null}
       />
       {/* It stays mounted, so it slides out as it closes. */}
@@ -1160,14 +1165,19 @@ function RowsView({
   layout,
   gutter,
   windowed,
+  oneNumber,
   scroller,
 }: {
   lines: readonly DiffLine[]
   layout: DiffLayout
   gutter: Gutter | null
   windowed: boolean
+  oneNumber: boolean
   scroller: HTMLElement | null
 }) {
+  const unifiedCols = oneNumber
+    ? "grid-cols-[auto_1fr]"
+    : "grid-cols-[auto_auto_1fr]"
   const widths = React.useMemo(() => numberWidths(lines), [lines])
   const rows = React.useMemo(() => splitRows(lines), [lines])
   const split = layout === "split"
@@ -1313,16 +1323,18 @@ function RowsView({
           key={index}
           ref={gutter?.cellRef(`lead:${index}`)}
           data-line={index}
-          className={cn(rowBase, "grid-cols-[auto_auto_1fr]", breakClass)}
+          className={cn(rowBase, unifiedCols, breakClass)}
         >
           <span
             style={{ "--number-w": widths.bare } as React.CSSProperties}
             className="w-(--number-w)"
           />
-          <span
-            style={{ "--number-w": widths.plus } as React.CSSProperties}
-            className="w-(--number-w)"
-          />
+          {!oneNumber && (
+            <span
+              style={{ "--number-w": widths.plus } as React.CSSProperties}
+              className="w-(--number-w)"
+            />
+          )}
           <span className="min-w-0">{breakText(line)}</span>
         </span>
       )
@@ -1357,7 +1369,7 @@ function RowsView({
         className={cn(
           "group/row",
           rowBase,
-          "grid-cols-[auto_auto_1fr]",
+          unifiedCols,
           TONE[line.kind],
           gutter?.marks.has(index) && "bg-note!",
           on &&
@@ -1365,18 +1377,30 @@ function RowsView({
           gutter?.dragging && "select-none",
         )}
       >
-        {numbers(index, "u", [
-          {
-            width: widths.bare,
-            number: line.kind === "added" ? null : line.oldLine,
-            plus: false,
-          },
-          {
-            width: widths.plus,
-            number: line.kind === "removed" ? null : line.line,
-            plus: true,
-          },
-        ])}
+        {numbers(
+          index,
+          "u",
+          oneNumber
+            ? [
+                {
+                  width: widths.bare,
+                  number: line.kind === "removed" ? line.oldLine : line.line,
+                  plus: false,
+                },
+              ]
+            : [
+                {
+                  width: widths.bare,
+                  number: line.kind === "added" ? null : line.oldLine,
+                  plus: false,
+                },
+                {
+                  width: widths.plus,
+                  number: line.kind === "removed" ? null : line.line,
+                  plus: true,
+                },
+              ],
+        )}
         <span
           data-slot="code-block-line-content"
           className={cn(textClass, "whitespace-pre")}
@@ -1510,7 +1534,9 @@ function RowsView({
 
   function plainUnified(from: number, to: number) {
     const out: React.ReactNode[] = []
-    const pad = `calc(${widths.bare} + ${widths.plus} + 2.125rem)`
+    const pad = oneNumber
+      ? `calc(${widths.bare} + 1.375rem)`
+      : `calc(${widths.bare} + ${widths.plus} + 2.125rem)`
     let at = from
     while (at < to) {
       const line = lines[at]
@@ -1574,17 +1600,20 @@ function RowsView({
             aria-hidden
             className={cn(
               rowBase,
-              "invisible h-0 min-h-0 grid-cols-[auto_auto_1fr] overflow-hidden select-none",
+              "invisible h-0 min-h-0 overflow-hidden select-none",
+              unifiedCols,
             )}
           >
             <span
               style={{ "--number-w": widths.bare } as React.CSSProperties}
               className="w-(--number-w)"
             />
-            <span
-              style={{ "--number-w": widths.plus } as React.CSSProperties}
-              className="w-(--number-w)"
-            />
+            {!oneNumber && (
+              <span
+                style={{ "--number-w": widths.plus } as React.CSSProperties}
+                className="w-(--number-w)"
+              />
+            )}
             <span className={cn(textClass, "whitespace-pre")}>{longest}</span>
           </span>
         )}
