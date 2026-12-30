@@ -15,6 +15,7 @@ import type {
   PlaceFile,
   StepStartEvent,
   StepUsageEvent,
+  ThreadPlace,
   ThreadSpent,
   ThreadTask,
 } from "../protocol"
@@ -453,6 +454,49 @@ export function changesPanel(
         ? "Each change is committed."
         : NO_CHANGES,
   }
+}
+
+/**
+ * The branch lines under the Changes head: the name, and one line with its
+ * commits past the base and where the thread works. `name` is null when no
+ * branch is checked out.
+ */
+export type BranchLines = { name: string | null; detail: string }
+
+/**
+ * Before the first read, the place of the thread says what it can. Null when
+ * nothing names a branch yet, or the folder has no git.
+ */
+export function branchLines(
+  changes: PlaceChanges | "reading" | undefined | null,
+  place: Pick<ThreadPlace, "branch" | "worktree"> | undefined,
+): BranchLines | null {
+  if (changes === undefined) return null
+  const read = changes === null || changes === "reading" ? null : changes
+  const name = read === null ? place?.branch : read.current
+  if (read === null && name === undefined) return null
+  const where =
+    read?.linked === true || place?.worktree !== undefined
+      ? "in a worktree"
+      : "in the checkout"
+  const past = read === null ? null : commitsWords(read)
+  return {
+    name: name ?? null,
+    detail:
+      past === null
+        ? `${where[0]?.toUpperCase()}${where.slice(1)}`
+        : `${past} · ${where}`,
+  }
+}
+
+function commitsWords({ branch, current, unborn }: PlaceChanges) {
+  if (unborn === true) return "No commits yet"
+  if (branch?.commits === undefined) return null
+  // On `main` itself the base is `origin/main`, and its whole name shows.
+  const short = branch.base.replace(/^origin\//, "")
+  const base = short === current ? branch.base : short
+  if (branch.commits === 0) return `No commits ahead of ${base}`
+  return `${branch.commits} ${branch.commits === 1 ? "commit" : "commits"} ahead of ${base}`
 }
 
 export function changesSum(changes: ThreadChanges): {

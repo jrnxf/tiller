@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test"
 
 import {
   gitStep,
+  branchLines,
   changesPanel,
   childStopTurn,
   contextUse,
@@ -336,6 +337,31 @@ test("a place whose only uncommitted rows are in a closed folder shows the push 
   expect(step([{ path: "sub/g.txt", ...closed, stagedRemoval: true }])).toBe(
     "git-commit",
   )
+})
+
+// The bugs: "1 commit ahead of main" on main itself, and a branch name of
+// the start of the thread on a detached HEAD.
+test("the branch lines follow the read, not the start of the thread", () => {
+  const none = { files: [], more: 0 }
+  const place = { branch: "feat/old" }
+  const lines = (changes: Partial<PlaceChanges>) =>
+    branchLines({ uncommitted: none, ...changes }, place)
+  const branch = { ...none, base: "origin/main", commits: 1 }
+
+  expect(branchLines("reading", place)).toEqual({
+    name: "feat/old",
+    detail: "In the checkout",
+  })
+  expect(lines({ branch, current: "feat/new", linked: true })).toEqual({
+    name: "feat/new",
+    detail: "1 commit ahead of main · in a worktree",
+  })
+  expect(lines({ branch, current: "main" })?.detail).toBe(
+    "1 commit ahead of origin/main · in the checkout",
+  )
+  expect(lines({ branch })?.name).toBeNull()
+  // No git, so no branch, whatever the start said.
+  expect(branchLines(undefined, place)).toBeNull()
 })
 
 // The bug: on main, the panel said "Nothing to ship." over changed files,

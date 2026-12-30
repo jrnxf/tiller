@@ -111,7 +111,8 @@ type Base = { ref: string; name: string }
  * What a watch keeps from one read to the next. `refs` holds only while
  * the watchers of the git folders run (`keepRefs`): a change of `HEAD` or
  * a ref clears it. The counts hold while the size and the time of the file
- * stay the same.
+ * stay the same. `commits` counts from one commit to another, so it holds
+ * until one of the two moves.
  */
 export type ChangesMemo = {
   keepRefs: boolean
@@ -126,6 +127,7 @@ export type ChangesMemo = {
     offGithub: boolean
   } | null
   counts: FileMemo
+  commits: { from: string; since: string; count: number } | null
 }
 
 export function newChangesMemo(): ChangesMemo {
@@ -134,6 +136,7 @@ export function newChangesMemo(): ChangesMemo {
     epoch: 0,
     refs: null,
     counts: { rows: new Map() },
+    commits: null,
   }
 }
 
@@ -901,6 +904,26 @@ function aheadOf(top: string, since: string | null, signal: AbortSignal) {
   )
 }
 
+/** The commits of `from` that `since` lacks. It asks git once for each pair. */
+async function commitsSince(
+  top: string,
+  from: string,
+  since: string,
+  memo: ChangesMemo,
+  signal: AbortSignal,
+): Promise<number> {
+  const kept = memo.commits
+  if (kept?.from === from && kept.since === since) return kept.count
+  const found = await git(
+    top,
+    ["rev-list", "--count", "--end-of-options", from, `^${since}`],
+    signal,
+  )
+  const count = Number(ok(found, "rev-list").trim())
+  memo.commits = { from, since, count }
+  return count
+}
+
 /** Throws on bytes that are not UTF-8. */
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
@@ -1049,12 +1072,12 @@ async function readWith(
     known = { folder, place, base, current, remote, offGithub }
     if (memo.keepRefs && memo.epoch === epoch) memo.refs = known
   }
-  const { top } = known.place
+  const { top, gitDir, commonDir } = known.place
   const { base, current } = known
   const { from, born, mergeBase } = await comparedCommits(top, base, signal)
   const own = born && ownBranch(base, current)
   const run = bytesGit(top, signal)
-  const [{ head: uncommitted, branch, filtered }, ahead, operation] =
+  const [{ head: uncommitted, branch, filtered }, ahead, operation, commits] =
     await Promise.all([
       changedFiles(
         top,
@@ -1071,13 +1094,14 @@ async function readWith(
           )
         : null,
       operationOf(known.place.gitDir),
+      mergeBase === null ? 0 : commitsSince(top, from, mergeBase, memo, signal),
     ])
   if (signal.aborted) throw new ChangesTimeout()
   return {
     uncommitted: listOf(uncommitted),
     ...(mergeBase === null || base === null
       ? {}
-      : { branch: { ...listOf(branch), base: base.name } }),
+      : { branch: { ...listOf(branch), base: base.name, commits } }),
     ...(current === null
       ? {}
       : { current: current.replace(/^refs\/heads\//, "") }),
@@ -1090,6 +1114,7 @@ async function readWith(
     ...(operation === null ? {} : { operation }),
     ...(born ? {} : { unborn: true as const }),
     ...(known.offGithub ? { offGithub: true as const } : {}),
+    ...(gitDir === commonDir ? {} : { linked: true as const }),
   }
 }
 

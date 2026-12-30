@@ -718,6 +718,7 @@ describe("readChanges", () => {
     const before = await readChanges(folder)
     expect(before?.branch).toEqual({
       base: "main",
+      commits: 1,
       files: [
         { path: "a.txt", added: 1, removed: 0, uncommitted: true },
         { path: "c.txt", added: 1, removed: 0, new: true },
@@ -735,6 +736,7 @@ describe("readChanges", () => {
       uncommitted: { files: [], more: 0 },
       branch: {
         base: "main",
+        commits: 2,
         files: [
           { path: "a.txt", added: 1, removed: 0 },
           { path: "c.txt", added: 1, removed: 0, new: true },
@@ -1026,7 +1028,9 @@ describe("readChanges", () => {
 
     // A remote branch counts only the commits that it lacks.
     git(folder, "update-ref", "refs/remotes/origin/feat", "HEAD~1")
-    expect((await readChanges(folder))?.ahead).toBe(1)
+    const pushed = await readChanges(folder)
+    expect(pushed?.ahead).toBe(1)
+    expect(pushed?.branch?.commits).toBe(2)
 
     for (const args of [
       ["switch", "-q", "main"],
@@ -1037,6 +1041,26 @@ describe("readChanges", () => {
       expect(changes?.head).toBeUndefined()
       expect(changes?.ahead).toBeUndefined()
     }
+  })
+
+  // The count stays in the memo of a watch: a key that misses one side
+  // keeps "1 commit ahead" after the next commit, or after a fetch.
+  test("a watch counts again when the branch or its base moves", async () => {
+    const folder = repository()
+    const worktree = join(folder, "linked")
+    git(folder, "worktree", "add", "-q", "-b", "feat", worktree)
+    const memo = newChangesMemo()
+    const read = async (place: string) => {
+      const changes = await readChanges(place, { memo })
+      return [changes?.branch?.commits, changes?.linked]
+    }
+
+    expect(await read(worktree)).toEqual([0, true])
+    git(worktree, "commit", "-q", "--allow-empty", "-m", "one")
+    expect(await read(worktree)).toEqual([1, true])
+    git(folder, "merge", "-q", "--ff-only", "feat")
+    expect(await read(worktree)).toEqual([0, true])
+    expect((await readChanges(folder))?.linked).toBeUndefined()
   })
 
   // Bug: the panel said `git switch -c <name>` during a merge or a rebase,
