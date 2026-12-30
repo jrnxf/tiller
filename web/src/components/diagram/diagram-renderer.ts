@@ -3,7 +3,7 @@
 // starts with the first diagram that comes near the view, so a thread with no
 // diagram loads no Mermaid code.
 
-import { diagramFile, diagramTitle } from "./diagram-image"
+import { diagramFile, diagramName } from "./diagram-image"
 
 import type {
   DiagramAnswer,
@@ -15,7 +15,8 @@ import type {
 export type DrawnDiagram = {
   /** The `blob:` address of the image, for a diagram that holds the drawing. */
   url: string
-  title: string | null
+  /** What a screen reader says. */
+  name: string
   width: number
   height: number
   /** The characters of its SVG. */
@@ -119,7 +120,7 @@ async function imageOf(drawing: Drawing): Promise<DrawnDiagram | null> {
   }
   return {
     url,
-    title: diagramTitle(svg),
+    name: diagramName(svg),
     width,
     height,
     length: svg.length,

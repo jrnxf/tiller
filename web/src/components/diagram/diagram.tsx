@@ -197,9 +197,7 @@ export function Diagram({
             {drawn !== null && (
               <img
                 src={drawn.url}
-                alt={
-                  drawn.title === null ? "Diagram" : `Diagram: ${drawn.title}`
-                }
+                alt={drawn.name}
                 decoding="sync"
                 draggable={false}
                 // The wheel, a touch and a press stay with the app.

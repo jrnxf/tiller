@@ -32,11 +32,58 @@ const ENTITIES: Record<string, string> = {
   "&amp;": "&",
 }
 
-/** The title that the text of a diagram gives it (`accTitle`), or null. */
-export function diagramTitle(svg: string): string | null {
-  const title = /<title\b[^>]*>([^<]*)<\/title>/.exec(svg.slice(0, 4000))?.[1]
-  const text = title
-    ?.replace(/&(?:lt|gt|quot|#39|amp);/g, (entity) => ENTITIES[entity] ?? "")
+/** What each kind of drawing is, in words. The key is Mermaid's own name. */
+const KINDS: Partial<Record<string, string>> = {
+  architecture: "Architecture diagram",
+  block: "Block diagram",
+  c4: "C4 diagram",
+  classDiagram: "Class diagram",
+  er: "Entity relationship diagram",
+  flowchart: "Flowchart",
+  gantt: "Gantt chart",
+  gitGraph: "Git graph",
+  ishikawa: "Fishbone diagram",
+  journey: "User journey",
+  kanban: "Kanban board",
+  mindmap: "Mind map",
+  packet: "Packet diagram",
+  pie: "Pie chart",
+  quadrantChart: "Quadrant chart",
+  radar: "Radar chart",
+  requirement: "Requirement diagram",
+  sankey: "Sankey diagram",
+  sequence: "Sequence diagram",
+  stateDiagram: "State diagram",
+  timeline: "Timeline",
+  treemap: "Treemap",
+  venn: "Venn diagram",
+  wardley: "Wardley map",
+  xychart: "Chart",
+}
+
+/** The markup of the title that shows in a drawing, or an empty string. */
+function shown(svg: string): string {
+  // In a class diagram, a title is the name of one class.
+  if (svg.includes('aria-roledescription="classDiagram"')) return ""
+  const start = /class="[\w-]*title(?:text)?"[^>]{0,999}>/i.exec(svg)
+  if (start === null) return ""
+  const from = start.index + start[0].length
+  const end = svg.indexOf("</text>", from)
+  return end === -1 ? "" : svg.slice(from, Math.min(end, from + 2000))
+}
+
+/**
+ * The name of a drawing for a screen reader: its kind, and its title when it
+ * has one (`accTitle`, or the title that shows in the drawing).
+ */
+export function diagramName(svg: string): string {
+  const kind = /\baria-roledescription="([^"]*)"/.exec(svg)?.[1] ?? ""
+  const text = (
+    /<title id="diagram-title">([^<]*)</.exec(svg)?.[1] ?? shown(svg)
+  )
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(?:lt|gt|quot|#39|amp);/g, (entity) => ENTITIES[entity] ?? "")
     .trim()
-  return text === undefined || text === "" ? null : text
+  const name = KINDS[kind] ?? "Diagram"
+  return text === "" ? name : `${name}: ${text}`
 }
