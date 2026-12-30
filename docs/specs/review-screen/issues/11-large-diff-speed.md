@@ -62,12 +62,16 @@ Each frame after an edit was checked for the place of the line and for plain row
 
 No frame showed a plain row. The line moved 0.5px at most, but for two older faults that the version before this change also has. [Issue 10](./10-detail-pass.md) has them: point 18 is fixed there, and the cause of point 19 is known.
 
-The fixes of issue 10 keep the speed. On its last code, at 4x, 7 runs of each case, the median then the worst, with `main` first:
+The fixes of issue 10 keep the speed. The longest stop at 4x, 21 runs of each case, the median then the worst:
 
-- Edit at the top: 352 / 430ms, then 327 / 500ms.
-- Edit in the view: 225 / 362ms, then 221 / 312ms.
-- Edit at the end: 129 / 203ms, then 117 / 129ms.
-- Scroll: the longest task 60 / 95ms, then 69 / 99ms. Tasks over 50ms: 7 / 10, then 4 / 19.
+| Case | This change | With the fixes of issue 10 |
+|---|---|---|
+| Edit at the top | 321 / 401ms | 328 / 692ms |
+| Edit in the view | 215 / 282ms | 215 / 274ms |
+| Edit at the end | 109 / 152ms | 114 / 145ms |
+| Scroll, 100px a frame | 63 / 146ms | 54 / 136ms |
+
+The 692ms is one run of the 21, and the next worst is 423ms. Its cause was not found.
 
 In the speed runs, with 4 new lines, the line moved 1px at most. In one of 19 edits at the end, one frame had no row at the place of the line. It did not happen in 19 runs before this change, and its cause was not found.
 
