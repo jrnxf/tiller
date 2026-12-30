@@ -231,13 +231,25 @@ test("a limit that stopped the turn holds until its reset time", () => {
       needsYou.has(limited.id),
     ]
   }
-  expect(at(resetsAt - 1)).toEqual([
-    "6h",
-    "Done 6h",
-    "5h limit · resets 6:00 PM",
-    true,
-  ])
-  expect(at(resetsAt)).toEqual(["Failed", "Failed 7h", "The run failed", false])
+  const machine = process.env.TZ
+  process.env.TZ = "UTC"
+  try {
+    expect(at(resetsAt - 1)).toEqual([
+      "6h",
+      "Done 6h",
+      "5h limit · resets 6:00 PM",
+      true,
+    ])
+    expect(at(resetsAt)).toEqual([
+      "Failed",
+      "Failed 7h",
+      "The run failed",
+      false,
+    ])
+  } finally {
+    if (machine === undefined) delete process.env.TZ
+    else process.env.TZ = machine
+  }
 })
 
 // Bug: a turn that the owner stopped, a quiet run of an automation or a
