@@ -1,6 +1,6 @@
 # The detail pass
 
-Status: part 1 built, and the small faults of the list, the header and the shared parts built (2026-12-30). The rest waits for the drawer answer and for the speed of large diffs. See "What is left".
+Status: part 1 built, and the small faults of the list, the header and the shared parts built (2026-12-30, PR 1259). The rest waits for the drawer answer and for the speed of large diffs. See "What is left".
 
 Wave 5. Spec: [the review screen](../spec.md), sections 3.10, 3.11 and 7. Depends on: issues 05 to 09.
 
