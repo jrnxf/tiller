@@ -17,6 +17,7 @@ import { NEW, readFacts, type Asked } from "./facts"
 import type { ThreadGitWork } from "@jrnxf/tiller/chat/protocol"
 
 import type { ThreadWorkRows, WorkFacts } from "../store/thread-work"
+import type { MergedWork } from "../watch/watch"
 
 /** The time between two looks at the work that can still get lost. */
 export const WORK_SWEEP_MS = 60_000
@@ -46,8 +47,8 @@ export type WorkOptions = {
   rows: ThreadWorkRows
   threads: () => string[]
   thread: (id: string) => WorkThread | null
-  /** The last commit of the branch of each merged pull request. */
-  merged: () => string[]
+  /** What the merged pull requests brought in. */
+  merged: () => MergedWork
   /** The view of the thread changed. */
   changed: (thread: string) => void
   sweepMs?: number
@@ -234,7 +235,7 @@ export function makeWork(options: WorkOptions): Work {
     try {
       const next = await readFacts(folder, asked(ids), {
         taken: () => takenElsewhere(folder),
-        mergedHeads: options.merged(),
+        merged: options.merged(),
       })
       if (stopped) return
       for (const id of ids) failed.delete(id)

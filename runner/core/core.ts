@@ -649,7 +649,7 @@ export function startRunner(options: RunnerOptions): Runner {
         tasks: host.tasks().length > 0,
       }
     },
-    merged: () => watch?.mergedHeads() ?? [],
+    merged: () => watch?.merged() ?? { heads: [], commits: [] },
     changed: show,
   })
 

@@ -38,6 +38,7 @@ import {
 } from "./git"
 
 import type { WorkFacts } from "../store/thread-work"
+import type { MergedWork } from "../watch/watch"
 
 /** The most commits and files that the runner keeps for a thread. */
 const COMMITS_KEPT = 300
@@ -78,7 +79,7 @@ export type Around = {
    * answer costs a look at each thread.
    */
   taken: () => ReadonlySet<string>
-  mergedHeads: readonly string[]
+  merged: MergedWork
 }
 
 type Commit = WorkFacts["commits"][number]
@@ -186,7 +187,7 @@ async function readRepo(
       mine(one) && one.place !== "merged" ? one.sha : [],
     ),
   )
-  const places = await placesOf(repo, [...new Set(known)], around.mergedHeads)
+  const places = await placesOf(repo, [...new Set(known)], around.merged)
   const still =
     turns === null &&
     asked.every(
@@ -384,7 +385,7 @@ async function readRepo(
   )
 
   const wanted = new Set(next.flatMap((o) => o.found.map(({ sha }) => sha)))
-  const newPlaces = await placesOf(repo, [...wanted], around.mergedHeads)
+  const newPlaces = await placesOf(repo, [...wanted], around.merged)
   const isLeft = await leftOf(newPlaces)
   return next.map(({ one, commits, found, facts }) => {
     const all = [

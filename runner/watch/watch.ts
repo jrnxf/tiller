@@ -159,12 +159,20 @@ export type Watch = {
    * undefined while `gh` is not signed in (spec 5.9).
    */
   pullRequests(thread: string): PullRequestView[] | undefined
-  /** The last commit of the branch of each merged pull request. */
-  mergedHeads(): string[]
+  /** What the merged pull requests brought in. */
+  merged(): MergedWork
   /** Reads the pull requests of a thread at the next tick, and its branch. */
   poke(thread: string): void
   /** Stops the loop. A call that runs ends with its time limit, unread. */
   stop(): void
+}
+
+/** The work of the merged pull requests, which nothing can take away. */
+export type MergedWork = {
+  /** The last commit of the branch of each one. */
+  heads: string[]
+  /** The commits of each one, as GitHub lists them. */
+  commits: string[]
 }
 
 /** The read of a new link, until the first read of the watch. */
@@ -896,12 +904,16 @@ export function startWatch(options: WatchOptions): Watch {
     checked,
     checkSignIn,
     signInNow,
-    mergedHeads() {
-      return store
+    merged() {
+      const reads = store
         .pullRequests()
         .flatMap(({ read }) =>
-          isRead(read) && read.state === "merged" ? (read.head ?? []) : [],
+          isRead(read) && read.state === "merged" ? read : [],
         )
+      return {
+        heads: reads.flatMap(({ head }) => head ?? []),
+        commits: reads.flatMap(({ commits }) => commits ?? []),
+      }
     },
 
     pullRequests(thread) {

@@ -71,6 +71,8 @@ function setup(threads: Record<string, Partial<WorkThread>>) {
   /** The threads whose host is closed after a failed step. */
   const closed = new Set<string>()
   const mergedHeads: string[] = []
+  /** The commits that GitHub lists for the merged pull requests. */
+  const mergedCommits: string[] = []
   /** The threads with a shell in the background. */
   const tasks = new Set<string>()
   /** Runs one time, when the runner lists the threads. */
@@ -101,7 +103,7 @@ function setup(threads: Record<string, Partial<WorkThread>>) {
               live: live.has(id),
               tasks: tasks.has(id),
             },
-      merged: () => mergedHeads,
+      merged: () => ({ heads: mergedHeads, commits: mergedCommits }),
       changed: () => {},
       sweepMs: 20,
     })
@@ -136,6 +138,7 @@ function setup(threads: Record<string, Partial<WorkThread>>) {
     until,
     closed,
     mergedHeads,
+    mergedCommits,
     tasks,
     atNextList: (run: () => void) => void (atList = run),
     start,
@@ -454,4 +457,23 @@ test("a commit on no branch is not pushed after a switch away", async () => {
     git(folder, ["push", "-q", "origin", "topic"])
   })
   await it.until("b", { ...known, pushed: 1 })
+})
+
+test("a squash merge after a merge on GitHub is safe, and a later commit is not", async () => {
+  const folder = clone()
+  const it = setup({ a: { folder } })
+  let sha = ""
+  await it.turn("a", () => {
+    sha = commit(folder, "b.txt", "b\n")
+    git(folder, ["push", "-q", "origin", "topic"])
+  })
+  await it.until("a", { ...known, pushed: 1 })
+  // GitHub names a head that this clone never got.
+  it.mergedHeads.push("1".repeat(40))
+  it.mergedCommits.push(sha, "1".repeat(40))
+  git(folder, ["push", "-q", "origin", "--delete", "topic"])
+  it.work().start()
+  await it.until("a", { ...known, pushed: 1 })
+  await it.turn("a", () => commit(folder, "c.txt", "c\n"))
+  await it.until("a", { ...known, pushed: 1, unpushed: 1 })
 })

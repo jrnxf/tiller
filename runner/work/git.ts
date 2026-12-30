@@ -17,6 +17,8 @@ import { pushedHead } from "../github/git"
 import { locate, noFilters, refsOf } from "../thread/changes"
 import { readNul } from "../worktrees/git"
 
+import type { MergedWork } from "../watch/watch"
+
 /** The longest time of one git call of a read, in ms. */
 const CALL_LIMIT_MS = 10_000
 
@@ -437,13 +439,15 @@ export type CommitPlace = {
 export async function placesOf(
   repo: Repo,
   shas: readonly string[],
-  /** The last commit of the branch of each merged pull request. */
-  mergedHeads: readonly string[],
+  merged: MergedWork,
 ): Promise<Map<string, CommitPlace>> {
   const { top, commonDir } = repo
   const places = new Map<string, CommitPlace>()
   if (shas.length === 0) return places
-  const heads = new Set(mergedHeads)
+  const heads = new Set(merged.heads)
+  // GitHub says it of these by name, also when this machine never got the
+  // last commit of the branch.
+  const taken = new Set([...merged.heads, ...merged.commits])
   // A commit that `git gc` took out is in no answer of `rev-list`.
   const looked = await lines(
     top,
@@ -482,7 +486,7 @@ export async function placesOf(
     [...open].filter((sha) => !loose.has(sha)),
   )
   for (const sha of shas) {
-    if (heads.has(sha)) places.set(sha, { place: "merged" })
+    if (taken.has(sha)) places.set(sha, { place: "merged" })
     else if (!isCommit.has(sha) || free.has(sha)) {
       places.set(sha, { place: "gone" })
     } else if (loose.has(sha)) places.set(sha, { place: "local" })
