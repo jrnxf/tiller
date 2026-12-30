@@ -65,6 +65,28 @@ function answerOf(read: FileRead): FileDiff | null {
   return "failed" in read ? (read.last ?? null) : read
 }
 
+/** The last good answer of a read, when its diff has rows. */
+export function rowsAnswer(read: FileRead): FileDiff | null {
+  const answer = answerOf(read)
+  return answer?.state === "text" && hunksOf(answer) !== null ? answer : null
+}
+
+/**
+ * The read to draw for the file of the open field. `last` is the answer that
+ * the owner picked the lines from, or a later one. The list can name the new
+ * path of the file before the diff of that path is here. The last rows stay
+ * until it comes, and also when it fails, so the field keeps its place.
+ */
+export function readUnderField(
+  read: FileRead,
+  last: FileDiff | null,
+): FileRead {
+  if (last === null) return read
+  if (read === undefined) return last
+  if (read === null || read === "gone" || !("failed" in read)) return read
+  return read.last === undefined ? { failed: read.failed, last } : read
+}
+
 /** The commit that the rows of a file show against, for a note on them. */
 export function commitOf(read: FileRead): string | null {
   return answerOf(read)?.commit ?? null
@@ -274,6 +296,41 @@ export function pairRenames(
     for (const { path } of rivals) claims.set(path, stamp)
   }
   return { files, more, moved, reads: drawn, claims }
+}
+
+/**
+ * The old path of each new path that a pair had, with the pairs of now. A file
+ * that the agent renames two times leaves its middle path, and this says where
+ * that path came from.
+ */
+export function keepOrigins(
+  known: ReadonlyMap<string, string>,
+  moved: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> {
+  const fresh = [...moved].filter(([from, path]) => known.get(path) !== from)
+  if (fresh.length === 0) return known
+  return new Map([
+    ...known,
+    ...fresh.map(([from, path]) => [path, from] as const),
+  ])
+}
+
+/**
+ * The path that stands for a path now: the new one of a renamed file. A path
+ * with no row of its own goes on with the file that it came from.
+ */
+export function pathNow(
+  path: string,
+  { files, moved }: Pick<Renames, "files" | "moved">,
+  origins: ReadonlyMap<string, string>,
+): string {
+  const next = moved.get(path)
+  if (next !== undefined) return next
+  const from = origins.get(path)
+  if (from === undefined) return path
+  const has = (one: string) => files.some((file) => file.path === one)
+  if (has(path)) return path
+  return moved.get(from) ?? (has(from) ? from : path)
 }
 
 /**

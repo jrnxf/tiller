@@ -9,7 +9,7 @@
 // send it, and the agent does not get the note.
 
 import { expect, test } from "@playwright/test"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { startDoorRunner, textStep, type DoorRunner } from "./support/door"
@@ -100,4 +100,44 @@ test("a note on a line of the review reaches the agent", async ({
   await expect(
     page.getByRole("region", { name: "Thread" }).getByText("I read the note"),
   ).toBeVisible()
+})
+
+// Value score: 70. The field is a part of the diff that the rename replaces.
+// Three answers of a real runner decide where it stands: the frame that joins
+// the two paths, and the diffs of both. The unit tests see one draw at a time,
+// so none of them sees the letters that go to the keys of the review.
+//
+// The bug: the agent renames a file while I write a note on it. The field goes
+// away, and the rest of my words press keys: the review closes.
+test("a rename by the agent leaves the note that I write alone", async ({
+  page,
+}, testInfo) => {
+  const folder = testInfo.outputPath("shop")
+  await makeRepository(folder)
+  const thread = await runner.start("Sum it", folder)
+  await page.goto(await runner.pair())
+  await expect(page).toHaveURL(`${runner.url}/`)
+  // The diff of the new path waits, as on a slow connection.
+  const diff = Promise.withResolvers<void>()
+  await page.route(/\/diff\?.*path=src%2Fsum\.ts/, async (route) => {
+    await diff.promise
+    await route.continue()
+  })
+  await page.goto(`${runner.url}/threads/${thread}/review`)
+  const review = page.getByRole("region", { name: "Review of the changes" })
+  await review.getByRole("button", { name: "Line 2, added" }).click()
+  const comment = page.getByRole("textbox", { name: "Comment" })
+  await expect(comment).toBeFocused()
+  await page.keyboard.type("Add, do ")
+
+  await rename(join(folder, "src/total.ts"), join(folder, "src/sum.ts"))
+  await expect(review.getByRole("region", { name: "src/sum.ts" })).toBeVisible()
+  await page.keyboard.type("not ")
+  await expect(comment).toHaveValue("Add, do not ")
+  const answer = page.waitForResponse(/\/diff\?.*path=src%2Fsum\.ts/)
+  diff.resolve()
+  await (await answer).finished()
+  await page.keyboard.type("subtract.")
+  await expect(comment).toBeFocused()
+  await expect(comment).toHaveValue("Add, do not subtract.")
 })
