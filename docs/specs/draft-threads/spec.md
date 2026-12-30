@@ -116,7 +116,7 @@ Rules:
 4. A file with no kept bytes shows by its name with the reason "This file is not on this device any more.", and Send stays off until the owner removes it.
 5. The send removes the draft when the machine accepted the thread, or when the message waits on this device. A refusal or an error keeps it. A send that ends after the owner left the page still removes the draft, and does not navigate.
 6. From the send to its end, the draft and its thread never show at the same time.
-7. "Take back" on a waiting thread makes a draft from the words and the picks of the command, and opens it.
+7. "Take back" on a waiting thread makes a draft from the words and the picks of the command, and opens it. The device gave the files to the machine, so they show by their names, as in 5.4.
 8. An id in the address with no draft shows a fresh page, and the parameter goes.
 
 ## 6. The rows
