@@ -35,7 +35,6 @@ import {
   type RepositoryItem,
   type SettingsPort,
   type Starter,
-  type ThreadCreate,
   type UnsentFields,
   type UnsentThread,
   withLastModel,
@@ -1105,7 +1104,6 @@ function NewThreadPage({
       : null
   const phoneLine = macLine ?? folderLine
   const remoteLine = macLine ?? awayLine ?? folderLine
-  const [sending, setSending] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   // A refusal for a git shell setting with no approval (runner spec 5.11):
   // its line gets "Review", which opens the approval screen of the folder.
@@ -1124,9 +1122,6 @@ function NewThreadPage({
     focusedKey.current = entryKey
     if (startFocus) field.current?.focus()
   }, [entryKey, startFocus])
-  // The `thread.create` of a send that failed: it may have reached the
-  // runner, so a Send of the same draft sends it again.
-  const kept = React.useRef<ThreadCreate | null>(null)
 
   // The files of the first message, as in the composer of a thread.
   const fileLimits = provider?.attachments ?? UNKNOWN_FILES
@@ -1137,7 +1132,11 @@ function NewThreadPage({
     keep: unsentFiles(session),
   })
   const { files } = draftFiles
-  const page = useUnsentWrites(session, path, fieldsNow())
+  const page = useUnsentWrites(session, path, fieldsNow(), (reason) => {
+    setSending(false)
+    setError(reason)
+  })
+  const [sending, setSending] = React.useState(page.opensSending)
   // A provider that takes no files, picked after the files.
   const filesOff =
     files.length > 0 && provider !== undefined && fileLimits === false
@@ -1278,7 +1277,7 @@ function NewThreadPage({
     if (draftFiles.old() && !(await putFirst(draftFiles.putAgain))) return
     const message = firstMessage(up)
     if (tooLarge(message)) return
-    const command = createOrRetry(kept.current, {
+    const command = createOrRetry(page.retry(), {
       runner,
       place: placeOf(item),
       provider,
@@ -1301,8 +1300,11 @@ function NewThreadPage({
       waits = receipt.state === "waiting"
       // A refusal is an answer: the runner made no thread, and keeps the
       // refusal for this id, so the next Send makes a new command.
-      kept.current = null
-      sent(receipt.state !== "refused")
+      sent(
+        receipt.state === "refused"
+          ? { error: receipt.reason.message }
+          : { thread: command.thread, search: at },
+      )
       if (receipt.state === "refused") {
         setSending(false)
         // The mark is gone, or the runner read another path than the page.
@@ -1323,8 +1325,7 @@ function NewThreadPage({
         return
       }
     } catch (failure) {
-      sent(false)
-      kept.current = command
+      sent({ error: reasonOf(failure) }, command)
       setError(reasonOf(failure))
       setSending(false)
       return

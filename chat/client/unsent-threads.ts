@@ -89,6 +89,8 @@ export type UnsentStore = {
   discard(id: string): () => void
   /** The thread started: the draft and its files go for good. */
   remove(id: string): void
+  /** True: the thread of the draft started, also from another window. */
+  sent(id: string): boolean
   /**
    * Drops all: the machine removed this device. This page keeps nothing
    * after it, so a page that closes writes no draft back.
@@ -441,6 +443,7 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
       // Bytes that stay have no draft, so a later start drops them.
       bytes.drop(({ draft }) => draft === id).catch(() => undefined)
     },
+    sent: (id) => entriesNow().get(id)?.mark.removedAt !== undefined,
     clear() {
       clearing ??= empty()
       return clearing

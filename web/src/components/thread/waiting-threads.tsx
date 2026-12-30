@@ -42,8 +42,9 @@ function draftOf({ machine, command }: WaitingThread): UnsentFields {
   const { folder, repository } = place
   return {
     text: message.text,
-    files: (message.attachments ?? []).map(({ id, name, kind, bytes }) => ({
-      key: id,
+    files: (message.attachments ?? []).map(({ name, kind, bytes }) => ({
+      // The id of an attachment is its hash: two files can have the same one.
+      key: crypto.randomUUID(),
       name,
       type: kind === "image" ? "image/png" : "",
       bytes,
