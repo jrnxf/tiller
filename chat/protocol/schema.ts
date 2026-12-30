@@ -259,6 +259,7 @@ export const approvalOptionSchema = z.looseObject({
   id: z.string(),
   label: z.string(),
   kind: approvalOptionKindSchema,
+  mode: z.string().optional(),
 })
 
 export const changeSummarySchema = z.looseObject({

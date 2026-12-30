@@ -6,6 +6,7 @@
 // stopped turn writes its end after the message of the next turn. No React
 // and no DOM, so `bun test` covers it.
 import {
+  EXIT_PLAN_TOOL,
   askedWords,
   causeOf,
   descriptionOf,
@@ -856,6 +857,9 @@ export function answerHead(state: string): string | null {
   }
 }
 
+/** The line of a plan that the owner did not build yet: it was no refusal. */
+export const KEPT_PLANNING = "Kept planning"
+
 /** The line of each answered approval and closed question of a turn. */
 function answerLines(
   turn: readonly ThreadEntry[],
@@ -890,6 +894,7 @@ function answerLines(
     const lasting = label === null ? "" : ` with “${label}”`
     const head = answerHead(answer.state)
     if (head === null) return []
+    const kept = answer.state === "denied" && event.toolName === EXIT_PLAN_TOOL
     const line = (
       kind: ThreadLine["kind"],
       ...facts: (string | null)[]
@@ -910,7 +915,7 @@ function answerLines(
       return [
         {
           kind,
-          text: `${head}${lasting}: ${asked}`,
+          text: kept ? KEPT_PLANNING : `${head}${lasting}: ${asked}`,
           at: answer.at,
           ...(detail === null ? {} : { detail }),
         },
@@ -922,7 +927,7 @@ function answerLines(
       case "not_used":
         return line("approved", "The agent did not use it")
       case "denied":
-        return line("denied", "Never ran")
+        return kept ? line("unanswered") : line("denied", "Never ran")
       case "cancelled":
         return line("unanswered", "Never ran")
       default:

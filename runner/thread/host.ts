@@ -188,6 +188,8 @@ export type ThreadSettings = {
    * when the agent took plan mode by itself.
    */
   ownerMode?: string
+  /** False when an automation or another agent sent the last message. */
+  ownerAsks?: boolean
 }
 
 /** Makes the driver of a thread, for the provider that the thread names. */
@@ -323,6 +325,8 @@ export type ThreadHost = {
    * null when it reported none in that turn.
    */
   agentMode(turn: string): string | null
+  /** The mode in which the owner built a plan of this turn, or null. */
+  buildMode(turn: string): string | null
   /**
    * Asks the owner about an act of a tool handler of the runner, in this
    * thread, as the driver asks about a tool call (tools for threads spec,
@@ -1419,6 +1423,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   let commands: readonly SlashCommand[] | null = null
   /** The mode that the agent reported last, and the turn it ran in. */
   let agentMode: { turn: string; mode: string } | null = null
+  let buildMode: { turn: string; mode: string } | null = null
   /**
    * The worktree that the runner made, or makes, for this thread (runner
    * spec 5.12): from the store, or from the plan of the create before its
@@ -1680,8 +1685,10 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
    */
   function settingsNow(): ThreadSettings & { ownerMode: string } {
     const own = facts.turnOptions
+    const ownerAsks =
+      facts.lastFrom === undefined || isDeviceFrom(facts.lastFrom)
     if (own === null) {
-      return { ...facts.settings, ownerMode: facts.ownerMode }
+      return { ...facts.settings, ownerMode: facts.ownerMode, ownerAsks }
     }
     const { options, mode } = own
     const model = options.model ?? facts.settings.model
@@ -1696,6 +1703,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       ...(effort ? { effort } : {}),
       permissionMode: options.permissionMode ?? facts.settings.permissionMode,
       ownerMode: mode ?? facts.ownerMode,
+      ownerAsks,
     }
   }
 
@@ -3356,6 +3364,105 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     }
   }
 
+  /**
+   * Writes the answer of an approval, then gives it to the driver. An answer
+   * that names a mode, as the build of a plan does, sets the mode of the
+   * thread in the same write, as a pick of the owner. So the pick of the app
+   * names the mode that the agent runs in, also after a restart. The driver
+   * takes the mode with the answer, so it gets no change here.
+   */
+  function answerApproval(
+    approval: Approval,
+    given: ApprovalReply["answer"],
+    note: string | undefined,
+    command: Command,
+  ): Receipt {
+    const { id, options: offered = [] } = approval.event
+    // A plain "approve" of a plan is its first build mode.
+    const option =
+      typeof given === "object"
+        ? offered.find((one) => one.id === given.option)
+        : given === "approve"
+          ? offered.find((one) => one.mode !== undefined)
+          : undefined
+    const answer =
+      typeof given === "string" && option === undefined
+        ? given
+        : { option: option?.id ?? "" }
+    const allowed =
+      answer === "approve" || option?.kind.startsWith("allow") === true
+    const event: ApprovalUpdateEvent = {
+      type: "approval.update",
+      id,
+      state: allowed ? "approved" : "denied",
+      note: note ?? null,
+      // The log keeps which option the owner chose, so a reader can show
+      // a lasting grant (spec 5.2).
+      ...(typeof answer === "object" ? { option: answer.option } : {}),
+    }
+    const entry = append(approval.turn, event)
+    const entries = [entry]
+    const mode = allowed ? option?.mode : undefined
+    if (mode !== undefined) {
+      buildMode = { turn: approval.turn, mode }
+      // The agent takes it with the answer. A later report still counts.
+      agentMode = buildMode
+    }
+    if (mode !== undefined && mode !== settingsNow().permissionMode) {
+      const update: ThreadUpdateEvent = {
+        type: "thread.update",
+        permissionMode: mode,
+      }
+      entries.push(append(undefined, update))
+    }
+    const receipt: Receipt = {
+      command: command.id,
+      state: "accepted",
+      seq: entry.seq,
+    }
+    kept.set(command.id, { command, receipt })
+    commit({ receipt: { command, receipt } }, entries)
+    const reply = approval.reply
+    approval.reply = undefined
+    reply?.resolve({ answer, ...(note === undefined ? {} : { note }) })
+    return receipt
+  }
+
+  /** The approvals of a plan that wait for the owner. */
+  function openPlans(): Approval[] {
+    return [...facts.approvals.values()].filter(
+      ({ state, turn, event }) =>
+        state === "open" &&
+        turnIsLive(turn) &&
+        event.options?.some((one) => one.mode !== undefined) === true,
+    )
+  }
+
+  /**
+   * A message of the owner says what to change in a plan that waits, so it
+   * closes the card as "Keep planning". The message went to the agent, or to
+   * the queue, before this.
+   */
+  function keepPlanning() {
+    for (const approval of openPlans()) {
+      const { id, options: offered = [] } = approval.event
+      const keep = offered.find((one) => one.kind === "reject_once")
+      const event: ApprovalUpdateEvent = {
+        type: "approval.update",
+        id,
+        state: "denied",
+        note: null,
+        ...(keep === undefined ? {} : { option: keep.id }),
+      }
+      commit({}, [append(approval.turn, event)])
+      const reply = approval.reply
+      approval.reply = undefined
+      reply?.resolve({
+        answer: keep === undefined ? "deny" : { option: keep.id },
+      })
+    }
+  }
+
   async function run(command: Command): Promise<Receipt> {
     const decided = decide(kept, view(), command)
     if (decided !== null && decided.kind !== "new") {
@@ -3428,10 +3535,18 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           keepReceipt(command, receipt)
           return receipt
         }
-        const queued = { ...command, draft }
-        return withFiles(command.draft, (holds) =>
+        // The agent stands at the card of a plan, so words about the plan go
+        // to it now, not after its turn.
+        const how =
+          command.how === "auto" && openPlans().length > 0
+            ? "steer"
+            : command.how
+        const queued = { ...command, draft, how }
+        const receipt = await withFiles(command.draft, (holds) =>
           runQueue(command, queued, holds),
         )
+        if (isOwnerTurn({ command, receipt })) keepPlanning()
+        return receipt
       }
       case "queue.remove":
       case "queue.steer":
@@ -3480,38 +3595,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         // decide() refused an unknown or an answered approval, and an
         // option that the approval does not offer.
         if (approval === undefined) throw new Error("No approval.")
-        const answer = command.answer
-        const allowed =
-          answer === "approve" ||
-          (typeof answer === "object" &&
-            (approval.event.options ?? []).some(
-              (o) => o.id === answer.option && o.kind.startsWith("allow"),
-            ))
-        const event: ApprovalUpdateEvent = {
-          type: "approval.update",
-          id: approval.event.id,
-          state: allowed ? "approved" : "denied",
-          note: command.note ?? null,
-          // The log keeps which option the owner chose, so a reader can show
-          // a lasting grant (spec 5.2).
-          ...(typeof answer === "object" ? { option: answer.option } : {}),
-        }
-        const entry = append(approval.turn, event)
-        const receipt: Receipt = {
-          command: command.id,
-          state: "accepted",
-          seq: entry.seq,
-        }
-        kept.set(command.id, { command, receipt })
-        commit({ receipt: { command, receipt } }, [entry])
-        const reply = approval.reply
-        approval.reply = undefined
-        reply?.resolve({
-          answer:
-            typeof answer === "string" ? answer : { option: answer.option },
-          ...(command.note === undefined ? {} : { note: command.note }),
-        })
-        return receipt
+        return answerApproval(approval, command.answer, command.note, command)
       }
       case "question.answer": {
         const question = facts.questions.get(command.question)
@@ -4278,6 +4362,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     worktree: worktreeSummary,
     pending: () => pending,
     agentMode: (turn) => (agentMode?.turn === turn ? agentMode.mode : null),
+    buildMode: (turn) => (buildMode?.turn === turn ? buildMode.mode : null),
     ask: (turn, request) => sink.approval(turn, request),
     facts: () => ({
       ...titleOf(facts),

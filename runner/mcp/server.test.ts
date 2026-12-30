@@ -1,3 +1,7 @@
+import {
+  KEEP_PLANNING_DENY,
+  OWNER_PLAN_DENY,
+} from "@jrnxf/tiller/chat/protocol"
 // The tool server on a real runner core with the fake driver (tools for
 // threads spec, sections 5.2 to 5.4). Each test speaks HTTP to the server,
 // as Claude Code does, and waits on a state, not on time.
@@ -655,7 +659,11 @@ describe("the tool server", () => {
     )
   }
 
-  async function claudeThread(s: Setup, permissionMode: string) {
+  async function claudeThread(
+    s: Setup,
+    permissionMode: string,
+    from?: MessageFrom,
+  ) {
     const thread = crypto.randomUUID()
     const receipt = await s.runner.command({
       id: crypto.randomUUID(),
@@ -667,6 +675,7 @@ describe("the tool server", () => {
       model: "claude-haiku-5-5",
       permissionMode,
       message: { id: crypto.randomUUID(), text: "Go." },
+      ...(from === undefined ? {} : { from }),
     })
     expect(receipt.state).toBe("accepted")
     return thread
@@ -775,23 +784,29 @@ describe("the tool server", () => {
     }
   })
 
-  // Bug: the setting never goes past the plan mode that the owner set, so
-  // an approved ExitPlanMode changed nothing, and its card asked the owner
-  // a choice that the runner ignored. Claude Code takes a deny of
-  // ExitPlanMode as "keep planning".
-  test("ExitPlanMode in a thread that the owner set to plan gets a deny with no card", async () => {
-    const exit = { toolName: "ExitPlanMode", input: { plan: "Edit a file." } }
+  /**
+   * A runner whose agent ends the plan of its first turn. It gives the
+   * answers that Claude Code got. With `steers`, the agent reads one more
+   * message after the plan. With `holds`, the turn stands still after it.
+   */
+  function planSetup(from: string, { steers = false, holds = false } = {}) {
+    const messages = turn(from, "plan")
+    const readBack = messages[1]
+    if (steers && readBack !== undefined) messages.splice(4, 0, readBack)
     const sdk = fakeQuery([
       {
-        messages: turn("plan", "plan"),
-        ask: { ...exit, at: 3, toolUseID: "exit-owner" },
+        messages,
+        ask: {
+          toolName: "ExitPlanMode",
+          input: { plan: "Edit a file." },
+          at: 3,
+          toolUseID: "exit",
+        },
+        ...(holds ? { holdAt: 4 } : {}),
       },
-      {
-        messages: turn("default", "plan"),
-        ask: { ...exit, at: 3, toolUseID: "exit-agent" },
-      },
+      { messages: load("text") },
     ])
-    const answers = new Map<string, PermissionResult | null>()
+    const answers: (PermissionResult | null)[] = []
     const s = setup(undefined, undefined, (sink, access, folder, settings) =>
       makeClaudeDriver({
         sink,
@@ -800,6 +815,7 @@ describe("the tool server", () => {
         dataFolder: folder,
         options: () => claudeThreadOptions(settings()),
         ownerMode: () => settings().ownerMode ?? "",
+        ownerAsks: () => settings().ownerAsks ?? true,
         projectSettings: () => false,
         query: ({ prompt, options }) => {
           const canUseTool = options?.canUseTool
@@ -810,7 +826,7 @@ describe("the tool server", () => {
               ...options,
               canUseTool: async (name, input, ask) => {
                 const answer = await canUseTool(name, input, ask)
-                answers.set(ask.toolUseID, answer)
+                answers.push(answer)
                 return answer
               },
             },
@@ -818,34 +834,92 @@ describe("the tool server", () => {
         },
       }),
     )
-    const cards = (thread: string) =>
-      (s.runner.log(thread) ?? []).filter(
-        (entry) => entry.event.type === "approval",
-      )
+    const events = (thread: string, type: string) =>
+      (s.runner.log(thread) ?? [])
+        .map((entry) => entry.event)
+        .filter((event) => event.type === type)
+    const card = async (thread: string) => {
+      await waitFor(() => events(thread, "approval").length > 0, "the card")
+      return String(events(thread, "approval")[0]?.id)
+    }
+    const press = (thread: string, approval: string, option: string) =>
+      s.runner.command({
+        id: crypto.randomUUID(),
+        thread,
+        type: "approval.answer",
+        approval,
+        answer: { option },
+      })
+    return { s, sdk, answers, events, card, press }
+  }
 
-    const owned = await claudeThread(s, "plan")
-    await turnsEnd(s, owned, 1)
-    expect(cards(owned)).toEqual([])
-    const refused = answers.get("exit-owner")
-    expect(refused?.behavior).toBe("deny")
-    expect(refused?.behavior === "deny" ? refused.message : "").toContain(
-      "The owner set this thread to plan mode",
-    )
-    expect(s.runner.modeOf(owned)?.setting).toBe("plan")
-
-    // A plan that the agent took by itself still asks the owner.
-    const taken = await claudeThread(s, "default")
-    await waitFor(() => cards(taken).length > 0, "the approval card")
-    const receipt = await s.runner.command({
-      id: crypto.randomUUID(),
-      thread: taken,
-      type: "approval.answer",
-      approval: String(cards(taken)[0]?.event.id),
-      answer: "deny",
+  // Bug: an allow alone builds the plan in `default`, whatever the mode pick
+  // of the thread shows, and the press of a second device changes the mode
+  // of a build that runs. And a build still counts as plan for the thread
+  // tools, because its turn started there.
+  test("a plan builds in the mode that the owner picked, and the thread names it", async () => {
+    const { s, sdk, answers, card, press } = planSetup("plan", {
+      holds: true,
     })
-    expect(receipt.state).toBe("accepted")
-    await turnsEnd(s, taken, 1)
-    expect(answers.get("exit-agent")?.behavior).toBe("deny")
+    const thread = await claudeThread(s, "plan")
+    const approval = await card(thread)
+    expect(s.runner.caller(thread)?.mode).toBe("plan")
+    const [first, second] = await Promise.all([
+      press(thread, approval, "build-acceptEdits"),
+      press(thread, approval, "build-default"),
+    ])
+    expect([first.state, second.state]).toEqual(["accepted", "refused"])
+    await sdk.held()
+    expect(s.runner.caller(thread)?.mode).toBe("acceptEdits")
+    sdk.release()
+    await turnsEnd(s, thread, 1)
+    expect(answers).toMatchObject([
+      {
+        behavior: "allow",
+        updatedPermissions: [
+          { type: "setMode", mode: "acceptEdits", destination: "session" },
+        ],
+      },
+    ])
+    expect(s.runner.modeOf(thread)?.setting).toBe("acceptEdits")
+    // No late change puts Claude Code back in plan.
+    expect(sdk.calls[0]?.changes).toEqual([])
+  })
+
+  // Bug: a typed message waits in the queue behind the card, so the owner
+  // gets no answer until they press a button too.
+  test("a message of the owner keeps the thread planning and closes the card", async () => {
+    const { s, answers, events, card } = planSetup("plan", { steers: true })
+    const thread = await claudeThread(s, "plan")
+    await card(thread)
+    await send(s, thread)
+    await turnsEnd(s, thread, 1)
+    expect(answers).toMatchObject([
+      { behavior: "deny", message: KEEP_PLANNING_DENY },
+    ])
+    expect(events(thread, "approval.update")).toMatchObject([
+      { state: "denied", option: "keep-planning" },
+    ])
+    // The agent reads the message in this turn.
+    expect(events(thread, "steer.read")).toHaveLength(1)
+    expect(s.runner.modeOf(thread)?.setting).toBe("plan")
+  })
+
+  // Bug: an automation in plan mode waits for a card that nobody reads, so
+  // its run never ends.
+  test("a plan of an automation goes back as text, with no card", async () => {
+    const { s, answers, events } = planSetup("plan")
+    const thread = await claudeThread(s, "plan", {
+      kind: "automation",
+      automation: crypto.randomUUID(),
+      name: "Plan the week",
+      run: crypto.randomUUID(),
+    })
+    await turnsEnd(s, thread, 1)
+    expect(events(thread, "approval")).toEqual([])
+    expect(answers).toMatchObject([
+      { behavior: "deny", message: OWNER_PLAN_DENY },
+    ])
   })
 
   // Bug: a process that started with no mode took the owner mode
