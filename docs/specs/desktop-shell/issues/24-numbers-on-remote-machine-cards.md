@@ -1,6 +1,6 @@
 # A machine over SSH shows its state and no numbers
 
-Status: the runner part is built in PR NNNN. The card waits for the owner's pick on mocks.
+Status: the runner part is built in PR 1200. The card waits for the owner's pick on mocks.
 
 Spec: [the desktop shell](../spec.md), section 5.24, the gaps (the row "The numbers of a machine over SSH"), and section 5.26, a machine over SSH. The answer of the runner: [the thread protocol](../../thread-protocol/spec.md), section 5.31.
 
