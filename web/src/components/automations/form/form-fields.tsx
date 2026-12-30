@@ -1,4 +1,6 @@
 import {
+  modelLabelOf,
+  modelNameIn,
   modelRows,
   modeName,
   placeOf,
@@ -420,7 +422,11 @@ function shortModel(
   providers: FormView["providers"],
 ): string {
   const words = modelWords(providers, provider, model)
-  return model === "" ? words.replace(/^the d/, "D") : words
+  if (model !== "") return words
+  // The list names the default when the runner knows it, so the pick does too.
+  const rows = providers.find(({ id }) => id === provider)?.models ?? []
+  const name = modelNameIn(rows, "")
+  return name === modelLabelOf("") ? words.replace(/^the d/, "D") : name
 }
 
 function ResultControl() {
