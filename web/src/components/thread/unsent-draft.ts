@@ -1,6 +1,7 @@
 // The unsent thread that the new thread page has open (draft threads spec 5):
 // which one the address names, when it goes to the store of this device, and
 // the bytes of its files.
+import { mapFileLinks } from "@jrnxf/tiller/chat/protocol"
 import { useRouter, useRouterState } from "@tanstack/react-router"
 import * as React from "react"
 
@@ -142,6 +143,12 @@ async function endElsewhere(id: string): Promise<boolean> {
   return unsentStore.sent(id)
 }
 
+/** The words of a text, with no names of files. */
+const wordsOf = (text: string) =>
+  mapFileLinks(text, () => "")
+    .replace(/\s+/g, " ")
+    .trim()
+
 const sameJson = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b)
 
@@ -170,6 +177,11 @@ function mergedFields(
   const merged = { ...next }
   for (const part of parts) {
     if (sameJson(part(base), part(next))) Object.assign(merged, part(stored))
+  }
+  // A file adds its name to the text. With no other change here, the words
+  // of the other window stay, and `openingText` gives the file its name.
+  if (stored.text !== base.text && wordsOf(base.text) === wordsOf(next.text)) {
+    merged.text = stored.text
   }
   return merged
 }

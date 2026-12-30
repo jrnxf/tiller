@@ -24,6 +24,7 @@ import {
   threadItems,
   turnKeys,
   withEarly,
+  withEarlySteers,
   type EarlierTurns,
   type LoadHistory,
   type Outgoing,
@@ -171,6 +172,8 @@ export type ThreadViewState = {
   viewState: SessionInfo | null
   /** Shows a sent message as a turn until the stream returns it, or drops it. */
   showEarly: (message: Outgoing | null) => void
+  /** Shows sent messages in the turn that runs until the stream returns them. */
+  showSteers: (messages: readonly Outgoing[]) => void
   /**
    * The provider of the thread, from its `thread.start` or else from its
    * summary, or null when the view has neither.
@@ -1751,10 +1754,19 @@ export function ThreadView({
   // A sent message shows as its turn at once, with "Working", so nothing
   // moves when the stream returns it.
   const [early, showEarly] = React.useState<Outgoing | null>(null)
-  const { log: shownLog, done } = React.useMemo(
-    () => withEarly(log, early),
-    [log, early],
-  )
+  const [steers, setSteers] = React.useState<readonly Outgoing[]>([])
+  const showSteers = React.useCallback((next: readonly Outgoing[]) => {
+    setSteers((all) =>
+      all.length === next.length &&
+      all.every((o, i) => o.command === next[i]?.command)
+        ? all
+        : next,
+    )
+  }, [])
+  const { log: shownLog, done } = React.useMemo(() => {
+    const view = withEarly(log, early)
+    return { ...view, log: withEarlySteers(view.log, steers) }
+  }, [log, early, steers])
   if (done) showEarly(null)
   const viewState = shownLog.state
   const working =
@@ -1813,8 +1825,17 @@ export function ThreadView({
   const start = threadStartOf(log.entries)
   const provider = start?.provider ?? summary?.provider ?? null
   const slotState = React.useMemo(
-    () => ({ log, turns, toEnd, viewState, showEarly, provider, inStepAt }),
-    [log, turns, toEnd, viewState, showEarly, provider, inStepAt],
+    () => ({
+      log,
+      turns,
+      toEnd,
+      viewState,
+      showEarly,
+      showSteers,
+      provider,
+      inStepAt,
+    }),
+    [log, turns, toEnd, viewState, showEarly, showSteers, provider, inStepAt],
   )
   const endScrollRef = React.useRef<(() => void) | null>(null)
   const dock = React.useRef<HTMLDivElement>(null)

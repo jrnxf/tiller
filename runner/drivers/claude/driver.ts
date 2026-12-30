@@ -731,6 +731,23 @@ function sharedCheckoutDeny(cwd: string): Promise<string[]> {
   return read
 }
 
+/**
+ * Stops the turn that runs. A plain interrupt leaves an unread steer in the
+ * queue of Claude Code, which then runs it as a turn of its own after the
+ * stop (measured on claude 2.1.332). So with an unread steer, the stop
+ * empties that queue, and the thread queues the steer again. It also drops
+ * the waiting notices of tasks, so a stop with no steer does not ask for it.
+ * The SDK takes the option, and its types leave it out.
+ */
+async function interrupt(query: Query, cancelQueued: boolean) {
+  const running = query as {
+    interrupt(options?: { cancelQueued: true }): Promise<unknown>
+  }
+  await (cancelQueued
+    ? running.interrupt({ cancelQueued: true })
+    : running.interrupt())
+}
+
 export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   const { threadTools } = config
   // Scrub before the sink can persist SDK text, including tool inputs,
@@ -958,6 +975,13 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     }
   }
 
+  /** The draft ids of the steers that Claude Code has not read. */
+  function unreadSteers(turn: Turn): string[] {
+    return Array.from(turn.unread).flatMap(([uuid, id]) =>
+      uuid === turn.prompt ? [] : [id],
+    )
+  }
+
   function finish(turn: Turn, result: ResultEvent) {
     if (turn.finished) return
     turn.finished = true
@@ -965,7 +989,8 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     clearTimeout(turn.readTimer)
     turns.delete(turn.id)
     if (steerable === turn) steerable = null
-    sink.ended(turn.id, { result })
+    const unread = unreadSteers(turn)
+    sink.ended(turn.id, { result, ...(unread.length > 0 ? { unread } : {}) })
     turn.end()
     const q = turn.live
     if (q.turn === turn) {
@@ -1418,7 +1443,13 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   function onMessage(turn: Turn, message: SDKMessage) {
     const mapper = turn.mapper
     if (mapper === null) return
-    if (isReadBack(message) && turn.unread.delete(message.uuid)) {
+    const uuid = isReadBack(message) ? message.uuid : undefined
+    const draft = uuid === undefined ? undefined : turn.unread.get(uuid)
+    if (uuid !== undefined && draft !== undefined) {
+      turn.unread.delete(uuid)
+      if (uuid !== turn.prompt) {
+        sink.event(turn.id, { type: "steer.read", id: draft })
+      }
       // A new turn took the message. Its answer can take as long as it
       // needs, and an earlier result cannot stand in for it on exit.
       clearTimeout(turn.readTimer)
@@ -1442,7 +1473,16 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     if (noQueue && turn.unread.size > 0 && turn.readTimer === undefined) {
       turn.readTimer = setTimeout(() => {
         settle(turn)
-        unanswered(turn, null)
+        const answer: ResultEvent | null = turn.result
+        if (turn.unread.has(turn.prompt) || !turn.final || answer === null) {
+          unanswered(turn, null)
+          return
+        }
+        // Only steers wait: the turn has its answer, and the queue sends
+        // them again. A Claude Code that did not read them is stuck, so the
+        // next message starts a new one.
+        finish(turn, answer)
+        if (!turn.live.over) end(turn.live)
       }, readBackGraceMs)
     }
     const reason = message.terminal_reason ?? message.stop_reason
@@ -1523,7 +1563,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     const result: ResultEvent | null = turn.result
     if (result !== null && turn.stopped) {
       finish(turn, stoppedResult(result))
-    } else if (!turn.stopped && turn.unread.size > 0) {
+    } else if (!turn.stopped && turn.unread.has(turn.prompt)) {
       unanswered(turn, failure)
     } else if (result !== null && turn.final) {
       finish(turn, result)
@@ -2204,6 +2244,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     // The default row names the model that Claude Code runs, as "Opus 5.5".
     models: claudeModelChoices(),
     attachments: true,
+    steers: true,
     async start(turn, message: DriverDraft, setup) {
       const content = await userContent(message)
       // The query goes on in the session of the turn before, which may
@@ -2286,7 +2327,10 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
               q.input.close()
             }
           }
-          void running.interrupt().then(after, after)
+          void interrupt(running, unreadSteers(turn).length > 0).then(
+            after,
+            after,
+          )
         }
       }
       await turn.ended

@@ -125,7 +125,7 @@ export function runnerState(
   return {
     state,
     can: {
-      send: { whileBusy: "queue", interrupt: true },
+      send: { whileBusy: "steer", interrupt: true },
       cancel: state === "running" || state === "waiting",
       approvals: true,
       attachments: fakeFiles,

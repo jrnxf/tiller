@@ -19,6 +19,9 @@ const buttonVariants = cva(
         quiet: "text-muted-foreground hover:text-foreground",
         destructive:
           "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40",
+        // On the dark lightbox, in both themes.
+        overlay:
+          "text-white/75 hover:bg-white/15 hover:text-white focus-visible:ring-white/50",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {

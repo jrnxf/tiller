@@ -134,6 +134,8 @@ type Playing = {
   wake: (() => void) | null
   /** Ends the wait of an `approval` step. */
   cancelAsk: (() => void) | null
+  /** The draft ids of the steers that the agent did not read. */
+  unread: string[]
 }
 
 const noop = () => {}
@@ -155,6 +157,8 @@ export function makeFakeDriver(options: {
   stopTasks?: number
   /** The driver takes files. Default true. */
   attachments?: boolean
+  /** The agent reads a steer as it comes. False: never. Default true. */
+  readsSteers?: boolean
 }): FakeDriver {
   const { sink } = options
   const takesFiles = options.attachments ?? true
@@ -231,6 +235,7 @@ export function makeFakeDriver(options: {
     playing.delete(turn.id)
     sink.ended(turn.id, {
       result: turn.stopped ? stoppedResult : script.result,
+      ...(turn.unread.length > 0 ? { unread: turn.unread } : {}),
     })
     end()
   }
@@ -248,6 +253,7 @@ export function makeFakeDriver(options: {
       }),
       wake: null,
       cancelAsk: null,
+      unread: [],
     }
     live = turn
     playing.set(id, turn)
@@ -258,6 +264,7 @@ export function makeFakeDriver(options: {
     modes: options.modes ?? fakeModes,
     models: options.models ?? fakeModels,
     attachments: takesFiles,
+    steers: true,
     requests,
     async start(turn, message, setup) {
       checkFiles(message)
@@ -277,6 +284,8 @@ export function makeFakeDriver(options: {
       checkFiles(message)
       if (live?.id !== turn) throw new Error(`The turn ${turn} does not run.`)
       requests.push({ kind: "steer", turn, message })
+      if (options.readsSteers === false) live.unread.push(message.id)
+      else sink.event(turn, { type: "steer.read", id: message.id })
     },
     async stop(turn) {
       const own = playing.get(turn)

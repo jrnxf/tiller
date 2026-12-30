@@ -215,6 +215,14 @@ export const keyTable = [
     action: "Show or hide the files",
     places: ["review"],
   },
+  // The field of a thread binds it while a turn runs that takes a message:
+  // there, Enter sends the message into the turn.
+  {
+    id: "queue-message",
+    chord: { key: "enter", mod: true },
+    action: "Queue the message for the next turn",
+    places: ["thread"],
+  },
   // The full list (desktop shell issue 06): `useFullListKeys` binds them.
   {
     id: "snooze",

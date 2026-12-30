@@ -9,4 +9,11 @@ test("a reference in the first message exposes Markdown and cuts off the rest of
       `Read [A short thread](${url}) and [Plan \\] B](${url}) before starting`,
     ),
   ).toBe("Read A short thread and Plan ] B before starting")
+  expect(firstLine("Fix [a.png](tiller://files/abc123) now")).toBe(
+    "Fix a.png now",
+  )
+  // The bold marks go, but not from the name of a file.
+  expect(firstLine("**Fix** [__init__.py](tiller://files/abc123)")).toBe(
+    "Fix __init__.py",
+  )
 })
