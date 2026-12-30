@@ -46,6 +46,7 @@
 // agent never saw.
 
 import {
+  type AccountInfo,
   query as sdkQuery,
   type CanUseTool,
   type EffortLevel,
@@ -80,12 +81,15 @@ import { randomUUID, type UUID } from "node:crypto"
 import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs"
 import { resolve as resolvePath } from "node:path"
 
-import { claudeWindow, planLimits } from "../../limits"
+import { accountKey, claudeWindow, planLimits } from "../../limits"
 import { redactedSink } from "../../mcp/redact"
 import { AskRefused, stoppedResult } from "../../queue/types"
+import { unwritableCall, writable } from "../../thread/cut"
 import { callerRank } from "../../tools/modes"
 import { servedTools, TOOL_SERVERS } from "../../tools/tool"
 import { scrubSecrets } from "../scrub"
+import { short, textOf } from "../shown"
+import { claudeCard } from "./asks"
 import { claudeModelOptions, claudeModes, isClaudeMode } from "./choices"
 import { makeCommandList } from "./commands"
 import { claudeModelChoices, reportDefaultModel } from "./default-model"
@@ -629,6 +633,40 @@ function toJsonObject(value: Record<string, unknown>): JsonObject {
     : {}
 }
 
+/**
+ * The approval of a call. A call that the runner cannot show throws
+ * `AskRefused`. The check reads the raw input first, because the card cuts a
+ * long one, and the host then sees no depth in it.
+ */
+function approvalAsk(
+  toolName: string,
+  input: Record<string, unknown>,
+  options: Parameters<CanUseTool>[2],
+  step: number | null,
+): ApprovalAsk {
+  // As a field, so the levels count as in the event that the host stores.
+  if (!writable({ input })) throw new AskRefused(unwritableCall(toolName))
+  try {
+    return {
+      step,
+      toolName,
+      toolUseId: options.toolUseID,
+      // The card shows it whole, when it says more than that Claude asks.
+      reason:
+        options.decisionReason === undefined
+          ? null
+          : textOf(short(options.decisionReason)),
+      ...claudeCard(toolName, toJsonObject(input), options),
+      body: null,
+      calls: 1,
+    }
+  } catch {
+    throw new AskRefused(
+      `The runner denied this ${toolName} call, and the owner did not see it: the runner could not make its card.`,
+    )
+  }
+}
+
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal) {
   return new Promise<T>((resolve, reject) => {
     const abort = () => reject(new Error("The call was aborted."))
@@ -714,6 +752,17 @@ function questionResult(
 let commandsFailed = false
 
 /**
+ * The key of the account that Claude Code runs with. Undefined when it names
+ * none: a long-lived token gives no email and no organization, so two of them
+ * look the same.
+ */
+function claudeAccount(info: AccountInfo | undefined): string | undefined {
+  const { email, organization } = info ?? {}
+  if (email === undefined && organization === undefined) return undefined
+  return accountKey([email, organization])
+}
+
+/**
  * The reads of the checkout rules that run now, by folder. The drivers of
  * one folder whose first queries start together share one read, as when a
  * restart of the runner resumes many cut turns. A read leaves the map as it
@@ -762,6 +811,8 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   const readBackGraceMs = config.readBackGraceMs ?? defaultReadBackGraceMs
   const turns = new Map<string, Turn>()
   let session: ClaudeData | null = config.data ?? null
+  /** The key of the account of the query, for its plan limits. */
+  let account: string | undefined
   // The turn that takes a steer: the last one that started and was not
   // stopped. A stopped turn can still end while the next one waits.
   let steerable: Turn | null = null
@@ -853,19 +904,13 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           toolUseID: options.toolUseID,
         }
       }
-      const ask: ApprovalAsk = {
-        step: turn.steps.get(options.toolUseID) ?? null,
-        toolName,
-        toolUseId: options.toolUseID,
-        input: toJsonObject(input),
-        reason: options.decisionReason ?? null,
-        question: options.title ?? `Claude wants to use ${toolName}.`,
-        effect: options.description ?? "",
-        fields: [],
-        body: null,
-        calls: 1,
-      }
       try {
+        const ask = approvalAsk(
+          toolName,
+          input,
+          options,
+          turn.steps.get(options.toolUseID) ?? null,
+        )
         // An interrupt aborts the signal of an open question (measured on
         // claude 2.1.332, `./fake-query.ts`), so an ask that waits in the
         // lane of the thread behind a stop gets a deny at once.
@@ -953,7 +998,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     // The plan limits of the runner keep the windows of the stream.
     if (body.type === "rate_limit.sample") {
       const window = claudeWindow(body)
-      if (window !== null) planLimits.update("claude", [window])
+      if (window !== null) planLimits.update("claude", [window], account)
     }
     if (body.type === "result") {
       turn.result = body
@@ -1868,9 +1913,15 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       const commandList = makeCommandList(config.folder, (list) =>
         sink.commands(list),
       )
+      account = undefined
       running
         .initializationResult()
-        .then((result) => commandList.rows(result.commands))
+        .then((result) => {
+          // It comes before the first message of the turn.
+          account = claudeAccount(result.account)
+          planLimits.signedIn("claude", account)
+          return commandList.rows(result.commands)
+        })
         .catch((error: unknown) => {
           if (q.abort.signal.aborted || commandsFailed) return
           commandsFailed = true

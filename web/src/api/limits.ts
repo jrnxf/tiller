@@ -146,14 +146,17 @@ function useOtherLimits(): readonly LimitsReading[] {
   }).flatMap(({ data = NO_LIMITS, dataUpdatedAt, errorUpdatedAt }) =>
     data.map((limits) => ({
       ...limits,
-      online: errorUpdatedAt <= dataUpdatedAt,
+      windows: limits.windows.map((window) => ({
+        ...window,
+        online: errorUpdatedAt <= dataUpdatedAt,
+      })),
     })),
   )
 }
 
 /**
  * The plan limits for the sidebar foot, the phone and Usage: the newest of
- * each provider from the machines of this page.
+ * each window from the machines of this page.
  */
 export function usePlanUsageRead(): PlanLimitsRead {
   const home = usePlanLimitsRead()

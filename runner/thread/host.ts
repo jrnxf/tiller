@@ -137,6 +137,7 @@ import {
   MAX_DEPTH,
   standInResult,
   tooDeep,
+  unwritableCall,
   writable,
   type CutOutcome,
   type CutPart,
@@ -3017,11 +3018,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     // The input of an approval can be long: it is cut too.
     const fitted = await fitEvent(event)
     if (fitted === null) {
-      reply.reject(
-        new AskRefused(
-          `The runner denied this ${request.toolName} call, and the owner did not see it: its input nests more than ${MAX_DEPTH} levels or is not JSON, so the runner cannot store it.`,
-        ),
-      )
+      reply.reject(new AskRefused(unwritableCall(request.toolName)))
       return
     }
     const entry = append(turn, fitted.event)

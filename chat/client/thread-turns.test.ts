@@ -1011,12 +1011,12 @@ describe("threadTurns", () => {
       {
         kind: "limit",
         at: 2 * s,
-        text: "You hit the 5h limit. It resets at 18:00.",
+        text: "You hit the 5h limit. It resets 18:00.",
       },
     ])
   })
 
-  // Bug: at 16:44 the turn still said "It resets at 16:00.", and the Retry
+  // Bug: at 16:44 the turn still said "It resets 16:00.", and the Retry
   // of its cut line stayed under that false line.
   test("the limit line goes at the reset time, and the cut line ends the turn", () => {
     const resetsAt = Date.UTC(2026, 11, 20, 16, 0) / 1000
@@ -1055,7 +1055,7 @@ describe("threadTurns", () => {
         {
           at: 2 * s,
           kind: "limit",
-          text: "You hit the 5h limit. It resets at 16:00.",
+          text: "You hit the 5h limit. It resets 16:00.",
         },
       ],
       "retry",

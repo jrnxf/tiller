@@ -8,7 +8,7 @@ import {
   createThreadTurnsCache,
   createThreadItemsCache,
   itemIds,
-  limitResetsOf,
+  limitChangesOf,
   repositoryLabel,
   shortNameIn,
   shownState,
@@ -1771,15 +1771,15 @@ export function ThreadView({
   const viewState = shownLog.state
   const working =
     viewState?.state === "running" || viewState?.state === "waiting"
-  // A limit line goes at its reset time, also in a thread with no turn
+  // A limit line goes at its reset time, and its day changes, also in a thread with no turn
   // that runs (spec 5.3).
-  const limitResets = React.useMemo(
-    () => limitResetsOf(log.entries),
+  const limitChanges = React.useMemo(
+    () => limitChangesOf(log.entries),
     [log.entries],
   )
   // The log can draw: it is whole, or it is the copy of this device.
   const draws = log.live || log.copied
-  const clock = useRunnerNow(working, log.clockOffsetMs, limitResets)
+  const clock = useRunnerNow(working, log.clockOffsetMs, limitChanges)
   // The clock of a turn in the copy stops where the copy stops: no one knows
   // if the turn still runs.
   const now = log.live || inStepAt === null ? clock : Math.min(clock, inStepAt)

@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test"
 
+import { EFFECT_MAX } from "../shown"
 import {
   approvalAsk,
   approvalOptions,
   decisionOf,
-  EFFECT_MAX,
   questionPlan,
   questionResult,
 } from "./asks"

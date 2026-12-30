@@ -769,6 +769,17 @@ ALTER TABLE settings ADD COLUMN settle_on_pull_request_end INTEGER NOT NULL DEFA
 ALTER TABLE settings ADD COLUMN keep_open_pull_requests INTEGER NOT NULL DEFAULT 0;
 `
 
+// Version 29: the last plan limits of each provider (more drivers spec 5.8). To
+// go back to version 28: `DROP TABLE plan_limits;` and `PRAGMA user_version =
+// 28;`. IF NOT EXISTS: a test fakes an older store from one of this version.
+const VERSION_29 = `
+CREATE TABLE IF NOT EXISTS plan_limits (
+  provider TEXT PRIMARY KEY,
+  account TEXT,
+  windows TEXT NOT NULL
+) STRICT;
+`
+
 /** One step: SQL text, or a function that runs in the same transaction. */
 type Step = string | ((orm: BunSQLiteDatabase, now: number) => void)
 
@@ -802,6 +813,7 @@ export const STEPS: readonly Step[][] = [
   [VERSION_26, settleOldThreads],
   [VERSION_27],
   [VERSION_28],
+  [VERSION_29],
 ]
 
 /** The schema version that this code reads and writes: the last step. */

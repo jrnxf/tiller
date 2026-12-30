@@ -49,6 +49,7 @@ import { automationRows, type AutomationRows } from "./automations"
 import { eventReadRows, type EventReadRows } from "./event-reads"
 import { eventRows, type EventRows } from "./events"
 import { migrate } from "./migrate"
+import { planLimitRows, type PlanLimitRows } from "./plan-limits"
 import { pushRows, type PushRows } from "./push"
 import { receiptKey } from "./receipt-key"
 import { run } from "./run"
@@ -499,6 +500,8 @@ export type Store = {
   deleteRepository(id: string): boolean
   /** The ACP agents of the owner (more drivers spec 5.10). */
   readonly acpAgents: AcpAgentRows
+  /** The last plan limits of each provider (more drivers spec 5.8). */
+  readonly planLimits: PlanLimitRows
   /** The approvals of git shell settings (runner spec 5.11). */
   readonly approvedCommands: ApprovedCommandRows
   /** What the runner remembers of its reads of GitHub (event triggers 5.6). */
@@ -1294,6 +1297,7 @@ export function openStore(options: StoreOptions): Store {
   return {
     runnerId: () => id,
     attachments: files,
+    planLimits: planLimitRows(orm),
     approvedCommands: approvedCommandRows(orm, now),
     events: eventRows(orm, now),
     eventReads: eventReadRows(orm),

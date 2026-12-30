@@ -702,7 +702,7 @@ function ShellBody() {
       foot: <UpdateRow />,
       // The quota of the plan week, beside Settings (settings dialog spec
       // 5.2). Nothing with no sample.
-      quota: <QuotaButton />,
+      quota: <QuotaButton provider={openThread?.summary.provider} />,
       openArchived: () => {
         paletteActions.archived?.()
       },
@@ -795,7 +795,12 @@ function ShellBody() {
                   {...sidebarProps}
                   slots={{
                     ...sidebarProps.slots,
-                    quota: <QuotaButton onOpen={closeSheet} />,
+                    quota: (
+                      <QuotaButton
+                        provider={openThread?.summary.provider}
+                        onOpen={closeSheet}
+                      />
+                    ),
                   }}
                   onSearch={() => {
                     closeSheet()

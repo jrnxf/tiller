@@ -86,7 +86,7 @@ export function makeCodexAsk(options: {
       signal.addEventListener("abort", stop, { once: true })
       void live.exited.then(() => answer.reject(new Error("Codex exited.")))
       if (live.pid === undefined) throw new Error("Codex CLI did not start.")
-      const refused = await checkCodex(live, { experimentalApi: true })
+      const { refused } = await checkCodex(live, { experimentalApi: true })
       if (refused !== null) throw new NoReader(refused.reason)
       // Only an isolated thread has no tool, no MCP server and none of the
       // owner's instructions. Codex takes it with these fields and no config.
