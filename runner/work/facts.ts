@@ -19,6 +19,7 @@ import {
   changedSince,
   dirtyIn,
   isTree,
+  leftBehind,
   looseSince,
   madeIn,
   pathsOf,
@@ -237,6 +238,13 @@ async function readRepo(
   const foreign = await foreignOf(repo, oldest, asked, treeOf)
   for (const sha of around.taken()) foreign.add(sha)
 
+  /** The commits that a switch left on no branch, when some are gone. */
+  const leftOf = async (found: ReadonlyMap<string, CommitPlace>) =>
+    [...found.values()].some(({ place }) => place === "gone")
+      ? await leftBehind(repo, [repo.own, ...ours])
+      : new Set<string>()
+  const wasLeft = await leftOf(places)
+
   // What a reset, a rewrite or a `stash pop` took out frees its files: they
   // can be changes again.
   const inStash = new Set(stash.map(({ sha }) => sha))
@@ -251,6 +259,7 @@ async function readRepo(
         // branch that is not there any more had it, and now nothing has.
         const lost =
           one.place === "lost" ||
+          wasLeft.has(one.sha) ||
           (one.ref === undefined ? one.place === "remote" : !refs.has(one.ref))
         if (lost) return [{ ...one, place: "lost" as const }]
         free.push(one.sha)
@@ -376,12 +385,14 @@ async function readRepo(
 
   const wanted = new Set(next.flatMap((o) => o.found.map(({ sha }) => sha)))
   const newPlaces = await placesOf(repo, [...wanted], around.mergedHeads)
+  const isLeft = await leftOf(newPlaces)
   return next.map(({ one, commits, found, facts }) => {
     const all = [
       ...commits,
       ...found.flatMap((commit) => {
         const now = newPlaces.get(commit.sha)
-        return now === undefined || now.place === "gone"
+        return now === undefined ||
+          (now.place === "gone" && !isLeft.has(commit.sha))
           ? []
           : [placed(commit, now)]
       }),

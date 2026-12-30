@@ -182,6 +182,49 @@ export async function madeIn(tree: Tree): Promise<SeenCommit[]> {
   return [...made.values()].toReversed()
 }
 
+/** A switch away from a `HEAD` on no branch. */
+const LEFT = /^checkout: moving from ([0-9a-f]{40,64}) to /
+
+/**
+ * The commits that a switch left on no branch: `HEAD` was at them, and now no
+ * ref holds them. Nobody threw them away, as a reset or an amend does.
+ */
+export async function leftBehind(
+  repo: Repo,
+  trees: readonly Tree[],
+): Promise<Set<string>> {
+  const tips: string[] = []
+  for (const tree of trees) {
+    if (tree.head === null) continue
+    for (const said of await lines(tree.path, [
+      "log",
+      "--walk-reflogs",
+      "--no-show-signature",
+      `--max-count=${REFLOG_CAP}`,
+      "--format=%gs",
+      "HEAD",
+      "--",
+    ])) {
+      tips.push(...(LEFT.exec(said)?.slice(1) ?? []))
+    }
+  }
+  if (tips.length === 0) return new Set()
+  return new Set(
+    await lines(
+      repo.top,
+      [
+        "rev-list",
+        "--ignore-missing",
+        "--stdin",
+        "--not",
+        "--remotes",
+        ...localRefs(repo),
+      ],
+      input([...new Set(tips)]),
+    ),
+  )
+}
+
 /** When git wrote a commit to the disk, in ms, or 0 for one in a pack. */
 export async function writtenAt(repo: Repo, sha: string): Promise<number> {
   const file = join("objects", sha.slice(0, 2), sha.slice(2))

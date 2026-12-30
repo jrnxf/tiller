@@ -434,3 +434,24 @@ test("a turn that starts and ends during a read is not lost", async () => {
   })
   await it.until("a", { ...known, unpushed: 1 })
 })
+
+test("a commit on no branch is not pushed after a switch away", async () => {
+  const folder = clone()
+  const it = setup({ a: { folder }, b: { folder } })
+  await it.turn("a", () => {
+    git(folder, ["checkout", "-q", "--detach"])
+    commit(folder, "b.txt", "b\n")
+    git(folder, ["checkout", "-q", "topic"])
+  })
+  await it.until("a", { ...known, unpushed: 1 })
+  // The same commit on a branch takes its place.
+  await scheduler.wait(1_000)
+  await it.turn("b", () => {
+    git(folder, ["checkout", "-q", "--detach"])
+    const sha = commit(folder, "c.txt", "c\n")
+    git(folder, ["checkout", "-q", "topic"])
+    git(folder, ["cherry-pick", sha])
+    git(folder, ["push", "-q", "origin", "topic"])
+  })
+  await it.until("b", { ...known, pushed: 1 })
+})
