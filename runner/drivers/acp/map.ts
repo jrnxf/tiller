@@ -175,6 +175,18 @@ export function toolView(call: ToolCall | ToolCallUpdate): ToolView {
   return { name, input }
 }
 
+/**
+ * The exit code of a command that failed, or null. OpenCode calls each
+ * command that ran "completed", and gives its code in the metadata.
+ */
+function exitOf({ kind, rawOutput }: ToolCallUpdate): number | null {
+  const metadata = isObject(rawOutput) ? rawOutput.metadata : null
+  const code = isObject(metadata) ? metadata.exit : null
+  return kind === "execute" && typeof code === "number" && code !== 0
+    ? code
+    : null
+}
+
 // The fields of an update over those of the call so far: an update holds
 // only what changed.
 function merge(
@@ -343,7 +355,9 @@ export function makeAcpMap(options: {
     }
     if (!ends) return out
     tools.delete(call.toolCallId)
-    const isError = status === "failed"
+    const code = exitOf(tool.call)
+    const isError = status === "failed" || code !== null
+    const output = tool.output || stringify(call.rawOutput)
     out.push(
       {
         kind: "event",
@@ -352,7 +366,12 @@ export function makeAcpMap(options: {
           step: tool.step,
           toolUseId: tool.toolUseId,
           isError,
-          output: tool.output || stringify(call.rawOutput),
+          // The last line says how the command ended, as Claude Code writes
+          // it, so its terminal shows the exit code.
+          output:
+            code === null
+              ? output
+              : `${output.replace(/\n$/, "")}\nExit code ${code}`,
         },
       },
       {

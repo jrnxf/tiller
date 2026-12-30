@@ -507,6 +507,49 @@ test("an ACP tool call whose input comes in a later update shows no path", async
   ])
 })
 
+// Bug: OpenCode starts a command with only its folder, so its row said "Run
+// bash". It calls a command that failed "completed", so its row said "exit 0".
+test("a failed OpenCode command shows its command and its exit code", async () => {
+  const record = recordingSink()
+  const write = (status: string, more: object) =>
+    update({
+      sessionUpdate: status === "pending" ? "tool_call" : "tool_call_update",
+      toolCallId: "call-3",
+      kind: "execute",
+      status,
+      ...more,
+    })
+  const { driver } = make(
+    [
+      ...boot(),
+      prompt([
+        write("pending", { title: "bash", rawInput: { cwd: "/home/user" } }),
+        write("in_progress", {
+          title: "bun test",
+          rawInput: { command: "bun test", cwd: "/home/user" },
+        }),
+        write("completed", {
+          content: [
+            { type: "content", content: { type: "text", text: "1 fail\n" } },
+          ],
+          rawOutput: { output: "1 fail\n", metadata: { exit: 3 } },
+        }),
+        say("Done."),
+      ]),
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Run the tests."))
+  await record.ended("turn-1")
+  const events = record.eventsOf("turn-1")
+  expect(events.filter((one) => one.type === "tool.input")).toMatchObject([
+    { input: { command: "bun test" } },
+  ])
+  expect(events.filter((one) => one.type === "tool.result")).toMatchObject([
+    { isError: true, output: "1 fail\nExit code 3" },
+  ])
+})
+
 // Bug: the live output of an OpenCode command stands still after 30,000
 // characters, as OpenCode then sends only the end of it with a mark in front.
 // A content that only changed, as a progress bar does, must show no cut.
