@@ -1106,13 +1106,46 @@ describe("the log search", () => {
           .hits.map((hit) => hit.thread),
       ).toEqual([thread])
     }
-    // A NUL reached SQLite and answered 500. Blank ends and code points
-    // count as the palette counts them.
-    for (const q of ["NE", "x".repeat(201), "ab\0", "  ab  ", "😀😀"]) {
+    // A NUL reached SQLite and answered 500. Blank ends do not count.
+    for (const q of ["", "   ", "x".repeat(201), "ab\0"]) {
       const refused = await search(q)
       expect(refused.status).toBe(400)
       expect(await refused.json()).toMatchObject({ code: "query_invalid" })
     }
+  })
+
+  // The bug: an archived thread was not found by its own title, and a hit of
+  // one named a thread that the reader did not hold.
+  test("the answer carries each archived thread that a title or a message finds", async () => {
+    const h = harness()
+    const thread = crypto.randomUUID()
+    await h.post(
+      `/v1/threads/${thread}/commands`,
+      create(thread, "Write the flag parser."),
+    )
+    await waitFor(
+      () => h.core.threads().find((one) => one.id === thread)?.state === "idle",
+      "the first turn",
+    )
+    await h.post(`/v1/threads/${thread}/commands`, {
+      type: "thread.update",
+      id: crypto.randomUUID(),
+      thread,
+      title: "Command line",
+      archived: true,
+    })
+    const search = async (q: string) => {
+      const found = await h.get(`/v1/search?${new URLSearchParams({ q })}`)
+      const { hits, archived } = searchAnswerSchema.parse(await found.json())
+      return [
+        hits.map((hit) => hit.thread),
+        archived?.map((summary) => summary.id),
+      ]
+    }
+    expect(await search("command")).toEqual([[], [thread]])
+    // One letter finds titles only.
+    expect(await search("c")).toEqual([[], [thread]])
+    expect(await search("parser")).toEqual([[thread], [thread]])
   })
 })
 

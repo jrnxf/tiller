@@ -83,7 +83,7 @@ import type {
   QueuedDraft,
   KeepAwake,
   Receipt,
-  SearchAnswer,
+  SearchHits,
   SearchQuery,
   RunnerSettingsPatch,
   ThreadPlace,
@@ -458,7 +458,7 @@ export type Store = {
    */
   namePlace(thread: string, repository: string): void
   /** The search of log text (thread protocol 5.22). */
-  search(query: SearchQuery): SearchAnswer
+  search(query: SearchQuery): SearchHits
   /** The rows of the attachment store (runner spec 5.16). */
   readonly attachments: AttachmentRows
   /** The repository list, by folder. */

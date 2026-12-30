@@ -31,6 +31,28 @@ export const ThreadViewProvider = Context.Provider
  */
 export const PanelPlaceContext = React.createContext<"side" | "sheet">("side")
 
+/**
+ * The entry that the view opens at, from a hit of the log search: its `seq`,
+ * the draft id when it is a message that the owner sent into a turn, the
+ * words of the search, and the ref of the part that shows it. Null for a view that opens at no entry.
+ */
+export type OpenPlace = {
+  seq: number
+  steer: string | null
+  words: string | undefined
+  part: React.RefObject<HTMLDivElement | null>
+}
+
+export const OpenPlaceContext = React.createContext<OpenPlace | null>(null)
+
+/** The ref for a part that shows the entry of `OpenPlaceContext`. */
+export function usePlaceRef(
+  shows: (place: OpenPlace) => boolean,
+): React.RefObject<HTMLDivElement | null> | undefined {
+  const place = React.useContext(OpenPlaceContext)
+  return place !== null && shows(place) ? place.part : undefined
+}
+
 /** The log of the thread view around the caller, or null outside one. */
 export function useThreadView(): ThreadViewContext | null {
   return React.useContext(Context)
