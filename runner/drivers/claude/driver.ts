@@ -61,10 +61,13 @@ import {
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk"
 import {
+  claudeModeNames,
   EXIT_PLAN_TOOL,
   isStored,
+  KEEP_PLANNING_DENY,
   OWNER_PLAN_DENY,
   questionItemsSchema,
+  type ApprovalOption,
   type JsonObject,
   type QuestionItem,
   type ResultEvent,
@@ -208,6 +211,11 @@ export type ClaudeDriverOptions = {
    * that the agent took by itself, so only this tells them apart.
    */
   ownerMode?: () => string
+  /**
+   * False while an automation or another agent started the turn and the
+   * owner did not steer it, so no owner waits for an answer.
+   */
+  ownerAsks?: () => boolean
   /** The saved data of the thread, from the store. */
   data?: ClaudeData
   /** The query of the SDK. The tests pass a fake that plays recordings. */
@@ -918,6 +926,66 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
             },
           }
 
+  /**
+   * The answers of the card of a plan: one for each mode that can build it,
+   * the first one leads, then "Keep planning". The mode that the owner had
+   * before the agent took plan by itself leads, else "Accept edits". Claude
+   * Code takes bypassPermissions only with a flag at its start: without it,
+   * it runs the plan in `default` (measured on claude 2.1.332).
+   */
+  function planOptions(q: Live): ApprovalOption[] {
+    const modes: PermissionMode[] = ["default", "acceptEdits", "auto"]
+    if (q.bypass) modes.push("bypassPermissions")
+    const own = config.ownerMode?.()
+    const lead = modes.find((mode) => mode === own) ?? "acceptEdits"
+    return [
+      ...[lead, ...modes.filter((mode) => mode !== lead)].map(
+        (mode): ApprovalOption => ({
+          id: `build-${mode}`,
+          label: `Build it (${claudeModeNames[mode]})`,
+          kind: "allow_once",
+          mode,
+        }),
+      ),
+      { id: "keep-planning", label: "Keep planning", kind: "reject_once" },
+    ]
+  }
+
+  /**
+   * The answer of the owner to a plan. An allow alone would build it in
+   * `default`, whatever the thread shows, so the answer names the mode. The
+   * options take that mode at once: the status message that follows is then
+   * no change, and one with another mode still reaches the thread.
+   */
+  function planAnswer(
+    q: Live,
+    reply: ApprovalReply,
+    ask: ApprovalAsk,
+    input: Record<string, unknown>,
+    toolUseID: string,
+  ): PermissionResult {
+    const { answer } = reply
+    const mode =
+      typeof answer === "string"
+        ? undefined
+        : ask.options?.find((option) => option.id === answer.option)?.mode
+    if (mode === undefined || !isClaudeMode(mode)) {
+      return {
+        behavior: "deny",
+        message: reply.note ?? KEEP_PLANNING_DENY,
+        toolUseID,
+      }
+    }
+    q.options = { ...q.options, mode }
+    q.prePlan = undefined
+    return {
+      behavior: "allow",
+      updatedInput: input,
+      updatedPermissions: [{ type: "setMode", mode, destination: "session" }],
+      toolUseID,
+    }
+  }
+
   const canUseTool =
     (q: Live): CanUseTool =>
     async (toolName, input, options) => {
@@ -938,11 +1006,15 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         }
       }
       if (toolName === ASK_TOOL) return question(turn, input, options)
-      // The setting never goes past the plan mode that the owner set, so an
-      // approved ExitPlanMode would change nothing. Claude Code takes a
-      // deny of it as "keep planning". A plan that the agent took by itself
-      // still asks: options with no mode follow only plan, the owner mode not.
-      if (toolName === EXIT_PLAN_TOOL && config.ownerMode?.() === PLAN_MODE) {
+      const exitsPlan = toolName === EXIT_PLAN_TOOL
+      // An automation or another agent that asked for a plan gets it as text:
+      // it must not wait for a card. A plan mode that the agent took by itself
+      // still asks.
+      if (
+        exitsPlan &&
+        config.ownerMode?.() === PLAN_MODE &&
+        config.ownerAsks?.() === false
+      ) {
         return {
           behavior: "deny",
           message: OWNER_PLAN_DENY,
@@ -956,6 +1028,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           options,
           turn.steps.get(options.toolUseID) ?? null,
         )
+        if (exitsPlan) ask.options = planOptions(q)
         // An interrupt aborts the signal of an open question (measured on
         // claude 2.1.332, `./fake-query.ts`), so an ask that waits in the
         // lane of the thread behind a stop gets a deny at once.
@@ -963,7 +1036,9 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           sink.approval(turn.id, ask),
           options.signal,
         )
-        return permission(reply, input, options.toolUseID)
+        return exitsPlan
+          ? planAnswer(q, reply, ask, input, options.toolUseID)
+          : permission(reply, input, options.toolUseID)
       } catch (error) {
         // A refused ask names its cause, so the agent does not try the same
         // call again.
