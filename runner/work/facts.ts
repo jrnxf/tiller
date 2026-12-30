@@ -187,7 +187,18 @@ async function readRepo(
       mine(one) && one.place !== "merged" ? one.sha : [],
     ),
   )
-  const places = await placesOf(repo, [...new Set(known)], around.merged)
+  const pushes = new Map(
+    asked.flatMap(({ facts }) =>
+      facts.commits.flatMap(({ push, ...one }) =>
+        mine(one) && push !== undefined
+          ? [[`${push.ref} ${push.sha}`, push] as const]
+          : [],
+      ),
+    ),
+  )
+  const find = (shas: Iterable<string>) =>
+    placesOf(repo, [...new Set(shas)], around.merged, [...pushes.values()])
+  const places = await find(known)
   const still =
     turns === null &&
     asked.every(
@@ -384,8 +395,8 @@ async function readRepo(
     }),
   )
 
-  const wanted = new Set(next.flatMap((o) => o.found.map(({ sha }) => sha)))
-  const newPlaces = await placesOf(repo, [...wanted], around.merged)
+  const wanted = next.flatMap((o) => o.found.map(({ sha }) => sha))
+  const newPlaces = await find(wanted)
   const isLeft = await leftOf(newPlaces)
   return next.map(({ one, commits, found, facts }) => {
     const all = [
@@ -489,11 +500,15 @@ async function seenIn(
 }
 
 /** It keeps the last remote ref that had it, also when that one is gone. */
-function placed(one: Commit, { place, ref = one.ref }: CommitPlace): Commit {
+function placed(
+  { push: _, ...one }: Commit,
+  { place, ref = one.ref, push }: CommitPlace,
+): Commit {
   return {
     ...one,
     place: place === "gone" ? "lost" : place,
     ...(ref === undefined ? {} : { ref }),
+    ...(push === undefined ? {} : { push }),
   }
 }
 

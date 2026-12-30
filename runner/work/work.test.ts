@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { scheduler } from "node:timers/promises"
 
+import { pushBranch } from "../github/git"
 import { makeWork, type Work, type WorkThread } from "./work"
 
 import type { ThreadGitWork } from "@jrnxf/tiller/chat/protocol"
@@ -476,4 +477,29 @@ test("a squash merge after a merge on GitHub is safe, and a later commit is not"
   await it.until("a", { ...known, pushed: 1 })
   await it.turn("a", () => commit(folder, "c.txt", "c\n"))
   await it.until("a", { ...known, pushed: 1, unpushed: 1 })
+})
+
+test("a push by the app is still a push after a restart", async () => {
+  const folder = clone()
+  const it = setup({ a: { folder } })
+  await it.turn("a", () => commit(folder, "b.txt", "b\n"))
+  await it.until("a", { ...known, unpushed: 1 })
+  await it.work().during("a", () =>
+    pushBranch({
+      folder,
+      data: join(folder, "../data"),
+      url: join(folder, "../remote.git"),
+      branch: "topic",
+      checkedBase: () => Promise.resolve("main"),
+    }),
+  )
+  await it.until("a", { ...known, pushed: 1 })
+  // Another branch, so the runner knows the push from its facts alone.
+  git(folder, ["checkout", "-q", "-b", "next"])
+  it.restart()
+  await scheduler.wait(300)
+  await it.until("a", { ...known, pushed: 1 })
+  // A fetch that finds the branch without the commit ends that.
+  git(folder, ["push", "-q", "-f", "origin", "main:topic"])
+  await it.until("a", { ...known, unpushed: 1 })
 })

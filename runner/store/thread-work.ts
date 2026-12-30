@@ -35,6 +35,18 @@ const workFacts = z.object({
       place: z.enum(["merged", "remote", "local", "lost"]),
       /** The remote ref that had it at the last read. */
       ref: z.string().optional(),
+      /**
+       * The push of the runner that brought it to the remote. That one writes
+       * no remote ref, so it counts while `ref` is still at `was`, its commit
+       * before the push, or null for no ref.
+       */
+      push: z
+        .object({
+          sha: z.string(),
+          ref: z.string(),
+          was: z.string().nullable(),
+        })
+        .optional(),
       repo,
       /** Another thread worked at the same time, so it can be of that one. */
       shared: z.boolean(),

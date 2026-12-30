@@ -17,6 +17,7 @@ import { pushedHead } from "../github/git"
 import { locate, noFilters, refsOf } from "../thread/changes"
 import { readNul } from "../worktrees/git"
 
+import type { WorkFacts } from "../store/thread-work"
 import type { MergedWork } from "../watch/watch"
 
 /** The longest time of one git call of a read, in ms. */
@@ -434,12 +435,18 @@ export async function reachedOnlyBy(
 export type CommitPlace = {
   place: "merged" | "remote" | "local" | "gone"
   ref?: string
+  /** The push of the runner that holds it, when no remote ref does. */
+  push?: Push
 }
+
+type Push = NonNullable<WorkFacts["commits"][number]["push"]>
 
 export async function placesOf(
   repo: Repo,
   shas: readonly string[],
   merged: MergedWork,
+  /** The pushes of the runner that the last read knew. */
+  before: readonly Push[],
 ): Promise<Map<string, CommitPlace>> {
   const { top, commonDir } = repo
   const places = new Map<string, CommitPlace>()
@@ -448,15 +455,14 @@ export async function placesOf(
   // GitHub says it of these by name, also when this machine never got the
   // last commit of the branch.
   const taken = new Set([...merged.heads, ...merged.commits])
+  const asked = [...shas, ...heads, ...before.map(({ sha }) => sha)]
   // A commit that `git gc` took out is in no answer of `rev-list`.
   const looked = await lines(
     top,
     ["cat-file", "--batch-check=%(objecttype)"],
-    input([...shas, ...heads]),
+    input(asked),
   )
-  const isCommit = new Set(
-    [...shas, ...heads].filter((_, at) => looked[at] === "commit"),
-  )
+  const isCommit = new Set(asked.filter((_, at) => looked[at] === "commit"))
   const there = shas.filter((sha) => isCommit.has(sha))
   const refs = await refsOf(top, AbortSignal.timeout(CALL_LIMIT_MS))
   const pushed =
@@ -467,6 +473,17 @@ export async function placesOf(
           refs.current.replace(/^refs\/heads\//, ""),
           refs.remote.sha,
         )
+  // The runner forgets its pushes when it stops, and the facts keep them.
+  const pushes: Push[] =
+    pushed === null || refs.remote === null
+      ? []
+      : [{ sha: pushed, ref: refs.remote.ref, was: refs.remote.sha }]
+  const newest = pushes[0]?.ref
+  const now = before.length === 0 ? null : await remoteRefs(top)
+  for (const push of before) {
+    if (push.ref === newest || !isCommit.has(push.sha)) continue
+    if ((now?.get(push.ref) ?? null) === push.was) pushes.push(push)
+  }
   const base = refs.base?.ref
   const final = [
     ...(base?.startsWith("refs/remotes/") === true ? [base] : []),
@@ -477,7 +494,7 @@ export async function placesOf(
     await outside(
       top,
       [...open],
-      ["--remotes", ...(pushed === null ? [] : [pushed])],
+      ["--remotes", ...new Set(pushes.map(({ sha }) => sha))],
     ),
   )
   const free = new Set(await outside(top, [...loose], localRefs(repo)))
@@ -485,6 +502,14 @@ export async function placesOf(
     top,
     [...open].filter((sha) => !loose.has(sha)),
   )
+  const byPush = new Map<string, Push>()
+  for (const push of pushes) {
+    const rest = [...open].filter(
+      (sha) => !loose.has(sha) && !names.has(sha) && !byPush.has(sha),
+    )
+    const others = new Set(await outside(top, rest, [push.sha]))
+    for (const sha of rest) if (!others.has(sha)) byPush.set(sha, push)
+  }
   for (const sha of shas) {
     if (taken.has(sha)) places.set(sha, { place: "merged" })
     else if (!isCommit.has(sha) || free.has(sha)) {
@@ -492,9 +517,11 @@ export async function placesOf(
     } else if (loose.has(sha)) places.set(sha, { place: "local" })
     else if (open.has(sha)) {
       const ref = names.get(sha)
+      const push = byPush.get(sha)
       places.set(sha, {
         place: "remote",
         ...(ref === undefined ? {} : { ref }),
+        ...(push === undefined ? {} : { push }),
       })
     } else places.set(sha, { place: "merged" })
   }
@@ -521,9 +548,17 @@ async function remoteNames(
   return names
 }
 
-/** The names of the remote refs. */
-export async function remoteRefs(top: string): Promise<Set<string>> {
-  return new Set(
-    await lines(top, ["for-each-ref", "--format=%(refname)", "refs/remotes"]),
+/** The remote refs, each with its commit. */
+export async function remoteRefs(top: string): Promise<Map<string, string>> {
+  const found = await lines(top, [
+    "for-each-ref",
+    "--format=%(objectname) %(refname)",
+    "refs/remotes",
+  ])
+  return new Map(
+    found.map((line) => {
+      const [sha, ref] = split(line)
+      return [ref, sha]
+    }),
   )
 }
