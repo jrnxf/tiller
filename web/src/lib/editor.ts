@@ -87,6 +87,22 @@ export async function openInEditor(
 }
 
 /**
+ * Shows the folder of a thread in Finder, for its project. The main process
+ * takes the folder from the runner. The app used last stays.
+ */
+export async function showProjectFolder(thread: string): Promise<void> {
+  if (shell === undefined) return
+  const result = await shell
+    .openInEditor({ thread, editor: "finder" })
+    .catch(() => ({ ok: false as const, code: "failed" }))
+  if (result.ok) return
+  toast.add({
+    title: "Could not open the folder",
+    description: REFUSALS[result.code] ?? "Nothing opened.",
+  })
+}
+
+/**
  * The apps and the open call of one thread. `current` is the app of the
  * main button. It follows the choice of the menu at once.
  */

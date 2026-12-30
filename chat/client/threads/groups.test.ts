@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test"
 
-import { groupByPlace, moveGroup, orderGroups, shortNames } from "./groups"
+import {
+  groupByPlace,
+  groupStartOf,
+  moveGroup,
+  orderGroups,
+  shortNames,
+} from "./groups"
 import { summary } from "./summaries.fixtures"
 
 import type { ListThread } from "./join"
@@ -63,4 +69,33 @@ test("a short name keeps its owner when another project has the same name", () =
   expect([
     ...shortNames(groups("example/a", "other/A", "example/b")).values(),
   ]).toEqual(["example/a", "other/A", "b"])
+})
+
+// Bug: "New thread in" a project starts in the worktree of its last thread,
+// among the changes of that thread, and not in the project.
+test("a new thread of a project starts in its main checkout, on its machine", () => {
+  const place = { repository: "example/a", folder: "/home/user/trees/fix" }
+  const [group] = groupByPlace([
+    // This one names no folder, so it says nothing.
+    {
+      source: "home",
+      place: "mac",
+      summary: summary({ place: { repository: "example/a" } }),
+    },
+    {
+      source: "server",
+      place: "mac",
+      summary: summary({
+        place: {
+          ...place,
+          worktree: { main: "/home/user/a", base: "main" },
+        },
+      }),
+    },
+  ])
+  expect(group && groupStartOf(group)).toEqual({
+    source: "server",
+    folder: "/home/user/a",
+    repository: "example/a",
+  })
 })
