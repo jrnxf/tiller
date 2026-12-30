@@ -3,10 +3,13 @@
 // environment. Each driver gives its raw output to this one place, so one
 // set of limits and one redact hold for each agent.
 
-import { scrubValues, secretsOf } from "./scrub"
-import { plainText, unfinishedAt } from "./terminal-text"
+import {
+  plainText,
+  unfinishedAt,
+  type ToolOutputEvent,
+} from "@jrnxf/tiller/chat/protocol"
 
-import type { ToolOutputEvent } from "@jrnxf/tiller/chat/protocol"
+import { scrubValues, secretsOf } from "./scrub"
 
 import type { DriverSink } from "../queue/types"
 

@@ -1,5 +1,6 @@
 // The end of the output of a background task, from the file that Claude Code
 // writes for it. The thread shows it in the row of the task.
+import { plainText } from "@jrnxf/tiller/chat/protocol"
 import {
   closeSync,
   constants,
@@ -11,7 +12,6 @@ import {
 import { basename, isAbsolute } from "node:path"
 
 import { scrubSecrets } from "../scrub"
-import { plainText } from "../terminal-text"
 
 /** The most bytes of an output that an entry keeps: the end says how it went. */
 export const TASK_OUTPUT_MAX = 16 * 1024

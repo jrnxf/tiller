@@ -77,6 +77,13 @@ describe("terminalView", () => {
     ])
   })
 
+  // Bug: the live output of a command is plain, and at the end of the command
+  // the color codes and each state of a progress bar came into the text.
+  test("shows the final output with no terminal codes", () => {
+    const output = "\u001b[32m(pass)\u001b[0m one\n10%\r55%\r100%\r\ndone\n"
+    expect(terminalView(tool({ output })).head).toBe("(pass) one\n100%\ndone")
+  })
+
   // Bug: the owner reads a long output as complete, with the cut line of the
   // model lost in the middle of 30 000 characters.
   test("splits a long output at the cut that the runner made", () => {

@@ -6,6 +6,7 @@
 import {
   cdFolder,
   commandOf,
+  plainText,
   stripCd,
   toolArgument,
   type Json,
@@ -158,7 +159,7 @@ export function terminalView(step: StreamStep): TerminalView {
       text,
     }
   }
-  const { end, output } = resultParts(step.output)
+  const { end, output } = resultParts(plainText(step.output))
   const cut = cutLine.exec(output)
   if (cut === null) {
     return {
