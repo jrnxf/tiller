@@ -1266,12 +1266,23 @@ function NewThreadPage({
   // The words that "Send as a file" put up. They stay for the steps between
   // Send and the start (the trust and the setup dialog), and for a retry.
   const [words, setWords] = React.useState<WordsFile | null>(null)
-  // An upload before a send takes time, and an edit in that time must not
-  // go lost. A page that closes stops it.
-  const draftNow = React.useRef({ text, files })
+  // What the owner picked. A default is not in it: one that loads during a send
+  // is no change of the owner.
+  const ownPicks = JSON.stringify([
+    machine,
+    folder,
+    ownPick,
+    providerId,
+    wantedMode,
+    picks.lastModels,
+    picks.lastEfforts,
+  ])
+  // An upload or a read before a send takes time, and an edit or a pick in that
+  // time must not go lost. A page that closes stops it.
+  const draftNow = React.useRef({ text, files, ownPicks })
   React.useEffect(() => {
-    draftNow.current = { text, files }
-  }, [text, files])
+    draftNow.current = { text, files, ownPicks }
+  }, [text, files, ownPicks])
   const upload = React.useRef<AbortController | null>(null)
   React.useEffect(() => () => upload.current?.abort(), [])
 
@@ -1336,7 +1347,7 @@ function NewThreadPage({
 
   /**
    * Runs an upload or a read before a send, with Send in its sending state.
-   * False: it failed, the draft changed meanwhile, or the page closed.
+   * False: it failed, the draft or a pick changed meanwhile, or the page closed.
    */
   async function putFirst(
     put: (signal: AbortSignal) => Promise<string | null>,
@@ -1352,7 +1363,9 @@ function NewThreadPage({
     const after = draftNow.current
     const reason =
       failed ??
-      (after.text !== before.text || !sameFiles(after.files, before.files)
+      (after.text !== before.text ||
+      after.ownPicks !== before.ownPicks ||
+      !sameFiles(after.files, before.files)
         ? "The message changed before it went. Send it again."
         : null)
     if (reason !== null) setError(reason)
