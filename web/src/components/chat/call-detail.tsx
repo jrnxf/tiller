@@ -43,7 +43,8 @@ export function callTerminal(step: StreamStep) {
 /**
  * True when the call shows in its terminal block: live, then with its
  * result, and with what came when the run ended before it. A failed call
- * and a dropped call have no command result, so they show as any tool.
+ * has no command result, so it shows as any tool. So does a dropped call,
+ * except one whose live output is here: it keeps that output.
  */
 export function inTerminal(step: StreamStep): boolean {
   return (
@@ -51,7 +52,8 @@ export function inTerminal(step: StreamStep): boolean {
     !showsError(step) &&
     (step.output !== null ||
       step.status === "running" ||
-      step.status === "stopped")
+      step.status === "stopped" ||
+      (step.liveOutput ?? "") !== "")
   )
 }
 

@@ -144,6 +144,13 @@ function resultParts(text: string): { end: TerminalEnd; output: string } {
 // An output ends with a line end. The block needs no empty last line.
 const withoutLineEnd = (text: string) => text.replace(/\n$/, "")
 
+// How a call with no result ended. A dropped call says nothing: Codex can end
+// its turn while the command goes on.
+const liveEnds: Partial<Record<StreamStep["status"], "running" | "stopped">> = {
+  running: "running",
+  stopped: "stopped",
+}
+
 /** The terminal block of a tool step: live while it runs, then its result. */
 export function terminalView(step: StreamStep): TerminalView {
   const command = stripCd(commandOf(step.input))
@@ -151,7 +158,7 @@ export function terminalView(step: StreamStep): TerminalView {
     const text = step.liveOutput ?? ""
     return {
       command,
-      end: { kind: step.status === "running" ? "running" : "stopped" },
+      end: { kind: liveEnds[step.status] ?? "unknown" },
       head: withoutLineEnd(text),
       tail: null,
       cut: step.liveCut ? { at: "start" } : null,
