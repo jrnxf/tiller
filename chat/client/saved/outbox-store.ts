@@ -321,6 +321,16 @@ async function apply(
   await commands.put({ ...row, order })
 }
 
+/**
+ * The newer one of a row of the database and an edit of it. With no locks,
+ * another page can move the edit and send the row, and the edit still shows
+ * here for a moment. So a row that waits never loses a send.
+ */
+const newer = (row: OutboxRow | undefined, edit: OutboxRow | null) =>
+  row !== undefined && edit?.state === "waiting" && row.starts > edit.starts
+    ? row
+    : edit
+
 /** The rows of some addresses, with the edits over them. */
 const over = (
   rows: readonly OutboxRow[],
@@ -328,7 +338,8 @@ const over = (
   bases: readonly string[],
 ) => {
   const byId = new Map(rows.map((row) => [row.id, row]))
-  for (const { id, row } of edits) {
+  for (const { id, row: edit } of edits) {
+    const row = newer(byId.get(id), edit)
     if (row === null) byId.delete(id)
     else byId.set(id, row)
   }
@@ -405,16 +416,18 @@ export function openOutboxStore({
       const bases = from === undefined ? [base] : [base, from]
       return step(async () => {
         if (ended) return false
-        const waiting = besideAt(bases)
+        let waiting: Beside[] = []
         try {
           const rows = await database.write(async (commands) => {
             const all = await commands.getAll()
+            // Not before: with no locks, another page can move them.
+            waiting = besideAt(bases)
             const edits = work(over(all, waiting, bases), new Set())
             // A clear came first, and its delete does not see a later row.
             if (edits === null || ended) return null
             const byId = new Map(all.map((row) => [row.id, row]))
             for (const { id, row } of waiting) {
-              await apply(commands, byId, id, row)
+              await apply(commands, byId, id, newer(byId.get(id), row))
             }
             for (const { row, gone } of edits) {
               await apply(commands, byId, row.id, gone ? null : row)

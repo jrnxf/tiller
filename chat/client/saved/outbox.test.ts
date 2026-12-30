@@ -519,6 +519,33 @@ test("one slow read hid my message, and a newer one went first", async () => {
   page.close()
 }, 15_000)
 
+test("a tab with no locks said that it took back a message that ran", async () => {
+  const mac = machineOf("unlocked")
+  const options = { ...mac, storage: memoryStorage(), locks: null }
+  // One tab opens the database after the other one sent its message.
+  let answer = () => {}
+  const opened = new Promise<void>((resolve) => (answer = resolve))
+  const { open } = indexedDB
+  indexedDB.open = (...args) => answerLate(open.apply(indexedDB, args), opened)
+  const late = openOutbox(options)
+  const sent = late.send(message("ship it", "one"), mac.id)
+  indexedDB.open = open
+
+  let letIn = () => {}
+  mac.door = new Promise((resolve) => (letIn = resolve))
+  const page = openOutbox(options)
+  page.wake()
+  await until(() => page.snapshot().rows[0]?.starts === 1)
+  answer()
+  await late.ready
+  const { rows } = page.snapshot()
+  expect(await late.takeBack(idOf(rows, "ship it"))).toBe(false)
+  letIn()
+  await sent
+  expect(mac.turns).toEqual(["ship it"])
+  for (const one of [late, page]) one.close()
+})
+
 test("the app said that a message was safe, and no storage had it", async () => {
   const mac = machineOf("nowhere")
   const storage = {
