@@ -21,7 +21,7 @@ Goal: a new thread that the owner leaves before the send stays in the thread lis
 2. **The device keeps the bytes, not the runner.** When a draft opens, its files go up again. So the 24h limit of the runner takes no file from a draft.
 3. **A failed upload never removes a file of a draft.** The machine can be off when the draft opens. The file stays with its reason, and Send tries again.
 4. **A new thread is always a fresh one.** "New thread" while a draft is open leaves that draft in the list.
-5. **The picks are saved as the page shows them:** the machine, the folder, the provider, the model, the effort and the mode. A later pick in another thread does not change a draft. Opening a draft does not change the last picks of the owner.
+5. **The picks are saved as the page shows them:** the machine, the folder, the provider, the model, the effort and the mode. A new thread page with no pick of its own follows the last picks, so a pick in Settings shows on the open page. It stops at a pick on the page, and during a send, so a send that waits or goes again keeps its model. A draft that opens keeps its model. Opening a draft does not change the last picks of the owner.
 6. **The draft has an address:** the search parameter `draft` on `/` and on `/threads/new`. A reload opens it again. The address comes with the first content, in place of the entry in the history, and the page does not mount again for it.
 7. **Discard asks nothing.** A toast says "Draft discarded" with "Undo" for 5s.
 8. **No limit on the number of drafts.** A limit would drop words of the owner with no notice.

@@ -22,6 +22,7 @@ import {
   newThreadModelPick,
   newThreadModePick,
   lastModel,
+  pagePicks,
   placeOf,
   providerIn,
   newThreadProviderPick,
@@ -44,8 +45,6 @@ import {
   type SettingsPort,
   type Starter,
   type UnsentFields,
-  type UnsentThread,
-  withLastModel,
 } from "@jrnxf/tiller/chat/client"
 import {
   plainFiles,
@@ -767,6 +766,9 @@ type Steps = { id: string; setup: RepositorySetup }
 /** The owner trusts the folder of a send. `steps`: what the send asks next. */
 type Trusted = { steps: Steps | null }
 
+/** `trusted`: the owner answered the trust dialog already. */
+type SendOptions = { asFile?: boolean; trusted?: Trusted }
+
 /**
  * The providers for a folder. Its settings can name another default model, and
  * a worktree takes the settings of the main checkout.
@@ -880,15 +882,6 @@ export function ProtocolNewThreadPage(page: PageProps) {
   )
 }
 
-/** The settings, with the model of a draft as the last pick of its provider. */
-function picksOf(settings: SettingsPort, kept: UnsentThread | null) {
-  const saved = settings.read()
-  const { provider = null, model = null, effort } = kept ?? {}
-  return provider === null || model === null
-    ? saved
-    : withLastModel(saved, provider, model, effort ?? undefined)
-}
-
 function OnRunner({ down, ...page }: PageProps & Opened) {
   const facts = useRunnerFacts({ ...page, down, away: false })
   return (
@@ -912,7 +905,7 @@ function OnMachines({
   // A machine that is off runs the model of the draft too.
   const [guessFrom] = React.useState<SettingsPort>(() => ({
     ...settings,
-    read: () => picksOf(settings, kept),
+    read: pagePicks(settings, kept).read,
   }))
   const { machine, client, facts } = useDoorFacts({
     client: home,
@@ -990,11 +983,13 @@ function NewThreadPage({
   const away = facts.runner?.away === true
   const summaries = facts.summariesOf(runner)
   const navigate = useNavigate()
-  const saved = React.useSyncExternalStore(settings.subscribe, settings.read)
-
-  // The picks of this page. A pick elsewhere does not change them, and a draft
-  // that opens does not change the last picks of the owner.
-  const [picks, setPicks] = React.useState(() => picksOf(settings, draft))
+  // The model picks follow the store, so a pick in Settings shows here at once.
+  // They stop at a pick of this page, at a draft with a model, and at a send.
+  const [modelPicks] = React.useState(() => pagePicks(settings, draft))
+  const picks = React.useSyncExternalStore(
+    modelPicks.subscribe,
+    modelPicks.read,
+  )
 
   const [text, setTextState] = React.useState(() =>
     draft === null ? "" : openingText(draft),
@@ -1194,7 +1189,7 @@ function NewThreadPage({
     setPickedMode(null)
   }
   const mode = provider
-    ? (pickedMode ?? repositoryMode(saved, item?.repository, provider))
+    ? (pickedMode ?? repositoryMode(picks, item?.repository, provider))
     : null
   const providerPick = provider
     ? newThreadProviderPick(providers, provider)
@@ -1235,8 +1230,7 @@ function NewThreadPage({
         : newThreadModelPick(provider, model, modelPick.effort?.value).effort
             ?.value
     pickShown()
-    setPicks((now) => withLastModel(now, provider.id, model, effort))
-    settings.write(withLastModel(settings.read(), provider.id, model, effort))
+    modelPicks.pick(provider.id, model, effort)
   }
   const reason =
     provider?.ready === false
@@ -1483,17 +1477,28 @@ function NewThreadPage({
     return new Promise((answer) => setSettingUp({ ...steps, answer }))
   }
 
+  /** A send of the page. What it shows at the press stays until it ends. */
+  async function send(options?: SendOptions) {
+    if (!latest.current.ready) return
+    modelPicks.hold()
+    try {
+      await runSend(options)
+    } finally {
+      // A send with no answer goes again as it is.
+      if (page.retry() === null) modelPicks.release()
+    }
+  }
+
   /**
    * Each send of the page. It does all its waits: the trust, the uploads, the
    * branch when no chip shows, and the setup. After the last wait, it compares
    * the message with the one at the press, and it starts the thread or says why
-   * not. A new wait goes before that compare. `trusted`: the owner answered the
-   * trust dialog already.
+   * not. A new wait goes before that compare.
    */
-  async function send({
+  async function runSend({
     asFile = false,
     trusted: answered,
-  }: { asFile?: boolean; trusted?: Trusted } = {}) {
+  }: SendOptions = {}) {
     const press = latest.current
     const { client, folder: at } = press
     const asksTrust = press.untrusted && answered === undefined
