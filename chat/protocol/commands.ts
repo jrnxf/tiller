@@ -6,6 +6,7 @@
 // receipts of a thread and calls them for each command that it takes.
 import { z } from "zod"
 
+import { folderBranchSchema } from "./folder-branch"
 import { checkReplies, type QuestionView } from "./question"
 import {
   commitShaSchema,
@@ -76,6 +77,22 @@ export const threadCreateSchema = z.looseObject({
     .looseObject({
       branch: z.string().min(1).optional(),
       base: z.string().min(1).optional(),
+    })
+    .optional(),
+  /**
+   * What the branch chip showed at the press of Send, next to `worktree`
+   * (spec 5.27). The runner checks it as the last step before it makes the
+   * thread, and refuses with `place_moved`. With none, it checks nothing.
+   */
+  expects: z
+    .looseObject({
+      /** False: the place was the default, and the owner picked none. */
+      picked: z.boolean(),
+      /**
+       * The branch that the chip named: of the checkout, or its short commit
+       * on a detached head, or the default base of a new worktree.
+       */
+      branch: z.string().optional(),
     })
     .optional(),
 })
@@ -417,6 +434,8 @@ export const refusalSchema = z.looseObject({
   code: z.string(),
   /** A sentence for the owner. */
   message: z.string(),
+  /** With `place_moved`: the answer of `/v1/folder-branch` now. */
+  branch: folderBranchSchema.nullable().optional(),
 })
 export type Refusal = z.infer<typeof refusalSchema>
 
@@ -501,6 +520,11 @@ export const REFUSAL = {
    * folder again, get it too (runner issue 14): the thread stays as it was.
    */
   worktreeFailed: "worktree_failed",
+  /**
+   * The thread would start in another place than `expects` of its
+   * `thread.create` says. The refusal has the `branch` of the folder now.
+   */
+  placeMoved: "place_moved",
   /**
    * `message.send` or `turn.retry` in a thread whose worktree folder is
    * gone: an archive removed it, or the owner did (runner spec 5.12). A

@@ -4794,3 +4794,78 @@ describe("the sections of a parent and its child", () => {
     await waitFor(settled, "the child settles")
   })
 })
+
+// The bugs: the page names a place that it read some seconds ago, and the
+// thread starts on a branch that a terminal switched to, or beside another
+// thread that started in between. Two agents then write over each other.
+test("a thread starts only in the place that the branch chip showed", async () => {
+  const h = harness()
+  const folder = mkdtempSync(join(markableTempdir(), "runner-core-place-"))
+  folders.push(folder)
+  const git = (...args: string[]) => {
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" }
+    const ran = Bun.spawnSync(["git", ...args], { cwd: folder, env })
+    if (!ran.success) throw new Error(ran.stderr.toString())
+  }
+  git("init", "-q", "-b", "main")
+  const author = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
+  git(...author, "commit", "-q", "--allow-empty", "-m", "start")
+  // Each agent takes a while to start, so the starts overlap.
+  h.wrap = (fake) => ({
+    ...fake,
+    start: async (...args) => {
+      await Bun.sleep(50)
+      return fake.start(...args)
+    },
+  })
+  const runner = await h.start()
+  await runner.repositories.add(folder, true)
+  const start = (picked: boolean, branch: string) => {
+    const at = { thread: crypto.randomUUID() }
+    const command = {
+      ...create(at, "Fix it"),
+      place: { folder },
+      expects: { picked, branch },
+    }
+    return runner.command(command)
+  }
+  const moved = (label: string, branch: object) => ({
+    state: "refused",
+    reason: {
+      code: REFUSAL.placeMoved,
+      message: `The place changed to “${label}”. Send it again to start there.`,
+      branch,
+    },
+  })
+
+  // A terminal switched the branch. A pick of the checkout has a branch too.
+  git("switch", "-q", "-c", "feature")
+  const feature = moved("feature", { current: "feature", working: 0 })
+  expect(await start(false, "main")).toMatchObject(feature)
+  expect(await start(true, "main")).toMatchObject(feature)
+  expect(runner.threads()).toEqual([])
+
+  // Two starts at the same time in a free checkout: one of them starts.
+  const both = await Promise.all([
+    start(false, "feature"),
+    start(false, "feature"),
+  ])
+  const busy = moved("New worktree from main", { working: 1 })
+  expect(both.filter(({ state }) => state === "accepted")).toHaveLength(1)
+  expect(both.find(({ state }) => state === "refused")).toMatchObject(busy)
+  expect(runner.threads()).toHaveLength(1)
+
+  // The owner picked the busy checkout, so the thread starts beside the other.
+  expect(await start(true, "feature")).toMatchObject({ state: "accepted" })
+  expect(runner.threads()).toHaveLength(2)
+
+  // An idle thread that starts its next turn makes the checkout busy too.
+  for (const { id, turn } of runner.threads()) {
+    const cancel = { id: crypto.randomUUID(), thread: id, turn: turn ?? "" }
+    await runner.command({ ...cancel, type: "turn.cancel" })
+  }
+  const [idle] = runner.threads()
+  const next = runner.command(send({ thread: idle?.id ?? "" }, "Go on"))
+  expect(await start(false, "feature")).toMatchObject(busy)
+  expect(await next).toMatchObject({ state: "accepted" })
+})

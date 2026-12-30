@@ -16,6 +16,8 @@ import {
 } from "idb"
 import { z } from "zod"
 
+import { branchPickSchema, type BranchPick } from "./branch-chip"
+
 import type { RepositoryItem } from "./new-thread"
 import type { StoragePort } from "./threads"
 
@@ -45,6 +47,8 @@ export type UnsentFields = {
   machine: string
   /** Null: the page had no folder to show. */
   folder: RepositoryItem | null
+  /** The pick of the branch chip. Null: the page picks. */
+  branch: BranchPick | null
   provider: string | null
   model: string | null
   effort: string | null
@@ -136,6 +140,8 @@ const entrySchema = z.object({
       none: z.literal(true).optional(),
     })
     .nullable(),
+  // A draft of an older window has none.
+  branch: branchPickSchema.nullable().default(null),
   provider: z.string().nullable(),
   model: z.string().nullable(),
   effort: z.string().nullable(),
@@ -403,8 +409,17 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
         return
       }
       const at = now()
-      const { text, files, machine, folder, provider, model, effort, mode } =
-        fields
+      const {
+        text,
+        files,
+        machine,
+        folder,
+        branch,
+        provider,
+        model,
+        effort,
+        mode,
+      } = fields
       save(
         id,
         entryFor({
@@ -413,6 +428,7 @@ export function openUnsentStore(options: UnsentStoreOptions): UnsentStore {
           files,
           machine,
           folder,
+          branch,
           provider,
           model,
           effort,

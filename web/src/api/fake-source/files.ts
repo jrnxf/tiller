@@ -8,10 +8,11 @@ import {
   FILE_ROWS_MAX,
   fileQuerySchema,
   type FileRow,
+  type FolderBranch,
 } from "@jrnxf/tiller/chat/protocol"
 
 import { problem, type FakeModule } from "./http"
-import { fakeCommands } from "./store"
+import { fakeCommands, type FakeStore } from "./store"
 
 const FILES_PATH = /^\/v1\/threads\/([^/]+)\/files$/
 
@@ -68,6 +69,25 @@ export const threadHomeModule: FakeModule = {
   },
 }
 
+/** The branch of a folder with no thread yet (protocol 5.27). */
+function branchOf(store: FakeStore, folder: string): FolderBranch {
+  const here = store.summaries().filter(({ place }) => place.folder === folder)
+  const current =
+    here.find(({ place }) => place.branch !== undefined)?.place.branch ?? "main"
+  return {
+    current,
+    base: "main",
+    branches: [...new Set([current, "main", "fix/login-redirect"])].map(
+      (name) => ({ name, ref: `refs/heads/${name}` }),
+    ),
+    working: here.filter(
+      ({ archived, state, tasks = [] }) =>
+        !archived &&
+        (state === "running" || state === "waiting" || tasks.length > 0),
+    ).length,
+  }
+}
+
 /** The answer of a file list for the `q` of the URL. */
 function list(url: URL): Response {
   const q = fileQuerySchema.safeParse(url.searchParams.get("q") ?? "")
@@ -92,6 +112,10 @@ export const filesModule: FakeModule = {
     if (url.pathname === FOLDER_FILES_PATH) return list(url)
     if (url.pathname === "/v1/folder-commands") {
       return Response.json({ commands: fakeCommands })
+    }
+    if (url.pathname === "/v1/folder-branch") {
+      const folder = url.searchParams.get("folder") ?? ""
+      return Response.json({ branch: branchOf(store, folder) })
     }
     const match = FILES_PATH.exec(url.pathname)
     if (match === null) return null

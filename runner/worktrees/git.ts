@@ -147,11 +147,21 @@ function lines(text: string): string[] {
     .filter((line) => line !== "")
 }
 
-/** The last line of what git said, for the message of a failed step. */
+const DUBIOUS = "fatal: detected dubious ownership"
+
+/**
+ * The last line of what git said, for the message of a failed step. For a
+ * folder of another owner that line is a bare command, so the sentence with
+ * the reason comes before it.
+ */
 export function lastLine(done: Done): string {
+  const said = lines(done.err)
+  const owner = said.findIndex((line) => line.startsWith(DUBIOUS))
+  if (owner !== -1) {
+    const [reason = "", ...fix] = said.slice(owner)
+    return [`${reason.replace("fatal:", "Git")}.`, ...fix].join(" ")
+  }
   return (
-    lines(done.err).at(-1) ??
-    lines(done.out).at(-1) ??
-    `git exited with ${done.code}.`
+    said.at(-1) ?? lines(done.out).at(-1) ?? `git exited with ${done.code}.`
   )
 }

@@ -28,6 +28,8 @@ const remarkPluginsWithBreaks = [...remarkPlugins, remarkBreaks]
 // in the text stays text: with no rehype-raw in the plugins, streamdown
 // turns it into text.
 //
+// A closed Mermaid block goes to DiagramContext, when the app gives one.
+//
 // Each element streamdown styles itself is a plain element here. Its own
 // elements add copy and download buttons, a Shiki code view, Mermaid and a
 // link dialog, and they need its Tailwind classes. The app keeps its own
@@ -59,7 +61,7 @@ const components: Components = {
   li: "li",
   ol: "ol",
   p: "p",
-  pre: "pre",
+  pre: CodeOrDiagram,
   section: "section",
   strong: "strong",
   sub: "sub",
@@ -79,6 +81,15 @@ const components: Components = {
  */
 export const FileLinkContext = React.createContext<
   ((target: { path: string; line?: number }) => void) | null
+>(null)
+
+/**
+ * Draws the code of a closed Mermaid block. `block` is its code block. The
+ * app gives it (components/diagram), and it must load nothing from the text
+ * either. With no value, the block stays code.
+ */
+export const DiagramContext = React.createContext<
+  ((code: string, block: React.ReactNode) => React.ReactNode) | null
 >(null)
 
 /**
@@ -243,6 +254,7 @@ const markdownProse = cn(
   "[&_hr]:my-6",
   "[&_a]:underline [&_a]:underline-offset-3",
   "[&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-muted [&_:not(pre)>code]:px-1 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:font-mono [&_:not(pre)>code]:text-ui [&_:not(pre)>code]:leading-none",
+  "[&_figure]:my-3",
   "[&_pre]:my-3 [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:bg-subtle [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs [&_pre]:leading-5",
   "[&_table]:w-full [&_table]:border-collapse [&_table]:text-ui",
   "[&_th]:border-b [&_th]:px-2 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium [&_th]:text-muted-foreground",
@@ -311,7 +323,12 @@ const closingFence = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
  * closed, or null for any other block. It reads only a fence at the start
  * of the line. Remark reads every other case.
  */
-function fencedCode(content: string): { fences: string; value: string } | null {
+function fencedCode(content: string): {
+  fences: string
+  value: string
+  /** The block is closed, holds a text, and its language is `mermaid`. */
+  mermaid: boolean
+} | null {
   if (content.includes("\r")) return null
   const lines = content.split("\n")
   const open = /^(`{3,}|~{3,})(.*)$/.exec(lines[0] ?? "")
@@ -331,15 +348,18 @@ function fencedCode(content: string): { fences: string; value: string } | null {
       break
     }
   }
-  if (end === lines.length) {
+  const closed = end < lines.length
+  if (!closed) {
     // An open fence runs to the end of the text, less its last line end.
     if (lines.length > 1 && lines.at(-1) === "") end -= 1
   } else if (lines.slice(end + 1).some((line) => line.trim() !== "")) {
     return null
   }
+  const value = lines.slice(1, end).join("\n")
   return {
     fences: `${lines[0] ?? ""}\n${mark}`,
-    value: lines.slice(1, end).join("\n"),
+    value,
+    mermaid: closed && isMermaid(open?.[2]) && value.trim() !== "",
   }
 }
 
@@ -363,6 +383,75 @@ function endsInCode(text: string): boolean {
     }
   }
   return open !== null
+}
+
+// Which code blocks are a diagram: a fenced block with the language
+// `mermaid`, and only when its fence is closed. The text of an open one still
+// comes, and half a diagram does not parse.
+
+type PlacedNode = Node & {
+  position?: { start: { offset?: number }; end: { offset?: number } }
+}
+
+/** Whether the info string of a fence names the language `mermaid`. */
+function isMermaid(info: string | undefined): boolean {
+  return /^\s*mermaid(?:\s|$)/i.test(info ?? "")
+}
+
+/** Whether the source of a fenced block ends with its closing fence. */
+function isClosed(source: string): boolean {
+  const mark = /^(`{3,}|~{3,})/.exec(source)?.[1]
+  const last = source.split("\n").slice(1).at(-1)
+  if (mark === undefined || last === undefined) return false
+  // In a list or a quote, each line has the marks of its parents first.
+  const close = /^[\s>]*(`{3,}|~{3,})\s*$/.exec(last)?.[1]
+  return (
+    close !== undefined && close[0] === mark[0] && close.length >= mark.length
+  )
+}
+
+function textOf(node: Node): string {
+  return node.type === "text"
+    ? (node.value ?? "")
+    : (node.children ?? []).map(textOf).join("")
+}
+
+/**
+ * The code of the `pre` element `node` when it is a closed Mermaid block, or
+ * null. `source` is the Markdown that the positions of the tree count in.
+ */
+function mermaidBlock(node: unknown, source: string): string | null {
+  const pre = node as PlacedNode | undefined
+  const code = pre?.children?.find((child) => child.tagName === "code")
+  const names = code?.properties?.className
+  if (code === undefined || !Array.isArray(names)) return null
+  if (!names.some((name) => /^language-mermaid$/i.test(String(name)))) {
+    return null
+  }
+  const start = pre?.position?.start.offset
+  const end = pre?.position?.end.offset
+  if (start === undefined || end === undefined) return null
+  if (!isClosed(source.slice(start, end))) return null
+  const text = textOf(code).replace(/\n$/, "")
+  return text.trim() === "" ? null : text
+}
+
+// The Markdown that the positions of the syntax tree count in.
+const Source = React.createContext("")
+
+/**
+ * A code block that remark reads: one in a list or a quote, or each one of a
+ * text with the plugins of a caller. A closed Mermaid block is a diagram.
+ */
+function CodeOrDiagram({
+  node,
+  ...props
+}: React.ComponentProps<"pre"> & { node?: unknown }) {
+  const source = React.useContext(Source)
+  const draw = React.useContext(DiagramContext)
+  const code = mermaidBlock(node, source)
+  const block = <pre {...props} />
+  return code === null || draw === null ? block : draw(code, block)
 }
 
 // The text of the code block that a TextBlock renders.
@@ -421,16 +510,24 @@ const CodePart = React.memo(function CodePart({ text }: { text: string }) {
  */
 const TextBlock = React.memo(function TextBlock(props: BlockProps) {
   const code = React.useMemo(() => fencedCode(props.content), [props.content])
+  const draw = React.useContext(DiagramContext)
   const components = React.useMemo(
-    () => ({ ...props.components, code: CodeText }),
+    () => ({ ...props.components, code: CodeText, pre: "pre" as const }),
     [props.components],
   )
-  if (code === null) return <Block {...props} />
-  return (
+  if (code === null) {
+    return (
+      <Source.Provider value={props.content}>
+        <Block {...props} />
+      </Source.Provider>
+    )
+  }
+  const block = (
     <CodeValue.Provider value={code.value}>
       <Block {...props} content={code.fences} components={components} />
     </CodeValue.Provider>
   )
+  return code.mermaid && draw !== null ? draw(code.value, block) : block
 })
 
 // Words fade in over 300ms, in the 150 to 600ms range of the streaming
@@ -464,7 +561,8 @@ export function holdPartialTableRow(text: string): string {
 
 /**
  * Markdown text from an agent, rendered with GitHub's extensions (tables,
- * task lists, strikethrough). It loads nothing and renders no raw HTML.
+ * task lists, strikethrough). It loads nothing from the text and renders no
+ * raw HTML. A closed Mermaid block shows as a diagram.
  *
  * While `streaming`, streamdown closes the Markdown that is not finished
  * yet (an open `**`, a code fence or a link), so the text does not show
@@ -511,7 +609,7 @@ export function MarkdownText({
       ? held.slice(0, -1)
       : held
   return (
-    <>
+    <Source.Provider value={shown}>
       <Streamdown
         mode={whole ? "static" : "streaming"}
         parseIncompleteMarkdown={streaming && !skipRepair}
@@ -541,6 +639,6 @@ export function MarkdownText({
       {streaming && caret && text === "" && (
         <span className="caret" data-slot="caret" />
       )}
-    </>
+    </Source.Provider>
   )
 }

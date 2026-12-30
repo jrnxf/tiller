@@ -2,7 +2,8 @@
 // with its output, and an answer, with the deltas between them, on short
 // timers. It writes the same entries a runner turn writes, so a page sees a
 // live turn start, run and end. The message "hi" gets a text-only answer, as
-// a real agent gives to a greeting: a turn with no steps.
+// a real agent gives to a greeting: a turn with no steps. The answer to a message
+// with a fenced block holds the whole message, so a check can stream any Markdown.
 import { runningTurnOf } from "@jrnxf/tiller/chat/client"
 
 import { editFile } from "./diff"
@@ -83,9 +84,12 @@ export function playReply(
   const think = first + calls
   const say = plain ? first : think + 1
   const thought = "I look at the files that the message names first."
+  const fenced = /^\s*(?:```|~~~)/m.test(text)
   const answer = plain
     ? "Hi! What can I help you with?"
-    : `I read your message: "${text.split("\n")[0] ?? ""}".\n\nThe fake source plays this turn, so nothing changed on disk.`
+    : fenced
+      ? `I read your message:\n\n${text}`
+      : `I read your message: "${text.split("\n")[0] ?? ""}".\n\nThe fake source plays this turn, so nothing changed on disk.`
   let ms = 0
   const at = (delay: number, write: () => void) => {
     ms += delay
@@ -205,7 +209,7 @@ export function playReply(
   // pieces, as Claude sends a short answer.
   const words = plain
     ? answer.split(/(?<= )/)
-    : (answer.match(/[^]{1,40}(?:\s|$)/g) ?? [answer])
+    : (answer.match(fenced ? /[^]{1,40}/g : /[^]{1,40}(?:\s|$)/g) ?? [answer])
   for (const word of words) {
     at(plain ? 40 : 60, () =>
       store.delta(id, {
