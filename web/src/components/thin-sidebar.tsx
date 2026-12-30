@@ -473,6 +473,14 @@ const headerButton =
   "inline-flex size-6 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-4"
 
 /**
+ * A touch area of 44px for the menu trigger. It goes to the edge of the list
+ * and over the free room above the header, so it takes 2px of the row under it
+ * at most.
+ */
+const menuTouchArea =
+  "relative pointer-coarse:after:absolute pointer-coarse:after:-top-3.25 pointer-coarse:after:-right-3 pointer-coarse:after:-bottom-1.75 pointer-coarse:after:-left-2"
+
+/**
  * The thread whose folder is the folder of the project. The door to Finder
  * opens the folder of a thread of this Mac, so a thread in a worktree does not
  * count: its folder is not that of the project.
@@ -575,6 +583,7 @@ function GroupHeader({
                 className={cn(
                   headerButton,
                   "data-popup-open:bg-sidebar-accent data-popup-open:text-foreground",
+                  menuTouchArea,
                 )}
               />
             }
@@ -1898,6 +1907,8 @@ export function ThinSidebar({
                         : item.kind === "card" && virtual.index > 1
                           ? "pt-1.5"
                           : "pt-px",
+                      // The touch area of its menu ends over the next row.
+                      item.kind === "group" && "pointer-coarse:z-1",
                       // Counted from the end of the list, so the sections sit
                       // at the end of the free space.
                       low ? "top-full" : "top-0",
