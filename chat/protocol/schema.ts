@@ -929,6 +929,7 @@ export const changesViewSchema = z.enum(["uncommitted", "branch"])
 /** The answer of `GET /v1/threads/:thread/diff` (thread protocol 5.32). */
 export const fileDiffSchema = z.looseObject({
   path: z.string(),
+  from: z.string().optional(),
   state: z.enum(["text", "binary", "too_large", "unreadable"]),
   diff: z.string().optional(),
   key: z.string(),
