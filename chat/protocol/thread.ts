@@ -427,7 +427,11 @@ export const threadSummarySchema = z.looseObject({
   id: z.uuid(),
   /** The id of the runner that owns the thread. */
   runner: z.string(),
-  /** The title. A thread that has no title yet leaves it out. */
+  /**
+   * The title: the name in the log, else the one that the agent wrote after
+   * the first turn, else the first line of the first message. A thread with
+   * none of them leaves it out.
+   */
   title: z.string().optional(),
   /** The state name of the thread (spec 5.3). */
   state: sessionStateSchema,

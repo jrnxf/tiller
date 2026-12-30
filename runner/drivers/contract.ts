@@ -125,6 +125,7 @@ export type SinkCall =
   | { kind: "mode"; turn: string; mode: string }
   | { kind: "modeChanged"; mode: string }
   | { kind: "modelChanged"; model: string }
+  | { kind: "titled"; title: string }
   | { kind: "commands"; list: readonly SlashCommand[] }
   | {
       kind: "exited"
@@ -190,6 +191,7 @@ export function recordingSink(
     mode: (turn, mode) => calls.push({ kind: "mode", turn, mode }),
     modeChanged: (mode) => calls.push({ kind: "modeChanged", mode }),
     modelChanged: (model) => calls.push({ kind: "modelChanged", model }),
+    titled: (title) => calls.push({ kind: "titled", title }),
     commands: (list) => calls.push({ kind: "commands", list }),
   }
   return {

@@ -586,6 +586,11 @@ export function makeAcpDriver(
       )
       return
     }
+    // The title that the agent gives its session. It can come after the turn.
+    if (update.sessionUpdate === "session_info_update") {
+      if (typeof update.title === "string") sink.titled(update.title)
+      return
+    }
     // `session/load` replays the history of the session as updates: only
     // the updates of a prompt belong to a turn.
     const turn = turnOn(p)
