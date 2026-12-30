@@ -97,25 +97,34 @@ export function headLine(automation: Automation, now: number): HeadLine {
   return next === null ? plain("Active") : plain("Active", `Next ${next.until}`)
 }
 
+/** Some browsers put a narrow space before AM and PM, others a plain one. */
+const plainSpaces = (text: string): string => text.replaceAll("\u202F", " ")
+
 /**
  * The next times, each with only what the rule and the one before do not say:
- * "Today, 12:00 PM", "2:00 PM", "4:00 PM". Three times at one hour come from
- * a rule that names the hour, so they show the day: "Tomorrow", "Tue, Dec 29".
+ * "Today, 12:00 PM", "2:00 PM", "4:00 PM". Where the words of the rule name
+ * the one hour of all of them, they show the day: "Tomorrow", "Tue, Dec 29".
  */
 export function nextChips(
   times: readonly number[],
   timeZone: string,
   now: number,
+  rule: string,
 ): { at: number; text: string }[] {
   const ahead = times.filter((at) => at > now)
-  const oneClock =
+  const clocks = [...new Set(ahead.map((at) => clockOf(at, timeZone)))]
+  // The space keeps "2:30 AM" out of "12:30 AM".
+  const ruleSaysClock =
     ahead.length > 1 &&
-    new Set(ahead.map((at) => clockOf(at, timeZone))).size === 1
+    clocks.length === 1 &&
+    clocks.every((clock) =>
+      ` ${plainSpaces(rule)}`.includes(` ${plainSpaces(clock)}`),
+    )
   return ahead.map((at, index) => {
     const before = ahead[index - 1]
     const day = longDay(at, now, timeZone)
     const clock = clockOf(at, timeZone)
-    if (oneClock) return { at, text: day }
+    if (ruleSaysClock) return { at, text: day }
     return before !== undefined && longDay(before, now, timeZone) === day
       ? { at, text: clock }
       : { at, text: `${day}, ${clock}` }

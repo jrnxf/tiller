@@ -155,7 +155,12 @@ export function NextTimes({
   if (!hasTimes(automation)) return null
   const trigger = triggerOf(automation)
   const once = trigger?.kind === "time" && trigger.rule.type === "once"
-  const chips = nextChips(automation.next, zoneOf(automation), now)
+  const chips = nextChips(
+    automation.next,
+    zoneOf(automation),
+    now,
+    whenWords(automation),
+  )
   const line =
     state === "ended" ? (
       "None. It was set for one time."
