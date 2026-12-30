@@ -8,7 +8,7 @@ Each task has its own file in [issues/](issues/).
 
 1. A Mermaid block in a reply shows as a diagram, on each device, with the same renderer.
 2. The rule of the page stays: **the page loads nothing from the text of an agent.** A remote image still shows as its text.
-3. The choice for a local image is ready for the owner, with its trade-offs and a pick. It is not built.
+3. A local image shows when the agent attaches it with a tool, and only then (section 4.2).
 
 ## 2. Facts
 
@@ -67,7 +67,9 @@ No page read gives the size of Mermaid in a bundle. The diagram issue measures i
 | 4 | Draw when the fence closes | Draw while it streams | A half diagram fails to parse. Streamdown shows code until the block is complete |
 | 5 | No download, no full screen, no pan and zoom | The controls of streamdown | Not needed to read a diagram. They can come later |
 
-### 4.2 Costly to undo, for the owner
+### 4.2 Costly to undo, decided by the owner
+
+**Decided on 2026-12-30: option (b).** An image shows only when the agent attaches it with a tool. An image that a reply only names stays text, and a remote image stays blocked.
 
 **Local images in replies.** A reply can name an image file of the thread's folder. To show it, the runner must serve the bytes of a file of the Mac to the page, and through the door to the phone.
 
@@ -86,7 +88,7 @@ Another thread of this week builds chips and a full view for the attachments of 
 | Issue | What it builds | Depends on |
 |---|---|---|
 | [01](issues/01-mermaid-diagrams.md) | Mermaid diagrams in replies | The review screen build is merged |
-| [02](issues/02-local-images-plan.md) | The plan for local images, for the owner. No code | None |
+| [02](issues/02-local-images-plan.md) | Local images that the agent attaches with a tool | A read of the attachment work of that week |
 
 The two can run in parallel.
 
