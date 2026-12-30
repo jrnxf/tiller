@@ -149,6 +149,23 @@ test("a Claude call hides a part of itself", () => {
   })
 })
 
+// Bug: 400 empty lines push the end of a command out of the card, so the
+// owner reads `ls` and approves `rm -rf`. Normal code keeps its look.
+test("a long run of nothing hides the end of a Claude command", () => {
+  const command = (between: string) =>
+    claudeCard("Bash", { command: `ls${between}rm -rf ~/work` }, {}).fields[0]
+      ?.value
+
+  expect(command("\n".repeat(401))).toBe("ls\n⟨400 empty lines⟩\nrm -rf ~/work")
+  expect(command("\n \t\u00A0\u3000\u2800".repeat(401))).toStartWith(
+    "ls\n⟨400 empty lines⟩\n",
+  )
+  expect(command("\u3000".repeat(300))).toBe("ls⟨300 spaces⟩rm -rf ~/work")
+
+  const code = `\n\n\n\n${"\t".repeat(10)}${" ".repeat(20)}`
+  expect(command(code)).toBe(`ls${code}rm -rf ~/work`)
+})
+
 // Bug: the size limit of an entry takes the middle out of a long command on
 // the card, and a text over the limit of the card ends with no sign.
 test("a long Claude call loses a part in silence", () => {

@@ -410,12 +410,19 @@ export type ApprovalOption = {
 export type ChangeSummary = { files: number; added: number; removed: number }
 
 /**
- * A piece of a text of a card: a run of plain text, or one hidden
- * character (a control, a bidi or a zero-width character) that the app
- * draws as a chip with its code point. Model text is always a string
- * piece, so it cannot make a chip.
+ * A long run of nothing in a text of a card: empty lines, or spaces inside
+ * one line. `count` is the number of lines or of characters.
  */
-export type TextPart = string | { hidden: number }
+export type BlankRun = { blank: "lines" | "spaces"; count: number }
+
+/**
+ * A piece of a text of a card: a run of plain text, one hidden character
+ * (a control, a bidi or a zero-width character) that the app draws as a
+ * chip with its code point, or a long run of nothing that the app draws as
+ * a chip with its size. Model text is always a string piece, so it cannot
+ * make a chip.
+ */
+export type TextPart = string | { hidden: number } | BlankRun
 
 /**
  * The texts of an approval in pieces, for a card that shows hidden
