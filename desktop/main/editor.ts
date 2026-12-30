@@ -190,7 +190,8 @@ function readRunner(path: string): Promise<unknown> {
 /**
  * The folder of a thread of the runner of this Mac, or a refusal code. With
  * `project`, a thread in a worktree gives the main checkout of its
- * repository. The runner writes both paths, and refuses them from a client.
+ * repository. The runner writes the path of the worktree and refuses it from
+ * a client. An app names the folder of a thread itself when it starts one.
  */
 async function folderOf(
   thread: string,

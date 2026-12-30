@@ -159,6 +159,7 @@ export type ProtocolClient = {
     thread: string,
     before: Cursor,
     signal?: AbortSignal,
+    turns?: number,
   ): Promise<HistoryPage>
   /**
    * Reads a sentence into a draft of an automation (`POST
@@ -464,9 +465,11 @@ export function makeProtocolClient(
       )
       return uploadAnswerSchema.parse(body).attachment
     },
-    async history(thread, before, signal) {
+    async history(thread, before, signal, turns) {
+      const query = new URLSearchParams({ before })
+      if (turns !== undefined) query.set("turns", String(turns))
       const page = await json(
-        `/v1/threads/${encodeURIComponent(thread)}/history?before=${encodeURIComponent(before)}`,
+        `/v1/threads/${encodeURIComponent(thread)}/history?${query}`,
         signal === undefined ? {} : { signal },
       )
       return historyPageSchema.parse(page)
