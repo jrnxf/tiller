@@ -45,6 +45,13 @@ export const machineOriginsQuery = queryOptions({
     machineOriginsSchema.parse(await api.get("/v1/door/machines")).machines,
 })
 
+/**
+ * How to run a command of the runner on a machine. The app puts the runner in
+ * a folder that is not on the PATH, so the bare name is not found there.
+ */
+export const runThere = (command: string) =>
+  `run “./tiller-runner ${command}” there, in “~/.tiller/runner/versions/<version>/”`
+
 const works = (one: MachineFacts) => !one.signedOut && !one.replaced
 
 /** The machine and the code of a pairing link, or null for another text. */
@@ -126,12 +133,12 @@ async function readVersions(
     }
     if (!listed.includes(origin)) {
       throw new Error(
-        `${home} does not know this machine. Add it in the tiller app on ${home}, or run there: tiller-runner machine add ${origin}`,
+        `${home} does not know this machine. Add it in the tiller app on ${home}. Or ${runThere(`machine add ${origin}`)}.`,
       )
     }
     if (blocked) return "reload"
     throw new Error(
-      `${host} does not answer. It must be on, this device must be on its network, and it must know its home: tiller-runner home ${window.location.origin}`,
+      `${host} does not answer. It must be on, this device must be on its network, and it must know its home. To set its home, ${runThere(`home ${window.location.origin}`)}.`,
     )
   }
 }

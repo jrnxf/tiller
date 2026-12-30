@@ -175,7 +175,7 @@ test("the Codex limits go with the account, and stay when Codex is silent", asyn
       ]),
     ).toEqual([])
   } finally {
-    planLimits.signedOut("codex")
+    planLimits.agent("codex").signedOut()
   }
 })
 

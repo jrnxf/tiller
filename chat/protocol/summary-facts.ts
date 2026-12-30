@@ -46,6 +46,7 @@ import type {
   CostEvent,
   JsonObject,
   QuestionEvent,
+  QuestionUpdateEvent,
   ResultEvent,
   RunCancelEvent,
   StepEndEvent,
@@ -120,7 +121,10 @@ type TurnMore = {
 /** The events since the last `result`, for a `result` outside a turn. */
 type Segment = { fold: TurnFold; more: TurnMore }
 
-/** The latest event of an approval card, and its words for its answer. */
+/**
+ * The latest event of an approval card or a question card, and the words of
+ * an approval card for its answer.
+ */
 type Ask = { latest: LatestEvent; asked: string | null }
 
 /** The state of the fold of one log. `summaryFacts` changes it in place. */
@@ -132,7 +136,7 @@ export type SummaryFold = {
   more: Map<string, TurnMore>
   /** The tool of each card of the log, by the id of the card. */
   tools: Map<string, string>
-  /** Each approval card with no answer yet, by its id. */
+  /** Each approval card and question card with no answer yet, by its id. */
   asks: Map<string, Ask>
   /** The events after the last `result`, in any turn or none. */
   segment: Segment
@@ -338,11 +342,33 @@ function field(input: JsonObject, key: string): string | null {
   return typeof value === "string" && value !== "" ? value : null
 }
 
+/** The paths of a call that changes several files at once, as Codex has it. */
+export function changedPaths(
+  toolName: string | null,
+  input: JsonObject | null,
+): string[] {
+  const changes = toolName === "MultiEdit" ? input?.["changes"] : undefined
+  if (!Array.isArray(changes)) return []
+  return changes.flatMap((change) => {
+    const path =
+      typeof change === "object" && change !== null && !Array.isArray(change)
+        ? field(change, "path")
+        : null
+    return path === null ? [] : [path]
+  })
+}
+
+/** "src/a.ts and 2 more", or "" for no path. */
+export function pathWords([first = "", ...others]: readonly string[]): string {
+  return others.length === 0 ? first : `${first} and ${others.length} more`
+}
+
 /**
  * The argument that the step line of a call names, before the app words it:
- * the subagent and the task of an Agent call, the field of a built-in tool
- * (`STEP_ARGUMENT_KEYS`), else the first plain input value. The step lines
- * and `latestEvent` both read it, so a row names the argument of its step.
+ * the subagent and the task of an Agent call, the files of a Codex change of
+ * several files, the field of a built-in tool (`STEP_ARGUMENT_KEYS`), else
+ * the first plain input value. The step lines and `latestEvent` both read it,
+ * so a row names the argument of its step.
  */
 export function stepArgument(
   toolName: string | null,
@@ -362,7 +388,7 @@ export function stepArgument(
     const value = field(input, key)
     if (value !== null) return value
   }
-  return toolArgument(input)
+  return pathWords(changedPaths(toolName, input)) || toolArgument(input)
 }
 
 /**
@@ -494,8 +520,8 @@ function replyOf(
 }
 
 /**
- * The latest event after an entry of an approval card, or null when the entry
- * changes none. A card that got its answer asks for nothing: a row that shows
+ * The latest event after an entry of a card, or null when the entry changes
+ * none. A card that got its answer asks for nothing: a row that shows
  * it goes to the newest card that still waits, else to the call of the card.
  * A call that the owner denied, or whose card closed, never runs, so the row
  * says the answer and not the call.
@@ -508,11 +534,16 @@ function askOf(
   if (event.type === "approval" && latest !== null) {
     const card = event as ApprovalEvent
     const words = askedWords(card)
-    const asked = words === null ? null : oneLine(words)
+    const asked = words === null ? null : latestText(words)
     fold.asks.set(card.id, { latest, asked })
   }
-  if (event.type !== "approval.update") return null
-  const { id, state } = event as ApprovalUpdateEvent
+  if (event.type === "question" && latest !== null) {
+    fold.asks.set((event as QuestionEvent).id, { latest, asked: null })
+  }
+  if (event.type !== "approval.update" && event.type !== "question.update") {
+    return null
+  }
+  const { id, state } = event as ApprovalUpdateEvent | QuestionUpdateEvent
   const ask = fold.asks.get(id)
   fold.asks.delete(id)
   if (ask === undefined || fold.facts.latestEvent !== ask.latest) return null

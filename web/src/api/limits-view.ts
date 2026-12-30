@@ -28,51 +28,6 @@ export type LimitsReading = PlanLimits & {
   windows: ReadingWindow[]
 }
 
-/** The windows of two readings of one account, each one the newest. */
-function newestWindows(a: LimitsReading, b: LimitsReading): LimitsReading {
-  const windows = new Map<string, ReadingWindow>()
-  for (const reading of [a, b]) {
-    for (const window of reading.windows) {
-      const at = window.at ?? reading.at
-      const held = windows.get(window.window)
-      if (held?.at === undefined || at > held.at)
-        windows.set(window.window, { ...window, at })
-    }
-  }
-  return { ...a, at: Math.max(a.at, b.at), windows: [...windows.values()] }
-}
-
-/**
- * The limits of each provider, from the readings of all machines. The plan is
- * of an account and not of a machine, so the machines of one account give the
- * newest reading of each window. The windows of two accounts never mix: the
- * account with the newest reading shows. A machine that does not name its
- * account counts as an account of its own.
- */
-export function newestLimits(
-  readings: readonly LimitsReading[],
-): LimitsReading[] {
-  const accounts: LimitsReading[] = []
-  for (const reading of readings) {
-    const same = accounts.findIndex(
-      ({ provider, account }) =>
-        provider === reading.provider &&
-        account !== undefined &&
-        account === reading.account,
-    )
-    const held = accounts[same]
-    if (held === undefined) accounts.push(reading)
-    else accounts[same] = newestWindows(held, reading)
-  }
-  const newest = new Map<string, LimitsReading>()
-  for (const reading of accounts) {
-    const held = newest.get(reading.provider)
-    if (held === undefined || reading.at > held.at)
-      newest.set(reading.provider, reading)
-  }
-  return [...newest.values()]
-}
-
 /**
  * From this age, a reading shows its age also while its machine answers. The
  * runner asks Codex again after 10m, and the app reads each half minute, so a
@@ -85,20 +40,108 @@ const OLD_READING_MS = 15 * 60_000
 const CLOCK_SLACK_MS = 60_000
 
 /**
+ * The age of a reading, in ms. A reading of a later time than now comes from a
+ * clock that is wrong or went back. Its age is not known, so it gets the least
+ * age of an old one.
+ */
+function ageOf(at: number, nowMs: number): number {
+  const passed = nowMs - at * 1000
+  return passed < -CLOCK_SLACK_MS ? OLD_READING_MS : passed
+}
+
+/**
+ * True when `a` is newer than `b`. The later time wins between two that are
+ * both of the future: then the clock of this device can be the wrong one.
+ */
+function isNewer(a: number, b: number, nowMs: number): boolean {
+  const older = ageOf(b, nowMs) - ageOf(a, nowMs)
+  return older === 0 ? a > b : older > 0
+}
+
+/** The time of the newest window of a reading. */
+function newestAt(reading: LimitsReading, nowMs: number): number {
+  const [first = reading.at, ...rest] = reading.windows.map(
+    (window) => window.at ?? reading.at,
+  )
+  return rest.reduce(
+    (held, at) => (isNewer(at, held, nowMs) ? at : held),
+    first,
+  )
+}
+
+/** The windows of two readings of one account, each one the newest. */
+function newestWindows(
+  a: LimitsReading,
+  b: LimitsReading,
+  nowMs: number,
+): LimitsReading {
+  const windows = new Map<string, ReadingWindow & { at: number }>()
+  for (const reading of [a, b]) {
+    for (const window of reading.windows) {
+      const at = window.at ?? reading.at
+      const held = windows.get(window.window)
+      if (held === undefined || isNewer(at, held.at, nowMs))
+        windows.set(window.window, { ...window, at })
+    }
+  }
+  const newest = { ...a, windows: [...windows.values()] }
+  return { ...newest, at: newestAt(newest, nowMs) }
+}
+
+/**
+ * The limits of each provider, from the readings of all machines. The plan is
+ * of an account and not of a machine, so the machines of one account give the
+ * newest reading of each window. The windows of two accounts never mix: the
+ * account with the newest reading shows. A machine that does not name its
+ * account counts as an account of its own.
+ */
+export function newestLimits(
+  readings: readonly LimitsReading[],
+  nowMs: number,
+): LimitsReading[] {
+  const accounts: LimitsReading[] = []
+  for (const reading of readings) {
+    const same = accounts.findIndex(
+      ({ provider, account }) =>
+        provider === reading.provider &&
+        account !== undefined &&
+        account === reading.account,
+    )
+    const held = accounts[same]
+    if (held === undefined) accounts.push(reading)
+    else accounts[same] = newestWindows(held, reading, nowMs)
+  }
+  const newest = new Map<string, LimitsReading>()
+  for (const reading of accounts) {
+    const held = newest.get(reading.provider)
+    if (
+      held === undefined ||
+      isNewer(newestAt(reading, nowMs), newestAt(held, nowMs), nowMs)
+    )
+      newest.set(reading.provider, reading)
+  }
+  return [...newest.values()]
+}
+
+/**
  * "3h ago" for a window that is not live: its machine is offline, or gave no
- * new reading of it for a while. Null for a live one. A reading of a later
- * time than now comes from a clock that went back. Its age is not known, so it
- * gets the least age of an old one.
+ * new reading of it for a while. Null for a live one.
  */
 function readingAge(
   reading: LimitsReading,
   window: ReadingWindow,
   nowMs: number,
 ): string | null {
-  const passed = nowMs - (window.at ?? reading.at) * 1000
-  const age = passed < -CLOCK_SLACK_MS ? OLD_READING_MS : Math.max(0, passed)
+  const age = Math.max(0, ageOf(window.at ?? reading.at, nowMs))
   if (window.online !== false && age < OLD_READING_MS) return null
   return `${shortAge(age)} ago`
+}
+
+/** A read of the limits, as TanStack Query keeps it. */
+type LimitsQuery = {
+  data: readonly LimitsReading[] | undefined
+  dataUpdatedAt: number
+  errorUpdatedAt: number
 }
 
 export type PlanLimitsRead = {
@@ -107,6 +150,9 @@ export type PlanLimitsRead = {
   /** The first read failed, so the app has no limits to show. */
   failed: boolean
 }
+
+/** The limits, and the time that their ages count from. */
+export type PlanUsageRead = PlanLimitsRead & { now: number }
 
 /**
  * The limits read of the query. A new read of a query with no data sets its
@@ -122,6 +168,60 @@ export function planLimitsReadOf(query: {
   return query.errorUpdatedAt > 0
     ? { limits: NO_LIMITS, failed: true }
     : { limits: undefined, failed: false }
+}
+
+/**
+ * The time to rank and to age readings by: the clock of the page, or the end
+ * of the last read when that is later. The page clock moves once a minute and
+ * stands still while the computer sleeps, so on wake a new reading would look
+ * like one of the future, and lose to an old one.
+ */
+function readClock(
+  pageMs: number,
+  queries: readonly Omit<LimitsQuery, "data">[],
+): number {
+  return Math.max(
+    pageMs,
+    ...queries.flatMap((query) => [query.dataUpdatedAt, query.errorUpdatedAt]),
+  )
+}
+
+/** The read of one machine, with its time. `pageMs` is the page clock. */
+export function planLimitsAsOf(
+  query: LimitsQuery,
+  pageMs: number,
+): PlanUsageRead {
+  return { ...planLimitsReadOf(query), now: readClock(pageMs, [query]) }
+}
+
+/**
+ * The newest of each window from the machine of the page and the others. A
+ * machine that does not answer keeps its last reading, which then says how
+ * old it is. A home that is silent or off does not hide what another machine
+ * gave.
+ */
+export function planUsageOf(
+  home: LimitsQuery,
+  others: readonly LimitsQuery[],
+  pageMs: number,
+): PlanUsageRead {
+  const now = readClock(pageMs, [home, ...others])
+  const readings = others.flatMap(
+    ({ data = NO_LIMITS, dataUpdatedAt, errorUpdatedAt }) =>
+      data.map((limits) => ({
+        ...limits,
+        windows: limits.windows.map((window) => ({
+          ...window,
+          online: errorUpdatedAt <= dataUpdatedAt,
+        })),
+      })),
+  )
+  if (readings.length === 0) return { ...planLimitsReadOf(home), now }
+  return {
+    limits: newestLimits([...(home.data ?? NO_LIMITS), ...readings], now),
+    failed: false,
+    now,
+  }
 }
 
 /**

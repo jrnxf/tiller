@@ -74,7 +74,7 @@ import {
   readBranchForSend,
   useFolderBranch,
 } from "@/api/folder-branch"
-import { usePlanLimits } from "@/api/limits"
+import { usePlanLimitsRead } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
 import {
   useDoorFacts,
@@ -160,7 +160,6 @@ import { InputGroupButton } from "@/components/ui/input-group"
 import { Kbd } from "@/components/ui/kbd"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useIsPhone } from "@/hooks/use-media-query"
-import { useMinute } from "@/hooks/use-minute"
 import { savedHeight, useSavedBox, type SavedBox } from "@/hooks/use-saved-box"
 import { useClockValue } from "@/lib/clock"
 import { recall, remember } from "@/lib/remember"
@@ -1787,12 +1786,11 @@ function NewThreadPage({
       ? (folderLine?.text ?? null)
       : (macLineOf(first, trusted, null, machine, CHECKOUT)?.text ?? null)
   // A plan limit of the provider that is close or reached.
-  const planLimits = usePlanLimits()
-  const minute = useMinute()
+  const { limits: planLimits, now: limitsNow } = usePlanLimitsRead()
   const limit =
     provider === undefined || planLimits === undefined
       ? null
-      : limitLine(planLimits, provider.id, minute)
+      : limitLine(planLimits, provider.id, limitsNow)
   const limitText = limit?.text ?? null
   const awayLineText = awayLine?.text ?? null
   const macs = facts.runners
