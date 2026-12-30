@@ -564,8 +564,8 @@ The shell uses the Graphite tokens of the base page of the owner's mocks. The se
 | `--sidebar-accent` (the selected thin row) | `oklch(0.948 0 0)` | `oklch(0.25 0 0)` |
 | `--live` (working) | `oklch(0.5 0.15 255)` | `oklch(0.8 0.11 250)` |
 | `--attn` (needs you) | `oklch(0.52 0.11 80)` | `oklch(0.87 0.13 92)` |
-| `--pass` | `oklch(0.56 0.12 155)` | `oklch(0.74 0.12 155)` |
-| `--fail` | `oklch(0.55 0.21 27)` | `oklch(0.72 0.17 22)` |
+| `--pass` | `oklch(0.5 0.12 155)` | `oklch(0.74 0.12 155)` |
+| `--fail` | `oklch(0.49 0.2 27)` | `oklch(0.72 0.17 22)` |
 | `--r`, `--r-lg`, `--r-xl` | 6px, 8px, 10px | the same |
 
 - One switch sets the scheme: the class `dark` on the root element. `web/src/lib/theme.ts` toggles it today from the theme setting and, for System, from `prefers-color-scheme`. The dark values apply under `.dark`. The base page of the mocks uses a `data-scheme` attribute in its place. The shell keeps the one class.

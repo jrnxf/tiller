@@ -252,7 +252,7 @@ const ownerFill: Record<OwnerLabel["who"], string> = {
   you: "bg-attn-soft text-attn",
   agent: "bg-live/11 text-live",
   ci: "bg-muted text-soft-foreground",
-  ready: "bg-pass/11 text-pass",
+  ready: "bg-pass-soft text-pass",
   none: "bg-muted text-muted-foreground",
 }
 
