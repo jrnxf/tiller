@@ -177,3 +177,18 @@ test("a branch with a missing object does not fail the read", async () => {
     expect.arrayContaining(["main", "side"]),
   )
 })
+
+// The bug: for a folder of another owner, the line under the field was a bare
+// `git config` command, with no word of why the read failed.
+test("a folder of another owner says so before the command of git", async () => {
+  const main = repository()
+  commit(main)
+  process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = "1"
+  try {
+    await expect(readFolderBranch(main, [])).rejects.toThrow(
+      /dubious ownership .+ git config --global --add safe\.directory/,
+    )
+  } finally {
+    delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER
+  }
+})

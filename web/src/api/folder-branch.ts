@@ -59,7 +59,7 @@ export async function readBranchForSend({
         ? error.message
         : ""
     throw new Error(
-      ["The branch of this folder did not load.", why, WAY_OUT]
+      ["The branch of this folder did not load.", WAY_OUT, why]
         .filter(Boolean)
         .join(" "),
       { cause: error },
