@@ -207,11 +207,13 @@ export const drawerWidth = () => shownWidth(state.picked)
 export const drawerMax = () => Math.max(DRAWER.min, state.room - CHAT_MIN)
 /** The width that a drag shows now. Null with no drag. */
 let dragged: number | null = null
+function showWidth(width: number) {
+  for (const box of sized) box.style.setProperty("--drawer-width", `${width}px`)
+}
 /** A drag moves the edge with no render. */
 export function dragDrawer(width: number) {
   dragged = Math.round(Math.min(Math.max(width, DRAWER.min), drawerMax()))
-  for (const box of sized)
-    box.style.setProperty("--drawer-width", `${dragged}px`)
+  showWidth(dragged)
 }
 /** The end of a drag. */
 export function dropDrawer() {
@@ -221,6 +223,8 @@ export function keepDrawer(width: number) {
   dragged = null
   writeWidth(DRAWER, width)
   set({ picked: width })
+  // React writes only a value that changed, and a drag wrote past it.
+  showWidth(drawerWidth())
 }
 
 // --- The moves ----------------------------------------------------------------
@@ -262,8 +266,6 @@ export function askDrawer(again: boolean) {
 
 /** Covers the app, or gives the app back. */
 export function expandDrawer(expanded: boolean, pointer: boolean) {
-  // A key in the middle of a drag takes the edge away.
-  dropDrawer()
   const moving = pointer && !reducedMotion()
   clearTimeout(timer)
   closes = null

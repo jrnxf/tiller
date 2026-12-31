@@ -120,8 +120,21 @@ test("a note on a line of the review reaches the agent", async ({
   await page.keyboard.press("Escape")
   await expect(chat.getByText("I read the note")).toBeVisible()
   await expect(review).toBeVisible()
+
+  // Escape in the middle of a drag of the edge. The next drawer and the chat
+  // agree on the width, so Send is not under the drawer.
+  const edge = page.getByRole("separator", { name: "Width of the changes" })
+  await edge.hover()
+  await page.mouse.down()
+  await page.mouse.move(900, 300, { steps: 3 })
   await page.keyboard.press("Escape")
   await expect(review).toBeHidden()
+  await page.mouse.up()
+  await page.keyboard.press("ControlOrMeta+Shift+D")
+  await expect(review).toBeVisible()
+  await message.click()
+  await page.keyboard.type("Thanks")
+  await page.getByRole("button", { name: "Send" }).click({ trial: true })
 })
 
 // Value score: 70. The field is a part of the diff that the rename replaces.

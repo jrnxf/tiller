@@ -43,7 +43,10 @@ export function WidthEdge({
   measure: () => number
   /** Each move of a drag, with the width that the pointer asks for. */
   onDrag: (width: number) => void
-  /** The end of a drag, or an arrow key, after its `onDrag`. Not of a click. */
+  /**
+   * The end of a drag, or an arrow key, after its `onDrag`. Not of a click. An
+   * edge that leaves the page in the middle of a drag ends it too.
+   */
   onDone: () => void
   onReset: () => void
   className?: string
@@ -65,6 +68,8 @@ export function WidthEdge({
     setDragging(false)
     if (moved) onDone()
   }
+  const leave = React.useEffectEvent(end)
+  React.useLayoutEffect(() => () => leave(), [])
   // The drag that closes a side keeps its edge until the pointer lets go, so
   // the same drag can open the side again.
   if (width === 0 && !dragging) return null
@@ -94,6 +99,8 @@ export function WidthEdge({
       }}
       onPointerMove={(event) => {
         if (start.current === null) return
+        // Another window can take the release of the button.
+        if (event.buttons === 0) return end()
         const by = event.clientX - start.current.x
         // A click moves the pointer by a pixel at times. It is no drag. A drag
         // can go back to its start.
