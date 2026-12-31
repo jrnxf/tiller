@@ -50,6 +50,7 @@ import { FolderTooWide, makeRepositories } from "./list"
 import { markableTempdir } from "./markable-temp"
 import { aclWrite, privateGroup } from "./owner"
 import { canHoldMark, failureText, LOADED_LIMIT } from "./path"
+import { isPrivate } from "./private-folders"
 
 const cleanups: (() => void | Promise<void>)[] = []
 
@@ -3865,4 +3866,55 @@ test("a trust refusal quotes a path with a hidden character", () => {
   expect(
     failureText({ reason: "writable", path: "/home/user/a\u202e\nb" }),
   ).toStartWith('another user can write "/home/user/a\\u202e\\u000ab".')
+})
+
+// Bug: the owner turned the switch off while git read the folder of a paired
+// device, and the mark landed after it.
+test("a folder of a phone gets a mark after the switch went off", async () => {
+  const store = openStore({ folder: tempFolder("runner-trust-store-") })
+  cleanups.push(() => store.close())
+  const repositories = makeRepositories(store)
+  const [folder, data] = [
+    tempFolder("runner-trust-late-"),
+    tempFolder("runner-trust-data-"),
+  ]
+  const asked = { count: 0 }
+  const may = () => {
+    asked.count += 1
+    return false
+  }
+  const add = repositories.addForDevice(folder, { data, may })
+  // Git reads the folder now. The question comes after it.
+  expect(asked.count).toBe(0)
+  expect(await add).toEqual({ refused: "stopped" })
+  expect(asked.count).toBe(1)
+  // The store of the runner, a folder in it and one that holds it.
+  mkdirSync(join(data, "threads"))
+  for (const one of [data, join(data, "threads"), dirname(data)]) {
+    expect(
+      await repositories.addForDevice(one, { data, may: () => true }),
+    ).toEqual({ refused: "private" })
+  }
+  expect(store.repositories()).toEqual([])
+})
+
+// Bug: `~/.azure` was a link to `~/dotfiles/ssh`, and a paired device added
+// the folder with the keys by its own path.
+test("a paired device can add the folder that a private folder links to", () => {
+  const home = realpathSync(tempFolder("runner-trust-home-"))
+  const data = realpathSync(tempFolder("runner-trust-data-"))
+  const dotfiles = join(home, "dotfiles")
+  for (const one of ["ssh/old", "config/gh", "config/nvim"]) {
+    mkdirSync(join(dotfiles, one), { recursive: true })
+  }
+  symlinkSync(join(dotfiles, "ssh"), join(home, ".azure"))
+  symlinkSync(join(dotfiles, "config"), join(home, ".config"))
+  const refused = ["ssh", "ssh/old", "config", "config/gh"]
+  // A repository of dotfiles stays a folder to add (decision 0026).
+  for (const one of [...refused, "", "config/nvim"]) {
+    expect([one, isPrivate(join(dotfiles, one), home, data)]).toEqual([
+      one,
+      refused.includes(one),
+    ])
+  }
 })
