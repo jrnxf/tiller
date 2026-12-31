@@ -414,6 +414,10 @@ test("the refusal of a folder tells a phone more than the path it sent", async (
   for (const folder of ["/", "~", "~/", homedir(), "~other", "real folder"]) {
     await refused(folder)
   }
+  // Over the limit of a path, and over the one of the body.
+  for (const size of [4097, 9000]) {
+    expect((await refused("/".padEnd(size, "a"))).words).toContain("too long")
+  }
   // The keys of the owner, a folder that holds some, and the store.
   const home = await refused(join(homedir(), ".config"))
   expect(["folder_private", "folder_missing"]).toContain(home.code ?? "")

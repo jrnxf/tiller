@@ -7,9 +7,12 @@ import { z } from "zod"
 
 import type { DeviceRefusal } from "../repositories/list"
 
+/** The longest path that the door reads, as the limit of Linux. */
+const PATH_MAX = 4096
+
 /** Strict, and with a mark only: no other act of the list passes the door. */
 const deviceFolderSchema = z.strictObject({
-  folder: z.string().min(1).max(4096),
+  folder: z.string().min(1),
   trust: z.literal(true),
 })
 
@@ -23,12 +26,26 @@ export const foldersOff = () =>
     "Paired devices may not add folders. Turn on “Paired devices may add folders” in Settings of tiller on the Mac.",
   )
 
+/** The text does not repeat the path: it would fill the form. */
+export const pathTooLong = () =>
+  problem(
+    400,
+    "path_too_long",
+    `The path is too long. A path has ${PATH_MAX} characters at most.`,
+  )
+
 /** The folder that the body names, or the refusal of the body. */
 export function readFolder(body: unknown): string | Response {
   const parsed = deviceFolderSchema.safeParse(body)
-  return parsed.success
-    ? parsed.data.folder
-    : problem(400, "body_invalid", "The body must be { folder, trust: true }.")
+  if (!parsed.success) {
+    return problem(
+      400,
+      "body_invalid",
+      "The body must be { folder, trust: true }.",
+    )
+  }
+  const { folder } = parsed.data
+  return folder.length > PATH_MAX ? pathTooLong() : folder
 }
 
 const TEXTS: Record<

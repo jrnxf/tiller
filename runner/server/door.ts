@@ -78,7 +78,12 @@ import {
 import { deviceRow } from "./access-paths"
 import { WRITE_KEY_HEADER } from "./automation-paths"
 import { DOOR_CHECK_PATH, doorChecks } from "./door-check"
-import { foldersOff, folderRefusal, readFolder } from "./door-folder"
+import {
+  foldersOff,
+  folderRefusal,
+  pathTooLong,
+  readFolder,
+} from "./door-folder"
 import { openDoorPage } from "./door-page"
 import { DOOR_COMMANDS, doorPath, type DoorPath } from "./door-paths"
 import { boundStream, DOOR_STREAM, type DoorStreamBounds } from "./door-stream"
@@ -605,7 +610,10 @@ export function openDoor(options: DoorOptions): RunnerDoor {
   ): Promise<Response> {
     if (!folders.on()) return foldersOff()
     const json = await readJson(request, line)
-    if (json instanceof Response) return json
+    if (json instanceof Response) {
+      // Only the path can make this body too large.
+      return json.status === 413 ? pathTooLong() : json
+    }
     const now = () => stands() ?? (folders.on() ? null : foldersOff())
     const refusal = now()
     if (refusal !== null) return refusal
