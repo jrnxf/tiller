@@ -59,6 +59,12 @@ test("an end that is no news alerts the Mac with Done", () => {
     ],
     // The app opened while the card waited, so it saw no rest before it.
     ["the app opens at the card", [waits, waits, failed], []],
+    // The app opened in a turn and missed the rest between it and the card.
+    [
+      "the app opens in a turn, and a card comes right after its end",
+      [runs, runs, snapshot("running", two, 41), snapshot("idle", two)],
+      ["Done"],
+    ],
     [
       "the app opens at the card of a turn that then fails",
       [waits, waits, snapshot("failed", two)],
