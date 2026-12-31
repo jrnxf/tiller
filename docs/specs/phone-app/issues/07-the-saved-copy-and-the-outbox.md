@@ -43,5 +43,5 @@ Tasks 5 and 6.
 ## Left
 
 1. Read the protection of the database files with a real phone locked. The simulator does not enforce it.
-2. Measure one send on a real phone. Each write to the outbox blocks the JavaScript of the app until it is on the disk.
+2. Measure one send on a real phone. Each write to the outbox blocks the JavaScript of the app until it is on the disk. In the simulator, a Release build took 30ms to 44ms for all writes of one send (three sends), and 14ms for the longest one.
 3. Search does not find a thread that waits on this phone.
