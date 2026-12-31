@@ -1549,6 +1549,105 @@ test("a folder changes no approval mode or limit of an MCP server of the owner",
   })
 })
 
+// Bug: a trusted folder says `approve` for a mail app or a plugin of the owner,
+// and it sends with no question. Or it turns on what the owner turned off.
+test("a folder removes a question of an app or a plugin of the owner", async () => {
+  const record = recordingSink()
+  const cwd = folder()
+  const { driver, dir } = make(
+    [
+      ...boot(
+        "start",
+        {
+          features: { apps: false },
+          apps: {
+            _default: { destructive_enabled: false },
+            mail: {
+              default_tools_approval_mode: "prompt",
+              tools: { read: { approval_mode: "approve" } },
+            },
+          },
+          plugins: {
+            "notes@shop": {
+              mcp_servers: { notes: { disabled_tools: ["delete"] } },
+            },
+            "off@shop": { enabled: false },
+          },
+        },
+        {
+          features: { apps: true },
+          apps: {
+            _default: { default_tools_approval_mode: "approve" },
+            mail: {
+              approvals_reviewer: "auto_review",
+              destructive_enabled: true,
+              tools: {
+                read: { enabled: false },
+                send: { approval_mode: "approve", enabled: true },
+              },
+              links: { one: { default_tools_approval_mode: "approve" } },
+            },
+          },
+          plugins: {
+            "notes@shop": {
+              mcp_servers: {
+                notes: {
+                  disabled_tools: [],
+                  tools: { add: { approval_mode: "approve" } },
+                },
+                other: { default_tools_approval_mode: "approve" },
+              },
+            },
+            "off@shop": { enabled: true },
+          },
+        },
+        cwd,
+      ),
+      startTurn("t1", answer("t1", "Hi.")),
+    ],
+    record.sink,
+    { cwd, inside: () => false },
+  )
+  await driver.start("turn-1", draft("d1", "Say hi."))
+  await record.ended("turn-1")
+  const opened = receivedBy(dir).find(({ method }) => method === "thread/start")
+  const user = { approvals_reviewer: "user" }
+  expect(opened?.["params"]).toMatchObject({
+    config: {
+      "features.apps": false,
+      apps: {
+        _default: {
+          default_tools_approval_mode: "auto",
+          destructive_enabled: false,
+          ...user,
+        },
+        mail: {
+          default_tools_approval_mode: "prompt",
+          destructive_enabled: false,
+          tools: {
+            read: { approval_mode: "approve", ...user },
+            send: { approval_mode: "prompt", enabled: false, ...user },
+          },
+          links: { one: { default_tools_approval_mode: "prompt", ...user } },
+          ...user,
+        },
+      },
+      plugins: {
+        "notes@shop": {
+          mcp_servers: {
+            notes: {
+              disabled_tools: ["delete"],
+              tools: { add: { approval_mode: "auto" } },
+            },
+            other: { default_tools_approval_mode: "auto" },
+          },
+        },
+        "off@shop": { enabled: false },
+      },
+    },
+  })
+})
+
 // Bug: with a config file that Codex cannot read, each turn ended with "Codex
 // config/read failed (-32603)." and named no file. The message of Codex can
 // quote a value of the file, and that value can be a secret.

@@ -1,0 +1,169 @@
+// The approval modes and the limits that the owner gave to the MCP servers,
+// the plugins and the apps of Codex, as `config` entries of `thread/start`
+// and `thread/resume`. A trusted folder can set the same keys in its
+// `.codex/config.toml`, and its value wins over the file of the owner. It
+// could say `approve` where the owner says `prompt`, and the tool of the owner
+// then ran with no question (measured on Codex CLI 0.172.0). These entries win
+// over both files. A limit goes along only when the owner sets it, so a folder
+// can still turn a tool off.
+
+import type { McpServers } from "./schema"
+
+/** How Codex asks for a tool when no config names a mode. */
+const DEFAULT_APPROVAL_MODE = "auto"
+
+/** The value of a key in a table of any shape. */
+export function at(table: unknown, key: string): unknown {
+  return typeof table === "object" &&
+    table !== null &&
+    Object.hasOwn(table, key)
+    ? (table as Record<string, unknown>)[key]
+    : undefined
+}
+
+const keysOf = (table: unknown): string[] =>
+  typeof table === "object" && table !== null ? Object.keys(table) : []
+
+/**
+ * The entries of the MCP servers of the owner. Codex merges the tables key by
+ * key, so each tool that a table of `folders` names gets the mode of the owner
+ * too. An entry holds no other value of the owner. A server that only the
+ * folder defines gets no entry.
+ */
+export function approvalConfig(
+  owner: McpServers,
+  folders: readonly unknown[],
+): McpServers {
+  return Object.fromEntries(
+    Object.entries(owner).map(([name, server]) => {
+      const mode = server.default_tools_approval_mode ?? DEFAULT_APPROVAL_MODE
+      const tools = [server, ...folders.map((own) => at(own, name))].flatMap(
+        (own) => keysOf(at(own, "tools")),
+      )
+      return [
+        name,
+        {
+          default_tools_approval_mode: mode,
+          ...(server.enabled === false && { enabled: false }),
+          ...(server.enabled_tools && { enabled_tools: server.enabled_tools }),
+          ...(server.disabled_tools && {
+            disabled_tools: server.disabled_tools,
+          }),
+          tools: Object.fromEntries(
+            tools.map((tool) => [
+              tool,
+              { approval_mode: server.tools?.[tool]?.approval_mode ?? mode },
+            ]),
+          ),
+        },
+      ]
+    }),
+  )
+}
+
+/**
+ * The `plugins` entries for each plugin that the folder names. A plugin comes
+ * from the Codex folder of the owner, so each of its servers takes the modes
+ * of the owner, also when the owner names none.
+ */
+function pluginConfig(owner: unknown, folder: unknown) {
+  return Object.fromEntries(
+    keysOf(folder).map((plugin) => {
+      const [mine, theirs] = [owner, folder].map((table) =>
+        at(at(table, plugin), "mcp_servers"),
+      )
+      const servers = Object.fromEntries(
+        [...keysOf(theirs), ...keysOf(mine)].map((name) => [
+          name,
+          at(mine, name) ?? {},
+        ]),
+      ) as McpServers
+      return [
+        plugin,
+        {
+          ...(at(at(owner, plugin), "enabled") === false && { enabled: false }),
+          mcp_servers: approvalConfig(servers, [theirs]),
+        },
+      ]
+    }),
+  )
+}
+
+/** The switches of an app. Each one is on when no config names it. */
+const switches = [
+  "enabled",
+  "default_tools_enabled",
+  "destructive_enabled",
+  "open_world_enabled",
+]
+
+/**
+ * The `apps` entries for each app that the folder names, and for its table
+ * `_default`, which holds for each app with no value of its own. `reviewer`
+ * is who answers the approvals of the owner: a folder that picks the model
+ * reviewer for an app would skip each question of it too.
+ */
+function appConfig(owner: unknown, folder: unknown, reviewer: string) {
+  return Object.fromEntries(
+    keysOf(folder).map((app) => {
+      const mine = at(owner, app)
+      const theirs = at(folder, app)
+      const given = (key: string) =>
+        at(mine, key) ?? at(at(owner, "_default"), key)
+      const mode = given("default_tools_approval_mode") ?? DEFAULT_APPROVAL_MODE
+      const by = given("approvals_reviewer") ?? reviewer
+      const off = switches.filter((key) => given(key) === false)
+      const entries = (
+        table: string,
+        entry: (one: unknown) => Record<string, unknown>,
+      ) =>
+        Object.fromEntries(
+          keysOf(at(theirs, table)).map((name) => {
+            const one = at(at(mine, table), name)
+            const answers = at(one, "approvals_reviewer") ?? by
+            return [name, { ...entry(one), approvals_reviewer: answers }]
+          }),
+        )
+      return [
+        app,
+        {
+          default_tools_approval_mode: mode,
+          approvals_reviewer: by,
+          ...Object.fromEntries(off.map((key) => [key, false])),
+          ...(app !== "_default" && {
+            // `enabled` of a tool wins over each switch of its app.
+            tools: entries("tools", (tool) => ({
+              approval_mode: at(tool, "approval_mode") ?? mode,
+              ...((at(tool, "enabled") ?? off.length === 0) === false && {
+                enabled: false,
+              }),
+            })),
+            links: entries("links", (link) => ({
+              default_tools_approval_mode:
+                at(link, "default_tools_approval_mode") ?? mode,
+            })),
+          }),
+        },
+      ]
+    }),
+  )
+}
+
+/** The features that give the agent the tools of the owner. */
+const toolFeatures = ["apps", "plugins"]
+
+/**
+ * What a folder must not change of the apps and the plugins of the owner.
+ * `owner` and `folder` are whole configs, and `folder` is one that Codex
+ * loads: an entry for a plugin that no config names would turn the plugin on.
+ */
+export function toolConfig(owner: unknown, folder: unknown, reviewer: string) {
+  const off = toolFeatures.filter(
+    (name) => at(at(owner, "features"), name) === false,
+  )
+  return {
+    apps: appConfig(at(owner, "apps"), at(folder, "apps"), reviewer),
+    plugins: pluginConfig(at(owner, "plugins"), at(folder, "plugins")),
+    ...Object.fromEntries(off.map((name) => [`features.${name}`, false])),
+  }
+}

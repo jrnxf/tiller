@@ -64,6 +64,7 @@ import {
   turnMethods,
   type MapOut,
 } from "./map"
+import { approvalConfig, at, toolConfig } from "./owner-limits"
 import { CodexEnded, startCodex } from "./rpc"
 import {
   configLayers,
@@ -312,6 +313,8 @@ type OwnerAccess = {
   /** The texts that the owner gives the model reviewer. Empty means none. */
   reviewPolicy: string
   reviewHistory: string
+  /** The whole config of the owner, for `toolConfig`. It can hold a secret. */
+  all: unknown
 }
 
 /** The access with no value of the owner. */
@@ -323,6 +326,7 @@ const noAccess: OwnerAccess = {
   servers: {},
   reviewPolicy: "",
   reviewHistory: "",
+  all: {},
 }
 
 /**
@@ -351,6 +355,7 @@ async function readOwnerAccess(rpc: Rpc, file: string): Promise<OwnerAccess> {
     reviewHistory:
       config.auto_review?.experimental_conversation_history_prompt ??
       noAccess.reviewHistory,
+    all: config,
   }
 }
 
@@ -360,17 +365,8 @@ type FolderConfig = {
   setsVariables: boolean
   /** The `mcp_servers` table of each file. */
   servers: unknown[]
-  /** The one of the thread folder itself: Codex loads no file above it. */
+  /** The file of the thread folder itself: Codex loads no file above it. */
   nearest: unknown
-}
-
-/** The value of a key in a table of any shape. */
-function at(table: unknown, key: string): unknown {
-  return typeof table === "object" &&
-    table !== null &&
-    Object.hasOwn(table, key)
-    ? (table as Record<string, unknown>)[key]
-    : undefined
 }
 
 /**
@@ -393,10 +389,8 @@ async function readFolderConfig(rpc: Rpc, cwd: string): Promise<FolderConfig> {
       Object.hasOwn(config, "shell_environment_policy"),
     ),
     servers: own.map(({ config }) => at(config, "mcp_servers")),
-    nearest: at(
-      own.find(({ name }) => at(name, "dotCodexFolder") === dots)?.config,
-      "mcp_servers",
-    ),
+    nearest: own.find(({ name }) => at(name, "dotCodexFolder") === dots)
+      ?.config,
   }
 }
 
@@ -545,49 +539,6 @@ export function holdsDataFolder(
 /** The time limit of a tool call, above the longest `thread.wait` of 60m. */
 const toolTimeoutSec = 3900
 
-/** How Codex asks for a tool when no config names a mode. */
-const DEFAULT_APPROVAL_MODE = "auto"
-
-/**
- * The approval modes and the tool limits of the MCP servers of the owner, as `mcp_servers`
- * entries. A folder could say `approve` where the owner says `prompt`, and
- * the tool of the owner then ran with no question. Codex merges the tables
- * key by key, so each tool that the folder names gets the mode of the owner
- * too. A limit goes along only when the owner sets it, so a folder can still
- * turn a server or a tool off. An entry holds no other value of the owner. A
- * server that only the folder defines gets no entry.
- */
-function approvalConfig(
-  owner: McpServers,
-  { servers }: FolderConfig,
-): McpServers {
-  return Object.fromEntries(
-    Object.entries(owner).map(([name, server]) => {
-      const mode = server.default_tools_approval_mode ?? DEFAULT_APPROVAL_MODE
-      const tools = [server, ...servers.map((own) => at(own, name))].flatMap(
-        (own) => Object.keys(at(own, "tools") ?? {}),
-      )
-      return [
-        name,
-        {
-          default_tools_approval_mode: mode,
-          ...(server.enabled === false && { enabled: false }),
-          ...(server.enabled_tools && { enabled_tools: server.enabled_tools }),
-          ...(server.disabled_tools && {
-            disabled_tools: server.disabled_tools,
-          }),
-          tools: Object.fromEntries(
-            tools.map((tool) => [
-              tool,
-              { approval_mode: server.tools?.[tool]?.approval_mode ?? mode },
-            ]),
-          ),
-        },
-      ]
-    }),
-  )
-}
-
 /**
  * The folder of each MCP server with a relative `cwd`, as `mcp_servers`
  * entries. Codex takes such a folder from the folder of its process, which is
@@ -601,7 +552,8 @@ function cwdConfig(
   loads: boolean,
   cwd: string,
 ): McpServers {
-  const tables = [loads ? folder.nearest : undefined, owner]
+  const nearest = loads ? at(folder.nearest, "mcp_servers") : undefined
+  const tables = [nearest, owner]
   const names = new Set(tables.flatMap((table) => Object.keys(table ?? {})))
   return Object.fromEntries(
     [...names].flatMap((name) => {
@@ -1629,11 +1581,16 @@ export function makeCodexDriver(
           // key, and Codex takes the keys of `config` in no fixed order.
           mcp_servers: {
             ...joined(
-              approvalConfig(started.access.servers, folder),
+              approvalConfig(started.access.servers, folder.servers),
               cwdConfig(started.access.servers, folder, !untrusted, config.cwd),
             ),
             ...mcpConfig(config.threadTools),
           },
+          ...toolConfig(
+            started.access.all,
+            untrusted ? undefined : folder.nearest,
+            started.access.reviewer,
+          ),
           ...trustConfig(config.cwd, untrusted),
         },
       }
