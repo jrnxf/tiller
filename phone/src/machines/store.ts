@@ -388,7 +388,8 @@ export function createMachines({
         wipe(record.from ?? []),
       ])
       if (gone.includes(false)) {
-        change(runner, { credential: null })
+        // It can still send alerts when it was away, and no one may read them.
+        change(runner, { credential: null, alertKey: null })
         throw new NotDeleted()
       }
       try {
