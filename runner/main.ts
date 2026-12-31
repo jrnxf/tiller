@@ -67,6 +67,7 @@ import {
 import { makeFakeDriver, type FakeTurn } from "./drivers/fake"
 import { startEventLoop } from "./events/loop"
 import { makeGithubClient } from "./github/client"
+import { makeOwnerGhFolder } from "./github/login"
 import { runnerName } from "./identity"
 import { openRunnerLog, type RunnerLog } from "./launchd/log"
 import {
@@ -283,6 +284,7 @@ async function makeDriver(
   // The host checks the effort of a new Codex thread against the models of
   // the probe, so the probe starts with the runner.
   if (script === null && codexPath()) void codexProvider()
+  if (script === null) makeOwnerGhFolder()
   return ({
     provider,
     thread,
@@ -679,7 +681,7 @@ async function main() {
     sandbox,
   )
   const name = await runnerName()
-  const github = makeGithubClient()
+  const github = makeGithubClient({ dataFolder: folder })
   const core: Runner = startRunner({
     folder,
     makeDriver: driver,

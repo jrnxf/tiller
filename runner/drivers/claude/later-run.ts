@@ -21,6 +21,7 @@
 import {
   accessSync,
   constants,
+  existsSync,
   lstatSync,
   readFileSync,
   readlinkSync,
@@ -43,6 +44,7 @@ import {
   submodulePaths,
   systemConfig,
 } from "../../github/git"
+import { ownerGhFolder } from "../../github/login"
 import { defaultAgentsFolder, defaultLogFolder } from "../../launchd/paths"
 import { globAbove, rulePath } from "./rule-path"
 
@@ -255,9 +257,33 @@ export function denyLaterRun(home = homedir(), env: Env = process.env) {
   files.push(...absolute([env.GIT_CONFIG_GLOBAL, env.GIT_CONFIG_SYSTEM]))
   folders.push(...configHomes.map((folder) => join(folder, "git")))
 
+  // The config of `gh`: an alias or a pager runs a command in the shell of
+  // the owner. An agent can still read it, so its own `gh` works, but it
+  // cannot sign in or switch the account.
+  folders.push(...configHomes.map((folder) => join(folder, "gh")))
+  folders.push(ownerGhFolder(home, env))
+
+  // The rule of a folder does not hold a file that is a link out of it, as
+  // dotfiles often make these: the target gets a rule too. No rule for a
+  // file that is missing: on Linux the sandbox puts a device in its place,
+  // and `gh` cannot read that.
+  const linkable = [
+    ...configHomes.map((folder) => join(folder, "git", "config")),
+    ...unique([
+      ...configHomes.map((folder) => join(folder, "gh")),
+      ownerGhFolder(home, env),
+    ]).flatMap((folder) => [
+      join(folder, "config.yml"),
+      join(folder, "hosts.yml"),
+    ]),
+  ]
+
   for (const path of [...files, ...folders].map((path) => resolvePath(path))) {
     if (globAbove(path)) throw new LaterRunPathRefused(path)
   }
+  // After the check: the rule of the folder already holds these paths, so a
+  // glob character in the name of the folder is no reason to refuse them.
+  files.push(...linkable.filter((path) => existsSync(path)))
   return unique([
     ...rulesOf(files, folders),
     ...ANY_DEPTH.map((pattern) => `Edit(//${pattern})`),

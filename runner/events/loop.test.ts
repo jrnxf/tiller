@@ -49,7 +49,7 @@ let turns: string[]
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), "runner-loop-"))
   gh = makeFakeGh(folder, { auth: "signed_in" })
-  client = makeGithubClient({ gh: gh.path, env: gh.env })
+  client = makeGithubClient({ dataFolder: gh.folder, gh: gh.path, env: gh.env })
   time = START
   signIn = "signed_in"
   loop = null

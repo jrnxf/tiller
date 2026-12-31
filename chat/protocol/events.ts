@@ -204,6 +204,11 @@ export type ResultEvent = {
    */
   apiErrorStatus?: number | null
   /**
+   * When the runner stopped, in ms. Only on the `result` of a turn that a
+   * restart cut, and only after a normal stop: a crash stores no time.
+   */
+  stoppedAt?: number
+  /**
    * The running total of the session, as the SDK reports it. Null for a
    * stream from the sandbox (M4 6.11): code there can forge it, so the
    * records of the model proxy give the cost of such a run.

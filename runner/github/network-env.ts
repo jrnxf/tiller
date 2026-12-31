@@ -13,8 +13,10 @@ import {
   type RepositoryName,
 } from "@jrnxf/tiller/chat/protocol"
 import { homedir } from "node:os"
+import { join } from "node:path"
 
 import { ownerTool } from "../system/tools"
+import { ghLogin } from "./login"
 
 /** The https URL of a GitHub repository, for each form of its remote. */
 export function githubUrl(repository: RepositoryName): string {
@@ -30,7 +32,8 @@ export function shellWord(text: string): string {
 /**
  * The credential helper that `gh auth setup-git` writes, for the trusted
  * `gh`. Git runs it through the shell. It gets the real home folder back,
- * where `gh` finds its login. It throws a `MissingTool` with no trusted `gh`.
+ * where the keychain is. The config folder of `gh` comes from `ghLogin`. It
+ * throws a `MissingTool` with no trusted `gh`.
  */
 function ghHelper(): string {
   const home = process.env.HOME ?? homedir()
@@ -38,7 +41,9 @@ function ghHelper(): string {
 }
 
 /**
- * The environment of git in the fresh bare repository `dir`.
+ * The environment of git in the fresh bare repository `dir`. For `github`, it
+ * makes the config folder of `gh` in `dir`, and the result can hold a token
+ * (`ghLogin`), so it goes only to git.
  *
  * - `github`: the remote is a `githubUrl`, and `gh` signs in.
  * - `public`: a `githubUrl` with no login, for a fetch with no trusted `gh`.
@@ -55,6 +60,7 @@ export function networkEnv(
 ): Record<string, string | undefined> {
   const helpers = remote === "github" ? ["", ghHelper()] : [""]
   const env: Record<string, string | undefined> = {
+    ...(remote === "github" ? ghLogin(join(dir, "gh")) : {}),
     GIT_DIR: dir,
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",

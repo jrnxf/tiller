@@ -98,14 +98,18 @@ function threadOf(
   const list = summary.subagents?.list ?? []
   // Only such a thread has a turn, so only its clock goes on.
   const live = summary.state === "running" || summary.state === "waiting"
-  const lastAt = summary.lastAt ?? summary.firstAt ?? null
+  // The next start of the runner writes the end of a cut turn, and that entry
+  // moves `lastAt`. The time that the runner was off is no work.
+  const endedAt = live
+    ? null
+    : (summary.lastResult?.cutAt ?? summary.lastAt ?? summary.firstAt ?? null)
   return {
     key: summary.id,
     kind,
     title,
     state: stateOf(summary, needsYou, now),
     startedAt: summary.firstAt ?? null,
-    endedAt: live ? null : lastAt,
+    endedAt,
     thread: summary.id,
     ask: summary.state === "waiting" ? latestLineOf(summary) : "",
     pullRequests: summary.pullRequests,
@@ -126,7 +130,7 @@ function threadOf(
               ? "stopped"
               : "finished",
       startedAt: each.startedAt,
-      endedAt: each.endedAt ?? (live ? null : lastAt),
+      endedAt: each.endedAt ?? endedAt,
       thread: summary.id,
       seq: each.seq,
       of: title,

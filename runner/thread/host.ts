@@ -169,6 +169,7 @@ import type {
 } from "../queue/types"
 import type { Setting } from "../repositories/git-config"
 import type { Repositories, Trust } from "../repositories/list"
+import type { StoppedRun } from "../store/last-stop"
 import type {
   AgentProcess,
   NewWorktree,
@@ -269,8 +270,12 @@ export type ThreadHost = {
   /**
    * Runs the restart rule (rule 6), as the first job of the lane. A command
    * that comes during it waits. It resolves when the rule has decided.
+   * `stop` is the run before this one, when it ended with a normal stop.
    */
-  recover(options: { resumeCutTurn: boolean }): Promise<void>
+  recover(options: {
+    resumeCutTurn: boolean
+    stop?: StoppedRun | null
+  }): Promise<void>
   /**
    * The step of `thread.create` for a new host. A refused create writes
    * nothing, and the host stops.
@@ -2085,9 +2090,8 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     await stopSetup()
     // A dev server never ends by itself.
     await driver?.endTasks().catch(() => undefined)
-    // The checks below run git, and the snapshot runs `git add` and so the
-    // filters of the config: a folder that the trust rule refuses keeps its
-    // files, with no git run.
+    // The checks below run git: a folder that the trust rule refuses keeps
+    // its files, with no git run.
     const trust = options.repositories.trusted(row.folder, ownWorktree)
     if (trust.kind !== "trusted") {
       console.log(
@@ -2205,10 +2209,9 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     row: StoredWorktree,
   ): Promise<Receipt> {
     const place = facts.place.folder ?? row.folder
-    // The steps below run git in the main checkout, and the checkout runs
-    // the filters of its config: a repository that the trust rule refuses
-    // gets no git run. The rule of a worktree with no folder is the one of
-    // its main checkout.
+    // The steps below run git in the main checkout: a repository that the
+    // trust rule refuses gets no git run. The rule of a worktree with no
+    // folder is the one of its main checkout.
     const trust = options.repositories.trusted(row.folder, row)
     if (trust.kind !== "trusted") {
       const receipt = refused(command, trustRefusal(trust))
@@ -2417,9 +2420,9 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         // After the copies, so a mark taken back while they run stops it.
         const reason = untrusted()
         if (reason !== null) throw new StartRefused(reason, trustResult(reason))
-        // The worktree comes after the trust check of its main checkout: a
-        // checkout runs the filters of the repository config. A failure
-        // ends the turn that it would start, so `turn.retry` tries again.
+        // The worktree comes after the trust check of its main checkout, as
+        // its make runs git there. A failure ends the turn that it would
+        // start, so `turn.retry` tries again.
         const failure = await placeWorktree()
         if (closed) throw new HostStopped(thread)
         if (failure !== null) {
@@ -2868,6 +2871,16 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     }).catch(() => undefined)
   }
 
+  /**
+   * The trust check refused the queue (`StartRefused`), so each message got a
+   * turn that never ran. The last one tells the end of them all.
+   */
+  function tellRefused(entries: readonly Entry[]) {
+    const end = entries.findLast(({ event }) => event.type === "result")
+    if (end?.turn === undefined) return
+    options.onTurnEnded?.(end.turn, end.event as ResultEvent)
+  }
+
   /** A driver event of a turn that ended or that the owner cancelled is dropped. */
   function turnIsLive(turn: string) {
     return !hasEnded(facts, turn) && !wasCancelled(facts, turn)
@@ -3086,6 +3099,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     changes.turnEnded()
     readWorktreeChanges()
     options.onTurnEnded?.(turn, ended)
+    tellRefused(step.entries)
     if (ended.status !== "success" || facts.turnsDone !== 1) return
     titleOpen = true
     if (sessionTitle !== null) writeTitle(sessionTitle)
@@ -3457,6 +3471,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       },
       taken.entries,
     )
+    tellRefused(taken.entries)
     return receipt
   }
 
@@ -4329,7 +4344,10 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     return readLog(store.log(thread)?.entries ?? [])
   }
 
-  async function recover({ resumeCutTurn }: { resumeCutTurn: boolean }) {
+  async function recover({
+    resumeCutTurn,
+    stop = null,
+  }: Parameters<ThreadHost["recover"]>[0]) {
     // The agent process left from before ends first, so a resume never runs
     // a second agent on the session of the first one.
     const leftover = store.driver(thread)
@@ -4364,6 +4382,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       resumeCutTurn:
         resumeCutTurn && unavailable === undefined && distrust === null,
       hasDriverData: data !== null && !facts.freshWaits,
+      stop,
     })
     const ends = new Map<string, TurnEnd>(
       plan.writes.map((write) => [write.turn, write]),
@@ -4416,7 +4435,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       // for the owner, as with no session to resume.
       const events = (end?.events ?? []).map((event) =>
         event.type === "result"
-          ? restartResult(RESTART_SUBTYPE.noSession)
+          ? restartResult(RESTART_SUBTYPE.noSession, event.stoppedAt)
           : event,
       )
       commit(
@@ -4518,6 +4537,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         const step = await queue.release()
         if (step.entries.length > 0) {
           commit({ queue: step.state }, step.entries)
+          tellRefused(step.entries)
           return
         }
         starting = false

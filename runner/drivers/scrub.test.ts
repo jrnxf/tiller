@@ -83,17 +83,57 @@ test("only a value that can be a secret counts as one", () => {
   }
 })
 
-// Bug: a line of a key that holds only capitals read as a common word, and one
+// Bug: a line of a key that holds only letters read as a common word, and one
 // that starts with a slash read as a path. Each stayed in view when a progress
 // line changed another line of the key.
 test("a line of a key that looks like a word or a path does not show", () => {
   const first = "ab12CD34ef56GH78"
-  for (const line of ["QWMZKRTVPLXC", "/+RNt0gNopewG1"]) {
-    const key = `-----BEGIN KEY-----\n${first}\n${line}\n-----END KEY-----`
+  const block = (body: string) =>
+    `-----BEGIN KEY-----\n${body}\n-----END KEY-----`
+  const shown = (key: string) => {
     const output = `${key.replace(first, `${first}\r50% done`)}\nREADY`
-    const clean = hideSecrets(output, secretForms([key]))
+    return hideSecrets(output, secretForms([key]))
+  }
+  for (const line of ["kdrvvvpkqwma", "Snoyuddwwbimk", "/hBY2biq"]) {
+    const clean = shown(block(`${first}\n${line}`))
     expect(clean).not.toContain(line)
     // The lines that name the key stay.
     expect(clean).toContain("-----BEGIN KEY-----")
   }
+  // A key with no header has only its form to tell it from a common word.
+  for (const line of ["QWMZKRTVPLXC", "/+RNt0gNopewG1"]) {
+    expect(shown(`${first}\n${line}`)).not.toContain(line)
+  }
+  // A word outside the key block names no part of the key.
+  const file = `production\n${block(first)}\n/usr/local/bin`
+  expect(hideSecrets("production\n/usr/local/bin", secretForms([file]))).toBe(
+    "production\n/usr/local/bin",
+  )
+})
+
+// Bug: a key that a variable holds on one line, with `\n` for each line break,
+// showed all of its lines when a command printed it with real line breaks.
+test("a key on one line does not show when a command prints its line breaks", () => {
+  const lines = ["ab12CD34ef56GH78", "kdrvvvpkqwma"]
+  const key = `-----BEGIN KEY-----\n${lines.join("\n")}\n-----END KEY-----\n`
+  for (const held of [
+    key.replaceAll("\n", "\\n"),
+    key.replaceAll("\n", "\\r\\n"),
+    JSON.stringify({ type: "service_account", private_key: key }),
+  ]) {
+    const clean = hideSecrets(`${key}READY`, secretForms([held]))
+    for (const line of lines) expect(clean).not.toContain(line)
+    expect(clean).toContain("READY")
+  }
+})
+
+// Bug: the lines of each value with `\n` counted, so a config that names files
+// hid those names in the output of every command.
+test("the lines of a value with no key block stay in view", () => {
+  const names = "README.md\npackage.json\nbuild-output\n\n\n\n\n\n"
+  const config = JSON.stringify({ instructions: `Read first:\n${names}` })
+  const greeting = `Hello\n${names}`.replaceAll("\n", "\\n")
+  const blank = "\\n".repeat(5)
+  const forms = secretForms([config, greeting, blank])
+  expect(hideSecrets(names, forms)).toBe(names)
 })

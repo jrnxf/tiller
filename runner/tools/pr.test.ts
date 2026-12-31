@@ -130,6 +130,8 @@ function setup(auth: FakeGhState["auth"] = "signed_in"): Setup {
   )
   setEnv("GIT_CONFIG_GLOBAL", config)
   setEnv("GIT_CONFIG_NOSYSTEM", "1")
+  // A push reads no `gh` login of the machine that runs the tests.
+  setEnv("GH_CONFIG_DIR", join(root, "gh-config"))
   const transport = [
     ["core.sshCommand", ssh],
     ["ssh.variant", "simple"],
@@ -181,7 +183,11 @@ function setup(auth: FakeGhState["auth"] = "signed_in"): Setup {
       end: async () => {},
     },
     keepAwake: { setTurns() {}, stop() {} },
-    github: makeGithubClient({ gh: gh.path, env: gh.env }),
+    github: makeGithubClient({
+      dataFolder: gh.folder,
+      gh: gh.path,
+      env: gh.env,
+    }),
     makeDriver({ thread, sink }) {
       tokens.set(thread, server.access(thread).token)
       return makeFakeDriver({
