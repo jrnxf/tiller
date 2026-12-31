@@ -12,6 +12,18 @@ import { machineClient } from "./protocol-source"
 const READ_EVERY_MS = 5_000
 
 /**
+ * A read with no answer in this time fails. The runner itself gives up on a
+ * number after 2s, so a longer silence is a machine or a line that hangs.
+ */
+const ANSWER_MS = 5_000
+
+/**
+ * The machines whose runner is too old to say. The card of such a machine
+ * starts with no row at its next open, so no skeleton comes and goes again.
+ */
+const tooOld = new Set<string>()
+
+/**
  * The numbers of a machine, by the key of its source. Null: its runner is too
  * old to say. TanStack Query stops the interval while the window is hidden, and
  * when no card reads it.
@@ -24,8 +36,19 @@ export const machineNumbersAt = (key: string) =>
       // The connection can come up just before the page knows its machine. The
       // next try finds it.
       if (client === null) throw new Error("This page has no such machine yet.")
-      return client.machine(signal)
+      const numbers = await client.machine(
+        AbortSignal.any([signal, AbortSignal.timeout(ANSWER_MS)]),
+      )
+      if (numbers === null) tooOld.add(key)
+      else tooOld.delete(key)
+      return numbers
     },
+    // Still asks at each open: the runner can be a newer one by now.
+    initialData: () => (tooOld.has(key) ? null : undefined),
+    initialDataUpdatedAt: 0,
+    // One retry hides a short failure. A second one would keep the old numbers
+    // of a machine that hangs for longer.
+    retry: 1,
     refetchInterval: ({ state }) =>
       state.data === null ? false : READ_EVERY_MS,
     // A card that opens later starts again: old numbers say nothing.
