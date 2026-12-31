@@ -1,6 +1,6 @@
 # Branch from here in the app
 
-Status: not built.
+Status: built on 2026-12-31, in pull request 1322.
 
 Spec: [edit and branch](../spec.md), section 6. Needs: [the runner](01-runner.md).
 

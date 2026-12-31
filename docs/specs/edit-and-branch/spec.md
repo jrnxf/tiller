@@ -1,6 +1,6 @@
 # Proposal: edit a sent message, or branch a thread from an earlier point
 
-Status: the owner approved the branch on 2026-12-30 (section 5). The runner and the protocol are [issue 01](issues/01-runner.md), and the screens are [issue 02](issues/02-app.md). Editing a sent message in place is not approved.
+Status: the owner approved the branch on 2026-12-30 (section 5). The runner and the protocol ([issue 01](issues/01-runner.md)) and the screens ([issue 02](issues/02-app.md)) are built. Editing a sent message in place is not approved.
 
 ## 1. Objective
 
