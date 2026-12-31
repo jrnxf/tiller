@@ -27,13 +27,18 @@ import {
   type ThreadItem,
 } from "../home/rows"
 import { HomeSkeleton } from "../home/skeleton"
-import { StageContext, useStageOf, type ShownItem } from "../home/stage"
+import {
+  StageContext,
+  useStageOf,
+  type ShownItem,
+  type Stage,
+} from "../home/stage"
 import { threads } from "../machines"
 import { useMachines, useMachineViews } from "../machines/use-machines"
 import { color, motion } from "../ui/theme"
 
 import type { LegendListRef, ViewToken } from "@legendapp/list/react-native"
-import type { NativeScrollEvent } from "react-native"
+import type { GestureResponderEvent, NativeScrollEvent } from "react-native"
 
 const { duration, dampingRatio } = motion.listMove.spring
 const move = LinearTransition.springify(duration).dampingRatio(dampingRatio)
@@ -152,6 +157,32 @@ function useScrolls() {
   return { isScrolling, scrolls }
 }
 
+type Touch = GestureResponderEvent["nativeEvent"]
+
+/** The list stands still until the last finger leaves it. */
+function useFingers(stage: Stage) {
+  const fingers = useRef<Touch["identifier"][]>([])
+  return useMemo(() => {
+    const idsOf = (touches: readonly Touch[]) =>
+      touches.map(({ identifier }) => identifier)
+    const onTouchStart = ({ nativeEvent }: GestureResponderEvent) => {
+      // A finger whose end did not come here is no finger on the glass.
+      const down = idsOf(nativeEvent.touches)
+      fingers.current = [
+        ...fingers.current.filter((id) => down.includes(id)),
+        ...idsOf(nativeEvent.changedTouches),
+      ]
+      stage.hold("touch")
+    }
+    const onTouchEnd = ({ nativeEvent }: GestureResponderEvent) => {
+      const down = idsOf(nativeEvent.touches)
+      fingers.current = fingers.current.filter((id) => down.includes(id))
+      if (fingers.current.length === 0) stage.release("touch")
+    }
+    return { onTouchStart, onTouchEnd, onTouchCancel: onTouchEnd }
+  }, [stage])
+}
+
 export function Home() {
   const router = useRouter()
   const still = useReducedMotion()
@@ -161,6 +192,7 @@ export function Home() {
   const [isDown, setDown] = useState(false)
   const latest = useHomeItems(query, settledShown)
   const { items, stage } = useStageOf(latest, query.trim())
+  const fingers = useFingers(stage)
   const { top } = useSafeAreaInsets()
   const isWaiting = items.some(({ kind }) => kind === "skeleton")
   const [isPlaced, setPlaced] = useState(false)
@@ -288,9 +320,7 @@ export function Home() {
         onItemSizeChanged={({ itemKey }) => stage.guard.resized(itemKey)}
         viewabilityConfig={viewability}
         onViewableItemsChanged={look}
-        onTouchStart={() => stage.hold("touch")}
-        onTouchEnd={() => stage.release("touch")}
-        onTouchCancel={() => stage.release("touch")}
+        {...fingers}
         onScrollBeginDrag={() => {
           stage.hold("drag")
           stage.closeSwiped()
