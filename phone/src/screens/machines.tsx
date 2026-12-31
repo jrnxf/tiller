@@ -11,6 +11,7 @@ import {
 } from "react-native"
 
 import { alerts, machines, pairing } from "../machines"
+import { NotDeleted } from "../machines/store"
 import {
   useAlertsState,
   useMachineViews,
@@ -189,10 +190,17 @@ function MachineCard({ machine }: { machine: MachineView }) {
   async function remove() {
     setLeaving(true)
     const wasListed = state !== "signed-out"
-    const ended = await pairing.remove(runner).catch(() => null)
-    if (ended === null) {
+    let ended: boolean
+    try {
+      ended = await pairing.remove(runner)
+    } catch (error) {
       setLeaving(false)
-      Alert.alert(`${name} is still here`, "Unlock this phone, then try again.")
+      Alert.alert(
+        `${name} is still here`,
+        error instanceof NotDeleted
+          ? "This phone could not delete all of its threads and messages. Try again."
+          : "Unlock this phone, then try again.",
+      )
       return
     }
     // The alert before it said this already for a machine that was away.

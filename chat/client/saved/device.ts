@@ -71,6 +71,11 @@ export type OutboxDatabase = {
   write(
     work: (rows: readonly OutboxRow[]) => readonly OutboxChange[],
   ): Promise<void>
+  /**
+   * Takes the text that a clear dropped out of the files, also the one of the
+   * store beside it. Absent on a device that has no such file.
+   */
+  scrub?(): Promise<void>
   close(): void
 }
 

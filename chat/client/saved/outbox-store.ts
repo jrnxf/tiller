@@ -365,7 +365,7 @@ export function openOutboxStore({
           await step(() => empty(latest))
           // The storage beside it can refuse the delete too.
           beside.set([])
-          if (!beside.keeps(beforeIt)) return
+          if (!beside.keeps(beforeIt)) return await database.scrub?.()
           await wait(CLEAR_AGAIN_MS)
         } catch {
           // The page still shows that this device was removed. The next page

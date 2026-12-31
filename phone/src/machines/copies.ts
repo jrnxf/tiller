@@ -17,7 +17,12 @@ export type MachineCopies = {
   outbox: Outbox
   saved: SavedThreads
   /** The last answer about a new thread (`../new-thread/facts.ts`). */
-  facts: { read(): string | null; keep(text: string): void }
+  facts: {
+    read(): string | null
+    keep(text: string): void
+    /** Drops it, and keeps nothing more. False: it is still there. */
+    clear(): boolean
+  }
 }
 
 export type Copies = {
@@ -46,12 +51,13 @@ async function forget({
   const late = new Promise<false>((resolve) => {
     timer = setTimeout(() => resolve(false), FORGET_MS)
   })
-  facts.keep("")
+  // First, because the clear of the outbox empties the log of their file.
+  const noFacts = facts.clear()
   const gone = Promise.all([
     // It tries until the delete works, and only then it closes.
     outbox.clear().then(outbox.close),
     saved.clear(),
-  ]).then(([, isGone]) => isGone)
+  ]).then(([, isGone]) => isGone && noFacts)
   try {
     return await Promise.race([gone, late])
   } finally {
@@ -61,6 +67,7 @@ async function forget({
 
 function factsOf({ beside }: SavedDevice, url: string): MachineCopies["facts"] {
   const key = `new-thread-facts ${url}`
+  let closed = false
   const read = () => {
     try {
       return beside?.get(key) || null
@@ -68,14 +75,26 @@ function factsOf({ beside }: SavedDevice, url: string): MachineCopies["facts"] {
       return null
     }
   }
+  const put = (text: string) => {
+    if ((read() ?? "") === text) return
+    try {
+      beside?.set(key, text)
+    } catch {
+      // The machine says it again.
+    }
+  }
   return {
     read,
     keep(text) {
-      if ((read() ?? "") === text) return
+      if (!closed) put(text)
+    },
+    clear() {
+      closed = true
+      put("")
       try {
-        beside?.set(key, text)
+        return !beside?.get(key)
       } catch {
-        // The machine says it again.
+        return false
       }
     },
   }

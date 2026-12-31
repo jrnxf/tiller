@@ -91,9 +91,20 @@ export type Machines = {
   alertKey(runner: string): string | null
   /**
    * Drops all that this phone has of a machine. It rejects when the Keychain
-   * is closed.
+   * is closed, and with `NotDeleted`.
    */
   drop(runner: string): Promise<void>
+}
+
+/**
+ * A part of the copy or a message is still on this phone. The machine stays in
+ * the list with no credential, so that the next start or the owner tries again.
+ */
+export class NotDeleted extends Error {
+  constructor() {
+    super("This phone could not delete all that it kept of the machine.")
+    this.name = "NotDeleted"
+  }
 }
 
 export const machineKey = (runner: string) => `runner:${runner}`
@@ -184,9 +195,22 @@ export function createMachines({
     else if (isMoved) {
       // Its messages go with it (`move`). The app reads the threads again.
       machine.outbox.close()
-      machine.facts.keep("")
+      machine.facts.clear()
       void machine.saved.clear()
-    } else void copies.forget(machine)
+    } else {
+      void copies.forget(machine)
+      // Its messages can still be on their way from an older address.
+      const record = records.find(({ runner }) => runner === machine.runner)
+      void wipe(record?.from ?? [])
+    }
+  }
+
+  /** Drops what is left at addresses with no pairing. False: some of it stays. */
+  async function wipe(urls: readonly string[]): Promise<boolean> {
+    const gone = await Promise.all(
+      urls.filter((url) => !isPaired(url)).map(copies.wipe),
+    )
+    return gone.every(Boolean)
   }
 
   /**
@@ -268,8 +292,8 @@ export function createMachines({
       read = true
       set(kept.flatMap((value) => parse(value) ?? []))
       // The app can end before a clear does.
-      for (const { credential, url } of records) {
-        if (credential === null && !isPaired(url)) void copies.wipe(url)
+      for (const { credential, url, from = [] } of records) {
+        if (credential === null) void wipe([url, ...from])
       }
     } catch {
       // The phone was not unlocked since its start. The next wake reads again.
@@ -326,6 +350,9 @@ export function createMachines({
         ),
         record,
       ])
+      // No record names these addresses now, so no later start clears them.
+      const left = [...gone, ...(old?.credential === null ? [old] : [])]
+      void wipe(left.flatMap(({ url, from: older = [] }) => [url, ...older]))
     },
     setAlerts(runner, on) {
       change(runner, on ? { alerts: true } : { alerts: false, alertKey: null })
@@ -356,11 +383,14 @@ export function createMachines({
       // First what it kept: an app that ends in between still has the machine
       // in its list, and the owner can remove it again.
       one?.stop.abort()
-      const old = [...(one ? [] : [record.url]), ...(record.from ?? [])]
-      await Promise.all([
-        one && copies.forget(one.machine),
-        ...old.filter((url) => !isPaired(url)).map(copies.wipe),
+      const gone = await Promise.all([
+        one === undefined ? wipe([record.url]) : copies.forget(one.machine),
+        wipe(record.from ?? []),
       ])
+      if (gone.includes(false)) {
+        change(runner, { credential: null })
+        throw new NotDeleted()
+      }
       try {
         vault.remove(runner)
       } catch (error) {

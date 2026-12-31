@@ -71,6 +71,8 @@ const newDir = () => {
 export type TestPhone = TestDevice & {
   /** The folder of the two files. */
   dir: string
+  /** How often the device said that its outbox file was damaged. */
+  lost: number
   /**
    * After `in(count)`, the app dies before the statement `count`, and no later
    * one runs. `phone` then has the files as they were at that moment.
@@ -110,12 +112,14 @@ export function testPhone(dir = newDir()): TestPhone {
     }
   }
 
-  return {
+  const phone: TestPhone = {
     dir,
+    lost: 0,
     start: (over) => ({
       ...sqliteDevice({
         openOutbox: () => open("outbox.db"),
         removeOutbox: () => remove("outbox.db"),
+        onOutboxLost: () => void (phone.lost += 1),
         // On a phone this one answers later.
         async openSaved() {
           await later()
@@ -163,6 +167,7 @@ export function testPhone(dir = newDir()): TestPhone {
       return death
     },
   }
+  return phone
 }
 
 const later = () => new Promise<void>((resolve) => setImmediate(resolve))

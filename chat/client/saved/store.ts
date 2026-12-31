@@ -230,8 +230,14 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
     await start()
     if (closed) return
     await database.write(async (tx) => {
-      if (((await tx.get("clears", base)) ?? 0) === clears) await work(tx)
-      else closed = true
+      const count = (await tx.get("clears", base)) ?? 0
+      // A clear only counts up. A lower count is the one of a new file, after
+      // a damage or the clear of another machine deleted the old one.
+      if (count > (clears ?? 0)) closed = true
+      else {
+        clears = count
+        await work(tx)
+      }
     })
   }
 

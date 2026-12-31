@@ -95,6 +95,16 @@ export const outgoing = {
     else byThread.set(key, next)
     for (const listener of listeners) listener()
   },
+  /**
+   * Drops the messages of each other machine. A new pairing has the same key,
+   * and an old message would show there as sent.
+   */
+  keepOnly(machines: readonly string[]): void {
+    const gone = [...byThread.keys()].filter(
+      (key) => !machines.some((machine) => key.startsWith(`${machine}/`)),
+    )
+    for (const key of gone) outgoing.change(key, () => NONE)
+  },
 }
 
 function subscribe(listener: () => void) {
