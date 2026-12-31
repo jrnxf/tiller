@@ -21,7 +21,7 @@ const PUSHES_A_MINUTE = 60
 const PUSHES_A_DAY = 2000
 /** How many writes count the pushes of a day up to its limit. */
 const DAY_STEPS = 40
-/** Tokens that come or go. A Live Activity brings one of its own. */
+/** Tokens that come. A Live Activity brings one of its own. */
 const CHANGES_A_DAY = 500
 /** Tokens that never were good. Too many cost the trust of Apple in the key. */
 const BAD_TOKENS_A_DAY = 3
@@ -97,8 +97,9 @@ export class Machine extends DurableObject<Env> {
     }
     const had = old?.tokens ?? {}
     const day = old?.day ?? today(now)
-    for (const slot of new Set([...Object.keys(had), ...Object.keys(tokens)])) {
-      if (had[slot]?.environment !== tokens[slot]?.environment) day.changes += 1
+    // One that goes does not count: a removed phone must leave the list always.
+    for (const [slot, { environment }] of Object.entries(tokens)) {
+      if (had[slot]?.environment !== environment) day.changes += 1
     }
     if (day.changes > CHANGES_A_DAY) {
       return refuse(

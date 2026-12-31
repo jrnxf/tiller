@@ -23,7 +23,7 @@ The values are in `relay/src/machine.ts` and `relay/wrangler.jsonc`. They are fi
 | --- | --- |
 | Pushes of a machine | 60 a minute, about 2,000 a day |
 | Push tokens of a machine | 16 |
-| Tokens that come or go | 500 a day |
+| Tokens that come | 500 a day. A token that goes does not count |
 | Tokens that Apple never knew | 3 a day, then no push until the next day |
 | Requests from one network | About 300 a minute |
 | New machines from one network | About 5 a minute |
