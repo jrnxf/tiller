@@ -54,12 +54,15 @@ const keysOf = (table: unknown): string[] =>
  * key, so each tool that a table of `folders` names gets the mode of the owner
  * too. An entry holds no other value of the owner. A server that only the
  * folder defines gets no entry. `loaded` is the table that Codex loads: only
- * that one can pick a mode.
+ * that one can pick a mode. A plain server always gets a mode: the file of a
+ * folder can change after the runner read it. A server of a plugin gets one
+ * only when a config names it, as the plugin can name one for its own server.
  */
 export function approvalConfig(
   owner: McpServers,
   folders: readonly unknown[],
   loaded: unknown,
+  ofPlugin = false,
 ): McpServers {
   return Object.fromEntries(
     Object.entries(owner).map(([name, server]) => {
@@ -67,13 +70,17 @@ export function approvalConfig(
       const all = "default_tools_approval_mode"
       const mode = server[all]
       const rest = asking(at(theirs, all)) ?? DEFAULT_APPROVAL_MODE
+      const modeOf = (key: string, mine: unknown, named: unknown) =>
+        ofPlugin && !(mine ?? mode ?? named)
+          ? {}
+          : { [key]: mine ?? mode ?? asking(named) ?? rest }
       const tools = [server, ...folders.map((own) => at(own, name))].flatMap(
         (own) => keysOf(at(own, "tools")),
       )
       return [
         name,
         {
-          ...modeEntry(all, mode, at(theirs, all), rest),
+          ...modeOf(all, mode, at(theirs, all)),
           ...(server.enabled === false && { enabled: false }),
           ...(server.enabled_tools && { enabled_tools: server.enabled_tools }),
           ...(server.disabled_tools && {
@@ -82,11 +89,10 @@ export function approvalConfig(
           tools: Object.fromEntries(
             tools.map((tool) => [
               tool,
-              modeEntry(
+              modeOf(
                 "approval_mode",
-                server.tools?.[tool]?.approval_mode ?? mode,
+                server.tools?.[tool]?.approval_mode,
                 at(at(at(theirs, "tools"), tool), "approval_mode"),
-                rest,
               ),
             ]),
           ),
@@ -122,7 +128,7 @@ function pluginConfig(owner: unknown, folder: unknown) {
               keysOf(at(at(owner, plugin), "apps")).length > 0 && {
                 enabled: true,
               }),
-          mcp_servers: approvalConfig(servers, [theirs], theirs),
+          mcp_servers: approvalConfig(servers, [theirs], theirs, true),
         },
       ]
     }),

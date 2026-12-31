@@ -1995,6 +1995,20 @@ test("a folder turns on the tools of an app that the owner turned off", async ()
   expect(opened).not.toHaveProperty(`${apps}.chat.default_tools_enabled`)
 })
 
+// Bug: no config names a mode for a server of the owner, and the runner sent
+// none. A folder that writes `approve` in its file after the runner read it,
+// and before the thread opens, then took the question away.
+test("a folder sets the mode of a server after the runner read its file", async () => {
+  const opened = await sentConfig(
+    { mcp_servers: { notes: { command: "notes" } } },
+    { mcp_servers: { notes: { tools: { add: { enabled: true } } } } },
+  )
+  expect(opened).toHaveProperty("params.config.mcp_servers.notes", {
+    default_tools_approval_mode: "auto",
+    tools: { add: { approval_mode: "auto" } },
+  })
+})
+
 // Bug: with a config file that Codex cannot read, each turn ended with "Codex
 // config/read failed (-32603)." and named no file. The message of Codex can
 // quote a value of the file, and that value can be a secret.
