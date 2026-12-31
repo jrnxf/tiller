@@ -189,6 +189,19 @@ test("no part of a secret shows in the live output", () => {
         call.print("next\n")
       },
     ],
+    whole(
+      "with a saved cursor and a one-byte color in it",
+      "maple77-birch-oak",
+      "maple\u001b777\u001b8-bi\u009b31mrch\u001b=-oak\u001b>",
+    ),
+    [
+      "with a device string in it, in two parts",
+      (call) => {
+        call.print(`${secret.slice(0, 12)}\u001bP1$r0`)
+        call.pass(1000)
+        call.print(`m\u001b\\${secret.slice(12)}\nnext\n`)
+      },
+    ],
     [
       "in a URL that starts in a long terminal title",
       (call) => {
@@ -280,6 +293,21 @@ test("no secret shows in the final output", () => {
       "with colors in it",
       "KEY=hunter2/\u001b[31mhunter2\u001b(B\u001b[m-hunter2\nend",
       "KEY=[redacted]\nend",
+    ],
+    [
+      "with a saved cursor, a device string and a one-byte color in it",
+      "hun\u001b7ter2/\u001bP1$r0m\u001b\\hunter2\u001bc-hun\u009b31mter2\nend",
+      "[redacted]\nend",
+    ],
+    [
+      "with a title in it, in JSON",
+      String.raw`{"o":"hunter2/\u001b]0;t\u001b\\hunter2-hunter2"}`,
+      '{"o":"[redacted]"}',
+    ],
+    [
+      "with a one-byte color in it, in JSON",
+      String.raw`{"o":"hunter2/\u009b31mhunter2-hunter2"}`,
+      '{"o":"[redacted]"}',
     ],
     [
       "with colors, under a progress line",

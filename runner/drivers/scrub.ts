@@ -488,16 +488,18 @@ function lastStateSpans(text: string, secrets: readonly string[]): Span[] {
 
 // The JSON escape of a control character becomes that character. Zeros take
 // its place in front of it, so each place in the text stays. A zero is a
-// control character too, so one of no meaning becomes only zeros.
+// control character too. The end of a title is `ESC \`, and JSON writes that
+// backslash two times.
+const controlEscape = /\\u00(0[0-8b-f]|1[\da-f]|7f|[89][\da-f])(\\\\)?/gi
 const decoded = (text: string) =>
   text.includes("\\u00")
-    ? text
-        .replaceAll(/\\u001b/gi, "\0\0\0\0\0\u001b")
-        .replaceAll("\\u0007", "\0\0\0\0\0\u0007")
-        .replaceAll(
-          /\\u00(?:0[0-8b-f]|1[\da-f]|7f|[89][\da-f])/gi,
-          "\0\0\0\0\0\0",
-        )
+    ? text.replaceAll(controlEscape, (_, code: string, slashes?: string) => {
+        const control = String.fromCharCode(Number.parseInt(code, 16))
+        if (slashes === undefined) return `\0\0\0\0\0${control}`
+        return control === "\u001b"
+          ? "\0\0\0\0\0\0\u001b\\"
+          : `\0\0\0\0\0${control}${slashes}`
+      })
     : text
 
 /**

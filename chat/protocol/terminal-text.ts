@@ -2,18 +2,19 @@
 // colors, cursor moves, titles, and progress bars that write one line again
 // and again.
 
-// The color and cursor sequences of a terminal (CSI), its titles (OSC), and
-// its character sets: `tput sgr0` writes `ESC ( B`. A title ends at its line:
-// one with no end must not hide the lines after it.
+// The color and cursor sequences of a terminal (CSI), its titles (OSC) and
+// device strings (DCS), its character sets (`tput sgr0` writes `ESC ( B`), and
+// the short ones, as `ESC 7`. CSI can start with one byte too. A title or a
+// string ends at its line: one with no end must not hide the lines after it.
 export const sequences =
   // oxlint-disable-next-line no-control-regex -- these are the characters to remove
-  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b\r\n]*(?:\u0007|\u001b\\)?|[ -/]+[0-~]|[@-Z\\^_])/g
+  /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]|\u001b(?:[\]PX^_][^\u0007\u001b\r\n]*(?:\u0007|\u001b\\)?|[ -/]+[0-~]|[0-OQ-WYZ\\`-~])/g
 // oxlint-disable-next-line no-control-regex -- these are the characters to remove
 export const controls = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
 
 // A sequence that has no end yet.
 // oxlint-disable-next-line no-control-regex -- these are the characters to find
-const unfinished = /\u001b(?:\[[0-?]*[ -/]*|[ -/]+)?$/
+const unfinished = /(?:\u001b\[|\u009b)[0-?]*[ -/]*$|\u001b[ -/]*$/
 // A carriage return with no character after it yet: only that character says
 // if the line starts again. A bar can clear its line in between, as
 // `\r ESC [ K` does.
@@ -21,7 +22,7 @@ const returned = new RegExp(`\\r(?:\\r|${sequences.source})*$`)
 const unfinishedMax = 1024
 
 // oxlint-disable-next-line no-control-regex -- these are the characters to find
-const openTitle = /^\u001b\][^\u0007\u001b\r\n]*\u001b?$/
+const openTitle = /^\u001b[\]PX^_][^\u0007\u001b\r\n]*\u001b?$/
 
 /** The text as a terminal ends with it: a progress line keeps its last state. */
 export function plainText(raw: string): string {
@@ -43,7 +44,9 @@ export function plainText(raw: string): string {
 export function unfinishedAt(raw: string): number {
   // A title waits at any length: the text after a part of it can be the rest
   // of a URL with a password.
-  const title = raw.lastIndexOf("\u001b]")
+  const title = Math.max(
+    ...["]", "P", "X", "^", "_"].map((one) => raw.lastIndexOf(`\u001b${one}`)),
+  )
   const open = title >= 0 && openTitle.test(raw.slice(title))
   const at = open ? title : lastMatch(raw, unfinished)
   return lastMatch(raw.slice(0, at), returned)
