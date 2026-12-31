@@ -70,7 +70,10 @@ const IDLE = formatDuration(defaultIdleMs / 1000)
  * session, a turn with other tools and a stop that hangs end it before that.
  * An allowed write outside the folder and more write access do too: see `Writes`.
  */
-export const GRANT_ENDS = `Always allow ends ${IDLE} after the last turn of this thread, or sooner if Codex or the runner restarts, you allow a write outside this folder, or you give more write access.`
+const ENDS = `ends ${IDLE} after the last turn of this thread, or sooner if Codex or the runner restarts, you allow a write outside this folder, or you give more write access.`
+export const GRANT_ENDS = `Always allow ${ENDS}`
+/** The same for a tool of an MCP server, with what the button allows. */
+export const TOOL_GRANT_ENDS = `Always allow covers this tool with any input. It ${ENDS}`
 
 // The same end for the other cards. The line is a fact of the card, not a
 // line of the effect: the effect box scrolls, and a long command would hide
@@ -85,7 +88,8 @@ export const NOT_KEPT_LINE =
  * What an allow lets the agent write. `access` is access to a place, which ends
  * each lasting answer: the agent can change there what a granted command runs.
  * Else it is the files of one change. Those outside the folder of the thread
- * end the lasting answers of commands, as one can be a hook or a config of git.
+ * end the lasting answers of commands, as one can be a hook or a config of git,
+ * and those of tools, as one can be a file that the server reads.
  */
 export type Writes = "access" | { files: string[] }
 
@@ -373,6 +377,9 @@ export type Asked =
 
 /** The keys of the lasting answers of commands. */
 export const COMMAND_KEY = "command:"
+
+/** The keys of the lasting answers of tools of MCP servers. */
+export const TOOL_KEY = "tool:"
 
 /**
  * The card of a command approval or a file change approval, with the

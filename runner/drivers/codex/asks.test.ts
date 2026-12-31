@@ -355,9 +355,10 @@ test.each([
     server,
     tool,
     input: {},
+    environment: null,
     asked: true,
   })
-  expect(wish.asked(null, null)).toEqual({
+  expect(wish.asked(null, null, 0)).toEqual({
     turnId: "t1",
     declined: expect.stringContaining("could not show the whole call"),
   })
