@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto"
 import {
   CLAIM_KEEP_MS,
   PUSH_MAX_AGE_MS,
+  entryKey,
   threadEndOf,
   type ThreadPush,
   threadPushOf,
@@ -342,7 +343,7 @@ export function startPush(options: PushOptions): Push {
     push: ThreadPush
     seq: number
     seenSeq: number
-    /** The owner saw each card and each result. */
+    /** The owner saw the card or the result. A stop with no entry has none. */
     read: boolean
     endAt: number
   } | null {
@@ -377,7 +378,9 @@ export function startPush(options: PushOptions): Push {
           push,
           seq: log.seq,
           seenSeq,
-          read: log.entries.every((entry) => entry.seq <= seenSeq),
+          read: log.entries.some(
+            ({ seq }) => seq <= seenSeq && entryKey(log.id, seq) === push.key,
+          ),
           endAt: end?.at ?? 0,
         }
   }
