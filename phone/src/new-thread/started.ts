@@ -12,7 +12,10 @@ import { primedLogs } from "../thread/view"
 
 import type { OpenMachine } from "../machines/store"
 
-/** The thread opens with its first lines, unless they take longer than this. */
+/**
+ * The thread opens with its first lines. When they take longer than this, it
+ * opens with the message alone.
+ */
 const PRIME_MS = 1500
 
 /** Resolves when the screen can open with the message in its place. */
@@ -30,5 +33,5 @@ export async function readyStarted(
   }
   if (!isWanted()) return
   const log = await primeThreadLog(readsOf(machine).thread(thread), PRIME_MS)
-  if (log !== null && isWanted()) primedLogs.give(machine.key, thread, log)
+  if (isWanted()) primedLogs.give(machine.key, thread, { log, message })
 }

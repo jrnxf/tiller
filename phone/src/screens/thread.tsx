@@ -161,7 +161,7 @@ export function Thread() {
   // ready to take its place.
   const unmade = useWaitingThread(key, id)
   const [isUnmade, setUnmade] = useState(false)
-  const [made, setMade] = useState<Outgoing["command"] | null>(null)
+  const [made, setMade] = useState(() => primedLogs.messageOf(key, id))
   if (!isUnmade && unmade?.isStarted === false) setUnmade(true)
   const { top } = useSafeAreaInsets()
   if (listed.machine === null || open === undefined) {

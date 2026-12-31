@@ -48,20 +48,35 @@ import type { OpenMachine } from "../machines/store"
 export const isOnItsWay = ({ state }: Outgoing) =>
   state === "sending" || state === "accepted"
 
-let primedLog: { key: string; log: ThreadLog } | null = null
+type Primed = {
+  key: string
+  /** Null when it took too long. */
+  log: ThreadLog | null
+  /** The message that started the thread. */
+  message: Outgoing["command"] | null
+}
+
+let primed: Primed | null = null
+const primedOf = (machine: string, thread: string) =>
+  primed?.key === draftKey(machine, thread) ? primed : null
 
 /**
- * The log of a thread that the app just started. Its screen takes it, so the
- * first frame has the thread.
+ * What the app has of a thread that it just started. Its screen takes it, so
+ * the first frame has the thread, or its message when the log is slow.
  */
 export const primedLogs = {
-  give(machine: string, thread: string, log: ThreadLog) {
-    primedLog = { key: draftKey(machine, thread), log }
+  give(machine: string, thread: string, { log, message }: Omit<Primed, "key">) {
+    primed = { key: draftKey(machine, thread), log, message }
   },
   of: (machine: string, thread: string) =>
-    primedLog?.key === draftKey(machine, thread) ? primedLog.log : null,
+    primedOf(machine, thread)?.log ?? null,
+  /** The message, which stands in for a log that is not here yet. */
+  messageOf(machine: string, thread: string) {
+    const one = primedOf(machine, thread)
+    return one === null || one.log !== null ? null : one.message
+  },
   drop(machine: string, thread: string) {
-    if (primedLog?.key === draftKey(machine, thread)) primedLog = null
+    if (primedOf(machine, thread) !== null) primed = null
   },
 }
 
