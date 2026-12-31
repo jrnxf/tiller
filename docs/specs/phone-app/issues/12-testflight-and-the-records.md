@@ -1,6 +1,6 @@
 # TestFlight and the records
 
-Status: open.
+Status: the steps (`docs/phone-app.md`), the records and the README are written. The build is not on a real iPhone yet: the owner runs the steps.
 
 Wave 10. Spec: [the native phone app](../spec.md).
 

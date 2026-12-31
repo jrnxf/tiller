@@ -1,6 +1,6 @@
 # The phone app
 
-The native iPhone app of tiller. It uses Expo and Expo Router. The plan is in `docs/specs/phone-app/`.
+The native iPhone app of tiller. It uses Expo and Expo Router. The plan is in `docs/specs/phone-app/`. To put the app on an iPhone, with the push key and TestFlight, read [the iPhone app](../docs/phone-app.md).
 
 ## Build
 
@@ -83,7 +83,7 @@ bun scripts/check-live.ts
 ## Rules
 
 - No code outside `phone/` imports from it. Lint checks this.
-- `phone/` has its own React, because React Native takes one exact version.
+- `phone/` has its own React, because React Native takes one exact version. Dependabot does not move the native packages: move them together with `bunx expo install --fix`, after a new Expo SDK.
 - Hermes has no `crypto`, `MessageChannel` or `toSorted`. `src/polyfills.ts` adds what the shared code needs.
 - Send each request to a machine through `src/machines/`. Lint refuses the global `fetch`, and `expo/fetch` in any other file.
 - `modules/tiller-network` gives the app a cache with no disk. Without it, an attachment stays on the phone after the owner removes its machine.
