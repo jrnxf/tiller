@@ -100,7 +100,7 @@ async function setup(lookMs = 50) {
   /** The public key that signed each send. */
   const signed: string[] = []
   /** What the push service answers to each phone that is not here: sent. */
-  const answers = new Map<string, PushOutcome>()
+  const answers = new Map<string, PushOutcome | Promise<never>>()
   /** True: the next start of the runner finds no agent. */
   const agent = { gone: false }
   const drivers = new Map<string, FakeDriver>()
@@ -115,7 +115,8 @@ async function setup(lookMs = 50) {
     sent.push(`${phone}: ${notification.body}`)
     pages.push(notification.navigate)
     signed.push(vapid.publicKey)
-    return Promise.resolve<PushOutcome>(answers.get(phone) ?? { state: "sent" })
+    const answer = answers.get(phone) ?? { state: "sent" }
+    return Promise.resolve<PushOutcome>(answer)
   }
 
   const open = async () => {
@@ -431,6 +432,7 @@ test("a reminder that comes again goes only to the device that missed it", async
       thread: null,
       over: false,
       push: { title: "Reminder", body: "Call the bank", url: "/" },
+      bodyAtFire: "Call the bank",
     })
 
   h.answers.set("laptop", { state: "failed", message: "503", again: true })
@@ -602,6 +604,36 @@ test("a reminder waits while an owner in front makes no input, then goes once", 
   await waitFor(() => h.sent.length > 0, "the push of the locked computers")
   expect(await ended(h)).toEqual(["phone: Call the bank"])
   expect(await locked.outcome()).toBe("ran")
+})
+
+// "The runner restarted while the late push of my reminder went out, and my
+// phone never got it."
+test("a reminder that waited for the owner comes again until the phone has it", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  h.sent.length = 0
+  await appWindow(h, "mac", () => ({
+    state: "shown",
+    front: true,
+    quiet: { ms: 200 },
+  }))
+  // The push service takes the call and gives no answer.
+  h.answers.set("phone", new Promise<never>(() => undefined))
+  await dueReminder(h)
+  await waitFor(() => h.sent.length === 1, "the push that gets no answer")
+  h.answers.delete("phone")
+  // It fired 2m ago now. A push that waited keeps the words of its due time.
+  await h.restart((store) =>
+    store.exec(`UPDATE automations SET updated_at = updated_at - 120000;
+      UPDATE automation_runs
+      SET due_at = due_at - 120000, started_at = started_at - 120000`),
+  )
+  await waitFor(() => h.sent.length === 2, "the push after the restart")
+  h.core().clock.tellAgain()
+  expect(await ended(h)).toEqual([
+    "phone: Call the bank",
+    "phone: Call the bank",
+  ])
 })
 
 // "macOS blocks the alerts of tiller, and the history says that my reminder

@@ -156,13 +156,17 @@ export type Push = {
 
 type Send = Pick<PushRetry, "notice" | "fact">
 
-type ReminderFact = Extract<PushRetry["fact"], { reminder: string }>
-
 type Reminder = Extract<AutomationNews, { kind: "reminder" }>
 
 function textOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
+
+/**
+ * The claim of a reminder that waited for the owner: false while its push is
+ * news, and true once they dealt with it.
+ */
+const waitOf = (run: string) => `reminder:${run}:waited`
 
 export function startPush(options: PushOptions): Push {
   const { core, isOn } = options
@@ -179,7 +183,7 @@ export function startPush(options: PushOptions): Push {
   const windows = openWindows({
     onOpen: () => core.clock.tellAgain(),
     onQuiet: (run, machine, ms) => hold(run, 0, { window: machine, ms }),
-    onSeen: dropHeld,
+    onSeen: seenLate,
     claimMs: options.claimMs,
   })
 
@@ -358,6 +362,8 @@ export function startPush(options: PushOptions): Push {
         sendAgain(retry)
       } catch (error) {
         console.error(`The next try of a push failed: ${textOf(error)}`)
+        // It is still in the store, unless this try took it.
+        plan(retry)
       }
     })
   }
@@ -380,6 +386,11 @@ export function startPush(options: PushOptions): Push {
         return
       }
     }
+    if (fact !== null && "reminder" in fact) {
+      // The clock gives the reminder again until each device has it.
+      if (takeHeld(fact.reminder)) core.clock.tellAgain(fact.reminder)
+      return
+    }
     if (!core.push.takeRetry(id)) return
     if (now() - at > PUSH_MAX_AGE_MS) return
     // It can have a new subscription, or none, by now.
@@ -395,8 +406,7 @@ export function startPush(options: PushOptions): Push {
     { notice, fact }: Send,
     row: PushSubscriptionRow,
   ): string | null {
-    if (fact === null) return notice.body
-    if ("reminder" in fact) return isNews(fact) ? notice.body : null
+    if (fact === null || "reminder" in fact) return notice.body
     const summary = core.thread(fact.thread)
     if (summary === null) return null
     // The owner put the thread away in the wait.
@@ -415,11 +425,11 @@ export function startPush(options: PushOptions): Push {
   }
 
   /** False once the owner dealt with a reminder on any device. */
-  function isNews(fact: ReminderFact): boolean {
-    const fired = core.clock.reminded(fact.reminder)
+  function isNews({ run, thread }: Reminder): boolean {
+    const fired = core.clock.reminded(run)
     if (fired === null) return false
-    if (fact.thread === null) return true
-    const summary = core.thread(fact.thread)
+    if (thread === null) return true
+    const summary = core.thread(thread)
     if (summary === null) return false
     const { seenSeq = 0, settled, snooze } = summary
     // A thread that they put away before still gives its reminders.
@@ -599,11 +609,23 @@ export function startPush(options: PushOptions): Push {
     for (const retry of held(of)) sendAgain(retry)
   }
 
-  /** The owner came back and saw the reminder of a run. */
-  function dropHeld(run: string): void {
+  /** Ends the wait of a reminder. False when another device did it before. */
+  function takeHeld(run: string): boolean {
+    return held(run).filter(({ id }) => core.push.takeRetry(id)).length > 0
+  }
+
+  /**
+   * The owner came back and saw the reminder of a run that waited. The push can
+   * have failed since, and then no next try follows.
+   */
+  function seenLate(run: string): void {
     if (stopped) return
     quiets.delete(run)
-    for (const { id } of held(run)) core.push.takeRetry(id)
+    const waited = waitOf(run)
+    if (core.push.settled(waited) !== false) return
+    core.push.settle(waited, true, now())
+    takeHeld(run)
+    core.clock.tellAgain(run)
   }
 
   function attempt(thread: string): void {
@@ -616,7 +638,8 @@ export function startPush(options: PushOptions): Push {
 
   /**
    * Shows a reminder in the open apps, once. The end is in the store before
-   * the pushes go out, so a next try for a phone gives no second alert.
+   * the pushes go out, so a next try for a phone gives no second alert. For
+   * `quiet`, the caller writes the end after the wait.
    */
   async function remindApps({
     automation,
@@ -627,7 +650,9 @@ export function startPush(options: PushOptions): Push {
     const key = `reminder:${run}:app`
     if (core.push.settled(key) === true) return "shown"
     const seen = await windows.offer({ run, automation, thread, title, body })
-    if (seen !== "nobody" && !stopped) core.push.settle(key, true, now())
+    if (seen !== "nobody" && seen !== "quiet" && !stopped) {
+      core.push.settle(key, true, now())
+    }
     return seen
   }
 
@@ -639,10 +664,12 @@ export function startPush(options: PushOptions): Push {
    *
    * The open apps come first. The phone stays quiet when the owner is at a
    * computer with the window in front. With no input since the reminder came
-   * they can have left, so the push waits until they count as away.
+   * they can have left, so the push waits until they count as away. The wait is
+   * in the store before the end of the app, so a crash between them loses no
+   * push. After the wait each try first asks whether the reminder is still news.
    */
   async function remind(news: Reminder): Promise<Taken> {
-    const { over, push, run } = news
+    const { over, run } = news
     let again = false
     const keyOf = (device: string) => `reminder:${run}:${device}`
     if (over) {
@@ -655,9 +682,31 @@ export function startPush(options: PushOptions): Push {
         ? undefined
         : "nobody"
     }
+    const waited = waitOf(run)
+    const waits = core.push.settled(waited)
+    if (waits === true) return undefined
+    if (held(run).length > 0) return "again"
+    if (waits === false && !isNews(news)) {
+      core.push.settle(waited, true, now())
+      return undefined
+    }
+    const push =
+      waits === null ? news.push : { ...news.push, body: news.bodyAtFire }
     const app = await remindApps(news)
     if (app === "front") return undefined
-    const left = app === "quiet" ? quietLeft(run) : 0
+    if (app === "quiet" && !stopped) {
+      const left = quietLeft(run)
+      const rows = targets().filter(
+        ({ device }) => core.push.settled(keyOf(device)) === null,
+      )
+      if (rows.length > 0) core.push.settle(waited, false, now())
+      if (left > 0) {
+        const what: Send = { notice: push, fact: { reminder: run } }
+        for (const { device } of rows) sendLater(device, what, left)
+      }
+      core.push.settle(keyOf("app"), true, now())
+      if (left > 0 && rows.length > 0) return "again"
+    }
     // Somebody saw it, also when their device is no target any more.
     const seen = keyOf("seen")
     let out = app !== "nobody" || core.push.settled(seen) === true
@@ -667,14 +716,6 @@ export function startPush(options: PushOptions): Push {
         const settled = core.push.settled(key)
         if (settled !== null) {
           if (settled) out = true
-          return
-        }
-        if (app === "quiet") {
-          // The end comes first, so a reminder that comes again after a crash
-          // gives no second push.
-          core.push.settle(key, true, now())
-          const fact = { reminder: run, thread: news.thread }
-          sendLater(row.device, { notice: push, fact }, left)
           return
         }
         try {

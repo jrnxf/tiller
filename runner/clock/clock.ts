@@ -87,13 +87,16 @@ export type Clock = {
   /**
    * When a reminder fired, and the `seq` of its line in the thread, or null
    * before it is there. Null when it is no news now: the owner changed, paused
-   * or deleted the automation since, or it fired again.
+   * or deleted the automation or its thread since, or it fired again.
    */
   reminded(run: string): Reminded | null
   /** Whether a reminder that is due now could reach the owner. */
   reaches(): boolean
-  /** Gives each reminder that nobody saw again now: a new way opened. */
-  tellAgain(): void
+  /**
+   * Gives each reminder that a device still misses again now: a new way opened,
+   * or the wait of `run` is over.
+   */
+  tellAgain(run?: string): void
   /** Does what is due now. The timer calls it each minute. */
   tick(): void
   stop(): void
@@ -233,9 +236,11 @@ export function startClock({
     })
   }
 
-  function tellAgain(): void {
+  function tellAgain(run?: string): void {
     if (!started || stopped) return
-    for (const row of store.automationRuns.untold()) remind(row)
+    for (const row of store.automationRuns.untold()) {
+      if (run === undefined || row.id === run) remind(row)
+    }
   }
 
   function settle(automation: string): void {

@@ -552,13 +552,8 @@ export const pushClaims = sqliteTable("push_claims", {
   sent: integer("sent", { mode: "boolean" }),
 })
 
-/**
- * What a push tells: the fact of a thread, or a run of a reminder. `thread` of
- * a reminder is the one that has its line, or null.
- */
-export type PushFact =
-  | { thread: string; key: string }
-  | { reminder: string; thread: string | null }
+/** What a push tells: the fact of a thread, or a run of a reminder. */
+export type PushFact = { thread: string; key: string } | { reminder: string }
 
 /** The pushes to one device that wait for their next try. */
 export const pushRetries = sqliteTable("push_retries", {
