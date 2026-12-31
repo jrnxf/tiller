@@ -440,6 +440,11 @@ test("a clock that steps back fires no due time again, and one that was ahead lo
   h.tick("2026-12-03T10:00:00Z")
   await h.settled(ahead)
   expect(await h.rows(ahead)).toEqual(["ran 1"])
+  // A push that waits for the owner drops when the last change is after the
+  // fire.
+  const history = await h.clock().api.history(ahead)
+  const run = history.ok ? history.value.runs[0]?.id : undefined
+  expect(h.clock().reminded(run ?? "")).not.toBeNull()
 })
 
 // "My clock was wrong for a minute, and my report did not come for a week."

@@ -39,6 +39,8 @@ export type AutomationNews = {
           run: string
           thread: string | null
           over: boolean
+          /** The words when it fired. Those of `push` can say how late it is. */
+          bodyAtFire: string
         }
     ))
   | { kind: "reads_stopped"; automations: string[] }

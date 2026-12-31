@@ -79,6 +79,8 @@ export function threadOfPath(pathname: string): string | null {
 type LateAlert = {
   alert: ThreadAlert
   at: number
+  /** The same time on the clock of `Owner`. */
+  since: number
   /** The thread at the alert. */
   state: string
   seq: number
@@ -114,7 +116,10 @@ function isOver(late: LateAlert, snapshot: ThreadListSnapshot): boolean {
   const summary = rowOf(snapshot, late.alert.thread)?.summary
   if (summary === undefined) return Date.now() - late.at > LATE_KEEP_MS
   const now = Date.now()
-  if (isSnoozeHeld(summary, now) || isSettled(summary)) return true
+  if (isSnoozeHeld(summary, now)) return true
+  // The runner settles a thread by itself with the time of its last activity,
+  // which is before the alert. Only a settle of the owner is after it.
+  if (isSettled(summary) && (summary.settled?.at ?? 0) > late.at) return true
   const seenSeq = summary.seenSeq ?? 0
   // The seen mark of the source counts, not the one of this window. An ask can
   // change its state and stay: a restart of the runner cuts a turn that waits.
@@ -150,7 +155,10 @@ export function followAlerts(
     shell.notify({ thread, title, line }).catch(warn("no alert"))
   }
 
-  let late: LateAlert[] = recall<LateAlert[]>(LATE) ?? []
+  let late = (recall<LateAlert[]>(LATE) ?? []).map((one) => ({
+    ...one,
+    since: 0,
+  }))
   let stopOwner: (() => void) | null = null
   const setLate = (next: LateAlert[]) => {
     if (next.length !== late.length || next.some((one, i) => one !== late[i])) {
@@ -166,7 +174,7 @@ export function followAlerts(
   }
   const hearOwner = (owner: Owner | null) => {
     if (owner !== null) {
-      setLate(late.filter(({ at }) => at > owner.inputAt))
+      setLate(late.filter(({ since }) => since > owner.inputAt))
       return
     }
     const snapshot = list.snapshot()
@@ -189,6 +197,7 @@ export function followAlerts(
     snapshot: ThreadListSnapshot,
   ) => {
     const at = Date.now()
+    const since = performance.now()
     const place = await window.place()
     const settings = window.settings?.()
     for (const alert of alerts) {
@@ -204,7 +213,7 @@ export function followAlerts(
       )?.summary
       if (summary === undefined) continue
       const { state, seq, seenSeq = 0 } = summary
-      setLate([...others, { alert, at, state, seq, seenSeq }])
+      setLate([...others, { alert, at, since, state, seq, seenSeq }])
     }
   }
   let sent: string | null = null
@@ -241,7 +250,8 @@ export function startShellAlerts(
     place: async () => {
       // The thread that the window shows when the alert comes.
       const openThread = threadOfPath(router.state.location.pathname)
-      return { front: await ownerInFront(shell), openThread }
+      const front = (await ownerInFront(shell)) !== null
+      return { front, openThread }
     },
     settings: windowSettings,
     followOwner: (hear) => followOwner(shell, hear),

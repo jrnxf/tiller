@@ -45,6 +45,7 @@ import type {
   PushState,
   PushSubscribe,
   SeenBody,
+  ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
 
 import type { AutomationNews, Taken } from "../clock/clock"
@@ -162,6 +163,12 @@ function textOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/**
+ * The claim of a reminder that waited for the owner: false while its push is
+ * news, and true once they dealt with it.
+ */
+const waitOf = (run: string) => `reminder:${run}:waited`
+
 export function startPush(options: PushOptions): Push {
   const { core, isOn } = options
   const now = options.now ?? Date.now
@@ -176,6 +183,8 @@ export function startPush(options: PushOptions): Push {
   // An app that opens takes the reminders that nobody saw.
   const windows = openWindows({
     onOpen: () => core.clock.tellAgain(),
+    onQuiet: (run, machine, ms) => hold(run, 0, { window: machine, ms }),
+    onSeen: seenLate,
     claimMs: options.claimMs,
   })
 
@@ -190,16 +199,20 @@ export function startPush(options: PushOptions): Push {
   /** The pushes that wait to see whether the owner looks at the thread. */
   const looks = new Map<string, { key: string; seq: number; over: boolean }>()
   /**
-   * The windows with a quiet owner, by thread and window (`Push.quiet`).
+   * The windows with a quiet owner, by window, of each thread (`Push.quiet`)
+   * and of each run of a reminder.
    * `until` is a time of `performance.now()`: the clock of the machine can go
    * back, and the hold would then last that much longer.
    */
   const quiets = new Map<string, Map<string, { seq: number; until: number }>>()
 
-  /** How long a push of the entries up to `seq` waits for the mark, in ms. */
-  function quietLeft(thread: string, seq: number): number {
+  /**
+   * How long a push waits for the owner, in ms: of the entries up to `seq` of
+   * a thread, or of a run of a reminder.
+   */
+  function quietLeft(of: string, seq = 0): number {
     let last = 0
-    for (const one of quiets.get(thread)?.values() ?? []) {
+    for (const one of quiets.get(of)?.values() ?? []) {
       if (one.seq >= seq) last = Math.max(last, one.until)
     }
     return Math.max(Math.ceil(last - performance.now()), 0)
@@ -350,6 +363,8 @@ export function startPush(options: PushOptions): Push {
         sendAgain(retry)
       } catch (error) {
         console.error(`The next try of a push failed: ${textOf(error)}`)
+        // It is still in the store, unless this try took it.
+        plan(retry)
       }
     })
   }
@@ -362,13 +377,20 @@ export function startPush(options: PushOptions): Push {
     const { id, device, notice, fact, tries, at } = retry
     if (stopped) return
     if (tries === 0 && fact !== null) {
-      // Another computer has the thread in front since.
-      const seq = core.thread(fact.thread)?.seq ?? 0
-      const left = quietLeft(fact.thread, seq)
+      // Another computer has it in front since.
+      const left =
+        "reminder" in fact
+          ? quietLeft(fact.reminder)
+          : quietLeft(fact.thread, core.thread(fact.thread)?.seq ?? 0)
       if (left > 0) {
         plan({ ...retry, at: now() + left })
         return
       }
+    }
+    if (fact !== null && "reminder" in fact) {
+      // The clock gives the reminder again until each device has it.
+      if (takeHeld(fact.reminder)) core.clock.tellAgain(fact.reminder)
+      return
     }
     if (!core.push.takeRetry(id)) return
     if (now() - at > PUSH_MAX_AGE_MS) return
@@ -385,11 +407,12 @@ export function startPush(options: PushOptions): Push {
     { notice, fact }: Send,
     row: PushSubscriptionRow,
   ): string | null {
-    if (fact === null) return notice.body
+    if (fact === null || "reminder" in fact) return notice.body
     const summary = core.thread(fact.thread)
     if (summary === null) return null
     // The owner put the thread away in the wait.
-    if (isSnoozeHeld(summary, now()) || isSettled(summary)) return null
+    if (isSnoozeHeld(summary, now())) return null
+    if (isSettled(summary) && settledAt(summary) > 0) return null
     // The fact can be over, and the device can have its switch off.
     const found = pushOf(fact.thread, [row])
     if (found?.push.key === fact.key) {
@@ -403,8 +426,48 @@ export function startPush(options: PushOptions): Push {
     return cutCardText({ summary, logId, seq, seenSeq, entries }, fact.key)
   }
 
+  /**
+   * When the owner settled a thread, or 0. A settle of the runner itself does
+   * not count: its pull request ended, say, and nobody saw the thread.
+   */
+  function settledAt({ id, settled }: ThreadSummary): number {
+    if (settled === undefined) return 0
+    return core.push.settledByItself(id, settled.at) ? 0 : settled.at
+  }
+
+  /** False once the owner dealt with a reminder on any device. */
+  function isNews({ run, thread }: Reminder): boolean {
+    const fired = core.clock.reminded(run)
+    if (fired === null) return false
+    if (thread === null) return true
+    const summary = core.thread(thread)
+    if (summary === null) return false
+    const { seenSeq = 0, snooze } = summary
+    // A thread that they put away before still gives its reminders.
+    const at = fired.at.getTime()
+    if (settledAt(summary) > at || (snooze?.at ?? 0) > at) return false
+    return fired.line === null || seenSeq < fired.line
+  }
+
   function sendAll(rows: readonly PushSubscriptionRow[], what: Send): void {
     for (const row of rows) track(sendTo(row, what))
+  }
+
+  /**
+   * Holds a push back for `left` ms. It is in the store, so a restart of the
+   * runner in that time keeps it.
+   */
+  function sendLater(device: string, what: Send, left: number): void {
+    const id = randomUUID()
+    const waiting: PushRetry = {
+      id,
+      device,
+      ...what,
+      tries: 0,
+      at: now() + left,
+    }
+    core.push.addRetry(waiting)
+    plan(waiting)
   }
 
   /** The push that a thread asks for now, or null. */
@@ -526,35 +589,54 @@ export function startPush(options: PushOptions): Push {
       sendAll(to, what)
       return
     }
-    // In the store, so a restart of the runner in that time keeps it.
-    const at = now() + left
-    for (const { device } of to) {
-      const id = randomUUID()
-      const waiting: PushRetry = { id, device, ...what, tries: 0, at }
-      core.push.addRetry(waiting)
-      plan(waiting)
-    }
+    for (const { device } of to) sendLater(device, what, left)
   }
 
-  function quiet(
-    thread: string,
+  /** The pushes of a thread, or of a run of a reminder, with no try yet. */
+  function held(of: string): PushRetry[] {
+    return core.push.retries().filter(({ fact, tries }) => {
+      if (tries > 0 || fact === null) return false
+      return ("reminder" in fact ? fact.reminder : fact.thread) === of
+    })
+  }
+
+  /** A window holds the pushes of `of` back for `ms`, or ends its hold with 0. */
+  function hold(
+    of: string,
     seq: number,
     { window, ms }: NonNullable<SeenBody["quiet"]>,
   ): void {
-    if (stopped || core.thread(thread) === null) return
+    if (stopped) return
     forgetQuiets()
-    const of =
-      quiets.get(thread) ?? new Map<string, { seq: number; until: number }>()
-    quiets.set(thread, of)
+    const windowsOf =
+      quiets.get(of) ?? new Map<string, { seq: number; until: number }>()
+    quiets.set(of, windowsOf)
     if (ms > 0) {
       // The mark of an input at the last moment needs the time of a look.
-      of.set(window, { seq, until: performance.now() + ms + lookMs })
+      windowsOf.set(window, { seq, until: performance.now() + ms + lookMs })
       return
     }
-    of.delete(window)
-    for (const retry of core.push.retries()) {
-      if (retry.tries === 0 && retry.fact?.thread === thread) sendAgain(retry)
-    }
+    windowsOf.delete(window)
+    for (const retry of held(of)) sendAgain(retry)
+  }
+
+  /** Ends the wait of a reminder. False when another device did it before. */
+  function takeHeld(run: string): boolean {
+    return held(run).filter(({ id }) => core.push.takeRetry(id)).length > 0
+  }
+
+  /**
+   * The owner came back and saw the reminder of a run that waited. The push can
+   * have failed since, and then no next try follows.
+   */
+  function seenLate(run: string): void {
+    if (stopped) return
+    quiets.delete(run)
+    const waited = waitOf(run)
+    if (core.push.settled(waited) !== false) return
+    core.push.settle(waited, true, now())
+    takeHeld(run)
+    core.clock.tellAgain(run)
   }
 
   function attempt(thread: string): void {
@@ -567,7 +649,8 @@ export function startPush(options: PushOptions): Push {
 
   /**
    * Shows a reminder in the open apps, once. The end is in the store before
-   * the pushes go out, so a next try for a phone gives no second alert.
+   * the pushes go out, so a next try for a phone gives no second alert. For
+   * `quiet`, the caller writes the end after the wait.
    */
   async function remindApps({
     automation,
@@ -578,7 +661,9 @@ export function startPush(options: PushOptions): Push {
     const key = `reminder:${run}:app`
     if (core.push.settled(key) === true) return "shown"
     const seen = await windows.offer({ run, automation, thread, title, body })
-    if (seen !== "nobody" && !stopped) core.push.settle(key, true, now())
+    if (seen !== "nobody" && seen !== "quiet" && !stopped) {
+      core.push.settle(key, true, now())
+    }
     return seen
   }
 
@@ -589,10 +674,13 @@ export function startPush(options: PushOptions): Push {
    * the next start sends it again.
    *
    * The open apps come first. The phone stays quiet when the owner is at a
-   * computer with the window in front.
+   * computer with the window in front. With no input since the reminder came
+   * they can have left, so the push waits until they count as away. The wait is
+   * in the store before the end of the app, so a crash between them loses no
+   * push. After the wait each try first asks whether the reminder is still news.
    */
   async function remind(news: Reminder): Promise<Taken> {
-    const { over, push, run } = news
+    const { over, run } = news
     let again = false
     const keyOf = (device: string) => `reminder:${run}:${device}`
     if (over) {
@@ -605,11 +693,34 @@ export function startPush(options: PushOptions): Push {
         ? undefined
         : "nobody"
     }
+    const waited = waitOf(run)
+    const waits = core.push.settled(waited)
+    if (waits === true) return undefined
+    if (held(run).length > 0) return "again"
+    if (waits === false && !isNews(news)) {
+      core.push.settle(waited, true, now())
+      return undefined
+    }
+    const push =
+      waits === null ? news.push : { ...news.push, body: news.bodyAtFire }
     const app = await remindApps(news)
     if (app === "front") return undefined
+    if (app === "quiet" && !stopped) {
+      const left = quietLeft(run)
+      const rows = targets().filter(
+        ({ device }) => core.push.settled(keyOf(device)) === null,
+      )
+      if (rows.length > 0) core.push.settle(waited, false, now())
+      if (left > 0) {
+        const what: Send = { notice: push, fact: { reminder: run } }
+        for (const { device } of rows) sendLater(device, what, left)
+      }
+      core.push.settle(keyOf("app"), true, now())
+      if (left > 0 && rows.length > 0) return "again"
+    }
     // Somebody saw it, also when their device is no target any more.
     const seen = keyOf("seen")
-    let out = app === "shown" || core.push.settled(seen) === true
+    let out = app !== "nobody" || core.push.settled(seen) === true
     await Promise.all(
       targets().map(async (row) => {
         const key = keyOf(row.device)
@@ -764,7 +875,9 @@ export function startPush(options: PushOptions): Push {
         if (changed || origin !== own) core.push.remove(device)
       }
     },
-    quiet,
+    quiet(thread, seq, wait) {
+      if (core.thread(thread) !== null) hold(thread, seq, wait)
+    },
     async stop() {
       if (stopped) return
       offThreads()

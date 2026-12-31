@@ -100,7 +100,7 @@ async function setup(lookMs = 50) {
   /** The public key that signed each send. */
   const signed: string[] = []
   /** What the push service answers to each phone that is not here: sent. */
-  const answers = new Map<string, PushOutcome>()
+  const answers = new Map<string, PushOutcome | Promise<never>>()
   /** True: the next start of the runner finds no agent. */
   const agent = { gone: false }
   const drivers = new Map<string, FakeDriver>()
@@ -115,7 +115,8 @@ async function setup(lookMs = 50) {
     sent.push(`${phone}: ${notification.body}`)
     pages.push(notification.navigate)
     signed.push(vapid.publicKey)
-    return Promise.resolve<PushOutcome>(answers.get(phone) ?? { state: "sent" })
+    const answer = answers.get(phone) ?? { state: "sent" }
+    return Promise.resolve<PushOutcome>(answer)
   }
 
   const open = async () => {
@@ -431,6 +432,7 @@ test("a reminder that comes again goes only to the device that missed it", async
       thread: null,
       over: false,
       push: { title: "Reminder", body: "Call the bank", url: "/" },
+      bodyAtFire: "Call the bank",
     })
 
   h.answers.set("laptop", { state: "failed", message: "503", again: true })
@@ -487,13 +489,17 @@ async function appWindow(
 }
 
 /** Makes a reminder that is due now. Gives the read of its outcome. */
-async function dueReminder(h: Awaited<ReturnType<typeof setup>>) {
+async function dueReminder(
+  h: Awaited<ReturnType<typeof setup>>,
+  thread?: string,
+) {
   const { api } = h.core().clock
   const made = await api.create({
     kind: "reminder",
     name: "Bank",
     prompt: "Call the bank",
     madeBy: { kind: "page" },
+    ...(thread === undefined ? {} : { line: { thread, runner: h.core().id } }),
     trigger: {
       kind: "time",
       rule: { type: "cron", cron: "0 9 1 1 *", timeZone: "UTC" },
@@ -546,6 +552,105 @@ test("a phone gets a reminder unless the owner has the app in front", async () =
   await waitFor(() => h.sent.length === 1, "the push")
   // The push can go out before the stream of the window gives the alert.
   await waitFor(() => shown.length === 2, "the second alert")
+})
+
+// "I left the Mac, a reminder came a minute later, and my phone never got it",
+// and "my phone buzzed for the one that I read at my Mac, or deleted". A Mac
+// counts its owner as there for 2 minutes with no input.
+test("a reminder waits while an owner in front makes no input, then goes once", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  h.sent.length = 0
+  const windows = async (ms: number) => {
+    const says = () => ({ state: "shown", front: true, quiet: { ms } })
+    await appWindow(h, "mac", says)
+    await appWindow(h, "laptop", says)
+  }
+  const waits = (count: number) =>
+    waitFor(() => h.core().push.retries().length === count, "the waits")
+  /** A reminder that waits, with what a computer then says of its owner. */
+  const due = async (thread?: string) => {
+    const outcome = await dueReminder(h, thread)
+    await waits(1)
+    const fact = h.core().push.retries()[0]?.fact
+    const run = fact && "reminder" in fact ? fact.reminder : ""
+    const say = (machine: string, state: "seen" | "away") =>
+      h.socket("POST", `/v1/alerts/${run}`, { machine, state })
+    return { outcome, say }
+  }
+
+  await windows(1000)
+  await due()
+  expect(h.sent).toEqual([])
+  await h.restart()
+  await waitFor(() => h.sent.length > 0, "the push after the restart")
+  expect(await ended(h)).toEqual(["phone: Call the bank"])
+  h.sent.length = 0
+
+  await windows(60_000)
+  const back = await due()
+  await back.say("laptop", "seen")
+  await waits(0)
+
+  const deleted = await due()
+  const { api } = h.core().clock
+  const list = await api.list()
+  for (const { id } of list.ok ? list.value : []) await api.remove(id)
+  await deleted.say("mac", "away")
+  await deleted.say("laptop", "away")
+  await waits(0)
+
+  // The runner settles the thread with the time of the line of the reminder.
+  const thread = await h.thread("idle")
+  const summary = () => h.core().thread(thread)
+  await waitFor(() => summary()?.state === "idle", "the end of the turn")
+  const seq = summary()?.seq ?? 0
+  const settled = await due(thread)
+  await waitFor(() => (summary()?.seq ?? 0) > seq, "the line")
+  await settleByItself(h, thread)
+  await settled.say("mac", "away")
+  await settled.say("laptop", "away")
+  await waitFor(() => h.sent.length > 0, "the push of the settled thread")
+  expect(h.sent.splice(0)).toEqual(["phone: Call the bank"])
+
+  const locked = await due()
+  await locked.say("mac", "away")
+  await waits(1)
+  expect(await ended(h)).toEqual([])
+  await locked.say("laptop", "away")
+  await waitFor(() => h.sent.length > 0, "the push of the locked computers")
+  expect(await ended(h)).toEqual(["phone: Call the bank"])
+  expect(await locked.outcome()).toBe("ran")
+})
+
+// "The runner restarted while the late push of my reminder went out, and my
+// phone never got it."
+test("a reminder that waited for the owner comes again until the phone has it", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  h.sent.length = 0
+  await appWindow(h, "mac", () => ({
+    state: "shown",
+    front: true,
+    quiet: { ms: 200 },
+  }))
+  // The push service takes the call and gives no answer.
+  h.answers.set("phone", new Promise<never>(() => undefined))
+  await dueReminder(h)
+  await waitFor(() => h.sent.length === 1, "the push that gets no answer")
+  h.answers.delete("phone")
+  // It fired 2m ago now. A push that waited keeps the words of its due time.
+  await h.restart((store) =>
+    store.exec(`UPDATE automations SET updated_at = updated_at - 120000;
+      UPDATE automation_runs
+      SET due_at = due_at - 120000, started_at = started_at - 120000`),
+  )
+  await waitFor(() => h.sent.length === 2, "the push after the restart")
+  h.core().clock.tellAgain()
+  expect(await ended(h)).toEqual([
+    "phone: Call the bank",
+    "phone: Call the bank",
+  ])
 })
 
 // "macOS blocks the alerts of tiller, and the history says that my reminder
@@ -782,6 +887,7 @@ async function openThread(
   if (follow === null) throw new Error("No stream.")
   cleanups.push(() => follow.close())
   await before?.(thread)
+  const first = h.core().thread(thread)?.lastResult?.turn
   await h.core().command({
     id: crypto.randomUUID(),
     thread,
@@ -789,11 +895,26 @@ async function openThread(
     draft: { id: crypto.randomUUID(), text: tool },
     how: "auto",
   })
-  await waitFor(
-    () => h.core().thread(thread)?.needsYou === true,
-    "the question",
-  )
+  await waitFor(() => {
+    const summary = h.core().thread(thread)
+    const last = summary?.lastResult?.turn
+    return summary?.needsYou === true || (last != null && last !== first)
+  }, "the question or the end")
   return thread
+}
+
+/** Settles a thread as the runner does it, with the time of its last entry. */
+async function settleByItself(
+  h: Awaited<ReturnType<typeof setup>>,
+  thread: string,
+) {
+  await h.core().command({
+    id: crypto.randomUUID(),
+    thread,
+    type: "thread.settle",
+    settled: true,
+    at: h.core().thread(thread)?.lastAt ?? 0,
+  })
 }
 
 // "I left tiller open on my desk, and my phone says nothing", and "my phone
@@ -851,7 +972,7 @@ test("an open window holds the alert back only while the owner reads it", async 
 // question", and "my phone buzzed for what I read on my other computer".
 test("an alert waits while an owner makes no input, then goes once", async () => {
   const h = await setup()
-  await h.phone("phone")
+  const phone = await h.phone("phone")
   /** A window says that its owner makes no input. 0: they are away. */
   const quiet = async (thread: string, ms: number, window = "mac") => {
     const answer = await h.socket("PUT", `/v1/threads/${thread}/seen`, {
@@ -895,6 +1016,18 @@ test("an alert waits while an owner makes no input, then goes once", async () =>
     await quiet(away, 0)
     await waits(0)
   }
+
+  // The runner settled it in the wait: its pull request had merged.
+  const merged = await openThread(h, "idle", (thread) => {
+    h.core().push.setThreadEnds(phone.id, Date.now())
+    return quiet(thread, 60_000)
+  })
+  await waits(1)
+  await settleByItself(h, merged)
+  await quiet(merged, 0)
+  await waitFor(() => h.sent.length > 0, "the push of the settled thread")
+  expect(h.sent.splice(0)).toEqual(["phone: Done"])
+  h.core().push.setThreadEnds(phone.id, null)
 
   const locked = await openThread(h, "Bash", async (thread) => {
     await quiet(thread, 60_000)

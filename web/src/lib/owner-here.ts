@@ -5,7 +5,12 @@ import type { ShellApi } from "../../../desktop/contract"
 
 export type OwnerShell = Pick<ShellApi, "readOwner">
 
-/** The owner at the Mac, on the clock of the window. */
+/**
+ * The owner at the Mac, on `performance.now()` of the window. The clock of the
+ * Mac can step, and a step must not look like an input. This clock starts at 0
+ * with each load of the window, so a time from before the load counts as 0:
+ * only an input after the load is then known to be after it.
+ */
 export type Owner = {
   /** Their last input came at this time or later, in ms. */
   inputAt: number
@@ -36,8 +41,11 @@ function justHere(): Owner | null {
 }
 
 /** The owner at the Mac, null when they are away, or undefined: no answer. */
-async function askOwner(shell: OwnerShell): Promise<Owner | null | undefined> {
-  const at = Date.now()
+export async function askOwner(
+  shell: OwnerShell,
+): Promise<Owner | null | undefined> {
+  const asked = Date.now()
+  const at = performance.now()
   let timer: number | undefined
   const late = new Promise<undefined>((resolve) => {
     timer = window.setTimeout(() => resolve(undefined), ANSWER_MS)
@@ -55,17 +63,18 @@ async function askOwner(shell: OwnerShell): Promise<Owner | null | undefined> {
   } finally {
     window.clearTimeout(timer)
   }
-  last = owner ? { owner, at } : null
+  last = owner ? { owner, at: asked } : null
   return owner
 }
 
 /**
- * The owner has the window in front and is at the Mac. With no answer of the
- * shell they are not: an alert too many is better than one that is lost.
+ * The owner, when they have the window in front and are at the Mac. With no
+ * answer of the shell they are not: an alert too many is better than one that
+ * is lost.
  */
-export async function ownerInFront(shell: OwnerShell): Promise<boolean> {
-  if (!document.hasFocus()) return false
-  return Boolean(await askOwner(shell))
+export async function ownerInFront(shell: OwnerShell): Promise<Owner | null> {
+  if (!document.hasFocus()) return null
+  return (await askOwner(shell)) ?? null
 }
 
 /**

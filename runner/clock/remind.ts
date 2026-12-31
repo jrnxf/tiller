@@ -45,21 +45,23 @@ export function reminderNews(
   if (tells === null) return null
   const thread =
     row.thread !== null && store.thread(row.thread) !== null ? row.thread : null
+  const at = startedAt ?? dueAt
+  const words = {
+    ...tells,
+    events: eventWords === null ? undefined : { words: eventWords },
+    dueAt,
+    url: thread === null ? automationUrl(automationId) : threadUrl(thread),
+  }
   return {
     kind: "reminder",
     automation: automationId,
     run: id,
     thread,
     over:
-      now.getTime() - (startedAt ?? dueAt).getTime() >= PUSH_MAX_AGE_MS ||
+      now.getTime() - at.getTime() >= PUSH_MAX_AGE_MS ||
       store.automationRuns.hasNewer({ id, automationId, events: row.events }),
-    push: reminderPush({
-      ...tells,
-      events: eventWords === null ? undefined : { words: eventWords },
-      dueAt,
-      now,
-      url: thread === null ? automationUrl(automationId) : threadUrl(thread),
-    }),
+    push: reminderPush({ ...words, now }),
+    bodyAtFire: reminderPush({ ...words, now: at }).body,
   }
 }
 
@@ -93,6 +95,28 @@ export function takeReminder(
     unseen ? { outcome: "ran", reason: null, detail: null } : UNSEEN,
   )
   work.changed.push(row.automationId)
+}
+
+/** A reminder that fired, for a push of it that waits (`Clock.reminded`). */
+export type Reminded = { at: Date; line: number | null }
+
+export function reminded(store: ClockStore, run: string): Reminded | null {
+  const row = store.automationRuns.get(run)
+  const automation = row && store.automations.get(row.automationId)
+  if (row === null || automation === null) return null
+  const at = row.startedAt ?? row.dueAt
+  if (
+    automation.deletedAt !== null ||
+    automation.updatedAt > at ||
+    store.automationRuns.hasNewer(row) ||
+    // The owner deleted the thread since: a fire names one that is there.
+    (row.thread !== null && store.thread(row.thread) === null)
+  ) {
+    return null
+  }
+  const receipt = row.thread === null ? null : store.receipt(row.thread, run)
+  const line = receipt?.state === "accepted" ? receipt.seq : undefined
+  return { at, line: line ?? null }
 }
 
 /** The owner deleted the automation, so its reminder goes to nobody. */
