@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -98,6 +99,16 @@ test.each<[string, boolean, (own: string) => string | void]>([
     (own) => {
       hook(`${own}-hooks`, "pre-push")
       git(own, "config", "--global", "core.hooksPath", `${own}-hooks`)
+    },
+  ],
+  [
+    "a hooks path that goes up from a link",
+    true,
+    (own) => {
+      hook(`${own}-far/hooks`, "pre-push")
+      mkdirSync(`${own}-far/deep`)
+      symlinkSync(`${own}-far/deep`, join(own, "link"))
+      git(own, "config", "core.hooksPath", "link/../hooks")
     },
   ],
   ["no repository", true, () => root],

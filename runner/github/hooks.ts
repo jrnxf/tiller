@@ -50,9 +50,10 @@ export async function runsPushHook(folder: string): Promise<boolean> {
   if (found === null || listed?.code !== 1) return true
   const hooks = await hooksFolder(found.top, found.common)
   if (hooks === null) return true
+  // No `join`, as in `hooksFolder`.
   const active = await Promise.all(
     PUSH_HOOKS.map((name) =>
-      access(join(hooks, name), constants.X_OK).then(
+      access(hooks + sep + name, constants.X_OK).then(
         () => true,
         () => false,
       ),
