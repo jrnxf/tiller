@@ -83,8 +83,8 @@ const TIMES: LiveTimes = {
 type LiveDeps = {
   core: Pick<Runner, "access" | "id" | "live" | "ready" | "threads" | "watch">
   sender: Pick<AppleSender, "send">
-  /** True while there is a push key of Apple. */
-  hasKey: () => boolean
+  /** True while there is a way to Apple: a push key, or the relay. */
+  canSend: () => boolean
   /** True while the door is on. Off, each activity ends and none starts. */
   isOn: () => boolean
   now: () => number
@@ -146,7 +146,7 @@ const whereOf = ({ device, environment }: LiveRow) =>
   `device ${device}, Apple ${environment}`
 
 export function startLive(deps: LiveDeps): Live {
-  const { core, hasKey, isOn, now, retryMs } = deps
+  const { core, canSend, isOn, now, retryMs } = deps
   const times = { ...TIMES, ...deps.times }
 
   let stopping = false
@@ -259,7 +259,7 @@ export function startLive(deps: LiveDeps): Live {
   function farewell(row: LiveRow): void {
     failures.delete(row.device)
     urgentAt.delete(row.device)
-    if (row.token === null || stopping || !hasKey()) return
+    if (row.token === null || stopping || !canSend()) return
     const { token } = row
     deps.track(
       push(row, { event: "end", token }, { needsYou: [], working: 0 }, 10),
@@ -382,7 +382,7 @@ export function startLive(deps: LiveDeps): Live {
     // Its end checks again.
     if (busy.has(device)) return null
     const works = worksSince === null ? null : worksSince + times.workMs
-    if (!hasKey()) {
+    if (!canSend()) {
       return isOpen(row) || works !== null ? at + times.repeatMs : null
     }
     const failure = failures.get(device)
@@ -442,7 +442,7 @@ export function startLive(deps: LiveDeps): Live {
 
   /** True while a push can end an activity. */
   const canEnd = () =>
-    hasKey() &&
+    canSend() &&
     core.live.list().some((row) => isOpen(row) && row.token !== null)
 
   function checkAll(): void {

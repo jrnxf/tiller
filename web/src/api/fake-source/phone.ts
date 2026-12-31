@@ -6,6 +6,7 @@
 // phone scanned it.
 import {
   appleKeyPutSchema,
+  appleRelayPutSchema,
   DEVICES_EVENT,
   DOOR_PORT,
   doorPatchSchema,
@@ -43,7 +44,12 @@ function phoneOf(store: FakeStore): FakePhone {
     devices: [],
     pairings: new Map(),
     listeners: new Set(),
-    appleKey: { keyId: null, fault: null, phones: 1 },
+    appleKey: {
+      keyId: null,
+      fault: null,
+      phones: 1,
+      relay: { on: false, leaving: false, fault: null },
+    },
   }
   held.set(store, made)
   return made
@@ -135,6 +141,19 @@ async function putAppleKey(
   return Response.json(phone.appleKey)
 }
 
+async function putRelay(request: Request, phone: FakePhone): Promise<Response> {
+  const asked = appleRelayPutSchema.safeParse(
+    await request.json().catch(() => null),
+  )
+  if (!asked.success) {
+    return problem(400, "body_invalid", "The body must be { on }.")
+  }
+  await new Promise((done) => setTimeout(done, CHECK_MS))
+  const relay = { on: asked.data.on, leaving: false, fault: null }
+  phone.appleKey = { ...phone.appleKey, relay }
+  return Response.json(phone.appleKey)
+}
+
 async function testAppleKey({ appleKey }: FakePhone): Promise<Response> {
   await new Promise((done) => setTimeout(done, CHECK_MS))
   const answer: AppleKeyTest = {
@@ -172,6 +191,8 @@ export const phoneModule: FakeModule = {
       case "DELETE /v1/push/apple-key":
         phone.appleKey = { ...phone.appleKey, keyId: null, fault: null }
         return Response.json(phone.appleKey)
+      case "PUT /v1/push/relay":
+        return putRelay(request, phone)
       case "POST /v1/push/apple-key/test":
         return testAppleKey(phone)
       case "POST /v1/pairings":

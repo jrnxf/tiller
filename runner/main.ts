@@ -14,6 +14,9 @@
 // - TILLER_RUNNER_APPLE_HOST: a server in the place of Apple for the alerts of
 //   the phone app, for `bun run dev:phone`. It gets no real push key, so only
 //   a runner with TILLER_RUNNER_FAKE_SCRIPT reads it.
+// - TILLER_RUNNER_RELAY: the address of a relay for the alerts of the phone app
+//   (docs/relay.md), for tests. This build has no address of its own yet. Only
+//   a runner with TILLER_RUNNER_FAKE_SCRIPT reads it.
 //
 // `runner mcp-bridge` runs the stdio bridge of the tools for threads
 // instead (`mcp-bridge/bridge.ts`), for an ACP agent that takes only stdio.
@@ -726,6 +729,8 @@ async function main() {
   try {
     const appleHost =
       script === null ? undefined : process.env.TILLER_RUNNER_APPLE_HOST
+    const relayUrl =
+      script === null ? undefined : process.env.TILLER_RUNNER_RELAY
     server = startServer({
       folder,
       core,
@@ -733,13 +738,12 @@ async function main() {
       sandbox,
       claude: claudeChecks,
       terminals,
-      ...(appleHost === undefined
-        ? {}
-        : {
-            push: {
-              appleHosts: { sandbox: appleHost, production: appleHost },
-            },
-          }),
+      push: {
+        ...(appleHost === undefined
+          ? {}
+          : { appleHosts: { sandbox: appleHost, production: appleHost } }),
+        ...(relayUrl === undefined ? {} : { relay: { url: relayUrl } }),
+      },
     })
   } catch (error) {
     await tools.stop()

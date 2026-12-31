@@ -1,11 +1,13 @@
-// The iPhone alerts group of Settings → Phone (phone app spec 5.5): the push
-// key that the owner made at Apple, and a test alert. The runner never gives
+// The iPhone alerts group of Settings → Phone (phone app spec 5.5): the relay of
+// the publisher, the push key that the owner made at Apple, and a test alert. The runner never gives
 // the key back, so the row shows only its id. The text of the key lives in the
 // form until the runner has it.
+import { shortAge } from "@jrnxf/tiller/chat/client"
 import {
   appleKeyPutSchema,
   type AppleKeyPut,
   type AppleKeyState,
+  type AppleRelayState,
 } from "@jrnxf/tiller/chat/protocol"
 import { useQuery } from "@tanstack/react-query"
 import * as React from "react"
@@ -14,6 +16,7 @@ import {
   appleKeyQuery,
   useAddAppleKey,
   useRemoveAppleKey,
+  useSetRelay,
   useTestAppleKey,
 } from "@/api/phone"
 import {
@@ -43,8 +46,10 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
+import { useNow } from "@/hooks/use-now"
 
 const EMPTY: AppleKeyPut = { key: "", keyId: "", teamId: "" }
 
@@ -230,7 +235,146 @@ function AppleKeyForm({
   )
 }
 
-function KeyRow({ state: { keyId, fault } }: { state: AppleKeyState }) {
+/** What the owner agrees to. Each line is true for alerts only. */
+const RELAY_TERMS: readonly { term: string; text: string }[] = [
+  {
+    term: "It sees",
+    text: "The IP address of this Mac, a random address for this Mac, and the push token of each iPhone. For each alert, its time and size. For the Lock Screen, how many threads work and how many need you.",
+  },
+  {
+    term: "It cannot read",
+    text: "Your threads: they never pass through the relay. The text of an alert does, but only your iPhone can open it.",
+  },
+  {
+    term: "It keeps",
+    text: "The push tokens and the number of alerts today. It deletes them when you turn it off, or after 90 days with no use. It keeps no alert and no list of IP addresses.",
+  },
+  {
+    term: "Who runs it",
+    text: "The maker of tiller, on Cloudflare. Cloudflare and Apple keep their own records.",
+  },
+  {
+    term: "No promise",
+    text: "It can stop or lose an alert. You can turn it off here at any time.",
+  },
+]
+
+/** What the relay does now, under its name. */
+function relayLine(
+  { fault, leaving, on }: AppleRelayState,
+  keyId: string | null,
+  now: number,
+): { line: string; problem: boolean } {
+  if (leaving) {
+    return {
+      line: "Off. The relay did not delete the push tokens yet. This Mac asks it again each minute.",
+      problem: fault !== null,
+    }
+  }
+  if (keyId !== null) {
+    return {
+      line: on
+        ? "On, but not in use. Your own push key sends the alerts."
+        : "You do not need it. Your own push key sends the alerts.",
+      problem: false,
+    }
+  }
+  if (!on) {
+    return {
+      line: "For the app from the App Store. You need no key from Apple.",
+      problem: false,
+    }
+  }
+  if (fault === null) {
+    return { line: "On. You need no key from Apple.", problem: false }
+  }
+  const { message, until } = fault
+  const next =
+    until === null
+      ? "Alerts do not go out now."
+      : `Alerts start again in ${shortAge(Math.max(until - now, 0))}.`
+  return { line: `${message} ${next}`, problem: true }
+}
+
+function RelayRow({
+  relay,
+  keyId,
+}: {
+  relay: AppleRelayState
+  keyId: string | null
+}) {
+  const [asking, setAsking] = React.useState(false)
+  const change = useSetRelay()
+  const now = useNow()
+  const { line, problem } = relayLine(relay, keyId, now)
+  const turn = (on: boolean) =>
+    change.mutate(on, {
+      onError: (error) =>
+        toast.add({
+          title: `Could not turn ${on ? "on" : "off"} the relay`,
+          description: messageOf(error),
+          timeout: 8_000,
+        }),
+    })
+  return (
+    <SettingRow
+      data-slot="apple-relay"
+      data-state={relay.on ? (problem ? "fault" : "on") : "off"}
+      title="Alerts through the tiller relay"
+      description={
+        <span
+          role={problem ? "alert" : undefined}
+          className={problem ? "wrap-anywhere text-destructive" : undefined}
+        >
+          {line}
+        </span>
+      }
+    >
+      <Switch
+        aria-label="Alerts through the tiller relay"
+        // The answer of the relay can take some seconds.
+        checked={change.isPending ? change.variables : relay.on}
+        disabled={change.isPending}
+        onCheckedChange={(on) => (on ? setAsking(true) : turn(false))}
+      />
+      <AlertDialog open={asking} onOpenChange={setAsking}>
+        <AlertDialogContent
+          data-slot="apple-relay-dialog"
+          className="sm:max-w-md"
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>Turn on the tiller relay?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Alerts then go from this Mac to a server on the internet, and from
+              there through Apple to your iPhone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <dl className="grid gap-3 text-sm">
+            {RELAY_TERMS.map(({ term, text }) => (
+              <div key={term} className="grid gap-0.5">
+                <dt className="font-medium">{term}</dt>
+                <dd className="text-pretty text-muted-foreground">{text}</dd>
+              </div>
+            ))}
+          </dl>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setAsking(false)
+                turn(true)
+              }}
+            >
+              Turn on
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </SettingRow>
+  )
+}
+
+function KeyRow({ state: { keyId, fault, relay } }: { state: AppleKeyState }) {
   const [adding, setAdding] = React.useState(false)
   const [removing, setRemoving] = React.useState(false)
   const remove = useRemoveAppleKey()
@@ -242,7 +386,11 @@ function KeyRow({ state: { keyId, fault } }: { state: AppleKeyState }) {
       title="Apple push key"
       description={
         !added ? (
-          "The iPhone app gets its alerts through Apple, with a key from your developer account."
+          relay?.on === true ? (
+            "Not needed while the relay is on. A key of your own takes its place."
+          ) : (
+            "The iPhone app gets its alerts through Apple, with a key from your developer account."
+          )
         ) : fault === null ? (
           <span className="num">Added, key id {keyId}</span>
         ) : (
@@ -292,8 +440,10 @@ function KeyRow({ state: { keyId, fault } }: { state: AppleKeyState }) {
           <AlertDialogHeader>
             <AlertDialogTitle>Remove the push key?</AlertDialogTitle>
             <AlertDialogDescription>
-              The iPhone app gets no more alerts. This Mac deletes the key, and
-              the key stays valid at Apple.
+              {relay?.on === true
+                ? "The alerts then go through the tiller relay."
+                : "The iPhone app gets no more alerts."}{" "}
+              This Mac deletes the key, and the key stays valid at Apple.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -383,10 +533,13 @@ export function AppleKeySetting() {
         </SettingRow>
       ) : (
         <>
+          {data.relay !== null && (
+            <RelayRow relay={data.relay} keyId={data.keyId} />
+          )}
           <KeyRow state={data} />
-          {/* A new key starts with no result of the old one. */}
-          {data.keyId !== null && (
-            <TestRow key={data.keyId} phones={data.phones} />
+          {/* Another way to Apple starts with no result of the old one. */}
+          {(data.keyId !== null || data.relay?.on === true) && (
+            <TestRow key={data.keyId ?? "relay"} phones={data.phones} />
           )}
         </>
       )}

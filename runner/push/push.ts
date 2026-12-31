@@ -33,11 +33,13 @@ import {
   type PushTarget,
   type VapidDetails,
 } from "../../shared/notify/web-push"
+import { RELAY_APP } from "../../shared/relay/contract"
 import { makePushAgent } from "./address"
-import { openAppleSender } from "./apple"
+import { openAppleSender, type AppleSender } from "./apple"
 import { openAppleKey } from "./apple-key"
 import { openPushKeys, type PushKeyFile } from "./keys"
 import { startLive, type Live, type LiveTimes } from "./live"
+import { openRelay, RELAY_URL } from "./relay"
 import { openWindows, type AppWindows, type Seen } from "./windows"
 
 import type {
@@ -52,6 +54,7 @@ import type {
 } from "@jrnxf/tiller/chat/protocol"
 
 import type { AppleHosts } from "../../shared/notify/apple-request"
+import type { RelayToken } from "../../shared/relay/contract"
 import type { AutomationNews, Taken } from "../clock/clock"
 import type { Runner } from "../core/core"
 import type {
@@ -122,6 +125,8 @@ export type PushOptions = {
   send?: SendPush
   /** In place of the servers of Apple. */
   appleHosts?: AppleHosts
+  /** In place of the relay of this build. */
+  relay?: { url: string; lookMs?: number }
   lookMs?: number
   /** How long an open app has to claim a reminder. */
   claimMs?: number
@@ -179,6 +184,11 @@ export type Push = {
     put(key: AppleKeyPut): boolean
     /** The Live Activities end first, for a short time at the most. */
     remove(): Promise<void>
+    /**
+     * Turns the relay on or off. Gives why it stays off, or null. For off, the
+     * Live Activities end first.
+     */
+    setRelay(on: boolean): Promise<string | null>
     /** Sends one alert to each phone. */
     test(): Promise<AppleKeyTest>
   }
@@ -188,6 +198,8 @@ export type Push = {
 type Send = Pick<PushRetry, "notice" | "fact">
 
 type Reminder = Extract<AutomationNews, { kind: "reminder" }>
+
+const isStoreApp = ({ topic }: { topic: string }) => topic === RELAY_APP
 
 function textOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -210,6 +222,19 @@ export function startPush(options: PushOptions): Push {
     hosts: options.appleHosts,
     now,
   })
+  const relay = openRelay({
+    folder: options.folder,
+    url: options.relay?.url ?? RELAY_URL,
+    lookMs: options.relay?.lookMs,
+    tokens: relayTokens,
+    now,
+  })
+  /** The key of the owner goes before the relay. */
+  const hasKey = () => appleKey.read() !== null
+  const toApple: Pick<AppleSender, "send"> = {
+    send: (request) =>
+      !hasKey() && relay.isOn() ? relay.send(request) : apple.send(request),
+  }
 
   // An app that opens takes the reminders that nobody saw.
   const windows = openWindows({
@@ -252,8 +277,8 @@ export function startPush(options: PushOptions): Push {
 
   const live = startLive({
     core,
-    sender: apple,
-    hasKey: () => appleKey.read() !== null,
+    sender: toApple,
+    canSend: () => hasKey() || relay.isOn(),
     isOn,
     now,
     retryMs,
@@ -274,6 +299,30 @@ export function startPush(options: PushOptions): Push {
         .map(({ id }) => id),
     )
     return rows.filter(({ device }) => devices.has(device))
+  }
+
+  /**
+   * What the relay has to know. With a key of the owner, that is nothing. An
+   * alert counts more than a Live Activity, and a new phone more than an old
+   * one.
+   */
+  function relayTokens(): RelayToken[] {
+    if (hasKey()) return []
+    const phones = working()
+      .filter((row) => row.kind === "apple")
+      .filter(isStoreApp)
+      .toSorted((a, b) => b.madeAt - a.madeAt)
+    const devices = new Set(phones.map(({ device }) => device))
+    const lives = core.live
+      .list()
+      .filter((row) => devices.has(row.device) && isStoreApp(row))
+    return [
+      ...phones,
+      ...lives.map((row) => ({ ...row, token: row.startToken })),
+      ...lives.flatMap((row) =>
+        row.token === null ? [] : { ...row, token: row.token },
+      ),
+    ].map(({ environment, token }) => ({ environment, token }))
   }
 
   /** The subscriptions that get a push now. */
@@ -348,7 +397,7 @@ export function startPush(options: PushOptions): Push {
       runner: core.id,
       key: row.key,
     })
-    const outcome = await apple.send({
+    const outcome = await toApple.send({
       environment: row.environment,
       token: row.token,
       topic: row.topic,
@@ -682,6 +731,7 @@ export function startPush(options: PushOptions): Push {
       keyId: appleKey.read()?.keyId ?? null,
       fault,
       phones: targets().filter((row) => row.kind === "apple").length,
+      relay: relay.state(),
     }
   }
 
@@ -754,7 +804,7 @@ export function startPush(options: PushOptions): Push {
               }
             : null,
         apple: {
-          ready: appleKey.read() !== null,
+          ready: hasKey() || relay.isOn(),
           subscription:
             row?.kind === "apple"
               ? { threadEnds: row.threadEndsSince !== null }
@@ -820,6 +870,7 @@ export function startPush(options: PushOptions): Push {
         if (!appleKey.put(key)) return false
         apple.reset()
         live.check()
+        relay.check()
         return true
       },
       remove() {
@@ -829,7 +880,24 @@ export function startPush(options: PushOptions): Push {
           if (appleKey.read() !== old) return
           appleKey.remove()
           apple.reset()
+          relay.check()
         })
+      },
+      async setRelay(on) {
+        if (on) {
+          const problem = await relay.turnOn()
+          if (problem === null) live.check()
+          return problem
+        }
+        let off: Promise<void> | undefined
+        const turnOff = () => {
+          off = relay.turnOff()
+        }
+        // With a key of the owner, the activities do not need the relay.
+        if (hasKey()) turnOff()
+        else await live.endBefore(turnOff)
+        await off
+        return null
       },
       async test() {
         const notice = {
@@ -878,7 +946,7 @@ export function startPush(options: PushOptions): Push {
       clearTimeout(wait)
       stopping = true
       // An alert that did not start goes to the store for the next start.
-      await apple.close()
+      await Promise.all([apple.close(), relay.close()])
       // Each outcome reaches the store before the next task.
       await Bun.sleep(0)
       stopped = true

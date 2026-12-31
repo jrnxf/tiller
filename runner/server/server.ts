@@ -75,6 +75,7 @@ import { automationPaths } from "./automation-paths"
 import { doorSettingsPath, openDoor } from "./door"
 import { homePath } from "./home"
 import { newThreadAnswer } from "./new-thread"
+import { relayPath } from "./relay-path"
 import { runnerCommand } from "./runner-commands"
 import { terminalPaths } from "./terminal-paths"
 
@@ -112,6 +113,7 @@ export type ServerOptions = {
       PushOptions,
       | "send"
       | "appleHosts"
+      | "relay"
       | "now"
       | "lookMs"
       | "claimMs"
@@ -1140,6 +1142,9 @@ export function startServer(options: ServerOptions): RunnerServer {
     // The push key of Apple (phone app spec 5.5), on the socket only.
     const appleAnswer = await appleKeyPath(push, request, url)
     if (appleAnswer !== null) return appleAnswer
+    // The switch of the relay (docs/relay.md), on the socket only.
+    const relayAnswer = await relayPath(push, request, url)
+    if (relayAnswer !== null) return relayAnswer
     // The terminals of a thread (runner spec 5.17), on the socket only.
     const terminal = await terminalPaths(terminals, request, url)
     if (terminal !== null) return terminal

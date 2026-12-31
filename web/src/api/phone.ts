@@ -200,6 +200,17 @@ export function useRemoveAppleKey() {
   )
 }
 
+/** `PUT /v1/push/relay`: the relay of the publisher, on or off. */
+export function useSetRelay() {
+  return useAppleKeyChange(
+    async (on: boolean) =>
+      appleKeyStateSchema.parse(
+        await ask("PUT", "/v1/push/relay", { body: { on } }),
+      ),
+    (state) => state,
+  )
+}
+
 /** `POST /v1/push/apple-key/test`: an alert to each phone with the app. */
 export function useTestAppleKey() {
   return useAppleKeyChange(

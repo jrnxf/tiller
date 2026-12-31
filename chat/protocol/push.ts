@@ -99,7 +99,7 @@ export const pushStateSchema = z.object({
   /** The same for the phone app. A device has one of the two subscriptions. */
   apple: z
     .object({
-      /** The owner added a push key of Apple. With none, no alert goes out. */
+      /** False with no push key of Apple and no relay: no alert goes out. */
       ready: z.boolean(),
       subscription: z.object({ threadEnds: z.boolean() }).nullable(),
     })
@@ -142,7 +142,29 @@ export const appleKeyPutSchema = z.strictObject({
 })
 export type AppleKeyPut = z.infer<typeof appleKeyPutSchema>
 
-/** The answer of each `/v1/push/apple-key` path. */
+/**
+ * The relay of the publisher, for an owner with no push key of Apple
+ * (docs/relay.md).
+ */
+export const appleRelayStateSchema = z.object({
+  on: z.boolean(),
+  /** It is off, and the relay did not remove this machine yet. */
+  leaving: z.boolean(),
+  /** Why the last request to the relay did not work, or null. */
+  fault: z
+    .object({
+      message: z.string(),
+      /** When a limit ends, in ms, or null. */
+      until: z.number().nullable(),
+    })
+    .nullable(),
+})
+export type AppleRelayState = z.infer<typeof appleRelayStateSchema>
+
+/** The body of `PUT /v1/push/relay`, for the socket only. */
+export const appleRelayPutSchema = z.strictObject({ on: z.boolean() })
+
+/** The answer of each `/v1/push/apple-key` path, and of `/v1/push/relay`. */
 export const appleKeyStateSchema = z.object({
   /** The id of the key, or null with no key. */
   keyId: z.string().nullable(),
@@ -150,6 +172,8 @@ export const appleKeyStateSchema = z.object({
   fault: z.string().nullable(),
   /** The phones that get an alert now. */
   phones: z.number(),
+  /** Null in a build with no relay. The key goes before the relay. */
+  relay: appleRelayStateSchema.nullable(),
 })
 export type AppleKeyState = z.infer<typeof appleKeyStateSchema>
 

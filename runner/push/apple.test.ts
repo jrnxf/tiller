@@ -15,8 +15,9 @@ import {
   randomBytes,
   verify,
 } from "node:crypto"
-import { mkdtempSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs"
 import {
+  connect,
   createServer,
   type IncomingHttpHeaders,
   type ServerHttp2Session,
@@ -25,10 +26,13 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { startLocalRelay, AppleResponse } from "../../relay/test/local-relay"
+import { RELAY_APP } from "../../shared/relay/contract"
 import { startRunner } from "../core/core"
 import { makeFakeDriver, stoppedResult, type FakeStep } from "../drivers/fake"
 import { startServer } from "../server/server"
 import { APPLE_KEY_FILE } from "./apple-key"
+import { RELAY_FILE } from "./relay"
 
 import type { AppleBox } from "../../shared/notify/alert-text"
 import type { LiveTimes } from "./live"
@@ -133,13 +137,82 @@ function freePort(): number {
 /** The text of a thread that works until `rest`, and asks nothing. */
 const WORK = "work on secret-branch"
 
-/** A runner with a push key and one phone. A thread asks to run its text. */
+/**
+ * The production relay, in front of the server in the place of Apple. The
+ * front can take it away, or put an empty one in its place.
+ */
+async function startRelay(appleHost: string) {
+  const relays: Awaited<ReturnType<typeof startLocalRelay>>[] = []
+  const front = { url: "", isDown: false, relays, fresh }
+  async function fresh() {
+    const folder = mkdtempSync(join(tmpdir(), "relay-"))
+    cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
+    const relay = await startLocalRelay({
+      folder,
+      async apple(request) {
+        const { host, pathname } = new URL(request.url)
+        if (host !== "api.sandbox.push.apple.com") throw new Error(host)
+        const session = connect(appleHost)
+        const stream = session.request({
+          ":method": "POST",
+          ":path": pathname,
+          ...Object.fromEntries(
+            [...request.headers].filter(([name]) =>
+              /^(?:apns-|authorization$)/.test(name),
+            ),
+          ),
+        })
+        stream.end(await request.text())
+        const got = Promise.withResolvers<number>()
+        stream.on("response", (headers) =>
+          got.resolve(Number(headers[":status"])),
+        )
+        const body = await Array.fromAsync(stream)
+        session.close()
+        return new AppleResponse(Buffer.concat(body), {
+          status: await got.promise,
+        })
+      },
+    })
+    cleanups.push(() => relay.stop())
+    relays.push(relay)
+  }
+  await fresh()
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const relay = relays.at(-1)
+      if (front.isDown || relay === undefined) {
+        return new Response("Bad gateway", { status: 502 })
+      }
+      const { pathname } = new URL(request.url)
+      return fetch(new URL(pathname, relay.url), {
+        method: request.method,
+        headers: request.headers,
+        body: await request.text(),
+        decompress: false,
+      })
+    },
+  })
+  cleanups.push(() => server.stop(true))
+  front.url = `http://127.0.0.1:${server.port}`
+  return front
+}
+
+/**
+ * A runner with a push key and one phone. A thread asks to run its text. With
+ * `withRelay` it has no key, and the relay is there and off.
+ */
 async function setup(
   liveTimes?: Partial<LiveTimes>,
   retryMs: readonly number[] = [10],
+  withRelay = false,
 ) {
   const time = { ahead: 0 }
   const apple = await startApple()
+  const relay = withRelay ? await startRelay(apple.host) : null
+  const topic = withRelay ? RELAY_APP : TOPIC
   const folder = mkdtempSync(join(tmpdir(), "runner-apple-"))
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
   const core = startRunner({
@@ -184,6 +257,7 @@ async function setup(
         now: () => Date.now() + time.ahead,
         liveTimes,
         appleHosts: { sandbox: apple.host, production: "http://127.0.0.1:1" },
+        ...(relay === null ? {} : { relay: { url: relay.url, lookMs: 50 } }),
       },
     })
   let server = start()
@@ -215,8 +289,8 @@ async function setup(
       keyId,
       teamId: "TEAM567890",
     })
-  const added = await addKey("ABCDE12345")
-  expect(added.status).toBe(200)
+  const added = withRelay ? null : await addKey("ABCDE12345")
+  if (added !== null) expect(added.status).toBe(200)
 
   const call = (
     method: string,
@@ -266,11 +340,11 @@ async function setup(
       kind: "apple",
       token: TOKEN,
       environment: "sandbox",
-      topic: TOPIC,
+      topic,
       key: boxKey,
     })
   expect((await subscribe()).apple).toEqual({
-    ready: true,
+    ready: !withRelay,
     subscription: { threadEnds: false },
   })
 
@@ -309,7 +383,10 @@ async function setup(
       }
     },
     apple,
-    added: await added.text(),
+    relay,
+    topic,
+    setRelay: (on: boolean) => socket("PUT", "/v1/push/relay", { on }),
+    added: (await added?.text()) ?? "",
     addKey,
     removeKey: () => socket("DELETE", "/v1/push/apple-key"),
     door: (on: boolean) => socket("PATCH", "/v1/door", { on }),
@@ -465,6 +542,7 @@ test("only a token that ended removes the phone", async () => {
     keyId: "ABCDE12345",
     fault: "InvalidProviderToken",
     phones: 1,
+    relay: null,
   })
   h.apple.reply = { status: 200 }
   await h.test()
@@ -589,7 +667,7 @@ async function begin(
   const at = livePushes(h).length
   await phone.push(
     "PUT",
-    { token: tokens.start, environment: "sandbox", topic: TOPIC },
+    { token: tokens.start, environment: "sandbox", topic: h.topic },
     "/live",
   )
   if (h.core.threads().length === 0) await h.ask(WORK)
@@ -916,4 +994,109 @@ test("a new activity follows before Apple ends the old one", async () => {
   const second = livePushes(h).at(-1)?.aps.attributes?.activity
   expect(second).not.toBe(first)
   expect(await openOf(h.phone)).toBe(second)
+})
+
+/** The key that signed the last request to Apple. */
+const lastKeyId = (h: { apple: { got: Got[] } }) => {
+  const token = h.apple.got.at(-1)?.headers.authorization ?? ""
+  const [head = ""] = token.replace("bearer ", "").split(".")
+  const { kid } = JSON.parse(Buffer.from(head, "base64url").toString()) as {
+    kid: string
+  }
+  return kid
+}
+
+// Bugs: a person with the app from the App Store gets no alert, the relay can
+// read a command, and it keeps the phone after the switch is off.
+test("with no key of my own, the relay sends the alerts and the activity", async () => {
+  const h = await setup(SOON, [10], true)
+  expect((await h.setRelay(true)).status).toBe(200)
+  expect((await h.phone.push("GET")).apple?.ready).toBe(true)
+  expect(statSync(join(h.folder, RELAY_FILE)).mode & 0o777).toBe(0o600)
+
+  const { body, box, headers } = await h.alert("git push secret-branch")
+  expect(box.body).toBe("git push secret-branch")
+  expect(body).not.toContain("secret-branch")
+  expect(headers).toMatchObject({
+    ":path": `/3/device/${TOKEN}`,
+    "apns-topic": RELAY_APP,
+    "apns-push-type": "alert",
+  })
+  await h.ask(WORK)
+  await begin(h, h.phone)
+  expect(livePushes(h).at(-1)?.headers["apns-topic"]).toBe(
+    `${RELAY_APP}.push-type.liveactivity`,
+  )
+
+  expect((await h.setRelay(false)).status).toBe(200)
+  expect(livePushes(h).at(-1)).toMatchObject({
+    aps: { event: "end" },
+    token: LIVE_TOKEN,
+  })
+  expect((await h.keyState()).relay).toEqual({
+    on: false,
+    leaving: false,
+    fault: null,
+  })
+  expect(existsSync(join(h.folder, RELAY_FILE))).toBe(false)
+  expect((await h.phone.push("GET")).apple?.ready).toBe(false)
+  expect(h.relay?.relays.flatMap(({ log }) => log)).toEqual([])
+})
+
+// Bugs: an alert that comes while the relay is down is lost, the relay forgets
+// this Mac and no alert comes again, and a turn off that the relay did not hear
+// leaves my phones there for months.
+test("a relay that is down gets each request later", async () => {
+  const h = await setup(SOON, Array<number>(200).fill(50), true)
+  const { relay } = h
+  if (relay === null) throw new Error("No relay.")
+  const relayState = async () => (await h.keyState()).relay
+  const comes = async (state: Awaited<ReturnType<typeof relayState>>) => {
+    const deadline = Date.now() + 10_000
+    while (!Bun.deepEquals(await relayState(), state)) {
+      if (Date.now() > deadline) expect(await relayState()).toEqual(state)
+      await Bun.sleep(5)
+    }
+  }
+  relay.isDown = true
+  expect((await h.setRelay(true)).status).toBe(502)
+  expect((await relayState())?.on).toBe(false)
+  relay.isDown = false
+  await comes({ on: false, leaving: false, fault: null })
+
+  await h.setRelay(true)
+  relay.isDown = true
+  await h.ask("git push")
+  await waitFor(() => h.core.push.retries().length > 0, "the first try")
+  expect((await relayState())?.fault).not.toBeNull()
+  expect(h.apple.got).toHaveLength(0)
+  relay.isDown = false
+  await waitFor(() => h.apple.got.length === 1, "the alert")
+  await comes({ on: true, leaving: false, fault: null })
+
+  await relay.fresh()
+  await h.test()
+  expect(h.apple.got).toHaveLength(2)
+
+  relay.isDown = true
+  expect((await h.setRelay(false)).status).toBe(200)
+  expect(await relayState()).toMatchObject({ on: false, leaving: true })
+  await h.restart()
+  relay.isDown = false
+  await comes({ on: false, leaving: false, fault: null })
+})
+
+// Bug: I add my own key, and my alerts still go through the relay.
+test("my own key goes before the relay", async () => {
+  const h = await setup(SOON, [10], true)
+  await h.setRelay(true)
+  await h.test()
+  expect(lastKeyId(h)).toBe("EXAMPLEKEY")
+  await h.addKey("ABCDE12345")
+  await h.test()
+  expect(lastKeyId(h)).toBe("ABCDE12345")
+  await h.removeKey()
+  await h.test()
+  expect(lastKeyId(h)).toBe("EXAMPLEKEY")
+  expect(h.apple.got).toHaveLength(3)
 })

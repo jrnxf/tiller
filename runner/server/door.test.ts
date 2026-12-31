@@ -852,6 +852,7 @@ test("the door gives the private push key to a device", async () => {
     ["PUT", "/v1/push/apple-key", { key: "x", keyId: "x", teamId: "x" }],
     ["DELETE", "/v1/push/apple-key"],
     ["POST", "/v1/push/apple-key/test"],
+    ["PUT", "/v1/push/relay", { on: true }],
   ]
   for (const origin of [ORIGIN, HOME]) {
     const headers = {
