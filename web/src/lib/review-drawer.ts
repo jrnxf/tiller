@@ -100,10 +100,17 @@ const readers = new Set<() => void>()
 
 /** The width that shows: the chat keeps its least width. */
 const shownWidth = (picked: number, { fits, room } = state) =>
-  fits ? Math.min(picked, room - CHAT_MIN) : picked
+  Math.min(picked, fits ? room - CHAT_MIN : Math.max(DRAWER.min, room))
 
-function show(width: number) {
-  document.documentElement.style.setProperty("--drawer-width", `${width}px`)
+/** The boxes that `DrawerSized` draws. */
+const sized = new Set<HTMLElement>()
+
+/** Gives the width of each step of a drag to a box. Gives what ends it. */
+export function sizeByDrawer(box: HTMLElement) {
+  sized.add(box)
+  return () => {
+    sized.delete(box)
+  }
 }
 
 function set(next: Partial<Kept>) {
@@ -112,8 +119,6 @@ function set(next: Partial<Kept>) {
   // A review that opens over the app takes the focus to its files.
   if (was.full !== state.full)
     from = was.thread === state.thread ? document.activeElement : null
-  if (was.room !== state.room || was.picked !== state.picked)
-    show(shownWidth(state.picked))
   for (const read of readers) read()
 }
 
@@ -148,6 +153,9 @@ export function keysGoTo(): Part | null {
 let host: HTMLElement | null = null
 let frame: HTMLElement | null = null
 
+let note: HTMLElement | null = null
+let grow: HTMLElement | null = null
+
 /** The box that the drawer draws into, beside the app and not in it. */
 export function setDrawerHost(box: HTMLElement | null) {
   host = box
@@ -155,8 +163,24 @@ export function setDrawerHost(box: HTMLElement | null) {
 }
 export const useDrawerHost = () =>
   React.useSyncExternalStore(subscribe, () => host)
-export const inDrawer = (element: Element | null) =>
-  Boolean(host?.contains(element))
+/** The ref of the popover of an open note, which the page holds and not `host`. */
+export function setDrawerNote(box: HTMLElement) {
+  note = box
+  return () => {
+    if (note === box) note = null
+  }
+}
+/** The ref of the button that grows the drawer. */
+export function setGrowButton(button: HTMLElement | null) {
+  grow = button
+  return () => {
+    if (grow === button) grow = null
+  }
+}
+export const onGrowButton = (element: Node) => Boolean(grow?.contains(element))
+/** In the review, or in the popover of its open note. */
+export const inDrawer = (element: Node | null) =>
+  Boolean(host?.contains(element) || note?.contains(element))
 
 /** The app: the sidebar and the page. */
 export function setAppFrame(box: HTMLElement | null) {
@@ -178,19 +202,25 @@ export function measureRoom(column: HTMLElement | null) {
 
 // --- The width ----------------------------------------------------------------
 
-const live = { width: 0 }
 export const drawerWidth = () => shownWidth(state.picked)
 /** The largest width that a drag can give. */
 export const drawerMax = () => Math.max(DRAWER.min, state.room - CHAT_MIN)
+/** The width that a drag shows now. Null with no drag. */
+let dragged: number | null = null
 /** A drag moves the edge with no render. */
 export function dragDrawer(width: number) {
-  live.width = Math.round(Math.min(Math.max(width, DRAWER.min), drawerMax()))
-  show(live.width)
+  dragged = Math.round(Math.min(Math.max(width, DRAWER.min), drawerMax()))
+  for (const box of sized)
+    box.style.setProperty("--drawer-width", `${dragged}px`)
 }
-export function keepDrawer(width = live.width) {
+/** The end of a drag. */
+export function dropDrawer() {
+  if (dragged !== null) keepDrawer(dragged)
+}
+export function keepDrawer(width: number) {
+  dragged = null
   writeWidth(DRAWER, width)
   set({ picked: width })
-  show(shownWidth(width))
 }
 
 // --- The moves ----------------------------------------------------------------
@@ -232,6 +262,8 @@ export function askDrawer(again: boolean) {
 
 /** Covers the app, or gives the app back. */
 export function expandDrawer(expanded: boolean, pointer: boolean) {
+  // A key in the middle of a drag takes the edge away.
+  dropDrawer()
   const moving = pointer && !reducedMotion()
   clearTimeout(timer)
   closes = null
@@ -265,8 +297,8 @@ export function holdDrawer(thread: string) {
   const { signal } = listening
   const onPart = ({ target }: Event) => {
     if (!(target instanceof Node)) return
-    // A popup of either part is in neither box, so it changes nothing.
-    const part = host?.contains(target)
+    // Another popup of either part is in neither box, so it changes nothing.
+    const part = inDrawer(target)
       ? "review"
       : frame?.contains(target)
         ? "chat"

@@ -1111,7 +1111,14 @@
 /* The drawer of the review (review screen spec 3.1). Only `translate`
    moves, and only after a press of the pointer. Each part goes the same
    distance on the same curve, so the edge of the drawer pushes the app out.
-   A press in the middle of a move turns it back from where it is. */
+   A press in the middle of a move turns it back from where it is.
+   Each box that uses the width holds it (`DrawerSized`), and its children do
+   not take it over: a step of a drag then styles no row of a diff. */
+@property --drawer-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 720px;
+}
 [data-slot="review-drawer"] {
   translate: calc(100vw - var(--drawer-width));
   box-shadow: -1px 0 0 var(--border);

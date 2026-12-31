@@ -6,6 +6,7 @@ import { Maximize2Icon, Minimize2Icon, XIcon } from "lucide-react"
 import * as React from "react"
 import { createPortal } from "react-dom"
 
+import { DrawerSized } from "./drawer-sized"
 import { ICON, IconButton } from "./header"
 import { WidthEdge } from "@/components/width-edge"
 import {
@@ -13,11 +14,13 @@ import {
   dragDrawer,
   drawerMax,
   drawerWidth,
+  dropDrawer,
   endMove,
   expandDrawer,
   holdDrawer,
   keepDrawer,
   leaveDrawer,
+  setGrowButton,
   useDrawer,
   useDrawerHost,
 } from "@/lib/review-drawer"
@@ -38,7 +41,7 @@ export function ReviewDrawer({
   const moving = useDrawer((drawer) => drawer.moving)
   const leaving = useDrawer((drawer) => drawer.leaving)
   const enters = useDrawer((drawer) => drawer.enters)
-  const width = useDrawer(() => drawerWidth())
+  const width = useDrawer(drawerWidth)
   React.useLayoutEffect(() => holdDrawer(threadId), [threadId])
   if (host === null) return null
   const marks = {
@@ -50,15 +53,19 @@ export function ReviewDrawer({
     <>
       {/* Its own box, so the two buttons stay at the corner of the window
           while the drawer grows under them. */}
-      <div
+      <DrawerSized
         {...marks}
         data-slot="review-drawer-acts"
         className="pointer-events-auto absolute top-0 right-3 z-20 flex h-13 items-center gap-0.5"
       >
         {fits && (
           <IconButton
+            ref={setGrowButton}
             label={wide ? "Collapse the changes" : "Expand the changes"}
             shortcut="review-expand"
+            // An owner who writes goes on: the press leaves the focus in the
+            // message or the note.
+            onMouseDown={(event) => event.preventDefault()}
             onClick={(event) => expandDrawer(!wide, event.detail > 0)}
           >
             {wide ? (
@@ -75,8 +82,8 @@ export function ReviewDrawer({
         >
           <XIcon className={ICON} />
         </IconButton>
-      </div>
-      <div
+      </DrawerSized>
+      <DrawerSized
         {...marks}
         data-slot="review-drawer"
         className="pointer-events-auto absolute inset-y-0 left-0 w-screen bg-background"
@@ -84,14 +91,14 @@ export function ReviewDrawer({
           if (event.target === event.currentTarget) endMove()
         }}
       >
-        <div
+        <DrawerSized
           className={cn(
             "relative h-full",
             wide ? "w-screen" : "w-(--drawer-width)",
           )}
         >
           {children}
-        </div>
+        </DrawerSized>
         {!wide && (
           <WidthEdge
             slot="review-drawer-edge"
@@ -102,12 +109,12 @@ export function ReviewDrawer({
             maxAt={drawerMax}
             measure={drawerWidth}
             onDrag={dragDrawer}
-            onDone={() => keepDrawer()}
+            onDone={dropDrawer}
             onReset={() => keepDrawer(DRAWER.initial)}
             className="-left-1 z-30"
           />
         )}
-      </div>
+      </DrawerSized>
     </>,
     host,
   )

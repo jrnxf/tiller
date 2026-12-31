@@ -31,6 +31,7 @@ import { newThreadTo, screens } from "@/components/nav"
 import { SidebarHiddenContext, SidebarSheetContext } from "@/components/page"
 import { Palette, type PaletteActions } from "@/components/palette"
 import { PhoneHomeContext } from "@/components/phone-home"
+import { DrawerSized } from "@/components/review/drawer-sized"
 import {
   inTurn,
   RenameDialog,
@@ -74,6 +75,7 @@ import {
   BESIDE_FROM,
   drawerNow,
   expandDrawer,
+  inDrawer,
   keysGoTo,
   leaveDrawer,
   measureRoom,
@@ -303,11 +305,13 @@ function rowMenuOf(thread: ListThread) {
 /**
  * A layer over the page that takes the keys: a dialog, a confirm, a menu,
  * the palette or the key list. The sheet of the sidebar in a narrow window
- * is the sidebar, not a layer over it.
+ * is the sidebar, not a layer over it. `but` names a layer that does not count.
  */
-function layerOpen(): boolean {
+function layerOpen(but?: (layer: Element) => boolean): boolean {
   return [...document.querySelectorAll(openLayer)].some(
-    (layer) => layer.getAttribute("data-slot") !== "sidebar-sheet",
+    (layer) =>
+      layer.getAttribute("data-slot") !== "sidebar-sheet" &&
+      but?.(layer) !== true,
   )
 }
 
@@ -651,7 +655,8 @@ function ShellBody() {
         const { thread, leaving, fits, full } = drawerNow()
         if (thread === null) return
         event.preventDefault()
-        if (leaving || !fits || fullListOpen || layerOpen()) return
+        // An open note goes along with its words.
+        if (leaving || !fits || fullListOpen || layerOpen(inDrawer)) return
         expandDrawer(!full, false)
         return
       }
@@ -904,7 +909,7 @@ function ShellBody() {
       <SidebarSheetContext.Provider value={openSheet}>
         <SidebarHiddenContext.Provider value={hiddenValue}>
           {/* The full list grows over the page from the left edge of this box. */}
-          <div
+          <DrawerSized
             ref={appBox}
             data-slot="app-frame"
             data-pushed={drawerFull ? "" : undefined}
@@ -963,7 +968,7 @@ function ShellBody() {
                 </PhoneHomeContext.Provider>
               </main>
             </div>
-          </div>
+          </DrawerSized>
           {/* The review of a wide window. The full list goes over it. */}
           <div
             ref={setDrawerHost}

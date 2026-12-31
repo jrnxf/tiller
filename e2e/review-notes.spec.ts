@@ -105,7 +105,9 @@ test("a note on a line of the review reaches the agent", async ({
   const message = page.getByRole("textbox", { name: "Message" })
   await message.click()
   await page.keyboard.type("Look at ")
-  await page.keyboard.press("ControlOrMeta+Shift+E")
+  // With the pointer: a press that takes the focus sends the next letters to
+  // the keys of the review.
+  await page.getByRole("button", { name: "Expand the changes" }).click()
   await page.keyboard.type("the sum.")
   await expect(review.getByRole("textbox", { name: "Message" })).toHaveText(
     "Look at the sum.",

@@ -101,6 +101,7 @@ import { FileLinkContext } from "@/components/ai/markdown"
 import { ThreadAutomationsProvider } from "@/components/automations/thread-automations"
 import { SidebarButton } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
+import { DrawerSized } from "@/components/review/drawer-sized"
 import { KeepChat } from "@/components/review/keep-chat"
 import { ProjectName } from "@/components/row-fields"
 import { Button } from "@/components/ui/button"
@@ -855,7 +856,7 @@ export function ThreadViewSkeleton({
     )
   }
   return (
-    <div
+    <DrawerSized
       data-slot="thread-view-skeleton"
       aria-busy
       className={cn("flex h-full min-h-0 flex-col", beside && BESIDE)}
@@ -892,7 +893,7 @@ export function ThreadViewSkeleton({
           </ThreadPanelSide>
         )}
       </div>
-    </div>
+    </DrawerSized>
   )
 }
 
@@ -2188,7 +2189,7 @@ export function ThreadView({
       <ThreadViewContext value={slotState}>
         <ThreadLogContext value={log}>
           <ComposerDockContext value={composerDock}>
-            <div
+            <DrawerSized
               data-slot="thread-view"
               // The review of a phone covers the view. It keeps its size, so
               // its scroll place, its terminal and its composer stay as they
@@ -2326,7 +2327,7 @@ export function ThreadView({
                   </PanelPlaceContext>
                 </PhoneSheet>
               )}
-            </div>
+            </DrawerSized>
             {slots.review}
           </ComposerDockContext>
         </ThreadLogContext>
