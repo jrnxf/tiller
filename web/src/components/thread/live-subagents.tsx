@@ -193,12 +193,19 @@ export function LiveSubagents({
   )
 }
 
-// Heights in px, with the gap over each: the rows are 44px with 6px between
-// them, and the line under the answer and each end line take 30px.
-const ROW = 50
-const LINE = 30
-/** The room of one subagent that got one new message. */
-const MOST_ROOM = 38
+/**
+ * The height that a turn gets as its rows leave: the line under the answer
+ * (1.875rem) and the end lines, each with the gap over it. The rows are 44px
+ * with 0.375rem between them, under a gap of 0.5rem. The text of an end line
+ * and of a row has its size in px, so the room is a sum of px and rem.
+ */
+function roomOf(rows: number, lines: number): string {
+  const line = "(0.75rem + max(18px, 0.875rem))"
+  return `(1.375rem + ${lines} * ${line} - ${rows} * 44px - ${rows - 1} * 0.375rem)`
+}
+
+/** The room of one subagent that got one new message, 38px. */
+const MOST_ROOM = roomOf(1, 2)
 
 /**
  * Room under the live rows for what takes the place of the rows as the turn
@@ -222,13 +229,12 @@ export function EndRoom({
   const [first] = React.useState(subagents.length > 0)
   if (subagents.length === 0) return null
   const lines = subagents.reduce((sum, { endLines }) => sum + endLines, 0)
-  const rows = subagents.length * ROW + 2
-  const room = Math.min(Math.max(0, LINE * (lines + 1) - rows), MOST_ROOM)
+  const room = `clamp(0px, ${roomOf(subagents.length, lines)}, ${MOST_ROOM})`
   return (
     <div
       aria-hidden
       data-slot="thread-end-room"
-      style={{ "--room": `${room}px` } as React.CSSProperties}
+      style={{ "--room": room } as React.CSSProperties}
       className={cn(
         // oxlint-disable-next-line shadcn/no-arbitrary-values -- the room is a sum of rows, and only its height moves
         "-mt-2 h-(--room) transition-[height] duration-220 ease-out-strong motion-reduce:transition-none",
