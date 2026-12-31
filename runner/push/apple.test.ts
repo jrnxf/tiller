@@ -260,12 +260,11 @@ async function setup() {
       permissionMode: "default",
       message: { id: crypto.randomUUID(), text: command },
     })
-    // The ask comes after the answer to the command.
-    await waitFor(() => core.thread(thread)?.needsYou === true, "the ask")
     return thread
   }
 
   return {
+    core,
     apple,
     added: await added.text(),
     addKey,
@@ -462,7 +461,15 @@ test("a restart keeps the alerts that did not start", async () => {
   const gate = Promise.withResolvers<void>()
   cleanups.push(() => gate.resolve())
   h.apple.gate = gate.promise
-  for (const command of ["one", "two", "three"]) await h.ask(command)
+  const threads: string[] = []
+  for (const command of ["one", "two", "three"]) {
+    threads.push(await h.ask(command))
+  }
+  // An ask that comes during the restart gets no alert.
+  await waitFor(
+    () => threads.every((one) => h.core.thread(one)?.needsYou === true),
+    "the asks",
+  )
   await waitFor(() => h.apple.got.length === 1, "the first alert")
   h.apple.gate = Promise.resolve()
   await h.restart()
