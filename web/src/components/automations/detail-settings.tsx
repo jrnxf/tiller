@@ -1,7 +1,7 @@
 // What an automation is set to do, on its detail view (automations spec
 // 5.15): the rule read back as a sentence with its next times, each setting
 // with its label, the prompt, and the note that a run leaves for the next.
-import { modeName, repositoryLabel } from "@jrnxf/tiller/chat/client"
+import { modeName } from "@jrnxf/tiller/chat/client"
 import {
   effortName,
   zoneWords,
@@ -33,6 +33,7 @@ import {
   whenWords,
   zoneOf,
 } from "@/api/receipt-view"
+import { usePlaceName } from "@/app/thread-list"
 import { RepoMark } from "@/components/repo-mark"
 import {
   AlertDialog,
@@ -91,6 +92,7 @@ export function CardTitle({ children }: { children: React.ReactNode }) {
 
 /** What it does, in one sentence. The words of the rule come from its machine. */
 export function Sentence({ facts }: { facts: DetailFacts }) {
+  const placeName = usePlaceName()
   const { automation, runner, threadTitle } = facts
   const { kind, place, permissionMode: mode, result, thread } = automation
   const rule = (
@@ -112,7 +114,7 @@ export function Sentence({ facts }: { facts: DetailFacts }) {
       </p>
     )
   }
-  const repository = repositoryLabel(place ?? undefined)
+  const repository = placeName(place)
   return (
     <p className={SENTENCE}>
       {rule}tiller runs this{" "}
@@ -223,16 +225,21 @@ export function SettingsList({
   /** The rule, for a list that has no sentence above it. */
   when?: boolean
 }) {
+  const placeName = usePlaceName()
   const { automation, runner, threadTitle } = facts
   const { kind, place, thread, result, effort } = automation
-  const names = { thread: undefined, runner: () => atStart(runner) }
+  const names = {
+    thread: undefined,
+    runner: () => atStart(runner),
+    place: placeName,
+  }
   const value = (key: string) => factValue(key, automation, names)
   const link =
     thread !== null && threadTitle !== null ? (
       <ThreadLink id={thread} title={threadTitle} />
     ) : null
   const from = value("from")
-  const repository = repositoryLabel(place ?? undefined)
+  const repository = placeName(place)
   // One thread for all runs. Its link shows, and the rule stands below it.
   const resultRule =
     result === "continue"

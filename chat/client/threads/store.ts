@@ -7,8 +7,14 @@
 import { nextTask } from "../next-task"
 import { sleep } from "../sleep"
 import { isGoneStatus } from "../status"
+import { repositoryLabel } from "../thread-turns"
 import { bandOf, type Band } from "./band"
-import { groupByPlace, type ThreadGroup } from "./groups"
+import {
+  folderNames,
+  groupByPlace,
+  namedPlace,
+  type ThreadGroup,
+} from "./groups"
 import { archivedThreads, isVisible, joinLists, type ListThread } from "./join"
 import { listStream, pageRows } from "./list-stream"
 import {
@@ -69,6 +75,11 @@ export type ThreadListSnapshot = {
   /** The threads of the list: not archived, not `ended`, newest first. */
   threads: readonly ListThread[]
   groups: readonly ThreadGroup[]
+  /**
+   * The names of the project folders that share their last part (`folderNames`).
+   * The places of the threads here hold them already.
+   */
+  folderNames: ReadonlyMap<string, string>
   /** The ids of the threads that need you. */
   needsYou: ReadonlySet<string>
   counts: ThreadCounts
@@ -391,6 +402,26 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     return kept
   }
 
+  /** The rows with a name on their place, by the row that they come from. */
+  const namedRows = new WeakMap<ListThread, ListThread>()
+  function nameRows(
+    rows: readonly ListThread[],
+    names: ReadonlyMap<string, string>,
+  ): readonly ListThread[] {
+    if (names.size === 0) return rows
+    return rows.map((row) => {
+      const place = namedPlace(row.summary.place, names)
+      if (place.name === undefined) return row
+      const held = namedRows.get(row)
+      if (repositoryLabel(held?.summary.place) === place.name) {
+        return held ?? row
+      }
+      const named = { ...row, summary: { ...row.summary, place } }
+      namedRows.set(row, named)
+      return named
+    })
+  }
+
   /** The id of the runner of this Mac, or null. */
   function ownRunnerId(): string | null {
     const sources = [...states.values()]
@@ -408,9 +439,13 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       })),
       ownRunner,
     )
-    const all = keepRows(joined)
+    const rows = keepRows(joined)
+    const names = folderNames(
+      rows.filter(isVisible).map((row) => row.summary.place),
+    )
+    const all = nameRows(rows, names)
     const threads = all.filter(isVisible)
-    const archived = archivedThreads(
+    const archivedRows = archivedThreads(
       joinLists(
         configs.map((config) => ({
           source: config.key,
@@ -418,6 +453,16 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         })),
         ownRunner,
       ),
+    )
+    // The Archived view shows the two lists as one. An archived thread gives no
+    // other project a longer name.
+    const archived = nameRows(
+      archivedRows,
+      archivedRows.length === 0
+        ? names
+        : folderNames(
+            [...threads, ...archivedRows].map((row) => row.summary.place),
+          ),
     )
     const openCards = new Map([
       ...heldCards,
@@ -431,6 +476,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       all,
       threads,
       groups: groupByPlace(threads),
+      folderNames: names,
       needsYou,
       counts: countsOf(threads, { needsYou, now: at }),
       marks,

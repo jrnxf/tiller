@@ -6,6 +6,7 @@
 // that the sidebar sets from `FullList`.
 import {
   bandOf,
+  countsOf,
   createCommandGate,
   rowCommandKey,
   type Band,
@@ -255,10 +256,17 @@ export function useFullListKeys({
 /**
  * The count line after the lockup (spec 5.8): "4 open · 1 need you · 3
  * working". A count of 0 does not show. "New" waits on the seen mark in the
- * summary (spec 5.24), so it does not show yet.
+ * summary (spec 5.24), so it does not show yet. `threads` are the ones that the
+ * list shows: with a project picked, the ones of that project.
  */
-export function CountLine({ snapshot }: { snapshot: ThreadListSnapshot }) {
-  const { open, needYou, working } = snapshot.counts
+export function CountLine({
+  threads,
+  snapshot,
+}: {
+  threads: readonly ListThread[]
+  snapshot: ThreadListSnapshot
+}) {
+  const { open, needYou, working } = countsOf(threads, snapshot)
   const parts: { key: string; text: string; tone?: string }[] = []
   if (open > 0) parts.push({ key: "open", text: `${open} open` })
   if (needYou > 0) {

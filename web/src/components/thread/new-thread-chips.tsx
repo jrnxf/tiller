@@ -22,6 +22,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { usePlaceName } from "@/app/thread-list"
 import { ADD_ON_MAC, ADD_ON_MAC_WHY } from "@/components/machine-folders"
 import { RepoMark } from "@/components/repo-mark"
 import {
@@ -238,6 +239,13 @@ export function RepositoryChip({
     [items, query, noFolder, choose],
   )
   const hints = React.useMemo(() => clashHints(items), [items])
+  const placeName = usePlaceName(items)
+  const label =
+    value === null
+      ? "Pick a folder"
+      : value.none === true
+        ? value.label
+        : (placeName(value) ?? value.label)
   const focus = usePickFocus(field)
   return (
     <Combobox<MenuItem>
@@ -286,9 +294,9 @@ export function RepositoryChip({
         ) : value.none === true ? (
           <SquareDashedIcon aria-hidden />
         ) : (
-          <RepoMark label={value.label} repository={value.repository} />
+          <RepoMark label={label} repository={value.repository} />
         )}
-        <span className="truncate">{value?.label ?? "Pick a folder"}</span>
+        <span className="truncate">{label}</span>
         <Chevron />
       </ComboboxTrigger>
       <ComboboxPopup

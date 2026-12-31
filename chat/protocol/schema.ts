@@ -1064,6 +1064,12 @@ export const threadPlaceSchema = z.looseObject({
    * that the branch started from.
    */
   worktree: z.looseObject({ main: z.string(), base: z.string() }).optional(),
+  /**
+   * The top folder of the git checkout that holds `folder`, when `folder` is
+   * below it. The runner writes it in the summary only: it names the project,
+   * and no thread starts there.
+   */
+  checkout: z.string().optional(),
 })
 export type ThreadPlace = z.infer<typeof threadPlaceSchema>
 

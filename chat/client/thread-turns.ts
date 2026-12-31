@@ -12,7 +12,6 @@ import {
   causeOf,
   descriptionOf,
   foldTurn,
-  fromSdkName,
   changedPaths,
   pathWords,
   prLinkEventSchema,
@@ -68,6 +67,7 @@ import {
 import { limitHolds, limitWindowName } from "./owner-label"
 import { closedQuestionOf, type AnsweredQuestion } from "./question-card"
 import { noticeFromOf, type NoticeFrom } from "./sender"
+import { toolNameOf, toolVerb, toolWords } from "./tool-verbs"
 import {
   activeMs,
   buildTurns,
@@ -455,16 +455,6 @@ function isUserMessage(event: SessionEvent): event is UserMessageEvent {
   return event.type === "user.message"
 }
 
-/** The name of a tool as its definition names it: `thread.start`. */
-export function toolNameOf(name: string | null): string | null {
-  if (name === null || !name.startsWith("mcp__")) return name
-  try {
-    return fromSdkName(name)
-  } catch {
-    return name
-  }
-}
-
 /** Whether a step is a call that sends a message to a thread. */
 export function isThreadSend(step: StreamStep): boolean {
   return step.kind === "tool" && toolNameOf(step.toolName) === "thread.send"
@@ -556,10 +546,13 @@ function verbOf(step: StreamStep, folder: string | null): string {
  * call has one name in the list and in the thread.
  */
 export function callVerb(step: CalledTool, folder: string | null): string {
-  const name = toolNameOf(step.toolName)
-  if (name === "thread.start") return "Start"
-  if (name === "thread.wait") return "Wait"
-  return kindVerb(classifyCall(step, folder).kind) ?? name ?? "Call"
+  const name = step.toolName
+  if (name === null) return "Call"
+  return (
+    kindVerb(classifyCall(step, folder).kind) ??
+    toolVerb(name) ??
+    toolWords(name)
+  )
 }
 
 /** The verb of what a call does. Null: the name of the tool says it. */
@@ -919,7 +912,9 @@ function askedStep(
 ): string {
   const words = askedWords(event)
   if (words !== null) return afterVerb(words)
-  if (step === undefined) return toolNameOf(event.toolName) ?? "a call"
+  if (step === undefined) {
+    return afterVerb(toolVerb(event.toolName) ?? toolWords(event.toolName))
+  }
   const { verb, argument } = stepLabel(step, folder)
   return askedCall(verb, argument)
 }
@@ -2125,16 +2120,31 @@ export function projectFolder(
 }
 
 /**
- * The repository label of a place: its `repository`, else the last part of
- * the path of its project folder. A thread that "Choose a folder" started has
+ * The folder that names the project of a place: the top of its repository, so
+ * a thread in a folder below it is no project of its own. A new thread starts
+ * in `projectFolder`: the owner may trust only the folder below.
+ */
+export function projectTop(place: ThreadPlace | undefined): string | undefined {
+  return place?.worktree?.main ?? place?.checkout ?? place?.folder
+}
+
+/**
+ * A place with the name of its project folder, when another project has a
+ * folder of the same name: "one/api" (`folderNames`). The list of the app
+ * adds it. No source sends it.
+ */
+export type NamedPlace = ThreadPlace & { name?: string }
+
+/**
+ * The repository label of a place: its `repository`, else its `name`, else the
+ * last part of the path of its project. A thread that "Choose a folder" started has
  * no repository (spec 5.2 and 5.13). Null when the place names neither.
  */
-export function repositoryLabel(place: ThreadPlace | undefined): string | null {
+export function repositoryLabel(place: NamedPlace | undefined): string | null {
   const repository = place?.repository?.trim()
   if (repository !== undefined && repository !== "") return repository
-  const parts = (projectFolder(place) ?? "")
-    .split(/[\\/]/)
-    .filter((p) => p !== "")
+  if (place?.name !== undefined) return place.name
+  const parts = (projectTop(place) ?? "").split(/[\\/]/).filter((p) => p !== "")
   return parts.at(-1) ?? null
 }
 

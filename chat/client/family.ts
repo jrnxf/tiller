@@ -4,6 +4,7 @@
 import { plainTitle } from "../protocol"
 import { formatDuration } from "./duration"
 import { latestLineOf } from "./latest-line"
+import { wasStopped } from "./owner-label"
 import { childThreadsOf } from "./thread-panel"
 import { shownState } from "./threads/band"
 import { titleOf } from "./threads/search"
@@ -12,7 +13,8 @@ import type { ThreadRow } from "./threads/gaps"
 
 /**
  * The state of a part of a family. `stopped` is a subagent that a stop ended,
- * or a thread that has ended: it is over, with no good or bad end.
+ * a thread whose last turn the owner stopped, or a thread that has ended: it
+ * is over, with no good or bad end.
  */
 export type FamilyState =
   | "needs"
@@ -81,7 +83,9 @@ function stateOf(
   if (state === "failed") return "failed"
   if (state === "waiting" || needsYou.has(summary.id)) return "needs"
   if (state === "running") return "working"
-  return state === "ended" ? "stopped" : "finished"
+  return state === "ended" || wasStopped(summary.lastResult)
+    ? "stopped"
+    : "finished"
 }
 
 function threadOf(

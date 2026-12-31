@@ -624,11 +624,12 @@ export function startRunner(options: RunnerOptions): Runner {
 
   // A queued turn can replace its predecessor in the same commit, with
   // no idle state between them. Keep the mode that the driver started in.
-  function syncTurn(host: ThreadHost) {
+  /** Gives true when a turn of the thread started or ended. */
+  function syncTurn(host: ThreadHost): boolean {
     const thread = host.thread
     const id = host.closed || host.deleting ? null : host.turn()
     const previous = turns.get(thread)
-    if ((previous?.id ?? null) === id) return
+    if ((previous?.id ?? null) === id) return false
     turns.delete(thread)
     previous?.abort.abort()
     if (id === null) work.turnEnded(thread, previous?.mode === PLAN_MODE)
@@ -641,6 +642,7 @@ export function startRunner(options: RunnerOptions): Runner {
         abort: new AbortController(),
       })
     }
+    return true
   }
 
   // What each thread left in its folder (`gitWork` of the summary).
@@ -704,6 +706,44 @@ export function startRunner(options: RunnerOptions): Runner {
   const followers = new Map<string, Set<FollowSource>>()
   let watch: Watch | null = null
 
+  /** The checkout of each folder: a summary goes out many times in a turn. */
+  const checkouts = new Map<string, string>()
+
+  /**
+   * The place of a thread as the list gets it, with the checkout that holds
+   * its folder. A worktree of the runner names its main checkout already.
+   */
+  function shownPlace({ checkout: _, ...place }: ThreadPlace): ThreadPlace {
+    const { folder } = place
+    if (folder === undefined || place.worktree !== undefined) return place
+    let top = checkouts.get(folder)
+    if (top === undefined) {
+      top = checkoutOf(folder)
+      checkouts.set(folder, top)
+    }
+    return top === folder ? place : { ...place, checkout: top }
+  }
+
+  /**
+   * Reads the checkout of the folder of a thread again, at the start and the
+   * end of a turn: a `git init` or a move can change it, and the list reads
+   * no file. Each other thread in the folder shows the change too.
+   */
+  function refreshCheckout(host: ThreadHost) {
+    const { folder } = host.facts().place
+    if (folder === undefined) return
+    const old = checkouts.get(folder)
+    if (old === undefined) return
+    const top = checkoutOf(folder)
+    if (top === old) return
+    checkouts.set(folder, top)
+    for (const other of hosts.values()) {
+      if (other !== host && other.facts().place.folder === folder) {
+        show(other.thread)
+      }
+    }
+  }
+
   /**
    * The summary of a thread now. A host that stopped shows as `failed`
    * until a new host takes the thread. Null before `thread.start` is in
@@ -735,7 +775,7 @@ export function startRunner(options: RunnerOptions): Runner {
       ...(facts.title === undefined ? {} : { title: facts.title }),
       state,
       needsYou: false,
-      place: facts.place,
+      place: shownPlace(facts.place),
       provider: facts.provider,
       model: facts.model,
       ...(facts.parent === undefined ? {} : { parent: facts.parent }),
@@ -946,7 +986,7 @@ export function startRunner(options: RunnerOptions): Runner {
       list.set(thread, null)
       return
     }
-    syncTurn(host)
+    if (syncTurn(host)) refreshCheckout(host)
     const summary = summaryOf(host)
     wakeAtReset(thread, summary)
     if (summary !== null) list.set(thread, summary)

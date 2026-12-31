@@ -174,6 +174,22 @@ export class CommandBlocked extends Error {
 }
 
 /**
+ * True for the top folder of a checkout: its `.git` is the file of a worktree,
+ * or a git folder with a `HEAD`. Git reads no other `.git`.
+ */
+function isCheckout(dir: string): boolean {
+  const git = join(dir, ".git")
+  try {
+    const found = statSync(git, { throwIfNoEntry: false })
+    return found?.isFile() === true || existsSync(join(git, "HEAD"))
+  } catch {
+    // `throwIfNoEntry` covers only a missing file. A folder that the runner
+    // cannot read holds no checkout that it can use.
+    return false
+  }
+}
+
+/**
  * The checkout that holds a folder: the nearest folder at or above it with
  * a `.git`. The setup file lives there, so a row of a subfolder or of the
  * checkout itself shows the same script that a new worktree runs. The
@@ -181,7 +197,7 @@ export class CommandBlocked extends Error {
  */
 export function checkoutOf(folder: string): string {
   for (let dir = folder; ; dir = dirname(dir)) {
-    if (existsSync(join(dir, ".git"))) return dir
+    if (isCheckout(dir)) return dir
     if (dirname(dir) === dir) return folder
   }
 }

@@ -389,6 +389,18 @@ test("a choice of a one-question card answers it in place, and a card of more qu
       answer: { answers: [{ labels: ["Wait for tonight"] }] },
     },
   ])
+  // The button shows a plain text. The answer keeps the label of the agent,
+  // because the runner knows only that one.
+  const coded = ownerOf({
+    state: "waiting",
+    openCard: { ...card, choices: ["Run `migrate` now"] },
+  })
+  expect(coded.actions).toMatchObject([
+    {
+      label: "Run migrate now",
+      command: { answer: { answers: [{ labels: ["Run `migrate` now"] }] } },
+    },
+  ])
   const [first] = card.questions
   if (first === undefined) throw new Error("No question.")
   const two = ownerOf({

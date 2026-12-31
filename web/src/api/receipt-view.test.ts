@@ -151,6 +151,7 @@ describe("the old values", () => {
     const facts = factsOf(receipt, shown, {
       thread: "a",
       runner: () => "This Mac",
+      place: () => null,
     })
     expect(facts.map(({ key, was }) => [key, was])).toEqual([
       ["result", "A new thread for each run"],

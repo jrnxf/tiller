@@ -27,7 +27,7 @@ import {
 import * as React from "react"
 
 import { useAllowDelay, useApprovalKeys, type Subject } from "./approval-keys"
-import { ChildMark } from "./child-mark"
+import { ChildMark, childStateOf, type ChildState } from "./child-mark"
 import { QuestionCardView, type QuestionAnswer } from "./question-card"
 import { useThreadActions } from "./thread-actions"
 import { useThreadViewLog } from "./thread-log-context"
@@ -116,10 +116,11 @@ function CardText({
 }
 
 /** The state of a child in words, as the card says it under the title. */
-const childCardWords: Record<ThreadRow["state"], string> = {
+const childCardWords: Record<ChildState, string> = {
   running: "Runs",
   waiting: "Waits on you",
   failed: "Failed",
+  stopped: "Stopped",
   idle: "Done",
   ended: "Ended",
 }
@@ -146,7 +147,11 @@ export function ChildCard({
   /** The summary of the child from the thread list, or null. */
   summary: ThreadRow | null
 }) {
-  const state = failed ? "failed" : (summary?.state ?? null)
+  const state = failed
+    ? "failed"
+    : summary === null
+      ? null
+      : childStateOf(summary)
   const shown = plainTitle(summary?.title ?? title) ?? "New thread"
   return (
     <section
@@ -242,6 +247,8 @@ export function subjectOf(card: OpenApprovalCard): SubjectPlace {
 }
 
 const TEXT_START = [/\S/]
+/** The line of a command in the effect of a Codex card: "$ bun test". */
+const COMMAND_LINE = /^\$ /m
 // The effect of a Codex card names the folder first, then the command or the
 // input on a line of its own.
 const EFFECT_START = [/^(?:\$|Input:) /m, ...TEXT_START]
@@ -319,7 +326,13 @@ function ApprovalFacts({
           </dt>
           <dd
             ref={subject === index ? subjectRef : undefined}
-            className="min-w-0 wrap-break-word whitespace-pre-wrap text-foreground"
+            className={cn(
+              "min-w-0 wrap-break-word whitespace-pre-wrap text-foreground",
+              // The command reads as code, as in the steps of the thread.
+              field.raw !== true &&
+                field.label === "Command" &&
+                "font-mono text-xs/5",
+            )}
           >
             <ShownText
               text={field.value}
@@ -470,6 +483,7 @@ function ApprovalEffect({
         // 24), so the line height comes back here.
         className={cn(
           "text-ui leading-5 text-muted-foreground",
+          COMMAND_LINE.test(text) && "font-mono text-xs/5",
           !open && "line-clamp-8",
         )}
       >

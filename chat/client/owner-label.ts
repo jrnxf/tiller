@@ -5,6 +5,7 @@
 import {
   limitHolds,
   needsYouCaseOf,
+  plainTitle,
   pullRequestStatus,
   summaryFactsOf,
   summaryTurnFailed,
@@ -291,7 +292,7 @@ function cardActions(card: OpenCard): OwnerAction[] {
     const one = card.questions.length <= 1
     return card.choices.map((choice, index) => ({
       kind: "answer",
-      label: choice,
+      label: plainTitle(choice) ?? choice,
       primary: index === 0,
       command: one
         ? {
@@ -379,7 +380,11 @@ export function ownerOf(input: OwnerInput): OwnerLabel {
     return textParts === undefined ? label : { ...label, textParts }
   }
   if (state === "waiting" && card?.kind === "question") {
-    return needsYou(card.question, cardActions(card), "question")
+    return needsYou(
+      plainTitle(card.question) ?? "",
+      cardActions(card),
+      "question",
+    )
   }
   const need = needsYouCaseOf(summaryPartOf(input), {
     seenSeq: input.seenSeq ?? 0,

@@ -6,6 +6,7 @@
 // The web typecheck reads this file (web/tsconfig.json), so it imports the
 // web code by relative paths: the alias `@/` of web/ means another folder
 // in e2e/.
+import { repositoryLabel } from "@jrnxf/tiller/chat/client"
 import {
   noDraft,
   type Automation,
@@ -60,6 +61,7 @@ function Harness() {
   const field = useSentenceDraft({
     defaults,
     limits,
+    placeName: repositoryLabel,
     read,
     create: async (body) => {
       state.created.push(body)

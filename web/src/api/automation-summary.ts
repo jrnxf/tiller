@@ -3,13 +3,15 @@
 // the save sends, so it cannot show another automation than the one that is
 // saved. The words of a rule and its times come from `describeTrigger`, as in
 // each answer of the runner.
-import { modeName, repositoryLabel } from "@jrnxf/tiller/chat/client"
+import { modeName } from "@jrnxf/tiller/chat/client"
 import { zoneWords, type AutomationTrigger } from "@jrnxf/tiller/chat/protocol"
 import { describeTrigger, ruleWords } from "@shared/automations/trigger"
 
 import { lowerFirst } from "./automation-view"
 import { eventWords } from "./event-parts"
 import { clockOf, nextTimes } from "./receipt-view"
+
+import type { ThreadPlace } from "@jrnxf/tiller/chat/protocol"
 
 import type { FormField, FormValues, Mark } from "./automation-form"
 
@@ -18,6 +20,7 @@ export type SummaryPart = { text: string; field?: FormField }
 
 export type SummaryNames = {
   runner: (id: string) => string
+  place: (place: ThreadPlace | null | undefined) => string | null
   model: (provider: string, model: string) => string
   /**
    * The thread that the runs continue, or that gets the line of a reminder,
@@ -124,7 +127,7 @@ export function summaryOf(
       : { text: `“${name}”`, field: "name" },
     { text: place === null ? " with " : " in " },
     {
-      text: repositoryLabel(place ?? undefined) ?? "no repository",
+      text: names.place(place) ?? "no repository",
       field: "place",
     },
     { text: ". It runs on " },

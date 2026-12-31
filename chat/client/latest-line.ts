@@ -22,11 +22,14 @@ import {
   KEPT_PLANNING,
   kindVerb,
   STOPPED_TURN,
-  toolNameOf,
 } from "./thread-turns"
+import { toolVerb, toolWords } from "./tool-verbs"
 
-/** The verbs that a sentence of an ask can say: "Asks to edit src/app.ts". */
-const ASK_VERBS = new Set(["Read", "Search", "List", "Edit", "Start", "Wait"])
+/**
+ * The verbs of a kind that a sentence of an ask can say: "Asks to edit
+ * src/app.ts". It can say each verb of a tool: "Asks to set reminder".
+ */
+const ASK_VERBS = new Set(["Read", "Search", "List", "Edit"])
 
 /** The values of a call in `latestEvent`. */
 type Call = { tool: string; arg: string | null; does?: string | undefined }
@@ -61,9 +64,9 @@ function askLine(call: Call): string {
   if (tool === EXIT_PLAN_TOOL) return "The plan is ready"
   const { verb, words } = callWords(call)
   if (tool === "Bash") return `Asks to run ${words || "a command"}`
-  return ASK_VERBS.has(verb)
-    ? `Asks to ${verb.toLowerCase()} ${words}`.trim()
-    : `Asks to run ${toolNameOf(tool) ?? tool} ${words}`.trim()
+  return ASK_VERBS.has(verb) || toolVerb(tool) !== null
+    ? `Asks to ${afterVerb(verb)} ${words}`.trim()
+    : `Asks to run ${toolWords(tool)} ${words}`.trim()
 }
 
 /** The line of an answered card, as the thread says it: "Denied: run bun test". */

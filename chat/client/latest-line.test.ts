@@ -15,6 +15,7 @@ import { latestLineOf } from "./latest-line"
 import { callVerb } from "./thread-turns"
 import { bandLabelOf, latestEventOf } from "./threads/band"
 import { gapSummary } from "./threads/summaries.fixtures"
+import { toolNameOf } from "./tool-verbs"
 import { callArgument } from "./turns"
 
 import type { StreamStep } from "./run-stream"
@@ -48,12 +49,23 @@ test("a row and the step line of its thread name one call in two ways", () => {
       { description: "Find the form", subagent_type: "Explore" },
       "Agent Explore Find the form",
     ],
-    ["pr.open", { title: "Fix the login test" }, "pr.open Fix the login test"],
+    // Bug: a tool of the runner showed its name in code, "automations.remind".
+    ["pr.open", { title: "Fix the login test" }, "Open PR Fix the login test"],
+    [
+      "mcp__weather__get_forecast",
+      { city: "Oslo" },
+      "Weather: get forecast Oslo",
+    ],
   ]
   for (const [toolName, input, line] of calls) {
     const { latestEvent } = summaryFactsOf(call(toolName, input))
     expect(latestLineOf({ latestEvent })).toBe(line)
-    const step = { kind: "tool", toolName, input } as StreamStep
+    // The run view of a thread holds the name of the definition.
+    const step = {
+      kind: "tool",
+      toolName: toolNameOf(toolName),
+      input,
+    } as StreamStep
     expect(`${callVerb(step, null)} ${callArgument(step)}`).toBe(line)
   }
 
@@ -359,6 +371,52 @@ test("a turn that the owner stopped reads as failed or as done", () => {
     "You stopped this turn.",
   ])
   expect(shown("failed", end)).toEqual(["Failed", "Failed"])
+})
+
+// Bug: the owner sent a message with Send now while a turn worked or waited on
+// a card. The end of the cut turn comes into the log after the message, so the
+// row said "Failed" until the next turn wrote something.
+test("the end of a cut turn replaces the message that cut it", () => {
+  const at = (seq: number, turn: string, event: Entry["event"]): Entry => ({
+    seq,
+    at: seq * 1_000,
+    turn,
+    event,
+  })
+  const card = at(2, "turn-1", {
+    type: "approval",
+    id: "card-1",
+    toolName: "Bash",
+    toolUseId: "t1",
+    input: { command: "bun run deploy" },
+  })
+  const cut = at(3, "turn-1", {
+    type: "run.cancel",
+    from: "running",
+    step: null,
+    cause: "send_now",
+  })
+  const message = at(4, "turn-2", {
+    type: "user.message",
+    text: "Check the port",
+  })
+  const end = at(6, "turn-1", {
+    type: "result",
+    status: "error",
+    subtype: "error_during_execution",
+  })
+  const line = (...entries: Entry[]) => latestLineOf(summaryFactsOf(entries))
+  const works = at(1, "turn-1", { type: "user.message", text: "Deploy" })
+  expect(line(works, cut, message, end)).toBe("Check the port")
+  const waits = [works, card, cut, message]
+  const answered = at(5, "turn-1", {
+    type: "approval.update",
+    id: "card-1",
+    state: "cancelled",
+    note: null,
+  })
+  expect(line(...waits, answered)).toBe("Check the port")
+  expect(line(...waits, answered, end)).toBe("Check the port")
 })
 
 // Bug: a turn cut with no result left its text, so the next turn that

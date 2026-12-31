@@ -1793,7 +1793,9 @@ export function ThinSidebar({
         className,
       )}
     >
-      <SidebarTop>{banded && <CountLine snapshot={snapshot} />}</SidebarTop>
+      <SidebarTop>
+        {banded && <CountLine threads={threads} snapshot={snapshot} />}
+      </SidebarTop>
       <SearchRow
         onSearch={onSearch}
         onNavigate={onNavigate}

@@ -53,7 +53,7 @@ import {
 import * as React from "react"
 
 import { ChildChatCard } from "./child-chat"
-import { ChildMark } from "./child-mark"
+import { ChildMark, childStateOf } from "./child-mark"
 import { holdLive, type LiveHold } from "./live-hold"
 import { LiveStepRow, useOpenOutput } from "./live-output"
 import {
@@ -239,6 +239,7 @@ function Fold({
           // glyph and the time, Claude Code and Cursor change the words.
           <span>
             Waiting for you
+            <SaidSpace />
             <span className="ml-1.5 meta-size num">
               {formatLiveDuration(fold.workMs)}
             </span>
@@ -248,6 +249,7 @@ function Fold({
             <Shimmer duration={1.5} strong className="text-muted-foreground">
               Working
             </Shimmer>
+            <SaidSpace />
             <span className="ml-1.5 meta-size num">
               {formatLiveDuration(fold.workMs)}
             </span>
@@ -332,6 +334,14 @@ function Fold({
       </span>
     </Collapsible>
   )
+}
+
+/**
+ * A space for a screen reader only: a margin stands between the words and
+ * the time, and without it they read as one word ("Waiting for you3s").
+ */
+function SaidSpace() {
+  return <span className="sr-only"> </span>
 }
 
 function FoldDot() {
@@ -872,7 +882,7 @@ function WaitLine({
               data-slot="thread-wait-child"
               className="inline-flex min-w-0 items-center gap-1.5"
             >
-              <ChildMark state={child?.state ?? null} />
+              <ChildMark state={child === null ? null : childStateOf(child)} />
               <span className="truncate">
                 {plainTitle(child?.title) ?? "A child thread"}
               </span>

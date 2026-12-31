@@ -75,7 +75,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
-import { ChildMark, childStateWords } from "./child-mark"
+import { ChildMark, childStateOf, childStateWords } from "./child-mark"
 import { CommitDialog, PullRequestDialog } from "./git-dialogs"
 import { PanelBranch } from "./panel-branch"
 import { PanelPlaceContext, useThreadView } from "./thread-context"
@@ -838,7 +838,7 @@ function FileRow({
   return (
     <li
       title={open ? `${file.path} · not committed` : file.path}
-      className="group/file relative -mx-1.5 flex h-7 items-center gap-1.5 rounded-md px-1.5 hover:bg-sidebar-accent/60"
+      className="group/file relative -mx-1.5 flex h-7 items-center gap-1.5 rounded-md px-1.5 hover:bg-sidebar-accent/60 pointer-coarse:h-11"
     >
       {/* Under the two buttons of the row, so no button holds a button. */}
       <button
@@ -924,9 +924,10 @@ function ViewSwitch({
 }) {
   // Under 12rem (a 195px phone sheet) the switch is wider than the panel,
   // and a tap scrolled the sheet sideways to show the item. There the items
-  // take the desktop text size and a narrower pad.
+  // take the desktop text size and a narrower pad. On a touch screen an item
+  // takes taps in 44px: the room between the branch line and the first file.
   return (
-    <div className="@container mb-1.5 [&_[data-choice]]:@max-[12rem]:px-1 [&_[data-choice]]:@max-[12rem]:text-sm">
+    <div className="@container mb-1.5 [&_[data-choice]]:@max-[12rem]:px-1 [&_[data-choice]]:@max-[12rem]:text-sm [&_[data-choice]]:pointer-coarse:after:absolute [&_[data-choice]]:pointer-coarse:after:inset-x-0 [&_[data-choice]]:pointer-coarse:after:-top-3.25 [&_[data-choice]]:pointer-coarse:after:-bottom-2.25">
       <ChoiceControl
         label="Changes to show"
         value={view}
@@ -1183,7 +1184,10 @@ function PendingChanges({
         </div>
       ) : (
         [0, 1, 2].map((row) => (
-          <div key={row} className="flex h-7 items-center gap-1.5">
+          <div
+            key={row}
+            className="flex h-7 items-center gap-1.5 pointer-coarse:h-11"
+          >
             <Skeleton className="h-3 w-24" />
             <Skeleton className="h-3 w-14" />
             <Skeleton className="ml-auto h-3 w-10" />
@@ -1579,6 +1583,7 @@ function ChildThreads({
       <SectionLabel count={threads.length}>Child threads</SectionLabel>
       {threads.map((child) => {
         const turn = childStopTurn(child)
+        const state = childStateOf(child)
         return (
           <div
             key={child.id}
@@ -1592,13 +1597,11 @@ function ChildThreads({
               className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             >
               <span className="inline-flex w-4 shrink-0 justify-center">
-                <ChildMark state={child.state} />
+                <ChildMark state={state} />
               </span>
               <span className="min-w-0 flex-1 truncate">
                 {titleOf(child)}
-                <span className="sr-only">
-                  , {childStateWords[child.state]}
-                </span>
+                <span className="sr-only">, {childStateWords[state]}</span>
               </span>
               <span
                 className={cn(

@@ -35,7 +35,7 @@ import {
   protocolRepositoriesQuery,
 } from "@/api/protocol-source"
 import { ownZone } from "@/api/receipt-view"
-import { useThreadListSnapshot } from "@/app/thread-list"
+import { usePlaceName, useThreadListSnapshot } from "@/app/thread-list"
 import {
   AutomationForm,
   type FormData,
@@ -244,6 +244,7 @@ function Loaded({
   repositories: Parameters<typeof placeOptions>[1]
 }) {
   const { all } = useThreadListSnapshot()
+  const placeName = usePlaceName()
   // An automation never moves, so an edit knows only its own machine.
   const home = id === null ? null : automationMachines.homeOf(id)
   const homeRunner = machines.find(({ key }) => key === home)?.runner ?? null
@@ -334,6 +335,7 @@ function Loaded({
         }),
         names: {
           runner: nameOf,
+          place: placeName,
           thread:
             live === null || live.thread === null
               ? null

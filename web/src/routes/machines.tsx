@@ -3,11 +3,7 @@
 // with its live threads or the state of its connection. "Add over SSH" adds
 // a machine (spec 5.26). A machine that answers shows its live runs, its load,
 // its memory and its disk, from its runner (issue 24).
-import {
-  type ListThread,
-  projectFolder,
-  titleOf,
-} from "@jrnxf/tiller/chat/client"
+import { type ListThread, projectTop, titleOf } from "@jrnxf/tiller/chat/client"
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
@@ -269,7 +265,7 @@ export function ThisMacCard() {
           {live.map((thread) => {
             const label =
               thread.summary.place.repository ??
-              projectFolder(thread.summary.place) ??
+              projectTop(thread.summary.place) ??
               ""
             return (
               <RunLine

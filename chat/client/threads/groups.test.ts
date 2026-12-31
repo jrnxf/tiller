@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 
 import {
+  folderNames,
   groupByPlace,
   groupStartOf,
   moveGroup,
@@ -92,6 +93,49 @@ test("a worktree thread goes with the project of its main checkout", () => {
   expect(list.map((g) => [g.key, placeLabel(g.place), g.count])).toEqual([
     ["/home/user/one/api", "api", 2],
     ["/home/user/two/api", "api", 1],
+  ])
+})
+
+// Bug: two projects with the same folder name and no remote both read as "api".
+test("a project folder shows its parent only when another one has its name", () => {
+  const at = (folder: string): ThreadPlace => ({ folder })
+  const names = folderNames([
+    at("/home/user/one/api"),
+    at("/home/user/two/api"),
+    at("/home/user/two/api"),
+    at("/home/user/notes"),
+    at("/home/user/a/lib/form"),
+    at("/home/user/b/lib/form"),
+    { folder: "/home/user/three/api", repository: "example/api" },
+  ])
+  expect([...names.values()]).toEqual([
+    "one/api",
+    "two/api",
+    "a/lib/form",
+    "b/lib/form",
+  ])
+})
+
+// Bug: with no GitHub origin, a thread in a folder of a repository stood as a
+// project of its own, beside the worktree threads of the same folder.
+test("a thread in a folder of a repository goes with the repository", () => {
+  const top = "/home/user/api"
+  const list = groupByPlace(
+    [
+      { folder: `${top}/web`, checkout: top },
+      {
+        folder: "/home/user/trees/api/fix/web",
+        worktree: { main: top, base: "main" },
+      },
+      { folder: top },
+    ].map((place) => ({
+      source: "home",
+      place: "mac",
+      summary: summary({ place }),
+    })),
+  )
+  expect(list.map((g) => [g.key, placeLabel(g.place), g.count])).toEqual([
+    [top, "api", 3],
   ])
 })
 

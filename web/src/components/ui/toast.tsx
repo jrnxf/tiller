@@ -65,8 +65,11 @@ export function Toaster({ children }: { children?: React.ReactNode }) {
       <ToastPrimitive.Portal>
         <ToastPrimitive.Viewport
           data-slot="toast-viewport"
-          // A bar at the bottom of the page keeps its buttons free.
-          className="pointer-events-none fixed inset-x-4 bottom-4 z-60 mb-[var(--toast-room,0px)] flex flex-col gap-2 sm:inset-x-auto sm:right-6 sm:bottom-6 sm:w-88"
+          // A bar at the bottom of the page keeps its buttons free: the one of
+          // the review, which covers the thread, or else the composer and the
+          // cards of the thread. `after` holds that room. It is the one part
+          // that shrinks, so at a tall card each toast stays on the screen.
+          className="pointer-events-none fixed inset-x-4 inset-y-4 z-60 flex flex-col justify-end gap-2 *:shrink-0 after:-mt-2 after:h-(--toast-room,var(--thread-foot,0px)) after:min-h-0 after:shrink sm:right-6 sm:bottom-6 sm:left-auto sm:w-88"
         >
           <ToastList />
         </ToastPrimitive.Viewport>

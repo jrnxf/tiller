@@ -4,7 +4,6 @@ import {
   modelRows,
   modeName,
   placeOf,
-  repositoryLabel,
 } from "@jrnxf/tiller/chat/client"
 import {
   effortOption,
@@ -192,10 +191,10 @@ const ITEM = "max-md:min-h-11 pointer-coarse:min-h-11"
 const NO_PLACE = ""
 
 function PlaceControl() {
-  const { values, change, places } = useForm()
+  const { values, change, places, names } = useForm()
   const { place } = values
   const folder = place?.folder ?? NO_PLACE
-  const label = repositoryLabel(place ?? undefined)
+  const label = names.place(place)
   const hints = React.useMemo(() => clashHints(places), [places])
   const listed = places.some((one) => one.folder === folder)
   return (
@@ -630,8 +629,8 @@ export const GROUPS: readonly GroupDef[] = [
               ? "The run works in no repository."
               : `${lostWords(lostPlace, names.runner(values.runner))}, so the run works in no repository.`
             : "The run opens this folder on the run place.",
-        value: ({ values }) =>
-          repositoryLabel(values.place ?? undefined) ?? "No repository",
+        value: ({ values, names }) =>
+          names.place(values.place) ?? "No repository",
         Control: PlaceControl,
         shows: isRun,
       },

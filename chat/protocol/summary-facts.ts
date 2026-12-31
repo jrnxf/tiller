@@ -124,10 +124,14 @@ type TurnMore = {
 type Segment = { fold: TurnFold; more: TurnMore }
 
 /**
- * The latest event of an approval card or a question card, and the words of
- * an approval card for its answer.
+ * The latest event of an approval card or a question card, the words of an
+ * approval card for its answer, and the turn of the card.
  */
-type Ask = { latest: LatestEvent; asked: string | null }
+type Ask = {
+  latest: LatestEvent
+  asked: string | null
+  turn: string | undefined
+}
 
 /** A call that has not ended. `began`: its `tool.start` came. */
 type OpenCall = { latest: LatestEvent; began: boolean }
@@ -139,6 +143,8 @@ export type SummaryFold = {
   folder: string | null
   ends: ThreadTurnEnds
   more: Map<string, TurnMore>
+  /** The turn that started last, and the last event that it gave itself. */
+  newest: { turn: string; latest: LatestEvent | null } | null
   /** The tool of each card of the log, by the id of the card. */
   tools: Map<string, string>
   /** Each approval card and question card with no answer yet, by its id. */
@@ -176,6 +182,7 @@ export function emptySummaryFold(): SummaryFold {
     folder: null,
     ends: emptyTurnEnds(),
     more: new Map(),
+    newest: null,
     tools: new Map(),
     asks: new Map(),
     calls: new Map(),
@@ -537,21 +544,26 @@ function replyOf(
  */
 function askOf(
   fold: SummaryFold,
-  event: Entry["event"],
+  { event, turn }: Entry,
   latest: LatestEvent | null,
 ): LatestEvent | null {
   if (event.type === "approval" && latest !== null) {
     const card = event as ApprovalEvent
     const words = askedWords(card)
     const asked = words === null ? null : latestText(words)
-    fold.asks.set(card.id, { latest, asked })
+    fold.asks.set(card.id, { latest, asked, turn })
   }
   if (event.type === "question" && latest !== null) {
-    fold.asks.set((event as QuestionEvent).id, { latest, asked: null })
+    const { id } = event as QuestionEvent
+    fold.asks.set(id, { latest, asked: null, turn })
   }
   // No card waits past the result of its turn, also when the log holds no
-  // update of it.
-  if (event.type === "result") fold.asks.clear()
+  // update of it. The newer turn can have a card already.
+  if (event.type === "result") {
+    for (const [id, ask] of fold.asks) {
+      if (turn === undefined || ask.turn === turn) fold.asks.delete(id)
+    }
+  }
   if (event.type !== "approval.update" && event.type !== "question.update") {
     return [...fold.asks.values()].at(-1)?.latest ?? null
   }
@@ -611,6 +623,30 @@ function callsOf(
     default:
       return latest
   }
+}
+
+/**
+ * The latest event after an entry, or null when the entry changes none. A
+ * message that cuts the turn before it (Send now) comes into the log before
+ * the end of that turn. So an entry of an older turn never replaces an event
+ * of the newest one: only a card that still waits does.
+ */
+function latestAfter(fold: SummaryFold, entry: Entry): LatestEvent | null {
+  const { event, turn } = entry
+  const own = callsOf(
+    fold,
+    event,
+    replyOf(fold, turn, latestOf(event, fold.folder)),
+  )
+  const latest = askOf(fold, entry, own) ?? own
+  const { newest } = fold
+  if (newest === null || turn === undefined) return latest
+  if (turn === newest.turn) {
+    newest.latest = own ?? newest.latest
+    return latest
+  }
+  const waits = [...fold.asks.values()].at(-1)
+  return waits?.latest ?? newest.latest ?? latest
 }
 
 function noteMore(more: TurnMore, entry: Entry) {
@@ -846,6 +882,7 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
   const { turn } = entry
   if (turn !== undefined) {
     noteTurnEntry(fold.ends, entry)
+    if (!fold.more.has(turn)) fold.newest = { turn, latest: null }
     const more = fold.more.get(turn) ?? { resultAt: null }
     noteMore(more, entry)
     fold.more.set(turn, more)
@@ -860,12 +897,7 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
     fold.segment = { fold: EMPTY_TURN_FOLD, more: { resultAt: null } }
   }
   noteSpent(fold.spent, event)
-  const own = callsOf(
-    fold,
-    event,
-    replyOf(fold, turn, latestOf(event, fold.folder)),
-  )
-  const latest = askOf(fold, event, own) ?? own
+  const latest = latestAfter(fold, entry)
   const { usd, steps } = fold.spent
   const spent =
     usd === fold.facts.spent.usd && steps === fold.facts.spent.steps

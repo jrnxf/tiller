@@ -1383,6 +1383,36 @@ function DockRoom({
   return null
 }
 
+/**
+ * Keeps the toasts over the composer and the cards of the thread, so none
+ * covers Send or Approve. All of them stand under the view of the turns, and
+ * each change of their height changes the height of that view.
+ */
+function ThreadFoot({
+  viewport,
+}: {
+  viewport: React.RefObject<HTMLDivElement | null>
+}) {
+  React.useEffect(() => {
+    const view = viewport.current
+    if (view === null) return
+    const page = document.documentElement
+    const observer = new ResizeObserver(() => {
+      const { bottom } = view.getBoundingClientRect()
+      page.style.setProperty(
+        "--thread-foot",
+        `${Math.max(0, page.clientHeight - bottom)}px`,
+      )
+    })
+    observer.observe(view)
+    return () => {
+      observer.disconnect()
+      page.style.removeProperty("--thread-foot")
+    }
+  }, [viewport])
+  return null
+}
+
 /** Gives `AfterComposer` the scroll to the end of the conversation. */
 function EndScroll({
   scrollRef,
@@ -1824,6 +1854,7 @@ function Turns({
         room={room}
         closed={outputClosed}
       />
+      <ThreadFoot viewport={viewport} />
     </ConversationProvider>
   )
 }
@@ -2119,7 +2150,10 @@ export function ThreadView({
   // The follow subscribes again from its cursor after a drop. Until then
   // the turns stay, with a notice in place of the state pill.
   const reconnecting = connection === "connecting"
-  const label = repositoryLabel(threadPlace)
+  // The summary knows the repository of an old thread and the top folder of
+  // its checkout, and the log does not.
+  const named = summary?.place ?? threadPlace
+  const label = repositoryLabel(named)
   const status = log.state === null ? null : threadStatus(shownLog, turns)
 
   return (
@@ -2148,7 +2182,7 @@ export function ThreadView({
                   line={
                     <PlaceLine
                       label={label}
-                      repository={threadPlace?.repository}
+                      repository={named?.repository}
                       rest={
                         <>
                           {/* A short place shows whole, as the name gives
@@ -2177,7 +2211,7 @@ export function ThreadView({
                 <TopBar
                   threadId={threadId}
                   title={title}
-                  repository={threadPlace?.repository}
+                  repository={named?.repository}
                   label={label}
                   place={place}
                   setup={setupOf(summary?.worktree)}
