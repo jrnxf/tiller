@@ -2,6 +2,7 @@
 // its turn and its time. A time is ms before the fake source starts, so a
 // running step has run for a known time when the page opens.
 import type {
+  BranchOf,
   Capabilities,
   PlaceChanges,
   ThreadState,
@@ -24,7 +25,14 @@ export type FakeFixture = {
     permissionMode: string
     /** The parent thread, for a child thread. */
     parent?: string
+    /** The thread that it is a branch of, for a branch. */
+    branchOf?: BranchOf
   }
+  /**
+   * When the thread started, for a branch: it is newer than the entries that
+   * it copied. Unset: with its first line.
+   */
+  startedAgo?: number
   /** Each entry after `thread.start`, oldest first. */
   lines: Line[]
   state: ThreadState["state"]
