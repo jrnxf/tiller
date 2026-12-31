@@ -35,7 +35,7 @@ import {
 } from "../home/stage"
 import { threads } from "../machines"
 import { useMachines, useMachineViews } from "../machines/use-machines"
-import { color, motion } from "../ui/theme"
+import { color, motion, usePlainColors } from "../ui/theme"
 
 import type { LegendListRef, ViewToken } from "@legendapp/list/react-native"
 import type { GestureResponderEvent, NativeScrollEvent } from "react-native"
@@ -302,17 +302,7 @@ export function Home() {
           ],
         }}
       />
-      <Stack.Toolbar>
-        <Stack.Toolbar.SearchBarSlot />
-        <Stack.Toolbar.Spacer />
-        <Stack.Toolbar.Button
-          accessibilityLabel="New thread"
-          icon="square.and.pencil"
-          variant="prominent"
-          tintColor={color.primary}
-          onPress={openNew}
-        />
-      </Stack.Toolbar>
+      <BottomBar onNew={openNew} />
       <AnimatedLegendList
         // A list that starts with its rows places each one before it shows.
         key={isWaiting ? "skeleton" : "threads"}
@@ -361,6 +351,27 @@ export function Home() {
         </View>
       ) : null}
     </StageContext>
+  )
+}
+
+/**
+ * iOS picks the color of the icon from the tint, and only when the tint is
+ * set. So the tint is a color of one appearance: a change sets it again.
+ */
+function BottomBar({ onNew }: { onNew: () => void }) {
+  const { primary } = usePlainColors()
+  return (
+    <Stack.Toolbar>
+      <Stack.Toolbar.SearchBarSlot />
+      <Stack.Toolbar.Spacer />
+      <Stack.Toolbar.Button
+        accessibilityLabel="New thread"
+        icon="square.and.pencil"
+        variant="prominent"
+        tintColor={primary}
+        onPress={onNew}
+      />
+    </Stack.Toolbar>
   )
 }
 

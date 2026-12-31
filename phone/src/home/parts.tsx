@@ -112,6 +112,7 @@ export function None({
             id="new-thread"
             label="New thread"
             look="primary"
+            alone
             onPress={onStart}
           />
         </View>
@@ -199,7 +200,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.screen,
   },
   none: { alignItems: "center", gap: 6, paddingHorizontal: 32 },
-  start: { marginTop: 12 },
+  start: { marginTop: 18 },
   center: { textAlign: "center" },
   leaving: { height: 0 },
   over: { position: "absolute", top: 0, left: 0, right: 0 },
