@@ -663,11 +663,18 @@ function threadStep(
   const from = step.openedAt ?? step.startedAt
   const to = step.status === "running" ? end : stepEnd(step)
   const { verb, argument, child } = stepLabel(step, folder)
+  // A call that waited for another one did not run in that time.
+  const { inputAt, beganAt = null } = step
+  const held =
+    inputAt === null || beganAt === null ? 0 : activeMs(inputAt, beganAt, waits)
   return {
     step,
     verb,
     argument,
-    ms: from === null || to === null ? 0 : activeMs(from, to, waits),
+    ms:
+      from === null || to === null
+        ? 0
+        : Math.max(0, activeMs(from, to, waits) - held),
     child,
   }
 }
@@ -686,7 +693,8 @@ const TEXT = "text"
  * streams after the call opens: 444ms to 6.9s in a stored run. The Codex
  * TUI draws a command only with its begin event, which carries the
  * command. A call that runs with its input comes before a newer call with
- * none. A text that streams has no row: the text takes its place, and the
+ * none, and a call that began comes before a newer one that waits for its
+ * turn: Claude Code runs the commands of one message one by one. A text that streams has no row: the text takes its place, and the
  * row stays until its first word, so the two swap in one frame.
  */
 function liveStepOf(
@@ -695,9 +703,10 @@ function liveStepOf(
   waits: readonly Wait[],
   now: number,
 ): LiveRow | typeof TEXT | null {
-  const call = steps.findLast(
+  const calls = steps.filter(
     (s) => s.kind === "tool" && s.status === "running" && s.input !== null,
   )
+  const call = calls.findLast((s) => s.beganAt !== undefined) ?? calls.at(-1)
   if (call !== undefined) {
     const { verb, argument, ms } = threadStep(call, folder, waits, now)
     return { key: `step:${call.step}`, step: call.step, verb, argument, ms }

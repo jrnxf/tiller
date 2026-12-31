@@ -1102,6 +1102,52 @@ describe("a subagent in the sandbox", () => {
     expect(ofType(last, "background.agents")[0]?.end).toBe("stopped")
   })
 
+  // Bug: Claude Code starts a subagent in the background with no word of it in
+  // the call. The turn ended at once, and the calls of the subagent stopped.
+  test("a subagent counts as background when only its task says so", () => {
+    const frames = load("sandbox-builtins")
+    const start = frames.flatMap((m) =>
+      m.type === "system" &&
+      m.subtype === "task_started" &&
+      m.tool_use_id === agentCall
+        ? [m]
+        : [],
+    )[0]
+    if (start === undefined) throw new Error("no subagent task in fixture")
+    const { task_id } = start
+    const update = {
+      type: "system",
+      subtype: "task_updated",
+      task_id,
+      patch: { is_backgrounded: true },
+    } as SDKMessage
+    const begins: SDKMessage[][] = [
+      [{ ...start, is_backgrounded: true }],
+      // A subagent that held its call goes to the background later.
+      [start, update],
+    ]
+    for (const begin of begins) {
+      const fresh = createEventMapper({ now: () => 0 })
+      const agents = (messages: SDKMessage[]) =>
+        ofType(
+          messages.flatMap((m) => fresh.map(m)),
+          "background.agents",
+        ).map((e) => e.ids)
+      agents(frames.slice(0, frames.indexOf(start)))
+      expect(agents(begin)).toEqual([[agentCall]])
+      expect(fresh.state().backgroundAgents).toEqual([agentCall])
+      const ended = { ...notification(agentCall), task_id } as SDKMessage
+      expect(agents([ended])).toEqual([[]])
+      // A message starts it again: the task names the call of the message,
+      // and the steps still name the Agent call.
+      const message = "toolu_message"
+      const again = { ...start, is_backgrounded: true, tool_use_id: message }
+      expect(agents([again])).toEqual([[agentCall]])
+      const last = { ...notification(message), task_id } as SDKMessage
+      expect(agents([last])).toEqual([[]])
+    }
+  })
+
   // Bug: a background Agent call that failed (a denial or bad input) starts
   // no subagent and gets no notification, so the clock ran to the end.
   test("a background Agent call that fails counts no live subagent", () => {

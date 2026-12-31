@@ -80,7 +80,7 @@ async function running(taskOutput: Play["taskOutput"], held = play) {
     },
   })
   await driver.start("turn-1", { id: "d1", text: "Run the commands." })
-  await fake.held()
+  if (held.holdAt !== undefined) await fake.held()
   await settle()
   return {
     driver,
@@ -166,6 +166,86 @@ test("each command shows its own lines, with one question at a time", async () =
   await turn.pass()
   expect(asked).toHaveLength(questions)
   expect(turn.timers()).toBe(0)
+})
+
+// Bug: from 8 KiB on, each answer has lost its start. A row of dots then stood
+// still, and a progress bar took the lines above it away. Half of a character
+// at the end of an answer showed the start of a secret in front of it.
+test("the lines grow past the 8 KiB of an answer", async () => {
+  let printed = Buffer.from("one\ntwo\n")
+  const turn = await running(async (id) => ({
+    task_id: id,
+    output: printed.subarray(-8192).toString(),
+    total_bytes: printed.length,
+    truncated: printed.length > 8192,
+  }))
+  const print = async (part: string | Uint8Array) => {
+    printed = Buffer.concat([printed, Buffer.from(part)])
+    await turn.pass()
+    return turn.shown()[ownCall]
+  }
+  for (let at = 0; at < 5; at++) await print(".".repeat(3000))
+  expect(turn.shown()[ownCall]).toBe(`one\ntwo\n${".".repeat(15_000)}`)
+  for (let at = 0; at < 5; at++) await print(`\r${"é".repeat(1500)}`)
+  expect(turn.shown()[ownCall]).toBe(`one\ntwo\n${"é".repeat(1500)}`)
+  // More than an answer holds, so what is between is not known.
+  expect(await print(`${"x".repeat(9000)}\nend `)).toBe("end ")
+  const [first, second] = Buffer.from("é")
+  expect(await print(Uint8Array.of(first ?? 0))).toBe("end ")
+  expect(await print(Uint8Array.of(second ?? 0))).toBe("end é")
+  turn.fake.release()
+  await turn.record.ended("turn-1")
+})
+
+// Bug: Claude Code names a second task for a call while the question for the
+// first one has no answer. No command got a question after that.
+test("a second task of a call does not block the other commands", async () => {
+  const second = task({ task_id: "again", tool_use_id: childCall })
+  const turn = await running(
+    (id) =>
+      id === "child"
+        ? new Promise(() => {})
+        : Promise.resolve({ output: `${id}\n`, truncated: false }),
+    {
+      messages: [
+        ...before,
+        second,
+        ...play.messages.slice(before.length),
+      ] as SDKMessage[],
+      holdAt: before.length + 1,
+    },
+  )
+  await turn.pass()
+  expect(turn.shown()).toEqual({ [childCall]: "again\n", [ownCall]: "own\n" })
+  turn.fake.release()
+  await turn.record.ended("turn-1")
+})
+
+// Bug: the row of the page names a command that waits. Claude Code can begin
+// the call of a subagent before the message with its input comes.
+test("each call tells its begin once, after its input", async () => {
+  const hook = (toolUseID: string, at: number) => ({
+    at,
+    toolName: "Bash",
+    toolUseID,
+    permissionMode: "default",
+  })
+  const turn = await running(undefined, {
+    messages: recorded,
+    hooks: [hook(childCall, childAsks - 1), hook(ownCall, ownStarts)],
+  })
+  await turn.record.ended("turn-1")
+  const told = turn.record
+    .eventsOf("turn-1")
+    .filter((e) => e.type === "tool.input" || e.type === "tool.start")
+    .filter((e) => e.toolUseId === childCall || e.toolUseId === ownCall)
+    .map((e) => [e.type, e.toolUseId])
+  expect(told).toEqual([
+    ["tool.input", childCall],
+    ["tool.start", childCall],
+    ["tool.input", ownCall],
+    ["tool.start", ownCall],
+  ])
 })
 
 // Bug: the questions go on after the command, for as long as its turn does.

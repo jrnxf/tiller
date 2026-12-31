@@ -63,6 +63,7 @@ import type {
   ThinkingDeltaEvent,
   TokenCounts,
   ToolInputEvent,
+  ToolStartEvent,
   ToolOutputEvent,
   ToolResultEvent,
 } from "./events"
@@ -325,6 +326,12 @@ export const toolInputEventSchema = z.looseObject({
   toolName: z.string(),
   toolUseId: z.string(),
   input: jsonObjectSchema,
+})
+
+export const toolStartEventSchema = z.looseObject({
+  type: z.literal("tool.start"),
+  step: z.number(),
+  toolUseId: z.string(),
 })
 
 export const toolResultEventSchema = z.looseObject({
@@ -673,6 +680,7 @@ export const storedEventSchemas = {
   "step.start": stepStartEventSchema,
   "step.end": stepEndEventSchema,
   "tool.input": toolInputEventSchema,
+  "tool.start": toolStartEventSchema,
   "tool.result": toolResultEventSchema,
   "approval.request": approvalRequestEventSchema,
   approval: approvalEventSchema,
@@ -708,6 +716,7 @@ export const storedEventBodySchema = z.union([
   stepStartEventSchema,
   stepEndEventSchema,
   toolInputEventSchema,
+  toolStartEventSchema,
   toolResultEventSchema,
   approvalRequestEventSchema,
   approvalEventSchema,
@@ -1462,6 +1471,7 @@ export type SchemaProofs = [
   Expect<Proof<StepStartEvent, typeof stepStartEventSchema>>,
   Expect<Proof<StepEndEvent, typeof stepEndEventSchema>>,
   Expect<Proof<ToolInputEvent, typeof toolInputEventSchema>>,
+  Expect<Proof<ToolStartEvent, typeof toolStartEventSchema>>,
   Expect<Proof<ToolResultEvent, typeof toolResultEventSchema>>,
   Expect<Proof<ApprovalRequestEvent, typeof approvalRequestEventSchema>>,
   Expect<Proof<StepUsageEvent, typeof stepUsageEventSchema>>,
