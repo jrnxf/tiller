@@ -78,13 +78,16 @@ import {
 import { deviceRow } from "./access-paths"
 import { WRITE_KEY_HEADER } from "./automation-paths"
 import { DOOR_CHECK_PATH, doorChecks } from "./door-check"
+import { foldersOff, folderRefusal, readFolder } from "./door-folder"
 import { openDoorPage } from "./door-page"
 import { DOOR_COMMANDS, doorPath, type DoorPath } from "./door-paths"
 import { boundStream, DOOR_STREAM, type DoorStreamBounds } from "./door-stream"
+import { withoutSteps } from "./new-thread"
 import { readTailscale } from "./tailscale"
 
 import type { Access } from "../access/access"
 import type { PushRequest } from "../push/paths"
+import type { Repositories } from "../repositories/list"
 
 /** The settings of the door, in the data folder of the runner. */
 export const DOOR_FILE = "door.json"
@@ -220,6 +223,8 @@ export type DoorOptions = {
   handle: (request: Request) => Promise<Response>
   /** The answer of a push path, for the device that asks (runner/push). */
   push: (request: PushRequest) => Response
+  /** The add of a folder, and whether the owner lets a device do it. */
+  folders: { on: () => boolean; add: Repositories["addForDevice"] }
   /** The folder of the web build, for a test. */
   web?: string
   /** Shorter bounds, for a test. */
@@ -403,7 +408,7 @@ function endableBody(body: ReadableStream<Uint8Array>): {
 }
 
 export function openDoor(options: DoorOptions): RunnerDoor {
-  const { folder, access, handle, push } = options
+  const { folder, access, handle, push, folders } = options
   const file = join(folder, DOOR_FILE)
   const bounds = { ...DOOR_STREAM, retryMs: RETRY_MS, ...options.bounds }
   const checks = doorChecks({ ca: options.ca })
@@ -592,6 +597,34 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     }
   }
 
+  /** A new folder with a mark. The switch answers before the body is read. */
+  async function addFolder(
+    request: Request,
+    line: DoorPath,
+    stands: () => Response | null,
+  ): Promise<Response> {
+    if (!folders.on()) return foldersOff()
+    const json = await readJson(request, line)
+    if (json instanceof Response) return json
+    const now = () => stands() ?? (folders.on() ? null : foldersOff())
+    const refusal = now()
+    if (refusal !== null) return refusal
+    const named = readFolder(json.value)
+    if (named instanceof Response) return named
+    const added = await folders.add(named, {
+      data: folder,
+      may: () => now() === null,
+    })
+    if ("refused" in added) {
+      return added.refused === "stopped"
+        ? (now() ?? foldersOff())
+        : folderRefusal(added.refused, named)
+    }
+    // The trace of who widened the trust. No name of the device: it chose it.
+    console.log("A paired device added a trusted folder through the door.")
+    return Response.json(withoutSteps(added.row))
+  }
+
   async function redeem(
     request: Request,
     line: DoorPath,
@@ -692,7 +725,8 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     const ofHome = foreign && named === home
     if (request.method === "OPTIONS" && ofHome) {
       const method = request.headers.get("access-control-request-method") ?? ""
-      if (doorPath(method, url.pathname) !== null) {
+      const asked = doorPath(method, url.pathname)
+      if (asked !== null && asked.serve !== "folder") {
         return new Response(null, {
           status: 204,
           headers: {
@@ -711,7 +745,9 @@ export function openDoor(options: DoorOptions): RunnerDoor {
       )
     }
 
-    if (foreign && !ofHome) {
+    // The page of the home gets no folder on this machine: it shows no form for
+    // one, and a mark lets the hooks of a folder run.
+    if (foreign && (!ofHome || line.serve === "folder")) {
       return problem(403, "origin_refused", "This Origin is not allowed.")
     }
     const bearer = bearerOf(request.headers.get("authorization"))
@@ -753,6 +789,10 @@ export function openDoor(options: DoorOptions): RunnerDoor {
         return stream(request, url, device, from)
       case "upload":
         return upload(request, url, device)
+      case "folder":
+        return addFolder(request, line, () =>
+          standing(from, device, credential),
+        )
       case "device": {
         // Its own row, and no word of the others.
         const own = device

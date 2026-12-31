@@ -1,8 +1,9 @@
 // The repository list of a runner and its trust marks (runner spec 5.11).
 // The paths are on the socket only: `GET` and `POST /v1/repositories`,
 // `PATCH` and `DELETE /v1/repositories/:id`, and the approvals of git shell
-// settings below. No command
-// sets a mark (runner rule 9). Only the schemas live here. Each later field is
+// settings below. The door takes the `POST` too, while the owner lets paired
+// devices add folders. No command sets a mark (runner rule 9). Only the
+// schemas live here. Each later field is
 // optional (rule 7), so an older app reads the answer of a newer runner.
 import { z } from "zod"
 
