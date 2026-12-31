@@ -4,12 +4,13 @@ import {
   type DiffAnchor,
   type Note,
 } from "@jrnxf/tiller/chat/protocol"
+
 // The diff anchor (notes spec 5.4): a range of lines of a diff, named by
 // true line numbers of the files, with a side for each end, as GitHub
 // (`start_side`, `side`) and GitLab (a `type` for each end) do. The range
 // comes from rows of the `DiffLine` model, not from rows of a view, so a
 // unified and a split view give the same anchor.
-import { diffArrays } from "diff"
+import { type FileRow, placeAfter } from "./diff-block"
 
 import type { DiffLine } from "@jrnxf/tiller/chat/client"
 
@@ -158,22 +159,24 @@ export function rowsOfAnchor(
   return last < first ? null : [first, last]
 }
 
-/** A diff of two diffs stops after so many changed rows: it blocks the page. */
-const MOVED_MOST = 2000
-
-/** The lines on each side of a range that say which copy is the same one. */
-const ROUND_MOST = 50
-
-/** A block that moved has at least so many lines with words round the range. */
-const ROUND_LEAST = 2
+/** The rows that the last `movedRows` of a diff gave: three parts ask for them. */
+const known = new WeakMap<
+  readonly DiffLine[],
+  {
+    before: readonly DiffLine[]
+    from: number
+    to: number
+    rows: [number, number] | null
+  }
+>()
 
 /**
  * The rows `from` to `to` of a diff, as a later diff of the file has them.
- * Null when one of the lines is gone. The lines keep their place among the
- * lines around them, so of two equal lines the right one comes back. When
- * their block went to another place, the copy with the same lines round it
- * is the right one. A range on one file reads the lines of that file: a
- * context line that turns into an added line is the same line there.
+ * Null when one of the lines is gone, or when it is not certain which line it
+ * is now. A note on a wrong line is worse than a note that lost its line: the
+ * field says that the lines are gone, and the owner can pick them again. A
+ * range on one file reads the lines of that file: a context line that turns
+ * into an added line is the same line there.
  */
 export function movedRows(
   before: readonly DiffLine[],
@@ -181,96 +184,45 @@ export function movedRows(
   after: readonly DiffLine[],
 ): [number, number] | null {
   if (before === after) return [from, to]
+  const last = known.get(after)
+  if (last?.before === before && last.from === from && last.to === to)
+    return last.rows
+  const rows = findRows(before, [from, to], after)
+  known.set(after, { before, from, to, rows })
+  return rows
+}
+
+function findRows(
+  before: readonly DiffLine[],
+  [from, to]: readonly [number, number],
+  after: readonly DiffLine[],
+): [number, number] | null {
   const upper = before[from]
   const lower = before[to]
   if (!isCodeLine(upper) || !isCodeLine(lower)) return null
   const side = sideOf(lower, upper)
   const one = sideOf(upper, lower) === side
-  /** The rows of the range's file, by index, with the text to compare. */
-  const rowsOf = (lines: readonly DiffLine[]) =>
-    lines.flatMap((line, index) => {
-      if (!isCodeLine(line)) return []
-      if (!one) return [{ index, text: diffText(line) }]
-      return line.kind === (side === "new" ? "removed" : "added")
-        ? []
-        : [{ index, text: line.text }]
+  const rowsOf = (lines: readonly DiffLine[]): FileRow[] => {
+    let part = 0
+    return lines.flatMap((line, index) => {
+      if (line.kind === "gap" || line.kind === "cut") part += 1
+      // A range on two files reads the rows as the diff has them.
+      return isCodeLine(line) && (!one || numberOn(line, side) !== null)
+        ? [{ index, text: one ? line.text : diffText(line), part }]
+        : []
     })
+  }
   const old = rowsOf(before)
   const now = rowsOf(after)
-  const parts = diffArrays(
-    old.map(({ text }) => text),
-    now.map(({ text }) => text),
-    { maxEditLength: MOVED_MOST },
-  )
-  if (parts === undefined) return null
-  /** By place in `old` and `now`, and back. */
-  const moved = new Map<number, number>()
-  const back = new Map<number, number>()
-  let oldAt = 0
-  let nowAt = 0
-  for (const { added, removed, value } of parts) {
-    if (!added && !removed) {
-      for (let step = 0; step < value.length; step++) {
-        moved.set(oldAt + step, nowAt + step)
-        back.set(nowAt + step, oldAt + step)
-      }
-    }
-    if (!added) oldAt += value.length
-    if (!removed) nowAt += value.length
-  }
   const first = old.findIndex(({ index }) => index === from)
   const last = old.findIndex(({ index }) => index === to)
-  const range = old.slice(first, last + 1)
-
-  /** The lines with words that are the same round two ranges. */
-  const round = (oldFirst: number, oldLast: number, lo: number, hi: number) => {
-    let count = 0
-    for (const [one, two, way] of [
-      [oldFirst, lo, -1],
-      [oldLast, hi, 1],
-    ] as const)
-      for (let far = way; Math.abs(far) <= ROUND_MOST; far += way) {
-        const text = old[one + far]?.text
-        if (text === undefined || text !== now[two + far]?.text) break
-        if (/[\p{L}\p{N}]/u.test(text)) count += 1
-      }
-    return count
-  }
-
-  const lo = moved.get(first)
-  const hi = moved.get(last)
-  let best: [number, number] | null =
-    lo !== undefined &&
-    hi !== undefined &&
-    range.every((_, step) => moved.has(first + step))
-      ? [lo, hi]
-      : null
-  let most =
-    best === null
-      ? ROUND_LEAST - 1
-      : Math.max(ROUND_LEAST - 1, round(first, last, ...best))
-  const [start] = range
-  for (const [at, row] of now.entries()) {
-    if (row.text !== start?.text || at === lo) continue
-    if (range.some(({ text }, step) => now[at + step]?.text !== text)) continue
-    const end = at + range.length - 1
-    const score = round(first, last, at, end)
-    if (score <= most) continue
-    // The copy is another line that stayed, with as many lines round it.
-    const other = back.get(at)
-    if (
-      other !== undefined &&
-      round(other, other + range.length - 1, at, end) >= score
-    )
-      continue
-    best = [at, end]
-    most = score
-  }
-  const top = now[best?.[0] ?? -1]
-  const bottom = now[best?.[1] ?? -1]
-  return top === undefined || bottom === undefined
-    ? null
-    : [top.index, bottom.index]
+  if (first === -1 || last === -1) return null
+  const place = placeAfter(old, [first, last], now)
+  const top = now[place ?? -1]
+  const bottom = now[(place ?? -1) + last - first]
+  return place !== null && top !== undefined && bottom !== undefined
+    ? [top.index, bottom.index]
+    : null
 }
 
 /**
