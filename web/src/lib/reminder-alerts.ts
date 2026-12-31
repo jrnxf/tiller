@@ -17,6 +17,7 @@ import { followLive } from "@/api/live-stream"
 import { otherMachines } from "@/api/other-machines"
 import { runnerRequest } from "@/api/runner-settings"
 import { FAKE_BASE, sendTo, toBridge } from "@/api/thread-sources"
+import { ownerInFront } from "@/lib/owner-here"
 import { recall, remember } from "@/lib/remember"
 import { followWindowSettings, windowSettings } from "@/lib/window-settings"
 
@@ -27,9 +28,6 @@ const SHOWN = "reminder-alerts-shown"
 
 /** A runner asks again for 24h. No owner has so many reminders in a day. */
 const KEPT = 500
-
-/** How long the shell has to say that the owner is here. */
-const HERE_MS = 1_000
 
 /** A run whose alert showed, and whether the owner was here then. */
 type Shown = { run: string; front: boolean }
@@ -43,27 +41,6 @@ function machineId(): string {
   const id = crypto.randomUUID()
   remember(MACHINE, id)
   return id
-}
-
-/**
- * The owner has the window in front and is at the Mac. With no answer of the
- * shell they are not: a push too many is better than a reminder that is lost.
- */
-async function ownerInFront(
-  shell: Pick<ShellApi, "isOwnerHere">,
-): Promise<boolean> {
-  if (!document.hasFocus()) return false
-  let timer: number | undefined
-  const late = new Promise<boolean>((resolve) => {
-    timer = window.setTimeout(() => resolve(false), HERE_MS)
-  })
-  try {
-    return await Promise.race([shell.isOwnerHere(), late])
-  } catch {
-    return false
-  } finally {
-    window.clearTimeout(timer)
-  }
 }
 
 /** Follows the reminders until the returned function runs. */

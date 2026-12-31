@@ -1,6 +1,6 @@
 // isOwnerHere() of the preload (automations spec 5.6). A window can have the
 // focus on a Mac that nobody uses, so the window asks before it says that the
-// owner saw a reminder.
+// owner saw a reminder or a thread.
 
 import { powerMonitor } from "electron"
 

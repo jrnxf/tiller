@@ -143,7 +143,7 @@ The terms of the protocol spec (section 3) and the runner spec (section 3) hold.
 | `openExternal(url)` | Opens an `https:` or `mailto:` link in the browser. Each other scheme is refused | 01 |
 | `setTheme(theme)` | Writes the theme to the copy of the main process (section 5.20) | 01 |
 | `notify({ thread, title, line })` | Shows an alert (section 5.18). The target is a thread, a section or an automation. The answer says whether the system showed it | 12 |
-| `isOwnerHere()` | Whether the owner used this Mac in the last 2 minutes with the screen not locked (`powerMonitor.getSystemIdleState`). After a sleep, the owner is away until new input. The window asks when a reminder comes, so the phone gets the push of a Mac that the owner left | None: reminders in the Mac app |
+| `isOwnerHere()` | Whether the owner used this Mac in the last 2 minutes with the screen not locked (`powerMonitor.getSystemIdleState`). After a sleep, the owner is away until new input. The window asks before it alerts, and before it marks a thread as seen, so the phone gets the push of a Mac that the owner left | None: reminders in the Mac app |
 | `setNeedsYou({ count, threads })` | Sets the count and the threads that need you (at most 5). The main process draws the Dock badge, the Dock menu and the menu bar item from it | 12. Issues 11 and 16 read it |
 | `onGo(callback)` | The main process tells the window to open a path: from an alert, the Dock menu, the menu bar item, a link or the global shortcut | 12. Issues 10, 11, 13 and 16 send it |
 | `onMenu(callback)` | The main process sends a menu command that the web UI does | 11 |
@@ -534,8 +534,8 @@ The menus are web menus (Base UI `Menu`) inside the window, except the app menu 
 
 ### 5.18 Desktop notifications
 
-- An alert shows when a thread starts to need you (section 5.10): an approval or a failure. A question from the agent joins them when the drivers spec adds it (section 5.24). The alert does not show when the window has focus and that thread is open.
-- An alert shows when a turn ends (the state name goes from `running` to `idle` or `failed`) only when the app is not in front. A turn that ends in `failed` and starts to need you gives the needs-you alert only, so one change gives one alert. Codex has the same choice (never, in the background, always), and ChatGPT alerts in the background. The owner picked these defaults on 2026-12-20 (section 7). A quiet run gives no alert (automations spec 5.7).
+- An alert shows when a thread starts to need you (section 5.10): an approval or a failure. A question from the agent joins them when the drivers spec adds it (section 5.24). The alert does not show when the window has focus, that thread is open and the owner is at the Mac (`isOwnerHere()`).
+- An alert shows when a turn ends (the state name goes from `running` to `idle` or `failed`) only when the app is not in front, or when nobody is at the Mac. A turn that ends in `failed` and starts to need you gives the needs-you alert only, so one change gives one alert. Codex has the same choice (never, in the background, always), and ChatGPT alerts in the background. The owner picked these defaults on 2026-12-20 (section 7). A quiet run gives no alert (automations spec 5.7).
 - The alert text: the title of the thread, then one line ("Wants to push to main", "Failed", "Done").
 - A click on an alert opens the window on that thread.
 - The Dock badge is the needs-you count. No badge at 0.
