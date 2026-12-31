@@ -179,8 +179,14 @@ export class CommandBlocked extends Error {
  */
 function isCheckout(dir: string): boolean {
   const git = join(dir, ".git")
-  const found = statSync(git, { throwIfNoEntry: false })
-  return found?.isFile() === true || existsSync(join(git, "HEAD"))
+  try {
+    const found = statSync(git, { throwIfNoEntry: false })
+    return found?.isFile() === true || existsSync(join(git, "HEAD"))
+  } catch {
+    // `throwIfNoEntry` covers only a missing file. A folder that the runner
+    // cannot read holds no checkout that it can use.
+    return false
+  }
 }
 
 /**

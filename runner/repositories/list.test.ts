@@ -3918,3 +3918,21 @@ test("a paired device can add the folder that a private folder links to", () => 
     ])
   }
 })
+
+// Bug: the list names the checkout of each thread, so one project folder with
+// no read access stopped the start of the runner with EACCES.
+test("the runner starts with a thread in a folder that it cannot read", async () => {
+  const above = tempFolder("runner-trust-locked-")
+  const folder = join(above, "api")
+  mkdirSync(join(folder, ".git"), { recursive: true })
+  const first = harness()
+  await trust(first, folder)
+  const command = create(first.core, folder)
+  await sendOnSocket(first, command)
+  const copy = killCopy(first.folder)
+  chmodSync(above, 0o000)
+  cleanups.push(() => chmodSync(above, 0o755))
+  const { core } = harness(copy)
+  await core.ready
+  expect(core.threads().map((one) => one.id)).toEqual([command.thread])
+})
