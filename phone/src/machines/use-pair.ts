@@ -12,10 +12,11 @@ export type PairStep =
   | { is: "failed"; problem: PairProblem }
 
 /**
- * Pairs with the machine of a link, and then goes to Machines. `pairing` sends
- * each code one time, whatever a screen does.
+ * Pairs with the machine of a link, and then goes to Home. `pairing` sends
+ * each code one time, whatever a screen does. The screen stays when `hasNext`
+ * says that another link waits for the owner.
  */
-export function usePair() {
+export function usePair(hasNext: () => boolean = () => false) {
   const router = useRouter()
   const [step, setStep] = useState<PairStep>({ is: "ready" })
   // The owner can close the screen during a pairing. It goes on, but its end
@@ -36,7 +37,8 @@ export function usePair() {
       if (!isHere.current) return
       if (answer.ok) {
         haptic("done")
-        router.dismissTo("/")
+        if (hasNext()) setStep({ is: "ready" })
+        else router.dismissTo("/")
         return
       }
       haptic("failed")

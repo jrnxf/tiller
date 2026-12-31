@@ -51,7 +51,15 @@ export function PairLink({
   const { fontScale } = useWindowDimensions()
   const isBig = fontScale > 1.15
   const side = Math.round(36 * Math.max(1, fontScale))
-  const { step, reset, pair } = usePair()
+  // iOS can give the same link again, and React can mount this twice. One link
+  // asks one time. A link that comes during a pairing waits for its end.
+  const link = opened ? `${opened.at}#${opened.code}` : ""
+  const asked = useRef("")
+  const newest = useRef("")
+  useEffect(() => {
+    newest.current = link
+  }, [link])
+  const { step, reset, pair } = usePair(() => newest.current !== asked.current)
   const given = opened && readAppLink(opened.at, opened.code)
   const [text, setText] = useState(() =>
     given ? pairingLink(given.origin, given.code) : "",
@@ -76,10 +84,6 @@ export function PairLink({
     confirmPair(target, () => void pair(target))
   }
 
-  // iOS can give the same link again, and React can mount this twice. One link
-  // asks one time. A link that comes during a pairing waits for its end.
-  const asked = useRef("")
-  const link = opened ? `${opened.at}#${opened.code}` : ""
   useEffect(() => {
     if (link === "" || busy || asked.current === link) return
     asked.current = link
