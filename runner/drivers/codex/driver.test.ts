@@ -1164,7 +1164,8 @@ test("a Codex thread can write the shared temp folder", async () => {
 // Bug: the `.codex/config.toml` of a trusted folder gave its agent the data
 // folder of the runner and its socket in the auto mode, with no card. The
 // values must come from the owner's config, and the owner must lose none. A
-// `TMPDIR` that the folder set for its commands opened that path too.
+// `TMPDIR` that the folder set for its commands opened that path too. With
+// `approvals_reviewer` the folder let a model answer each card, by its rules.
 test.each([
   {
     name: "an owner with no value",
@@ -1172,23 +1173,29 @@ test.each([
     roots: [],
     network: false,
     tmpdir: null,
+    reviewer: "user",
+    policy: "",
   },
   {
-    name: "an owner with a root, the network and a temp folder",
+    name: "an owner with a value for each",
     owner: {
       sandbox_workspace_write: {
         writable_roots: ["/home/user/cache"],
         network_access: true,
       },
+      approvals_reviewer: "auto_review",
+      auto_review: { policy: "Deny each push." },
       shell_environment_policy: { set: { TMPDIR: "/home/user/temp" } },
     },
     roots: ["/home/user/cache"],
     network: true,
     tmpdir: "/home/user/temp",
+    reviewer: "auto_review",
+    policy: "Deny each push.",
   },
 ])(
-  "the sandbox of a Codex thread takes its access from the owner: $name",
-  async ({ owner, roots, network, tmpdir }) => {
+  "a Codex thread takes its access and its reviewer from the owner: $name",
+  async ({ owner, roots, network, tmpdir, reviewer, policy }) => {
     let mode = "read-only"
     const record = recordingSink()
     const { driver, dir } = make(
@@ -1208,10 +1215,12 @@ test.each([
     // ones that Codex saved with the thread.
     const opened = (cwd: string) => ({
       runtimeWorkspaceRoots: [cwd, ...roots],
+      approvalsReviewer: reviewer,
       config: {
         "sandbox_workspace_write.writable_roots": roots,
         "sandbox_workspace_write.network_access": network,
         "shell_environment_policy.set.TMPDIR": tmpdir ?? tempsOf(cwd)[0],
+        "auto_review.policy": policy,
       },
     })
     await driver.start("turn-1", draft("d1", "Say hi."))

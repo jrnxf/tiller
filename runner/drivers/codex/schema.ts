@@ -74,6 +74,13 @@ export const threadOpened = z.looseObject({
  */
 export const configRead = z.looseObject({
   config: z.looseObject({
+    approvals_reviewer: z.string().nullish(),
+    auto_review: z
+      .looseObject({
+        policy: z.string().nullish(),
+        experimental_conversation_history_prompt: z.string().nullish(),
+      })
+      .nullish(),
     sandbox_workspace_write: z
       .looseObject({
         writable_roots: z.array(z.string()).nullish(),

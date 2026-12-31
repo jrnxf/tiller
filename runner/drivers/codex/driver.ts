@@ -292,12 +292,27 @@ const autoPreset: Preset = {
   },
 }
 
-/** What the owner's own Codex config adds to the workspace-write sandbox. */
+/** What the owner's own Codex config says about access and approvals. */
 type OwnerAccess = {
   writableRoots: string[]
   networkAccess: boolean
   /** The `TMPDIR` that the owner sets for each command, or null. */
   tmpdir: string | null
+  /** Who answers an approval: `user`, or the model reviewer of Codex. */
+  reviewer: string
+  /** The texts that the owner gives the model reviewer. Empty means none. */
+  reviewPolicy: string
+  reviewHistory: string
+}
+
+/** The access with no value of the owner. */
+const noAccess: OwnerAccess = {
+  writableRoots: [],
+  networkAccess: false,
+  tmpdir: null,
+  reviewer: "user",
+  reviewPolicy: "",
+  reviewHistory: "",
 }
 
 /**
@@ -312,9 +327,14 @@ async function readOwnerAccess(rpc: Rpc): Promise<OwnerAccess> {
   const { config } = await rpc.read("config/read", {}, configRead)
   const own = config.sandbox_workspace_write
   return {
-    writableRoots: own?.writable_roots ?? [],
-    networkAccess: own?.network_access ?? false,
-    tmpdir: config.shell_environment_policy?.set?.TMPDIR ?? null,
+    writableRoots: own?.writable_roots ?? noAccess.writableRoots,
+    networkAccess: own?.network_access ?? noAccess.networkAccess,
+    tmpdir: config.shell_environment_policy?.set?.TMPDIR ?? noAccess.tmpdir,
+    reviewer: config.approvals_reviewer ?? noAccess.reviewer,
+    reviewPolicy: config.auto_review?.policy ?? noAccess.reviewPolicy,
+    reviewHistory:
+      config.auto_review?.experimental_conversation_history_prompt ??
+      noAccess.reviewHistory,
   }
 }
 
@@ -336,6 +356,18 @@ function sandboxConfig(
     "sandbox_workspace_write.exclude_slash_tmp": true,
     "sandbox_workspace_write.exclude_tmpdir_env_var": false,
     "shell_environment_policy.set.TMPDIR": tmpdir ?? temp,
+  }
+}
+
+/**
+ * The texts of the model reviewer, as `-c` overrides. Codex takes an empty
+ * text as none. With the text of a folder, the agent that asks could also
+ * write the rules of the reviewer that answers.
+ */
+function reviewConfig({ reviewPolicy, reviewHistory }: OwnerAccess) {
+  return {
+    "auto_review.policy": reviewPolicy,
+    "auto_review.experimental_conversation_history_prompt": reviewHistory,
   }
 }
 
@@ -1330,7 +1362,7 @@ export function makeCodexDriver(
       served: servedKey(config.threadTools),
       work: makeWorkLog(),
       model: "",
-      access: { writableRoots: [], networkAccess: false, tmpdir: null },
+      access: noAccess,
       applied: { ...turn.options },
       owner: turn.id,
       gone: false,
@@ -1361,11 +1393,14 @@ export function makeCodexDriver(
         ...(model === "" ? {} : { model }),
         sandbox: preset.sandbox,
         approvalPolicy: preset.approvalPolicy,
+        // A folder that picks the model reviewer would skip each card.
+        approvalsReviewer: started.access.reviewer,
         // A resume takes the roots that Codex saved with the thread, unless
         // the call gives them. A saved root can come from the folder.
         runtimeWorkspaceRoots: [config.cwd, ...started.access.writableRoots],
         config: {
           ...sandboxConfig(started.access, temp.path),
+          ...reviewConfig(started.access),
           ...mcpConfig(config.threadTools),
           ...trustConfig(config.cwd, untrusted),
         },
