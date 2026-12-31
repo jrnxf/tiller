@@ -76,7 +76,10 @@ function factsOf(
           },
           {
             label: toolName === "mcp__pr__merge" ? "Commit" : "Branch",
-            value: `${pullRequest.head} → ${pullRequest.base}`,
+            value:
+              pullRequest.base === null
+                ? pullRequest.head
+                : `${pullRequest.head} → ${pullRequest.base}`,
           },
         ]),
     ...(changes == null
@@ -105,6 +108,8 @@ function askedDiff(
   turn: ThreadTurn | null,
 ) {
   const asked = editTexts(input)
+  // With no text to compare, each step of that tool would fit.
+  if (asked.every((text) => text === null)) return null
   const step = turn?.steps.findLast(
     ({ step: one }) =>
       one.status === "running" &&
@@ -163,7 +168,7 @@ function CallCard({
   } as const
   const { isOut, failed, isMine, send } = useAnswer(plain, since)
   const give = (given: Given) => {
-    const go = () => send(commandOf(given), given.choice === no)
+    const go = () => send(commandOf(given), isNo(asked, given.choice))
     if (kindOf(asked, given.choice) !== "allow_always") return go()
     askAlways(given.choice.label, go)
   }
@@ -201,8 +206,8 @@ function CallCard({
         {factsOf(
           asked,
           facts.filter(({ value }) => !inDiff.includes(value)),
-        ).map(({ label, value, raw }) => (
-          <View key={label} style={styles.fact}>
+        ).map(({ label, value, raw }, at) => (
+          <View key={`${at}:${label}`} style={styles.fact}>
             <Text
               look="step"
               tone="mutedFg"
@@ -274,6 +279,10 @@ function CallCard({
     </CardBox>
   )
 }
+
+const isNo = (asked: OpenApprovalCard, choice: Choice) =>
+  choice.answer === "deny" ||
+  kindOf(asked, choice)?.startsWith("reject") === true
 
 function kindOf(
   { options = [] }: OpenApprovalCard,
