@@ -205,6 +205,8 @@ type Proc = {
   model: string
   /** The access that the owner's Codex config gives (`readOwnerAccess`). */
   access: OwnerAccess
+  /** Whether a lasting answer can hold in this process (`canLast`). */
+  lasting: boolean
   /** The settings that Codex holds for the thread. */
   applied: CodexOptions
   /** The last turn that used it. */
@@ -336,6 +338,20 @@ async function readOwnerAccess(rpc: Rpc): Promise<OwnerAccess> {
       config.auto_review?.experimental_conversation_history_prompt ??
       noAccess.reviewHistory,
   }
+}
+
+/**
+ * True when the agent can write its thread folder and its own temp folder
+ * only. In a further folder it could change what a granted command runs
+ * outside the sandbox: a hook of a local remote, a program that `PATH`
+ * finds, or the thread folder itself, which it moves away with the folder
+ * above it. A test of what each root holds would miss a way (a credential
+ * helper, a file that the ssh config includes), so each root counts. The
+ * roots count in each mode: Codex keeps them, and the grant, when the mode
+ * changes.
+ */
+function canLast({ writableRoots, tmpdir }: OwnerAccess): boolean {
+  return writableRoots.length === 0 && tmpdir === null
 }
 
 /**
@@ -1071,7 +1087,7 @@ export function makeCodexDriver(
         ? askedCommand(params)
         : null
     const own =
-      command !== null && (await holdsGrant(config.cwd, command))
+      command !== null && p.lasting && (await holdsGrant(config.cwd, command))
         ? config.cwd
         : null
     const asked = approvalAsk(method, params, map.lookup, own)
@@ -1363,6 +1379,7 @@ export function makeCodexDriver(
       work: makeWorkLog(),
       model: "",
       access: noAccess,
+      lasting: false,
       applied: { ...turn.options },
       owner: turn.id,
       gone: false,
@@ -1383,6 +1400,7 @@ export function makeCodexDriver(
       started.limits = limits
       if (refused !== null) throw new Error(refused.reason)
       started.access = await readOwnerAccess(rpc)
+      started.lasting = canLast(started.access)
       const { model, mode } = turn.options
       const preset = presetOf(mode, config.holdsData?.() === true)
       // Both are read at each process start, as Codex reads its config.
