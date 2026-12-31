@@ -585,7 +585,7 @@ describe("the Claude driver", () => {
     const before = process.env.GIT_CONFIG_GLOBAL
     process.env.GIT_CONFIG_GLOBAL = "/dev/null"
     try {
-      const { run, edit, end } = await thread()
+      const { run, edit, end, driver, settings } = await thread()
       const push = (mode: string) => run({ command, cwd, mode })
 
       // With no hook, the grant holds in each mode.
@@ -605,6 +605,15 @@ describe("the Claude driver", () => {
       // could edit with no card.
       expect(await push("default")).toBeNull()
       await edit("acceptEdits")
+      expect(await push("default")).toEqual(buttons)
+
+      // The owner takes Accept edits and goes back to Ask while an edit is
+      // open: Claude Code can run that edit with no card and with no new call.
+      expect(await push("default")).toBeNull()
+      settings.mode = "acceptEdits"
+      await driver.optionsChanged?.()
+      settings.mode = "default"
+      await driver.optionsChanged?.()
       expect(await push("default")).toEqual(buttons)
       await end()
     } finally {

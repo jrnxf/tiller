@@ -1024,7 +1024,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   // file, so they end with the thread, and before it when the runner restarts.
   const grants = new Map<string, Granted>()
   // The calls so far in a mode that edits files with no card, of a subagent
-  // too. A push hook often runs a file of the work tree, so a grant for a
+  // too, and the changes to such a mode (`countFree`). A push hook often runs a file of the work tree, so a grant for a
   // push with a hook holds only while this count stands still. Limits: a rule
   // of the settings can allow an edit in each mode, and a background command
   // can write a file at any time.
@@ -1034,6 +1034,16 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   // The end of the last query. A new query waits for it, so two Claude Code
   // processes never write one session.
   let last: Promise<void> = Promise.resolve()
+
+  /**
+   * Counts a call in the mode, or a change to it, when it edits files with no
+   * card. Claude Code reads the mode again after the hooks of a call end, so an
+   * edit that began in Ask runs with no card after a change (measured on
+   * claude 2.1.353). In the other direction it asks.
+   */
+  function countFree(mode: string | undefined) {
+    if (!ASKS_TO_EDIT.has(mode ?? "")) freeCalls += 1
+  }
 
   /** Keeps the mode of the query, and gives it to the turn that runs. */
   function reportMode(q: Live, mode: string) {
@@ -1077,7 +1087,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     (q: Live): HookCallback =>
     async (input) => {
       if (input.hook_event_name !== "PreToolUse") return {}
-      if (!ASKS_TO_EDIT.has(input.permission_mode ?? "")) freeCalls += 1
+      countFree(input.permission_mode)
       if (q.turn === null) return {}
       const { turn } = q
       const call = input.tool_use_id
@@ -1197,6 +1207,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         toolUseID,
       }
     }
+    countFree(mode)
     q.options = { ...q.options, mode }
     q.prePlan = undefined
     return {
@@ -1256,7 +1267,10 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         const held: Granted = { hook: false, freeCalls }
         if (grant !== null) {
           held.hook = await untilAborted(runsHook(grant), options.signal)
-          const asksToEdit = ASKS_TO_EDIT.has(grant.mode)
+          // The mode can change after the hook of the call read it.
+          const asksToEdit =
+            ASKS_TO_EDIT.has(grant.mode) &&
+            ASKS_TO_EDIT.has(q.options.mode ?? grant.mode)
           const given = grants.get(grant.key)
           // Claude can change what a hook runs. So with a hook, a grant holds
           // only when the owner saw each edit since, and knew of a hook.
@@ -2456,7 +2470,10 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         // a hook at once. The hook before each thread tool widens it again.
         noteTasks(q, message)
         const mode = permissionModeOf(message)
-        if (mode !== null) reportMode(q, narrowest(q.mode, mode))
+        if (mode !== null) {
+          countFree(mode)
+          reportMode(q, narrowest(q.mode, mode))
+        }
         // A status message holds a mode that the main agent took by itself.
         // The setting of the thread follows it, in the order of the stream.
         if (
@@ -2656,7 +2673,11 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       const asked = options.mode ?? "default"
       // Claude Code answers with the mode now in effect, which is not
       // always the one asked for (sdk.d.ts).
+      // Before the change, for a grant that the owner gave already, and after
+      // it, for one that they give in between.
+      countFree(asked)
       const answer = await running.setPermissionMode(asked)
+      countFree(asked)
       q.options = { ...q.options, mode: options.mode }
       const resolved: unknown = answer?.mode
       reportMode(q, typeof resolved === "string" ? resolved : asked)
