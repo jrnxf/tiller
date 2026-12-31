@@ -1872,8 +1872,16 @@ export function threadTurns(
     for (const entry of entries) {
       const type = entry.event.type as string
       if (type === "task.ended" || type === "task.stopped") {
-        // Its row says so while the turn runs.
-        if (field(entry.event, "kind") === "agent" && subagents.length > 0) {
+        // Its row says so while the turn runs. The entry of a stop has no
+        // kind, so the title tells it from the one of a command.
+        const title = oneLine(String(field(entry.event, "description") ?? ""))
+        if (
+          type === "task.ended"
+            ? field(entry.event, "kind") === "agent" && subagents.length > 0
+            : subagents.some(
+                (one) => one.line.kind === "ended" && one.title === title,
+              )
+        ) {
           continue
         }
         const line =

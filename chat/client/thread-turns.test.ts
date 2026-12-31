@@ -2278,6 +2278,34 @@ describe("the subagents of a turn", () => {
     expect(ended?.lines).toMatchObject([{ kind: "taskFailed" }])
   })
 
+  // Bug: the stop of one subagent showed two times, in its row and in a line
+  // that moved the rows up. The stop of a command has no row, so its line stays.
+  test("the stop of a subagent shows once, in its row", () => {
+    const stop = (task: string, description: string): Line => ({
+      turn: null,
+      at: 6 * s,
+      body: {
+        type: "task.stopped",
+        task,
+        description,
+        command: null,
+        durationMs: 5 * s,
+        output: null,
+      },
+    })
+    const turn = at(
+      [
+        ...one,
+        stop("agent-1", "Send each split to the page"),
+        works(6 * s, [], "stopped"),
+        stop("shell-1", "Watch the build"),
+      ],
+      9 * s,
+    )
+    expect(turn?.subagents).toMatchObject([{ line: { kind: "ended" } }])
+    expect(turn?.lines).toMatchObject([{ text: "Stopped: watch the build" }])
+  })
+
   // Bug: a subagent that was done and got a new message stayed "Done", or
   // its clock began again at 0s.
   test("a new message to a done subagent goes on with its row and its clock", () => {
