@@ -310,7 +310,7 @@ With no account, the relay cannot block a person. It can block an address of a m
 | 1 TB through one tunnel at 64 KiB a frame | About 0.15 USD. No charge for the bytes |
 | 1,000 frames a second to one object for a month | About 24 USD |
 
-Money is not the main risk. The risks are a use as a free tunnel for other data, which the terms of the host may forbid, and bad pushes.
+Money is not the main risk. The risks are a use as a free tunnel for other data, which the terms of the host forbid (section 11), and bad pushes.
 
 **Limits** (each number is a first value, with no data behind it but the counts of section 6):
 
@@ -498,7 +498,7 @@ The web app in a browser. Android. A relay that stores messages for a machine th
 - An iPhone: the speed of CryptoKit there, and a page on a URL scheme of the app.
 - The one-shot request of 5.4.
 - The limits of 5.9: no number comes from real use.
-- The terms of Cloudflare for a relay of other people's traffic. Not read.
+- The terms of Cloudflare for the connection part. The [Self-Serve Subscription Agreement](https://www.cloudflare.com/terms/), section 2.2.1 (j), forbids the use of the services "to provide a virtual private network or other similar proxy services". The version that starts on 15 January 2027 keeps the clause. It is not clear if a tunnel between the two devices of one person counts. The alerts part is not a proxy. So the connection part does not open to other people before Cloudflare answers in writing. If the answer is no, the connection part needs another host, and this spec has no price for one.
 - The rules of the App Store for the encryption answer and the privacy label.
 
 ## 12. Questions for the owner

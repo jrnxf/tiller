@@ -56,7 +56,8 @@ Limits of this data: each measured number is from one Mac with all parts local. 
 ## What is not verified
 
 - Everything on the real network: section 6.5 of the spec.
-- The terms of Cloudflare for a relay of other people's traffic, and the rules of the App Store for the encryption answer.
+- If the terms of Cloudflare permit the connection part. They forbid "a virtual private network or other similar proxy services" (section 11 of the spec). Cloudflare must answer in writing before that part opens to other people.
+- The rules of the App Store for the encryption answer.
 
 ## What can reverse it
 
