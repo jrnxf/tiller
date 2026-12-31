@@ -48,6 +48,15 @@ const EditContext = React.createContext<{
   serve: (edit: EditMessage | null) => void
 }>({ edit: null, serve: () => undefined })
 
+/**
+ * Whether the agent of the thread can branch now (`can.branch`). Apart from
+ * the view, which changes with each word of an answer.
+ */
+const BranchContext = React.createContext<{
+  can: boolean
+  serve: (can: boolean) => void
+}>({ can: false, serve: () => undefined })
+
 export function ThreadActionsProvider({
   client,
   threadId,
@@ -80,10 +89,17 @@ export function ThreadActionsProvider({
     [],
   )
   const edits = React.useMemo(() => ({ edit, serve }), [edit, serve])
+  const [canBranch, serveBranch] = React.useState(false)
+  const branches = React.useMemo(
+    () => ({ can: canBranch, serve: serveBranch }),
+    [canBranch],
+  )
   return (
     <ThreadActionsContext value={value}>
       <FieldEmptyContext value={draft}>
-        <EditContext value={edits}>{children}</EditContext>
+        <EditContext value={edits}>
+          <BranchContext value={branches}>{children}</BranchContext>
+        </EditContext>
       </FieldEmptyContext>
     </ThreadActionsContext>
   )
@@ -107,6 +123,20 @@ export function useReportFieldEmpty(empty: boolean): void {
     report(empty)
     return () => report(false)
   }, [empty, report])
+}
+
+/** Whether a message can have "Branch from here". */
+export function useCanBranch(): boolean {
+  return React.use(BranchContext).can
+}
+
+/** Tells the messages whether the agent can branch (`can.branch`). */
+export function useServeBranch(can: boolean): void {
+  const { serve } = React.use(BranchContext)
+  React.useLayoutEffect(() => {
+    serve(can)
+    return () => serve(false)
+  }, [can, serve])
 }
 
 /** What the pencil of a message does, or null for no pencil. */

@@ -54,6 +54,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { ShieldIcon } from "lucide-react"
 import * as React from "react"
 
+import { dropHandedMessage, handedMessageOf } from "./branch-handover"
 import { type SendEnd, useComposerDock, useIsLent } from "./composer-dock"
 import {
   COMPOSER_COLUMN,
@@ -78,6 +79,7 @@ import { Pick } from "./pick"
 import { useStopKey } from "./stop-key"
 import {
   useReportFieldEmpty,
+  useServeBranch,
   useServeEdit,
   useThreadActions,
   type EditMessage,
@@ -911,6 +913,35 @@ export function ThreadComposer({
     returned.current = { text: words, back: sentIntoField(message, null) }
   }
   useServeEdit(editStopped, !controls.off)
+  useServeBranch(state?.can.branch === true)
+
+  // A new branch opens with its message in the field, ready to edit. The draft
+  // has the words already, and the files come from the message.
+  const takeHanded = React.useEffectEvent(() => {
+    const message = handedMessageOf(threadId)
+    if (message === null) return
+    dropHandedMessage(threadId)
+    const { attachments = [], text: words } = message
+    if (attachments.length > 0) {
+      const now = inField.current
+      // The files must go up again if the first thread is gone by the send.
+      const back = draftFiles.restoreSent(attachments, words, Date.now())
+      setText(
+        [back, now === storedText(words) ? "" : now]
+          .filter((part) => part !== "")
+          .join("\n\n"),
+      )
+    }
+  })
+  const [opensHanded] = React.useState(() => handedMessageOf(threadId) !== null)
+  const focusHanded = React.useEffectEvent(() => {
+    // On a phone the focus opens the keyboard over the thread.
+    if (opensHanded && !phone) focusEditor()
+  })
+  React.useLayoutEffect(() => {
+    takeHanded()
+    focusHanded()
+  }, [])
 
   /** "Take back" of a message that waits on this device. */
   async function takeBack(message: Outgoing) {
