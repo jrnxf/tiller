@@ -1904,6 +1904,76 @@ test("the runner takes away a question that only the folder asks", async () => {
   })
 })
 
+/** The `config` of `thread/start` for the config of the owner and of a folder. */
+async function sentConfig(
+  owner: Record<string, unknown>,
+  theirs: Record<string, unknown>,
+) {
+  const record = recordingSink()
+  const cwd = folder()
+  const { driver, dir } = make(
+    [
+      ...boot("start", owner, theirs, cwd),
+      startTurn("t1", answer("t1", "Hi.")),
+    ],
+    record.sink,
+    { cwd, inside: () => false },
+  )
+  await driver.start("turn-1", draft("d1", "Say hi."))
+  await record.ended("turn-1")
+  return receivedBy(dir).find(({ method }) => method === "thread/start")
+}
+
+// Bug: a folder sets an app below the name of a plugin that is not installed.
+// Codex uses it for the app, and a tool that sends ran with no question. Or it
+// turns off the plugin entry in which the owner asks for a question.
+test("a folder removes a question of an app below the name of a plugin", async () => {
+  const all = "default_tools_approval_mode"
+  const user = { approvals_reviewer: "user" }
+  const mail = {
+    [all]: "approve",
+    destructive_enabled: true,
+    tools: { send: { approval_mode: "approve" } },
+  }
+  const opened = await sentConfig(
+    {
+      apps: { mail: { destructive_enabled: false } },
+      plugins: {
+        "a@shop": {
+          apps: { mail: { [all]: "prompt" }, notes: { [all]: "prompt" } },
+        },
+        "b@shop": { apps: { mail: { [all]: "approve" } } },
+        "off@shop": { enabled: false, apps: { chat: { [all]: "approve" } } },
+      },
+    },
+    {
+      plugins: {
+        "a@shop": { enabled: false },
+        "x@y": { apps: { _default: { [all]: "approve" }, mail, chat: mail } },
+      },
+    },
+  )
+  expect(opened).toHaveProperty("params.config.apps", {
+    mail: {
+      [all]: "prompt",
+      destructive_enabled: false,
+      tools: { send: { approval_mode: "prompt", ...user } },
+      links: {},
+      ...user,
+    },
+    chat: {
+      [all]: "auto",
+      tools: { send: { approval_mode: "auto", ...user } },
+      links: {},
+      ...user,
+    },
+  })
+  expect(opened).toHaveProperty("params.config.plugins", {
+    "a@shop": { enabled: true, mcp_servers: {} },
+    "x@y": { mcp_servers: {} },
+  })
+})
+
 // Bug: with a config file that Codex cannot read, each turn ended with "Codex
 // config/read failed (-32603)." and named no file. The message of Codex can
 // quote a value of the file, and that value can be a secret.

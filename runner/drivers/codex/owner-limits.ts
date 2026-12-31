@@ -43,6 +43,9 @@ export function at(table: unknown, key: string): unknown {
     : undefined
 }
 
+const isPlainObject = (value: unknown) =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
 const keysOf = (table: unknown): string[] =>
   typeof table === "object" && table !== null ? Object.keys(table) : []
 
@@ -113,12 +116,47 @@ function pluginConfig(owner: unknown, folder: unknown) {
       return [
         plugin,
         {
-          ...(at(at(owner, plugin), "enabled") === false && { enabled: false }),
+          ...(at(at(owner, plugin), "enabled") === false
+            ? { enabled: false }
+            : // Codex drops the app settings of a plugin that is off.
+              keysOf(at(at(owner, plugin), "apps")).length > 0 && {
+                enabled: true,
+              }),
           mcp_servers: approvalConfig(servers, [theirs], theirs),
         },
       ]
     }),
   )
+}
+
+/** `over` on top of `under`, key by key, down to the keys of a tool of an app. */
+function merged(over: unknown, under: unknown, depth = 4): unknown {
+  const isTable = [over, under].every((one) => isPlainObject(one))
+  if (depth === 0 || !isTable) return over ?? under
+  return Object.fromEntries(
+    [...new Set([...keysOf(over), ...keysOf(under)])].map((key) => [
+      key,
+      merged(at(over, key), at(under, key), depth - 1),
+    ]),
+  )
+}
+
+/**
+ * The `apps` table that Codex uses. Below `apps` it puts the `apps` table of
+ * each entry of `plugins`, in the order of their names, also when no such
+ * plugin is installed. It does not use a `_default` there.
+ */
+function appTables(config: unknown, plugins: readonly string[]) {
+  const others = plugins.toSorted().map((plugin) => {
+    const apps = at(at(at(config, "plugins"), plugin), "apps")
+    return Object.fromEntries(
+      keysOf(apps)
+        .filter((app) => app !== "_default")
+        .map((app) => [app, at(apps, app)]),
+    )
+  })
+  const tables: unknown[] = [at(config, "apps") ?? {}, ...others]
+  return tables.reduce((over, under) => merged(over, under))
 }
 
 /** The switches of an app. Each one is on when no config names it. */
@@ -205,9 +243,17 @@ export function toolConfig(owner: unknown, folder: unknown, reviewer: string) {
   const off = toolFeatures.filter(
     (name) => at(at(owner, "features"), name) === false,
   )
+  const [mine, theirs] = [at(owner, "plugins"), at(folder, "plugins")]
+  const on = keysOf(mine).filter(
+    (plugin) => at(at(mine, plugin), "enabled") !== false,
+  )
   return {
-    apps: appConfig(at(owner, "apps"), at(folder, "apps"), reviewer),
-    plugins: pluginConfig(at(owner, "plugins"), at(folder, "plugins")),
+    apps: appConfig(
+      appTables(owner, on),
+      appTables(folder, keysOf(theirs)),
+      reviewer,
+    ),
+    plugins: pluginConfig(mine, theirs),
     ...Object.fromEntries(off.map((name) => [`features.${name}`, false])),
   }
 }
