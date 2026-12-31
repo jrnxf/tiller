@@ -303,7 +303,7 @@ It shows facts only, with no button and no link. While it is open, it follows th
 "Show the full list" grows the sidebar over the window. The thread stays under it.
 
 - The sidebar grows in width in 280ms with `cubic-bezier(0.32, 0.72, 0, 1)`. Each row keeps its place in the list. Its band opens below its two lines: `grid-template-rows` from `0fr` to `1fr` in 300ms, and the text of the band fades in over 220ms after 140ms.
-- The count line sits on the title line of the top row, after "Threads": "4 open · 2 new · 1 need you · 3 working". A count of 0 does not show, as in the owner's mocks. The count of threads that need you always reads "N need you". The count line shows only in the full list.
+- The count line sits on the title line of the top row, after "Threads": "4 open · 2 new · 1 need you · 3 working". A count of 0 does not show, as in the owner's mocks. The count of threads that need you always reads "N need you". "Open" counts the threads above the "Snoozed" and "Settled" sections: a snoozed, a settled or an archived thread is not open. Settings, Repositories counts the open threads of a repository by the same rule. The count line shows only in the full list.
 - The status at the right of line 1 of a row fades out in 120ms, because part 1 of the band holds the same state. It fades back in when the list shrinks.
 - In the full list, each row is a card: a 1px border, a 6px radius, the card background, no shadow, padding 12px 12px 12px 14px, and 4px between cards. A card is 88px to 104px tall. Its height follows its content.
 - The selected card has a 1.5px outline at 60% of the text color, on the card background.

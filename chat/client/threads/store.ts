@@ -432,7 +432,7 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       threads,
       groups: groupByPlace(threads),
       needsYou,
-      counts: countsOf(threads, needsYou),
+      counts: countsOf(threads, { needsYou, now: at }),
       marks,
       openCards,
       archived,
