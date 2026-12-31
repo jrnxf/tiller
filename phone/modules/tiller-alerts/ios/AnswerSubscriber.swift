@@ -53,7 +53,9 @@ public class AnswerSubscriber: ExpoAppDelegateSubscriber, NotificationDelegate {
     // push. The owner approves only the text that is in that same box.
     guard let machine, let credential = machine.credential,
       let box = AlertBox(of: alert.userInfo, key: machine.alertKey),
-      let (thread, approval) = box.asks, box.body == alert.body
+      let (thread, approval) = box.asks, box.body == alert.body,
+      // The size of the text can change after the alert came.
+      choice == "deny" || AlertBox.showsWhole
     else { return await sayNotArrived(alert) }
     let about: [String: Any] = ["runner": runner, "thread": thread, "approval": approval, "answer": choice]
     tell?(about.merging(["state": "sending"]) { $1 })
@@ -92,8 +94,8 @@ public class AnswerSubscriber: ExpoAppDelegateSubscriber, NotificationDelegate {
   #if DEBUG
   /// The simulator never starts the extension. So a push of `simctl push` that
   /// holds `"rehearse": <seconds>` comes to the open app, which does the work of
-  /// the extension and gives the alert again after that time. The first banner
-  /// stays closed: it is what the owner sees when a box does not open.
+  /// the extension and gives the alert after that time. Then the closed push
+  /// goes away, as with the extension.
   public func willPresent(
     _ notification: UNNotification, completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) -> Bool {
@@ -107,6 +109,11 @@ public class AnswerSubscriber: ExpoAppDelegateSubscriber, NotificationDelegate {
     let later = UNTimeIntervalNotificationTrigger(timeInterval: max(seconds, 1), repeats: false)
     UNUserNotificationCenter.current().add(
       UNNotificationRequest(identifier: "rehearse-\(UUID().uuidString)", content: opened, trigger: later))
+    Task {
+      try? await Task.sleep(for: .seconds(1))
+      UNUserNotificationCenter.current()
+        .removeDeliveredNotifications(withIdentifiers: [notification.request.identifier])
+    }
     return false
   }
   #endif
