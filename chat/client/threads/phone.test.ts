@@ -2,9 +2,10 @@
 // in one group, by the needs-you set and the sections of the shared core.
 import { expect, test } from "bun:test"
 
+import { bandOf } from "./band"
 import { NO_MARKS, type LocalMarks } from "./marks"
 import { needsYouSet } from "./needs-you"
-import { phoneGroupsOf } from "./phone"
+import { phoneCardKind, phoneGroupsOf } from "./phone"
 import { gapSummary, lastResult, NOW } from "./summaries.fixtures"
 
 import type { OpenCard } from "../open-card"
@@ -84,6 +85,20 @@ test("a thread with an open approval shows in one group only: Needs you", () => 
   expect(groupsOf([waits, runs], { cards: [approvalOf(waits.id)] })).toEqual({
     needsYou: [waits.id],
     working: [runs.id],
+  })
+})
+
+// Bug: an approval card waited and the runner restarted. The card of the phone
+// said "Waits", while the full list and the header said "Cut".
+test("the phone card of a turn that a restart cut has the word of the full list", () => {
+  const summary = gapSummary({
+    state: "idle",
+    lastResult: lastResult("error", "runner_restart_approval"),
+  })
+  const { label, owner } = bandOf({ summary, seenSeq: 0, now: NOW })
+  expect({ card: phoneCardKind(owner), list: label.word }).toEqual({
+    card: "Cut",
+    list: "Cut",
   })
 })
 

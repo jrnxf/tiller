@@ -32,6 +32,7 @@ import {
   EllipsisIcon,
   GaugeIcon,
   InboxIcon,
+  RotateCcwIcon,
   SearchIcon,
   Settings2Icon,
   ShieldIcon,
@@ -137,6 +138,7 @@ const kindIcon: Record<PhoneCardKind, LucideIcon> = {
   Question: CircleHelpIcon,
   "Check failed": CircleXIcon,
   Failed: CircleXIcon,
+  Cut: RotateCcwIcon,
   Waits: ClockIcon,
 }
 
