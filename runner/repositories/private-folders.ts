@@ -117,6 +117,7 @@ const PROJECTS: Record<string, readonly string[]> = {
   Library: ["CloudStorage", "Mobile Documents/com~apple~CloudDocs"],
   ".codex": ["worktrees"],
   ".cursor": ["worktrees"],
+  ".local/share/opencode": ["worktree"],
 }
 
 /** Why tiller refuses a private folder. `path` is ready to show (`quotedName`). */

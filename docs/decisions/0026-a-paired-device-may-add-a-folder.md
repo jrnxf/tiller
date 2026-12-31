@@ -32,7 +32,7 @@ Only the socket of the Mac added a folder and set its trust mark. So a browser o
 
 - The list holds the usual tools. A tool that is not on it, or that keeps its keys in a place that the owner chose, is not covered.
 - A private folder that is a link is refused at its target too, with each folder in it. **The folder above a target stays allowed**: with `~/.azure` linked to `~/dotfiles/ssh`, the owner or a device can add `~/dotfiles`, and a thread there can read `ssh`. The option that lost refuses it, and then a repository of dotfiles does not work.
-- A project in a cloud drive on a Mac, or in the worktrees of the Codex app or Cursor, is allowed, although `~/Library`, `~/.codex` and `~/.cursor` are private. The folder of another app in iCloud (`~/Library/Mobile Documents/<app>`) is refused.
+- A project in a cloud drive on a Mac, or in the worktrees of the Codex app, Cursor or OpenCode, is allowed, although `~/Library`, `~/.codex`, `~/.cursor` and `~/.local/share/opencode` are private. The folder of another app in iCloud (`~/Library/Mobile Documents/<app>`) is refused.
 - A folder that had its mark before the Mac app got this rule keeps it.
 - Only links of folders count. A key file in `~/dotfiles` that a link in `~/.ssh` leads to does not make its folder private.
 

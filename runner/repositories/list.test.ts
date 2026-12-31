@@ -3994,6 +3994,7 @@ test("a project in a place that apps share with keys is refused", () => {
     ".tiller/worktrees/app/fix",
     ".codex/worktrees/1a2b/app",
     ".cursor/worktrees/app/fix",
+    ".local/share/opencode/worktree/1a2b3c/fix",
     "Library/CloudStorage/Dropbox/app",
     "Library/Mobile Documents/com~apple~CloudDocs/app",
   ]
@@ -4001,6 +4002,9 @@ test("a project in a place that apps share with keys is refused", () => {
     ".codex",
     ".codex/worktrees",
     ".codex/sessions",
+    ".local/share/opencode",
+    ".local/share/opencode/worktree",
+    ".local/share/opencode/log",
     "Library/CloudStorage",
     "Library/Keychains",
     // The keys of a link stay refused, also in a cloud drive.
