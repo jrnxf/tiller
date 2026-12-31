@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 
 import { recordingSink } from "./contract"
+import { stoppedResult } from "./fake"
 import { liveOutputSink } from "./live-output"
 
 import type { ToolOutputEvent } from "@jrnxf/tiller/chat/protocol"
@@ -37,6 +38,11 @@ function start(token = secret) {
   return {
     sink,
     deltas,
+    /** The errors of the turn that ended. */
+    ended: () =>
+      record.calls.flatMap((call) =>
+        call.kind === "ended" ? call.outcome.result.errors : [],
+      ),
     print(text: string, more: Partial<ToolOutputEvent> = {}) {
       sink.live("t1", {
         type: "tool.output",
@@ -215,6 +221,83 @@ test("no part of a secret shows in the live output", () => {
     }
     expect(call.page(), name).toContain("next")
   }
+})
+
+/** The final output that the store gets for what a command printed. */
+function stored(output: string, token = secret) {
+  process.env["LIVE_TEST_TOKEN"] = token
+  const record = recordingSink()
+  const timers = { set: () => null, clear() {} }
+  const call = { step: 1, toolUseId: "c1", isError: false } as const
+  liveOutputSink(record.sink, timers).event("t1", {
+    type: "tool.result",
+    ...call,
+    output,
+  })
+  const [first] = record.calls
+  if (first?.kind !== "event" || first.event.type !== "tool.result") {
+    throw new Error("The sink gave no result.")
+  }
+  return first.event.output
+}
+
+// Bug: the live output hid a key of the environment, and the end of the
+// command then put the key in the thread and in the store.
+test("no secret shows in the final output", () => {
+  const rows: [string, string, string, string?][] = [
+    [
+      "as it is",
+      `KEY=${secret}\n\u001b[1mPORT\u001b[m=4\n`,
+      "KEY=[redacted]\n\u001b[1mPORT\u001b[m=4\n",
+    ],
+    [
+      "in a URL",
+      `https://me:${password}@example.com/a`,
+      "https://me:[redacted]@example.com/a",
+    ],
+    [
+      "with colors in it",
+      "KEY=hunter2/\u001b[31mhunter2\u001b(B\u001b[m-hunter2\nend",
+      "KEY=[redacted]\nend",
+    ],
+    [
+      "with colors, under a progress line",
+      "hunter2/\u001b[31mhunter2-hunter2\r50%\nend",
+      "50%\nend",
+    ],
+    [
+      "with colors, in JSON",
+      String.raw`{"o":"hunter2/\u001b[31mhunter2-hunter2"}`,
+      '{"o":"[redacted]"}',
+    ],
+    [
+      "with a quote and a line end, in JSON",
+      String.raw`{"o":"maple\"77\r\nbirch"}`,
+      '{"o":"[redacted]"}',
+      'maple"77\r\nbirch',
+    ],
+    [
+      "that loses its start at a cut of OpenCode",
+      `...\n\n${secret.slice(4)}\nend`,
+      "...\n\n[redacted]\nend",
+    ],
+    [
+      "at both sides of a cut of Claude Code",
+      `a ${secret.slice(0, 9)}\n[… 9 KB omitted …]\n${secret.slice(9)} b`,
+      "a [redacted]\n[… 9 KB omitted …]\n[redacted] b",
+    ],
+  ]
+  for (const [name, output, clean, token] of rows) {
+    expect(stored(output, token), name).toBe(clean)
+  }
+})
+
+// Bug: Codex repeats a key in the error that ends its turn, and the thread
+// shows that error.
+test("the error of a turn holds no secret", () => {
+  const { sink, ended } = start()
+  sink.ended("t1", { result: { ...stoppedResult, errors: [`bad ${secret}`] } })
+  expect(ended()).toEqual(["bad [redacted]"])
 })
 
 // Bug: a long run of the one character of a secret stopped the runner for more
