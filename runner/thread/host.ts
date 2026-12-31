@@ -2090,9 +2090,8 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     await stopSetup()
     // A dev server never ends by itself.
     await driver?.endTasks().catch(() => undefined)
-    // The checks below run git, and the snapshot runs `git add` and so the
-    // filters of the config: a folder that the trust rule refuses keeps its
-    // files, with no git run.
+    // The checks below run git: a folder that the trust rule refuses keeps
+    // its files, with no git run.
     const trust = options.repositories.trusted(row.folder, ownWorktree)
     if (trust.kind !== "trusted") {
       console.log(
@@ -2210,10 +2209,9 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     row: StoredWorktree,
   ): Promise<Receipt> {
     const place = facts.place.folder ?? row.folder
-    // The steps below run git in the main checkout, and the checkout runs
-    // the filters of its config: a repository that the trust rule refuses
-    // gets no git run. The rule of a worktree with no folder is the one of
-    // its main checkout.
+    // The steps below run git in the main checkout: a repository that the
+    // trust rule refuses gets no git run. The rule of a worktree with no
+    // folder is the one of its main checkout.
     const trust = options.repositories.trusted(row.folder, row)
     if (trust.kind !== "trusted") {
       const receipt = refused(command, trustRefusal(trust))
@@ -2422,9 +2420,9 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         // After the copies, so a mark taken back while they run stops it.
         const reason = untrusted()
         if (reason !== null) throw new StartRefused(reason, trustResult(reason))
-        // The worktree comes after the trust check of its main checkout: a
-        // checkout runs the filters of the repository config. A failure
-        // ends the turn that it would start, so `turn.retry` tries again.
+        // The worktree comes after the trust check of its main checkout, as
+        // its make runs git there. A failure ends the turn that it would
+        // start, so `turn.retry` tries again.
         const failure = await placeWorktree()
         if (closed) throw new HostStopped(thread)
         if (failure !== null) {
