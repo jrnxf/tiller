@@ -718,6 +718,8 @@ type Facts = {
   parent?: string
   /** The thread is a branch: it uses a folder that is there already. */
   branched: boolean
+  /** The last entry that a branch copied from its first thread, or 0. */
+  copied: number
   /** The automation that sent the first message. Null: another sender. */
   origin?: AutomationFrom | null
   firstAt: number | null
@@ -833,6 +835,7 @@ function emptyFacts(): Facts {
     place: {},
     written: null,
     branched: false,
+    copied: 0,
     askedWork: false,
     turnsDone: 0,
     archived: false,
@@ -916,6 +919,7 @@ function observe(facts: Facts, entry: Entry, thread: string) {
     | ThreadUpdateEvent
     | UserMessageEvent
   const { turn } = entry
+  const copied = entry.seq <= facts.copied
   summaryFacts(facts.summary, entry)
   facts.firstAt ??= entry.at
   // The runner's own facts keep an idle thread in its place in the sidebar
@@ -931,6 +935,7 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       facts.parent = event.parent
       if (event.branchOf !== undefined) {
         facts.branched = true
+        facts.copied = event.branchOf.copied
         // The owner made the thread, not the automation of the first one.
         facts.origin = null
       }
@@ -1017,9 +1022,13 @@ function observe(facts: Facts, entry: Entry, thread: string) {
         facts.startedBy !== null && event.command === facts.startedBy.run
           ? (turn ?? null)
           : null
-      facts.lastSetup = setupOf(event)
+      // The options of one message are not a setting of the thread. So a
+      // retry in a branch does not take the wider mode of a copied message.
+      facts.lastSetup = setupOf(
+        copied ? { ...event, options: undefined } : event,
+      )
       facts.freshWaits = event.session === "fresh"
-      facts.turnOptions = ownOptions(turn, event.options)
+      facts.turnOptions = copied ? null : ownOptions(turn, event.options)
       return
     case "steer":
       // Only the owner steers (`message.send` of the queue).

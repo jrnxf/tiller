@@ -183,6 +183,12 @@ function partsOf({
   }
 }
 
+/**
+ * An agent writes the summary before the message of this command. A branch
+ * there would hold the summary, and not the conversation that its log shows.
+ */
+const COMPACT = /^\s*\/compact(?:\s|$)/i
+
 /** The driver as the queue uses it. The thread host ends the tasks. */
 export type QueueDriver = Omit<
   Driver,
@@ -328,7 +334,9 @@ export function makeQueue(options: {
       ...setup,
       ...(from === undefined ? {} : { from }),
       command,
-      ...(options.forks?.() === true ? { branchable: true } : {}),
+      ...(options.forks?.() === true && !COMPACT.test(draft.text)
+        ? { branchable: true }
+        : {}),
     }
     write(doing, id, event, command === doing.command)
   }

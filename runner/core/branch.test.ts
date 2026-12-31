@@ -19,7 +19,12 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 
-import { makeFakeDriver, stoppedResult, type FakeTurn } from "../drivers/fake"
+import {
+  makeFakeDriver,
+  stoppedResult,
+  type FakeDriver,
+  type FakeTurn,
+} from "../drivers/fake"
 import { ForkRefused, type DriverData, type ForkPoint } from "../queue/types"
 import { markableTempdir } from "../repositories/markable-temp"
 import { planBranch } from "../thread/branch"
@@ -57,6 +62,8 @@ function setUp() {
     data: new Map<string, DriverData | null>(),
     fork: async (): Promise<DriverData> => ({ sessionId: "s-fork" }),
     can: true,
+    /** The driver of each thread. The text "hold" runs until its release. */
+    drivers: new Map<string, FakeDriver>(),
     async start() {
       await it.core?.stop()
       it.core = startRunner({
@@ -66,9 +73,9 @@ function setUp() {
         keepAwake: { setTurns() {}, stop() {} },
         makeDriver({ thread, sink, data }) {
           it.data.set(thread, data)
-          return makeFakeDriver({
+          const driver = makeFakeDriver({
             sink,
-            script: (): FakeTurn => ({
+            script: ({ text }): FakeTurn => ({
               steps: [
                 {
                   kind: "event",
@@ -90,6 +97,7 @@ function setUp() {
                     steps: [],
                   },
                 },
+                ...(text === "hold" ? [{ kind: "hold" } as const] : []),
               ],
               result: done,
             }),
@@ -102,6 +110,8 @@ function setUp() {
                 }
               : {}),
           })
+          it.drivers.set(thread, driver)
+          return driver
         },
       })
     },
@@ -381,7 +391,7 @@ function sh(folder: string, ...args: string[]): string {
 }
 
 /** A thread in a worktree with an uncommitted file, and a branch of it. */
-async function shared() {
+async function shared(setup?: string) {
   const it = setUp()
   await it.start()
   const main = join(tempFolder("branch-repo-"), "app")
@@ -390,7 +400,18 @@ async function shared() {
   writeFileSync(join(main, "README.md"), "app\n")
   sh(main, "add", "README.md")
   sh(main, "commit", "--quiet", "-m", "Add README.md")
-  await it.core.repositories.add(main, true)
+  if (setup !== undefined) {
+    mkdirSync(join(main, ".tiller"))
+    writeFileSync(
+      join(main, ".tiller", "worktree.jsonc"),
+      JSON.stringify({
+        version: 1,
+        setup: [{ name: "install", run: ["sh", "-c", setup] }],
+      }),
+    )
+  }
+  const row = await it.core.repositories.add(main, true)
+  if (row.setup) it.core.repositories.approveSetup(row.id, row.setup.hash)
   const first = await it.thread(["one", "two"], {
     place: { folder: main },
     worktree: { base: "main" },
@@ -438,4 +459,46 @@ test("a delete of the first thread takes the worktree of its branch", async () =
   )
   await remove(second)
   expect(existsSync(folder)).toBe(false)
+})
+
+test("a retry in a new branch takes the wider mode of one copied message", async () => {
+  const it = setUp()
+  await it.start()
+  const first = await it.thread(["one"])
+  await it.core.command({
+    id: crypto.randomUUID(),
+    thread: first,
+    type: "message.send",
+    draft: { id: crypto.randomUUID(), text: "two" },
+    how: "auto",
+    options: { permissionMode: "bypassPermissions" },
+  } as Command)
+  await it.ended(first, 2)
+  await it.send(first, "three")
+  await it.ended(first, 3)
+  const command = it.branch(first, "three")
+  await it.core.command(command)
+  await it.core.command({
+    id: crypto.randomUUID(),
+    thread: command.thread,
+    type: "turn.retry",
+  })
+  await it.ended(command.thread, 3)
+  const again = it
+    .log(command.thread)
+    .findLast(({ event }) => event.type === "user.message")
+  expect(again?.event).toMatchObject({ text: "two" })
+  expect(again?.event).not.toHaveProperty("options")
+})
+
+test("a branch before /compact holds the summary and not the messages of its log", async () => {
+  const it = setUp()
+  await it.start()
+  const first = await it.thread(["one", "/compact keep the names", "two"])
+  expect(
+    await it.core.command(it.branch(first, "/compact keep the names")),
+  ).toMatchObject({ reason: { code: REFUSAL.branchUnavailable } })
+  expect((await it.core.command(it.branch(first, "two"))).state).toBe(
+    "accepted",
+  )
 })
