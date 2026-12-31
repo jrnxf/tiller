@@ -219,13 +219,38 @@ test("an ACP call hides a part of itself", () => {
   expect(card).toMatchObject({
     question: "Delete ⟨U+202E⟩txt",
     fields: [{ label: "File", value: "/a⟨U+000A⟩/b" }],
-    options: [{ label: "Allow" }, { id: "all", label: "No⟨U+200B⟩" }],
+    options: [
+      { label: "Allow" },
+      { id: "all", label: "No⟨U+200B⟩ · Always allow" },
+    ],
     parts: {
       question: ["Delete ", { hidden: 0x202e }, "txt"],
       fields: [["/a", { hidden: 0xa }, "/b"]],
-      options: [["Allow"], ["No", { hidden: 0x200b }]],
+      options: [["Allow"], ["No", { hidden: 0x200b }, " · Always allow"]],
     },
   })
+})
+
+// Bug: a button says one thing and does another: a lasting answer that reads
+// as a once-answer, or an allow that reads as a deny.
+test.each<[string, PermissionOption["kind"], string]>([
+  ["Allow", "allow_once", "Allow"],
+  ["Yes, proceed", "allow_once", "Yes, proceed"],
+  ["Reject", "reject_once", "Reject"],
+  ["No, do not allow", "reject_once", "No, do not allow"],
+  ["Allow Always", "allow_always", "Allow Always"],
+  ["Always allow git", "allow_always", "Always allow git"],
+  ["Allow", "allow_always", "Allow · Always allow"],
+  ["Allow this session", "allow_always", "Allow this session · Always allow"],
+  ["Not always allow", "allow_always", "Not always allow · Always allow"],
+  ["Reject", "reject_always", "Reject · Always deny"],
+  ["Always allow", "allow_once", "Always allow · Allow once"],
+  ["Cancel", "allow_once", "Cancel · Allow once"],
+  ["Close", "allow_once", "Close · Allow once"],
+  ["Allow", "reject_once", "Allow · Deny once"],
+])("an ACP option %s of the kind %s hides its kind", (name, kind, label) => {
+  const card = cardOf({ title: "Run" }, [{ optionId: "one", name, kind }])
+  expect(card.options?.[0]).toMatchObject({ label, kind })
 })
 
 // Bug: the end of a long title or of a long "always allow" answer is gone, and

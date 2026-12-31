@@ -10,6 +10,7 @@ import {
   changeFields,
   flat,
   isText,
+  join,
   nameOf,
   partsOf,
   rawField,
@@ -50,6 +51,43 @@ const kindLabels: Record<ApprovalOptionKind, string> = {
   allow_always: "Always allow",
   reject_once: "Deny",
   reject_always: "Always deny",
+}
+
+/** What an option does, behind a label that does not say it. */
+const kindWords: Record<ApprovalOptionKind, string> = {
+  ...kindLabels,
+  allow_once: "Allow once",
+  reject_once: "Deny once",
+}
+
+const YES = "allow|yes|approve|accept|ok|okay|proceed|confirm|grant|permit"
+const NO =
+  "deny|no|not|never|reject|refuse|decline|cancel|block|stop|don['’]?t|skip"
+const saysYes = new RegExp(`\\b(?:${YES})\\b`, "i")
+const saysNo = new RegExp(`\\b(?:${NO})\\b`, "i")
+const saysLasting =
+  /\b(?:always|forever|permanent(?:ly)?|session|project|again|all|every)\b/i
+const namesAlways = {
+  allow_always: /^(?:always (?:allow|approve)|(?:allow|approve) always)\b/i,
+  reject_always: /^(?:always (?:deny|reject)|(?:deny|reject) always)\b/i,
+}
+
+/**
+ * True when the label of an option already says its kind. The agent writes
+ * the label, and the kind says what the answer does. An allow must say so: a
+ * label such as "Close" gives no sign that it allows the call.
+ */
+function saysKind(label: string, kind: ApprovalOptionKind): boolean {
+  switch (kind) {
+    case "allow_once":
+      return (
+        saysYes.test(label) && !saysNo.test(label) && !saysLasting.test(label)
+      )
+    case "reject_once":
+      return !saysYes.test(label) || saysNo.test(label)
+    default:
+      return namesAlways[kind].test(label)
+  }
 }
 
 /** The kinds of call whose location is a file. */
@@ -265,7 +303,14 @@ export function approvalAsk(
     const names = offered.map(({ name, kind }) =>
       name.trim() === "" ? kindLabels[kind] : name,
     )
-    const labels = names.map((name) => short(clip(name)))
+    // The kind goes last, after the cut, so no label can hide it.
+    const labels = offered.map(({ kind }, index) => {
+      const name = clip(names[index] ?? "")
+      const label = short(name)
+      return saysKind(name.trim(), kind)
+        ? label
+        : join(label, ` · ${kindWords[kind]}`)
+    })
     // What an "always" allows is in its label, so a cut label shows whole.
     const long = names.flatMap((name, index) =>
       fits(name, short)
