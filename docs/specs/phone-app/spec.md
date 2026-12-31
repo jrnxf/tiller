@@ -77,7 +77,7 @@ Not proven until the owner adds an Apple push key and uses a real iPhone:
 - A refresh of the widget from the extension. The same call from the answer of a closed app works.
 - An update of a Live Activity by a push. An update from the app works in the simulator.
 
-Two rules come from the proof. The phone adds the buttons, so the push itself names no category. The key of an alert is base64url, because a `+` in a link becomes a space.
+Two rules come from the proof. The phone adds the buttons, so the push itself names only the category `thread`, which has no buttons. With it, an alert that stays closed says "A thread needs you" when iOS hides the previews. The key of an alert is base64url, because a `+` in a link becomes a space.
 
 ## 3. Decisions of the owner
 
