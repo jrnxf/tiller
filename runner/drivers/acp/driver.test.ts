@@ -797,6 +797,7 @@ test("the owner approves an ACP call and does not see what it does", async () =>
             { type: "diff", path: "/home/user/note.txt", newText: "two" },
             { type: "patch", text: "a form of a later protocol" },
           ],
+          locations: [{ path: "/home/user/note.txt" }, { uri: "file:///b" }],
         }),
         {
           ...permission,
@@ -826,7 +827,7 @@ test("the owner approves an ACP call and does not see what it does", async () =>
       fields: [
         {
           label: "Not shown",
-          value: "1 part of the call that this app cannot read",
+          value: "2 parts of the call that this app cannot read",
         },
         { label: "mode", value: "force", raw: true },
         { label: "File", value: "/home/user/note.txt" },

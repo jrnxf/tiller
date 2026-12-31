@@ -41,9 +41,14 @@ type ModelStep = {
 /** All that the agent said so far of one call. */
 export type SaidCall = {
   call: ToolCallUpdate
-  /** The items of its content that the SDK could not read, and dropped. */
-  lost: number
+  /** The items of each list that the SDK could not read, and dropped. */
+  lost: Lost
 }
+
+/** The lists of a call that the SDK reads item by item. */
+const LISTS = ["content", "locations"] as const
+export type Lost = Record<(typeof LISTS)[number], number>
+export const NOTHING_LOST: Lost = { content: 0, locations: 0 }
 
 type ToolStep = {
   step: number
@@ -165,30 +170,38 @@ function stringify(value: unknown): string {
     : "The output nests too deep to show."
 }
 
-/** The key of `_meta` where `countContent` leaves its count. */
-const COUNT_KEY = "tiller/content"
+/** The key of `_meta` where `countParts` leaves the count of a list. */
+const countKey = (list: keyof Lost) => `tiller/${list}`
 
 /**
- * Counts the content of a tool call in a message of the agent, before the
- * SDK reads it. The SDK drops an item that it does not know with no sign, and
- * an approval card must say that a part of the call is missing.
+ * Counts the content and the locations of a tool call in a message of the
+ * agent, before the SDK reads it. The SDK drops an item that it cannot read
+ * with no sign, and an approval card must say that a part of the call is
+ * missing.
  */
-export function countContent(message: unknown) {
+export function countParts(message: unknown) {
   if (!isObject(message) || !isObject(message.params)) return
   const { toolCall, update } = message.params
   const call = isObject(toolCall) ? toolCall : update
-  if (!isObject(call) || call.content == null) return
-  call._meta = {
-    ...(isObject(call._meta) ? call._meta : {}),
-    [COUNT_KEY]: Array.isArray(call.content) ? call.content.length : 1,
+  if (!isObject(call)) return
+  for (const list of LISTS) {
+    const items = call[list]
+    if (items === undefined || items === null) continue
+    call._meta = {
+      ...(isObject(call._meta) ? call._meta : {}),
+      [countKey(list)]: Array.isArray(items) ? items.length : 1,
+    }
   }
 }
 
-/** The items that the SDK dropped, or null for an update with no content. */
-function lostOf(call: ToolCall | ToolCallUpdate): number | null {
-  const count = call._meta?.[COUNT_KEY]
+/** The items that the SDK dropped, or null for an update with no such list. */
+function lostOf(
+  call: ToolCall | ToolCallUpdate,
+  list: keyof Lost,
+): number | null {
+  const count = call._meta?.[countKey(list)]
   if (typeof count !== "number") return null
-  return Math.max(count - (call.content?.length ?? 0), 0)
+  return Math.max(count - (call[list]?.length ?? 0), 0)
 }
 
 /** The raw output of a call with no content, as text. */
@@ -236,6 +249,12 @@ function exitOf({ kind, rawOutput }: ToolCallUpdate): number | null {
     : null
 }
 
+/** What the agent said of a call before its first message. */
+const saidNothing = ({ toolCallId }: { toolCallId: string }): SaidCall => ({
+  call: { toolCallId },
+  lost: NOTHING_LOST,
+})
+
 /**
  * What the agent said of a call, with one more message about it: an update
  * holds only what changed. A raw input, a content or a location that says
@@ -257,21 +276,21 @@ export function saidMore(
   ) {
     given.delete("rawInput")
   }
-  if (!locationsSay(next.locations) && locationsSay(known.call.locations)) {
-    given.delete("locations")
+  const says = {
+    content: (call: ToolCall | ToolCallUpdate) =>
+      contentSays(call.content, title),
+    locations: (call: ToolCall | ToolCallUpdate) =>
+      locationsSay(call.locations),
   }
-  let lost = lostOf(next)
-  if (
-    !contentSays(next.content, title) &&
-    (lost ?? 0) === 0 &&
-    (contentSays(known.call.content, title) || known.lost > 0)
-  ) {
-    given.delete("content")
-    lost = null
+  const lost = { ...known.lost }
+  for (const list of LISTS) {
+    const gone = lostOf(next, list)
+    if (says[list](next) || (gone ?? 0) > 0) lost[list] = gone ?? 0
+    else if (says[list](known.call) || lost[list] > 0) given.delete(list)
   }
   return {
     call: { ...known.call, ...Object.fromEntries(given) } as ToolCallUpdate,
-    lost: lost ?? known.lost,
+    lost,
   }
 }
 
@@ -283,7 +302,7 @@ export function saidMore(
 export function onlyTitle({ call, lost }: SaidCall): boolean {
   const title = call.title ?? ""
   return (
-    lost === 0 &&
+    lost.content + lost.locations === 0 &&
     !inputSays(call.rawInput, title) &&
     !contentSays(call.content, title) &&
     !locationsSay(call.locations)
@@ -429,7 +448,7 @@ export function makeAcpMap(options: {
       toolUseId: call.toolCallId,
       toolName: name,
       startedAt: now(),
-      said: saidMore({ call: { toolCallId: call.toolCallId }, lost: 0 }, call),
+      said: saidMore(saidNothing(call), call),
       inputSent: false,
       output: "",
       live: "",
@@ -548,18 +567,17 @@ export function makeAcpMap(options: {
       const out = beginTool(call)
       const tool = tools.get(call.toolCallId)
       if (tool === undefined) {
-        return { step: null, call, lost: lostOf(call) ?? 0, out }
+        return { step: null, ...saidMore(saidNothing(call), call), out }
       }
       out.push(...sendInput(tool, true))
       return { step: tool.step, ...tool.said, out }
     },
     /** What the agent said so far of a call, with this request. No step. */
     said(call: ToolCallUpdate): SaidCall {
-      const known = tools.get(call.toolCallId)?.said ?? {
-        call: { toolCallId: call.toolCallId },
-        lost: 0,
-      }
-      return saidMore(known, call)
+      return saidMore(
+        tools.get(call.toolCallId)?.said ?? saidNothing(call),
+        call,
+      )
     },
     /**
      * The new input of a call that changed while it asked for permission, so

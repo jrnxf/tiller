@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 
-import { onlyTitle, saidMore, type SaidCall } from "./map"
+import { NOTHING_LOST, onlyTitle, saidMore, type SaidCall } from "./map"
 
 import type { ToolCallUpdate } from "@agentclientprotocol/sdk"
 
@@ -11,7 +11,7 @@ const text = (words: string): ToolCallUpdate["content"] => [
 
 /** A call after each of these messages about it. */
 const said = (...parts: Part[]) => {
-  let known: SaidCall = { call: { toolCallId: "call-1" }, lost: 0 }
+  let known: SaidCall = { call: { toolCallId: "call-1" }, lost: NOTHING_LOST }
   for (const part of parts) {
     known = saidMore(known, { toolCallId: "call-1", ...part })
   }
@@ -92,6 +92,9 @@ test("a deep input with no value stops the check for details", () => {
   let deep: unknown = {}
   for (let level = 0; level < 60_000; level += 1) deep = { a: deep }
   expect(
-    onlyTitle({ call: { toolCallId: "a", title, rawInput: deep }, lost: 0 }),
+    onlyTitle({
+      call: { toolCallId: "a", title, rawInput: deep },
+      lost: NOTHING_LOST,
+    }),
   ).toBe(true)
 })

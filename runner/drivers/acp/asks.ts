@@ -24,7 +24,6 @@ import { toolView } from "./map"
 import type {
   PermissionOption,
   ToolCallContent,
-  ToolCallUpdate,
 } from "@agentclientprotocol/sdk"
 import type { ApprovalOptionKind } from "@jrnxf/tiller/chat/protocol"
 
@@ -69,26 +68,39 @@ const clip = (text: string) =>
 const fits = (text: string, show: typeof flat) =>
   text.length <= NAME_MAX && textOf(show(text)) === textOf(partsOf(text))
 
-/** The row of a content item that is not a change to a file. */
-function contentField(one: Exclude<ToolCallContent, { type: "diff" }>): Field {
+/** The rows of a content item that is not a change to a file. */
+function contentFields(
+  one: Exclude<ToolCallContent, { type: "diff" }>,
+): Field[] {
   if (one.type === "terminal") {
-    return { label: "Terminal", value: nameOf(one.terminalId) }
+    return [{ label: "Terminal", value: nameOf(one.terminalId) }]
   }
   if (one.type === "session") {
-    return { label: "Session", value: nameOf(one.sessionId) }
+    return [{ label: "Session", value: nameOf(one.sessionId) }]
   }
   const block = one.content
   switch (block.type) {
     case "text":
-      return { label: "Details", value: valueOf(block.text) }
+      return [{ label: "Details", value: valueOf(block.text) }]
     case "resource_link":
-      return { label: "Link", value: nameOf(block.uri) }
+      return [
+        { label: "Link", value: nameOf(block.uri) },
+        ...(block.title
+          ? [{ label: "Link title", value: valueOf(block.title) }]
+          : []),
+        ...(block.description
+          ? [{ label: "Link description", value: valueOf(block.description) }]
+          : []),
+      ]
     case "resource":
       return "text" in block.resource
-        ? { label: "Details", value: valueOf(block.resource.text) }
-        : { label: "Not shown", value: nameOf(block.resource.uri) }
+        ? [
+            { label: "Address", value: nameOf(block.resource.uri) },
+            { label: "Details", value: valueOf(block.resource.text) },
+          ]
+        : [{ label: "Not shown", value: nameOf(block.resource.uri) }]
     default:
-      return { label: "Not shown", value: nameOf(block.mimeType) }
+      return [{ label: "Not shown", value: nameOf(block.mimeType) }]
   }
 }
 
@@ -99,7 +111,8 @@ export function shownTitle({ call }: SaidCall): string {
 }
 
 /** The question and the fields of a call, whole. */
-function textsOf(agent: string, call: ToolCallUpdate, lost: number) {
+function textsOf(agent: string, { call, lost: parts }: SaidCall) {
+  const lost = parts.content + parts.locations
   const title = (call.title ?? "").trim()
   const said = bare(title)
   // The place of the title shows all of it, and it has one line.
@@ -203,7 +216,7 @@ function textsOf(agent: string, call: ToolCallUpdate, lost: number) {
     ...(object || raw === undefined || raw === null
       ? []
       : [{ label: "Input", value: valueOf(raw) }]),
-    ...details.map(contentField),
+    ...details.flatMap(contentFields),
     ...diffs.flatMap(({ path, oldText, newText }, index) => {
       const mark = diffs.length === 1 ? "" : ` ${index + 1}`
       return [
@@ -236,10 +249,10 @@ function textsOf(agent: string, call: ToolCallUpdate, lost: number) {
  */
 export function approvalAsk(
   agent: string,
-  asked: { step: number | null; call: ToolCallUpdate; lost: number },
+  asked: SaidCall & { step: number | null },
   offered: readonly PermissionOption[],
 ): ApprovalAsk {
-  const { step, call, lost } = asked
+  const { step, call } = asked
   const { name, input } = toolView(call)
   const toolName = textOf(short(clip(name)))
   // Before the card: a very deep value makes each later step slow, or throws.
@@ -248,7 +261,7 @@ export function approvalAsk(
   }
   let ask: ApprovalAsk
   try {
-    const { question, fields } = textsOf(agent, call, lost)
+    const { question, fields } = textsOf(agent, asked)
     const names = offered.map(({ name, kind }) =>
       name.trim() === "" ? kindLabels[kind] : name,
     )

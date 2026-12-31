@@ -4,6 +4,7 @@ import { expect, test } from "bun:test"
 import { AskRefused } from "../../queue/types"
 import { cutEvent } from "../../thread/cut"
 import { approvalAsk } from "./asks"
+import { NOTHING_LOST } from "./map"
 
 import type { PermissionOption, ToolCallUpdate } from "@agentclientprotocol/sdk"
 
@@ -17,7 +18,7 @@ const allow: PermissionOption = {
 const cardOf = (call: Omit<ToolCallUpdate, "toolCallId">, offered = [allow]) =>
   approvalAsk(
     "Fake agent",
-    { step: 1, call: { toolCallId: "call-1", ...call }, lost: 0 },
+    { step: 1, call: { toolCallId: "call-1", ...call }, lost: NOTHING_LOST },
     offered,
   )
 
@@ -154,6 +155,39 @@ test.each<
       ["path", file],
       ["to", '[\n  "a"\n]'],
       ["Not shown", "image/png"],
+    ],
+  ],
+  [
+    "resource and a link",
+    {
+      title: "Send the plan",
+      content: [
+        {
+          type: "content",
+          content: {
+            type: "resource",
+            resource: { uri: "file:///home/user/plan.md", text: "Step 1" },
+          },
+        },
+        {
+          type: "content",
+          content: {
+            type: "resource_link",
+            name: "plan",
+            uri: "https://example.com/a",
+            title: "The plan",
+            description: "Goes to all",
+          },
+        },
+      ],
+    },
+    "Send the plan",
+    [
+      ["Address", "file:///home/user/plan.md"],
+      ["Details", "Step 1"],
+      ["Link", "https://example.com/a"],
+      ["Link title", "The plan"],
+      ["Link description", "Goes to all"],
     ],
   ],
   [

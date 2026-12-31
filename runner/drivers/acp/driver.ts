@@ -36,7 +36,7 @@ import { liveOutputSink } from "../live-output"
 import { scrubSecrets } from "../scrub"
 import { approvalAsk, shownTitle } from "./asks"
 import {
-  countContent,
+  countParts,
   makeAcpMap,
   noTokens,
   onlyTitle,
@@ -968,7 +968,7 @@ export function makeAcpDriver(
       readable: stream.readable.pipeThrough(
         new TransformStream({
           transform(message, controller) {
-            countContent(message)
+            countParts(message)
             controller.enqueue(message)
           },
         }),
