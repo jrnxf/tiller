@@ -54,6 +54,7 @@ import {
   UNFIT_QUESTION_LINE,
 } from "./asks"
 import { endCommands, endLeftovers } from "./commands"
+import { configFault } from "./config-fault"
 import {
   codexServerName,
   makeCodexMap,
@@ -329,9 +330,14 @@ const noAccess: OwnerAccess = {
  * the runner and reach its socket, with no card. `config/read` with no `cwd`
  * gives the config of the owner and of the system, and no config of a folder.
  * A failed read fails the start, so the owner's access is never lost silently.
+ * The error names the config file of the owner, `file`.
  */
-async function readOwnerAccess(rpc: Rpc): Promise<OwnerAccess> {
-  const { config } = await rpc.read("config/read", {}, configRead)
+async function readOwnerAccess(rpc: Rpc, file: string): Promise<OwnerAccess> {
+  const { config } = await rpc
+    .read("config/read", {}, configRead)
+    .catch((error: unknown) => {
+      throw configFault(error, "your", file)
+    })
   const own = config.sandbox_workspace_write
   return {
     writableRoots: own?.writable_roots ?? noAccess.writableRoots,
@@ -370,11 +376,12 @@ function at(table: unknown, key: string): unknown {
  * folder names would else keep the mode of the folder.
  */
 async function readFolderConfig(rpc: Rpc, cwd: string): Promise<FolderConfig> {
-  const { layers } = await rpc.read(
-    "config/read",
-    { cwd, includeLayers: true },
-    configLayers,
-  )
+  const { layers } = await rpc
+    .read("config/read", { cwd, includeLayers: true }, configLayers)
+    .catch((error: unknown) => {
+      const file = join(cwd, ".codex", "config.toml")
+      throw configFault(error, "this folder's", file)
+    })
   const own = layers.filter(({ name }) => name.type === "project")
   return {
     setsVariables: own.some(({ config }) =>
@@ -606,6 +613,12 @@ function codexEnv(cwd: string, temp: string): NodeJS.ProcessEnv {
   return env
 }
 
+/** The config file of the owner, for the environment of `codexEnv`. */
+function ownerConfigFile(env: NodeJS.ProcessEnv): string {
+  const home = env["CODEX_HOME"] || join(env["HOME"] || homedir(), ".codex")
+  return join(home, "config.toml")
+}
+
 /**
  * The trust decision of the runner for each folder from the thread folder up
  * to `/`, as a `projects` table in the `config` of `thread/start` and
@@ -658,10 +671,9 @@ function trustConfig(cwd: string, untrusted: boolean): Record<string, unknown> {
  * function.
  */
 function ownerUntrusts(cwd: string, env: NodeJS.ProcessEnv): boolean {
-  const home = env["CODEX_HOME"] || join(env["HOME"] || homedir(), ".codex")
   let projects: unknown
   try {
-    const text = readRegular(join(home, "config.toml"))
+    const text = readRegular(ownerConfigFile(env))
     if (text === null) return false
     const parsed: unknown = Bun.TOML.parse(text)
     projects =
@@ -1510,7 +1522,7 @@ export function makeCodexDriver(
       })
       started.limits = limits
       if (refused !== null) throw new Error(refused.reason)
-      started.access = await readOwnerAccess(rpc)
+      started.access = await readOwnerAccess(rpc, ownerConfigFile(env))
       const folder = await readFolderConfig(rpc, config.cwd)
       started.lasting = canLast(started.access, folder)
       const { model, mode } = turn.options

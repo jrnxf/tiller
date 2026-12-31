@@ -1377,6 +1377,48 @@ test("a folder changes no approval mode of an MCP server of the owner", async ()
   })
 })
 
+// Bug: with a config file that Codex cannot read, each turn ended with "Codex
+// config/read failed (-32603)." and named no file. The message of Codex can
+// quote a value of the file, and that value can be a secret.
+test.each([
+  {
+    name: "a file that is not TOML",
+    message:
+      "failed to read configuration layers: /home/user/.codex/config.toml:12:31: missing comma between key-value pairs, expected `,`",
+    shown:
+      "Codex could not read your config, /home/user/.codex/config.toml. Line 12, column 31: missing comma between key-value pairs, expected `,`.",
+  },
+  {
+    name: "a value of a wrong kind",
+    message:
+      'invalid configuration: invalid type: string "a secret", expected a map\nin `mcp_servers.x.env`\n',
+    shown:
+      /^Codex could not read your config, \/.+\/config\.toml\. The value of `mcp_servers\.x\.env` is not valid\.$/,
+  },
+  {
+    name: "a message that quotes a value at its line",
+    message:
+      'failed to read configuration layers: /home/user/.codex/config.toml:3:1: invalid type: string "a secret"',
+    shown:
+      "Codex could not read your config, /home/user/.codex/config.toml. Line 3, column 1.",
+  },
+])("a Codex turn says which config file failed: $name", async (fault) => {
+  const record = recordingSink()
+  const { driver } = make(
+    [
+      ...boot().slice(0, 3),
+      {
+        method: "config/read",
+        error: { code: -32603, message: fault.message },
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Say hi."))
+  const { result } = await record.ended("turn-1")
+  expect(result.errors).toEqual([expect.stringMatching(fault.shown)])
+})
+
 // Bug: a Codex thread whose folder holds the data folder ran in the
 // workspace-write sandbox, so its agent could write the store of the runner
 // with no approval (runner issue 24). A link to such a folder counts by its

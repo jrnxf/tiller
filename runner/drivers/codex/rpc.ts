@@ -13,6 +13,18 @@ export class CodexEnded extends Error {}
 /** The message when the process ended by itself. */
 export const CODEX_EXITED = "Codex exited."
 
+/**
+ * Codex refused a request. `detail` is the message of Codex. It can quote a
+ * value of the owner's config, so it goes in no log and no error as it is.
+ */
+export class CodexFailed extends Error {
+  readonly detail: string
+  constructor(method: string, code: number, detail: string) {
+    super(`Codex ${method} failed (${code}).`)
+    this.detail = detail
+  }
+}
+
 type Message = z.infer<typeof incoming>
 type Pending = {
   method: string
@@ -111,7 +123,7 @@ export function startCodex(
     pending.delete(id)
     if (error) {
       request.reject(
-        new Error(`Codex ${request.method} failed (${error.code}).`),
+        new CodexFailed(request.method, error.code, error.message ?? ""),
       )
     } else if ("result" in answer.data) {
       request.taken?.()
