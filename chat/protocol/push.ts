@@ -156,3 +156,17 @@ export const appleKeyTestSchema = z.object({
   state: appleKeyStateSchema,
 })
 export type AppleKeyTest = z.infer<typeof appleKeyTestSchema>
+
+/**
+ * The answer of `GET /v1/counts`, and the content state of a Live Activity: the
+ * counts of the phone home list for one runner (phone app spec 5.6).
+ */
+export const runnerCountsSchema = z.object({
+  needsYou: z.number().int().nonnegative(),
+  working: z.number().int().nonnegative(),
+  /** The first thread that needs the owner. Absent with none. */
+  thread: z.string().optional(),
+  /** When the runner counted, in seconds since 1970. */
+  at: z.number().int(),
+})
+export type RunnerCounts = z.infer<typeof runnerCountsSchema>

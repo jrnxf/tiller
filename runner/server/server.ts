@@ -1,3 +1,4 @@
+import { phoneCountsOf } from "@jrnxf/tiller/chat/client/threads/phone-counts"
 // The server of the runner on a Unix socket (runner issue 08, runner spec
 // 5.7). The app on the same Mac reads and steers threads through it. The
 // file mode of the socket is the check of the owner: the socket has mode
@@ -42,6 +43,7 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 
+import { liveStateOf } from "../../shared/notify/live-push"
 import { AttachmentRefused, type RefusedCode } from "../attachments/store"
 import { HostStopped, SettingsInvalid, type Runner } from "../core/core"
 import { threadHomeAnswer } from "../drivers/claude/thread-home"
@@ -1038,6 +1040,15 @@ export function startServer(options: ServerOptions): RunnerServer {
     // The load, the memory and the disk (thread protocol spec 5.31).
     if (url.pathname === "/v1/machine" && method === "GET") {
       return Response.json(await core.machine())
+    }
+    // The counts for the widget of the phone app (phone app spec 5.6). The
+    // threads are read first: before that, each count is 0.
+    if (url.pathname === "/v1/counts" && method === "GET") {
+      await core.ready
+      const at = Date.now()
+      return Response.json(
+        liveStateOf(phoneCountsOf(core.threads(), at), Math.floor(at / 1000)),
+      )
     }
     // The settings of the runner (tools for threads spec 5.11).
     if (url.pathname === "/v1/settings" && method === "GET") {

@@ -6,6 +6,9 @@
 // its own code with that file. Swift reads `attributes` and `content-state`
 // with its default decoder, so each time is a number, in seconds since 1970.
 
+import type { PhoneCounts } from "@jrnxf/tiller/chat/client/threads/phone-counts"
+import type { RunnerCounts } from "@jrnxf/tiller/chat/protocol"
+
 /** The name of the Swift type of the attributes. */
 export const LIVE_ATTRIBUTES_TYPE = "MachineActivityAttributes"
 
@@ -18,14 +21,21 @@ export const LIVE_TOPIC_SUFFIX = ".push-type.liveactivity"
  */
 export const LIVE_STALE_MS = 15 * 60 * 1000
 
-/** The counts, and the thread that a tap opens. */
-export type LiveState = {
-  needsYou: number
-  working: number
-  /** The first thread that needs the owner. Absent with none. */
-  thread?: string
-  /** When the runner counted, in seconds since 1970. */
-  at: number
+/** The content state. `GET /v1/counts` gives the widget the same form. */
+export type LiveState = RunnerCounts
+
+/** `at` is the time of the count, in seconds since 1970. */
+export function liveStateOf(
+  { needsYou, working }: PhoneCounts,
+  at: number,
+): LiveState {
+  const [thread] = needsYou
+  return {
+    needsYou: needsYou.length,
+    working,
+    ...(thread === undefined ? {} : { thread }),
+    at,
+  }
 }
 
 export type LiveAttributes = {
