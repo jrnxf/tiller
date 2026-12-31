@@ -335,7 +335,12 @@ export function approvalAsk(
             )
           : null,
       ]),
-      fields: sessionFields(reason, session),
+      fields: [
+        ...(more
+          ? [{ label: "Also", value: ["It also asks for more permissions."] }]
+          : []),
+        ...sessionFields(reason, session),
+      ],
       session,
     })
     return {
