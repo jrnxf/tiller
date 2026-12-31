@@ -181,6 +181,11 @@ async function git(
     // `GIT_CONFIG` points the list call of `git config` at another file.
     GIT_CONFIG_PARAMETERS: undefined,
     GIT_CONFIG: undefined,
+    // As `git()` of `github/git.ts`: with the repository of a parent
+    // process, `noFilters` would read the drivers of another config.
+    GIT_DIR: undefined,
+    GIT_COMMON_DIR: undefined,
+    GIT_WORK_TREE: undefined,
     // A program that git runs comes from a trusted folder too.
     PATH: trustedPath(),
     // No read writes the index, including an optional refresh.

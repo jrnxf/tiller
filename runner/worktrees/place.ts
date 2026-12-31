@@ -12,7 +12,14 @@ import { basename, dirname, join, relative } from "node:path"
 import { fetchOrigin } from "../github/fetch"
 import { shellWord } from "../github/network-env"
 import { realFolder, realHome } from "../repositories/path"
-import { countLines, FETCH_LIMIT_MS, lastLine, read, run } from "./git"
+import {
+  countChanged,
+  FETCH_LIMIT_MS,
+  lastLine,
+  read,
+  run,
+  runNoFilters,
+} from "./git"
 import { lockReason, lockWorktree } from "./lock"
 
 import type { StoredWorktree } from "../store/store"
@@ -331,13 +338,41 @@ async function isWorktreeOf(main: string, folder: string): Promise<boolean> {
 }
 
 /**
+ * Writes the files of a new worktree, with the command that `git worktree
+ * add` runs for its own checkout, and each filter driver off. The names of
+ * the drivers come from the config as the worktree reads it: an `includeIf`
+ * can hold only there. A new worktree holds only its `.git` file and has no
+ * index: one whose files an agent deleted has an index, and stays as it is.
+ * Null when done.
+ */
+async function checkOut(folder: string): Promise<string | null> {
+  if (readdirSync(folder).some((name) => name !== ".git")) return null
+  const index = await read(folder, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    "index",
+  ])
+  if (index !== null && existsSync(index)) return null
+  const done = await runNoFilters(folder, [
+    "reset",
+    "--hard",
+    "--quiet",
+    "--no-recurse-submodules",
+  ])
+  return done.code === 0 ? null : lastLine(done)
+}
+
+/**
  * Makes the worktree of a row from its main checkout, when its folder does
  * not exist yet or is empty (spec 5.12, step 4). A folder with something else
  * in it is a failure: a turn there would run outside the worktree. A branch that exists is checked out as
  * it is. A new branch starts from the base, with no upstream: its commits
  * are not ahead of the default branch until a push sets one. git makes the
- * worktree with the lock of the thread, so it never stands with none. Null
- * when the worktree is there, else the reason.
+ * worktree with the lock of the thread, so it never stands with none. The
+ * checkout is a step of its own and runs no filter program, so a Git LFS
+ * file stays a pointer (`checkOut`). Null when the worktree is there, else
+ * the reason.
  */
 export async function makeWorktree(
   row: Pick<StoredWorktree, "thread" | "main" | "folder" | "branch" | "base">,
@@ -351,6 +386,7 @@ export async function makeWorktree(
       "worktree",
       "add",
       "--quiet",
+      "--no-checkout",
       "--lock",
       "--reason",
       lockReason(row.thread),
@@ -375,6 +411,14 @@ export async function makeWorktree(
       )
     }
   }
+  // A crash between the two steps leaves no file, so a retry checks out too.
+  const failure = await checkOut(row.folder)
+  if (failure !== null) {
+    // As a failed checkout of `git worktree add`: the next try starts again.
+    const remove = ["worktree", "remove", "--force", "--force", row.folder]
+    await run(row.main, remove)
+    return failure
+  }
   // A folder inside the repository that the branch does not hold.
   if (realFolder(place) === null) mkdirSync(place, { recursive: true })
   return null
@@ -389,7 +433,7 @@ export async function readWorktree(
   folder: string,
 ): Promise<{ changed: number; ahead: number | null } | null> {
   if (realFolder(folder) === null) return null
-  const changed = await countLines(folder, ["status", "--porcelain"])
+  const changed = await countChanged(folder)
   if (changed === null) return null
   const ahead = await read(folder, ["rev-list", "--count", "@{upstream}..HEAD"])
   return { changed, ahead: ahead === null ? null : Number(ahead) }
