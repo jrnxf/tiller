@@ -55,6 +55,7 @@ import {
   ELICITATION,
   NO_NOTE_LINE,
   noteSteer,
+  PERMISSIONS,
   questionPlan,
   questionResult,
   SECRET_LINE,
@@ -87,7 +88,13 @@ import {
   type McpServers,
 } from "./schema"
 import { holdsGrant } from "./steady"
-import { declineLine, toolCalls, toolWish, type Wish } from "./wishes"
+import {
+  declineLine,
+  permissionWish,
+  toolCalls,
+  toolWish,
+  type Wish,
+} from "./wishes"
 import { isIdle, makeWorkLog, type Work, type WorkLog } from "./work"
 
 import type {
@@ -227,7 +234,10 @@ type Proc = {
   model: string
   /** The access that the owner's Codex config gives (`readOwnerAccess`). */
   access: OwnerAccess
-  /** Whether a lasting answer can hold in this process (`canLast`). */
+  /**
+   * Whether a lasting answer can hold in this process (`canLast`). The first
+   * permission of the owner to write elsewhere ends it.
+   */
   lasting: boolean
   /** The settings that Codex holds for the thread. */
   applied: CodexOptions
@@ -250,6 +260,8 @@ type Ask = {
   id: string | number
   /** The answer that a stop gives. */
   cancel: unknown
+  /** An allow ends the lasting answers of the process (`canLast`). */
+  writes?: boolean
   /** Stops the sub-agent that asks, when no answer does that. */
   interrupt?: () => void
   answered: boolean
@@ -1314,6 +1326,7 @@ export function makeCodexDriver(
 
   /** The card of a request that is no command and no file change, if any. */
   function wishOf(p: Proc, method: string, params: unknown): Wish | null {
+    if (method === PERMISSIONS) return permissionWish(params)
     if (method !== ELICITATION) return null
     const call = p.calls.take(params)
     return call === null ? null : toolWish(call)
@@ -1357,6 +1370,7 @@ export function makeCodexDriver(
       id,
       cancel: answer("cancel"),
       answered: false,
+      writes: wish?.writes === true,
       withdrawn,
     }
     if (turn === null || asked === null) {
@@ -1408,6 +1422,10 @@ export function makeCodexDriver(
     // A stop sent its cancel before the owner answered: the log says what
     // Codex got, not what the owner tapped.
     const same = isDeepStrictEqual(ask.sent, answer)
+    if (same && decision === "accept" && ask.writes === true) {
+      // As a writable root of the owner: what the agent leaves there stays.
+      ask.proc.lasting = false
+    }
     if (same) {
       log(`runner: answered Codex approval ${ask.id} with ${decision}`)
     } else {
@@ -1498,6 +1516,7 @@ export function makeCodexDriver(
       id,
       cancel: (wish?.answer ?? decisionAnswer)("cancel"),
       answered: false,
+      writes: wish?.writes === true,
       threadId: agent,
       turnId: turnIdOf(params) ?? "",
       withdrawn: new AbortController(),

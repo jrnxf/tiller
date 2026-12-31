@@ -1055,6 +1055,84 @@ test("the owner cannot allow a tool of an MCP server in Codex", async () => {
   )
 })
 
+// Bug: a request for more permissions is declined with no card. The card must
+// name each path, and the place that a link leads to, as Codex follows it. A
+// request with a part that the card does not know must not get a card.
+test("the owner cannot give Codex more permissions", async () => {
+  const record = heldCards()
+  const place = realpathSync(folder())
+  const link = join(place, "link")
+  symlinkSync("missing/cache", link)
+  const wish = {
+    network: { enabled: true },
+    fileSystem: {
+      read: ["/srv/data"],
+      write: [link],
+      entries: [
+        { path: { type: "path", path: "/srv/data" }, access: "read" },
+        { path: { type: "path", path: link }, access: "write" },
+      ],
+    },
+  }
+  const ask = (id: number, permissions: object) => ({
+    id,
+    method: "item/permissions/requestApproval",
+    params: {
+      threadId: thread,
+      turnId: "t1",
+      itemId: "p1",
+      environmentId: "local",
+      reason: "The build needs its cache.",
+      permissions,
+    },
+  })
+  const given = (
+    id: number,
+    permissions: object,
+    after: unknown[] = [],
+  ): FakeCodexStep => ({
+    reply: { id, result: { permissions, scope: "turn" } },
+    after,
+  })
+  const deny = {
+    path: { type: "glob_pattern", pattern: "**/.env" },
+    access: "deny",
+  }
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [turnStarted("t1"), ask(51, wish)]),
+      given(51, wish, [
+        ask(52, { ...wish, camera: true }),
+        ask(53, { fileSystem: { write: ["/srv"], entries: [deny] } }),
+        ask(54, { network: { enabled: false } }),
+      ]),
+      given(52, {}),
+      given(53, {}),
+      given(54, {}, answer("t1", "Done.").slice(1)),
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Build it."))
+  const card = await record.card("wants more permissions")
+  expect(card.ask.fields).toEqual([
+    { label: "Why", value: "The build needs its cache." },
+    {
+      label: "Read and write",
+      value: `${link} (leads to ${join(place, "missing/cache")})`,
+    },
+    { label: "Read", value: "/srv/data" },
+    { label: "Network", value: "Every host" },
+  ])
+  card.answer("approve")
+  await record.ended("turn-1")
+  expect(
+    record
+      .eventsOf("turn-1")
+      .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
+  ).toEqual(Array(3).fill(expect.stringContaining("The runner declined")))
+})
+
 // Bug: a stop with the cards of two sub-agents open ends the wrong one: the one
 // of an earlier turn runs on, and the one of this turn ends. "Deny and stop" on
 // one card leaves the turn at work, and a stop of a turn that opened only for a
@@ -1896,64 +1974,79 @@ test.each([
 // in a local remote there, or moved the thread folder away, and a push that the
 // owner had granted for good then ran a program of the agent with no card.
 // A folder that sets a variable of each command names such a program itself.
-test.each<[string, Record<string, unknown>, boolean, Record<string, unknown>?]>(
+test.each<[string, Record<string, unknown>, boolean, string | null]>([
+  ["no value of the owner", {}, true, null],
   [
-    ["no value of the owner", {}, true],
-    [
-      "a writable root of the owner",
-      { sandbox_workspace_write: { writable_roots: ["/home/user/cache"] } },
-      false,
-    ],
-    [
-      "a temp folder of the owner",
-      { shell_environment_policy: { set: { TMPDIR: "/home/user/temp" } } },
-      false,
-    ],
+    "a writable root of the owner",
+    { sandbox_workspace_write: { writable_roots: ["/home/user/cache"] } },
+    false,
+    null,
   ],
-)("a Codex card offers a lasting answer with %s", async (_, owner, offered) => {
-  const answers: unknown[] = []
-  const record = recordingSink((ask) => {
-    answers.push(...(ask.options ?? []).map((one) => one.id))
-    return Promise.resolve({ answer: "approve" })
-  })
-  const cwd = folder()
-  for (const args of [
-    ["init", "-q"],
-    ["remote", "add", "origin", "https://example.com/r.git"],
-  ]) {
-    spawnSync("git", ["-C", cwd, ...args])
-  }
-  const { driver } = make(
-    [
-      ...boot("start", owner),
-      startTurn("t1", [
-        turnStarted("t1"),
+  [
+    "a temp folder of the owner",
+    { shell_environment_policy: { set: { TMPDIR: "/home/user/temp" } } },
+    false,
+    null,
+  ],
+  ["a folder that the owner let Codex write", {}, false, "/home/user/cache"],
+])(
+  "a Codex card offers a lasting answer with %s",
+  async (_, owner, offered, given) => {
+    const answers: unknown[] = []
+    const permissions = { fileSystem: { write: [given] } }
+    const record = recordingSink((ask) => {
+      if (ask.toolName === "Bash") {
+        answers.push(...(ask.options ?? []).map((one) => one.id))
+      }
+      return Promise.resolve({ answer: "approve" })
+    })
+    const cwd = folder()
+    for (const args of [
+      ["init", "-q"],
+      ["remote", "add", "origin", "https://example.com/r.git"],
+    ]) {
+      spawnSync("git", ["-C", cwd, ...args])
+    }
+    const ask = commandApproval("t1")
+    const command = "/bin/zsh -lc 'git push origin main'"
+    const push = { ...ask, params: { ...ask.params, command, cwd } }
+    const { driver } = make(
+      [
+        ...boot("start", owner),
+        ...(given === null
+          ? [startTurn("t1", [turnStarted("t1"), push])]
+          : [
+              startTurn("t1", [
+                turnStarted("t1"),
+                {
+                  id: 49,
+                  method: "item/permissions/requestApproval",
+                  params: { turnId: "t1", itemId: "p1", permissions },
+                },
+              ]),
+              {
+                reply: { id: 49, result: { permissions, scope: "turn" } },
+                after: [push],
+              },
+            ]),
         {
-          ...commandApproval("t1"),
-          params: {
-            ...commandApproval("t1").params,
-            command: "/bin/zsh -lc 'git push origin main'",
-            cwd,
-          },
+          reply: { id: 50, result: { decision: "accept" } },
+          after: answer("t1", "Pushed.").slice(1),
         },
-      ]),
-      {
-        reply: { id: 50, result: { decision: "accept" } },
-        after: answer("t1", "Pushed.").slice(1),
-      },
-    ],
-    record.sink,
-    { cwd },
-  )
-  await driver.start("turn-1", draft("d1", "Push it."))
-  await record.ended("turn-1")
-  expect(answers).toEqual([
-    "accept",
-    ...(offered ? ["acceptForSession"] : []),
-    "decline",
-    "cancel",
-  ])
-})
+      ],
+      record.sink,
+      { cwd },
+    )
+    await driver.start("turn-1", draft("d1", "Push it."))
+    await record.ended("turn-1")
+    expect(answers).toEqual([
+      "accept",
+      ...(offered ? ["acceptForSession"] : []),
+      "decline",
+      "cancel",
+    ])
+  },
+)
 
 // Bug: a folder that says `approve` for an MCP server of the owner, or for one
 // of its tools, took away the question that the owner asked for. It could

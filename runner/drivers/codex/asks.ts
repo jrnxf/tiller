@@ -111,12 +111,15 @@ export function noteSteer(note: string) {
 /** Codex sends the forms of an MCP server, and asks for its tools, as this. */
 export const ELICITATION = "mcpServer/elicitation/request"
 
+/** Codex asks for permissions beyond its sandbox with this. */
+export const PERMISSIONS = "item/permissions/requestApproval"
+
 // The lines that the thread shows when the runner answers by itself.
 export const SECRET_LINE =
   "Codex asked for a secret. Type it in Codex CLI, not here."
 export const declineLines: Partial<Record<string, string>> = {
-  "item/permissions/requestApproval":
-    "Codex asked for more permissions. The runner declined: it cannot ask for them yet.",
+  [PERMISSIONS]:
+    "Codex asked for more permissions. The runner declined: it could not show the whole request.",
   [ELICITATION]:
     "An MCP server asked for input through Codex. The runner declined: it cannot ask for it yet.",
   execCommandApproval:
@@ -130,7 +133,7 @@ export const UNFIT_QUESTION_LINE =
 /** The decline of each request that the owner never sees. */
 export const declines: Partial<Record<string, unknown>> = {
   // Grants nothing, for this turn only.
-  "item/permissions/requestApproval": { permissions: {}, scope: "turn" },
+  [PERMISSIONS]: { permissions: {}, scope: "turn" },
   [ELICITATION]: { action: "decline", content: null, _meta: null },
   // The v1 answer (`ReviewDecision`): deny, and the turn goes on.
   execCommandApproval: {
@@ -248,7 +251,7 @@ export function agentLine(
 }
 
 /** The facts of a card: Codex's reason, apart from the title. */
-function whyField(reason: string | null | undefined) {
+export function whyField(reason: string | null | undefined) {
   const text = reason?.trim()
   return text ? [{ label: "Why", value: line(text) }] : []
 }

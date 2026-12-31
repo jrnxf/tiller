@@ -1,11 +1,20 @@
 // The requests of Codex that are no command and no file change: a call of a
-// tool of an MCP server (more drivers spec, section 5.5). An allow gives only
+// tool of an MCP server, and more permissions (more drivers spec, section
+// 5.5). An allow gives only
 // what the card shows, so a request that the card cannot show in full gets no
 // card. The shapes were measured on Codex CLI 0.172.0.
 import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 
-import { join, partsOf, rawField, short, shownCall, textOf } from "../shown"
+import {
+  join,
+  partsOf,
+  rawField,
+  short,
+  shown,
+  shownCall,
+  textOf,
+} from "../shown"
 import {
   approvalOptions,
   type Asked,
@@ -14,8 +23,10 @@ import {
   type Decision,
   declineLines,
   ELICITATION,
+  whyField,
 } from "./asks"
 import { toolName } from "./map"
+import { permissionFields, WRITES } from "./permissions"
 import { itemNotice, mcpToolItem } from "./schema"
 
 import type { JsonObject } from "@jrnxf/tiller/chat/protocol"
@@ -28,6 +39,8 @@ export type Wish = {
   asked: (step: number | null, agent: AskingAgent | null) => Asked
   /** No answer stops the agent: the driver interrupts it for a cancel. */
   answer: (decision: Decision) => unknown
+  /** An allow lets the agent write outside its folder. */
+  writes: boolean
   /** What was asked, for the line of a sub-agent that gets no card. */
   wanted: string
 }
@@ -148,6 +161,7 @@ export function toolWish(call: ToolCall): Wish {
   return {
     turnId,
     itemId,
+    writes: false,
     wanted: `asked to use ${textOf(named)}\``,
     answer: (decision) => ({
       action: TOOL_ANSWERS[decision],
@@ -186,5 +200,61 @@ export function toolWish(call: ToolCall): Wish {
         },
       }
     },
+  }
+}
+
+const permissionRequest = z.looseObject({
+  turnId: z.string(),
+  itemId: z.string(),
+  environmentId: z.literal("local").nullish(),
+  reason: z.string().nullish(),
+  permissions: z.record(z.string(), z.unknown()),
+})
+
+/**
+ * The card for a request for more permissions, or null when it cannot show all
+ * of them. An allow gives them for the turn that asks, the shortest time that
+ * Codex has.
+ */
+export function permissionWish(params: unknown): Wish | null {
+  const one = permissionRequest.safeParse(params)
+  if (!one.success) return null
+  const { turnId, itemId, reason, permissions } = one.data
+  const fields = permissionFields(permissions)
+  if (fields === null || fields.length === 0) return null
+  const options = approvalOptions(null)
+  return {
+    turnId,
+    itemId,
+    writes: fields.some(({ label }) => label === WRITES),
+    wanted: "asked for more permissions",
+    // Codex takes only what it asked for, by the same text.
+    answer: (decision) => ({
+      permissions: decision === "accept" ? permissions : {},
+      scope: "turn",
+    }),
+    asked: (step, agent) => ({
+      turnId,
+      ask: {
+        step,
+        toolName: "request_permissions",
+        toolUseId: itemId,
+        input: permissions as JsonObject,
+        reason: null,
+        ...shown({
+          question: join(asker(agent), " wants more permissions."),
+          effect: [
+            agent === null
+              ? "Allow gives them to Codex until this turn ends. Its sub-agents do not get them."
+              : "Allow gives them to this sub-agent only, until its turn ends.",
+          ],
+          fields: [...whyField(reason), ...fields],
+          options: options.map(({ label }) => [label]),
+        }),
+        options,
+        body: null,
+        calls: 1,
+      },
+    }),
   }
 }
