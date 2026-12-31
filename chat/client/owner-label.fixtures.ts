@@ -68,7 +68,7 @@ export const OWNER_TABLE_CASES: OwnerCaseRow[] = [
       who: "you",
       label: "Needs you",
       text: "Approve the push and the pull request",
-      actions: ["Approve", "Deny"],
+      actions: ["Open"],
     },
   ],
   [

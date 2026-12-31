@@ -101,6 +101,12 @@ export const tokenUsageNotice = z.looseObject({
   ...onTurn,
   tokenUsage: z.looseObject({ last: breakdown }),
 })
+/** The answer of `thread/backgroundTerminals/list`: the commands that run. */
+export const terminalList = z.looseObject({
+  data: z.array(z.looseObject({ itemId: z.string(), processId: z.string() })),
+  nextCursor: z.string().nullish(),
+})
+export const terminalEnd = z.looseObject({ terminated: z.boolean() })
 export const errorNotice = z.looseObject({
   ...onTurn,
   error: z.looseObject({ message: z.string() }),
@@ -110,6 +116,11 @@ export const errorNotice = z.looseObject({
 // The fields of each kind of item that the map reads.
 export const agentMessageItem = z.looseObject({ text: z.string() })
 export const reasoningItem = z.looseObject({ summary: z.array(z.string()) })
+/** What a turn did with a sub-agent, which is a thread of its own. */
+export const activityItem = z.looseObject({
+  kind: z.string(),
+  agentThreadId: z.string(),
+})
 export const commandItem = z.looseObject({
   command: z.string(),
   status: z.string(),

@@ -247,8 +247,16 @@ export type DriverSink = {
    * approval that the thread host made for it. It rejects when the approval
    * closed with no answer, as at the end of the turn, and with `AskRefused`
    * when the store cannot write it.
+   *
+   * An abort of `withdrawn` closes an approval that is still open, with no
+   * answer: the call changed, so its card is out of date. An answer that the
+   * owner gave before the abort still resolves.
    */
-  approval(turn: string, request: ApprovalAsk): Promise<ApprovalReply>
+  approval(
+    turn: string,
+    request: ApprovalAsk,
+    withdrawn?: AbortSignal,
+  ): Promise<ApprovalReply>
   /**
    * A question of the agent. It resolves with the answer of the owner to the
    * question that the thread host made for it. It rejects when the question

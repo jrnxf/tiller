@@ -2777,6 +2777,47 @@ describe("the runner core", () => {
     )
   })
 
+  // Bug: the card of a call that its agent changed stays open, so the owner
+  // approves a call that the card does not show.
+  test("an approval that its driver takes back closes, and an answer is refused", async () => {
+    const h = harness()
+    const sinks: DriverSink[] = []
+    h.make = (input) => {
+      sinks.push(input.sink)
+      const made = makeFakeDriver({
+        sink: input.sink,
+        script: (r) => h.script(r),
+      })
+      h.drivers.push(made)
+      return made
+    }
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    await driver(h).held()
+    const turn = (await entryOf(h, (e) => e.event.type === "user.message")).turn
+    const held = sinks.at(-1)
+    if (turn === undefined || held === undefined) throw new Error("No turn.")
+    const stale = new AbortController()
+    const waiting = held.approval(turn, ask, stale.signal)
+    const asked = await entryOf(h, (e) => e.event.type === "approval")
+    stale.abort()
+    await expect(waiting).rejects.toThrow()
+    const update = await entryOf(h, (e) => e.event.type === "approval.update")
+    expect(update.event).toMatchObject({
+      id: asked.event.id,
+      state: "cancelled",
+    })
+    expect(
+      await runner.command({
+        id: crypto.randomUUID(),
+        thread: h.thread,
+        type: "approval.answer",
+        approval: String(asked.event.id),
+        answer: "approve",
+      } as Command),
+    ).toMatchObject({ state: "refused" })
+  })
+
   // Bug: the log kept only the state of an answer, so "Allow" and "Allow
   // for this session" both read "You approved", and no screen could show
   // the lasting grant after the answer.

@@ -274,6 +274,12 @@ export const settings = sqliteTable("settings", {
   keepOpenPullRequests: integer("keep_open_pull_requests", { mode: "boolean" })
     .notNull()
     .default(false),
+  /** "Paired devices may add folders" (runner spec 5.11). */
+  pairedDevicesAddFolders: integer("paired_devices_add_folders", {
+    mode: "boolean",
+  })
+    .notNull()
+    .default(false),
 })
 
 /**
@@ -287,7 +293,8 @@ export const repositorySettings = sqliteTable("repository_settings", {
 
 /**
  * The repository list of the runner and its trust marks (runner spec 5.11
- * and 5.16). Only the socket changes a mark (runner rule 9).
+ * and 5.16). A paired device can add one with a mark while the owner lets it
+ * (runner rule 9).
  */
 export const repositories = sqliteTable("repositories", {
   id: text("id").primaryKey(),

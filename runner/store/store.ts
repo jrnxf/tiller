@@ -179,6 +179,8 @@ export type StoredSettings = {
   settleAfterDays: number | null
   settleOnPullRequestEnd: boolean
   keepOpenPullRequests: boolean
+  /** "Paired devices may add folders" (runner spec 5.11). */
+  pairedDevicesAddFolders: boolean
 }
 
 /**
@@ -975,6 +977,7 @@ export function openStore(options: StoreOptions): Store {
           settleAfterDays: settings.settleAfterDays,
           settleOnPullRequestEnd: settings.settleOnPullRequestEnd,
           keepOpenPullRequests: settings.keepOpenPullRequests,
+          pairedDevicesAddFolders: settings.pairedDevicesAddFolders,
         })
         .from(settings)
         .where(eq(settings.key, 1))
@@ -996,6 +999,7 @@ export function openStore(options: StoreOptions): Store {
       settleAfterDays: row === undefined ? 7 : row.settleAfterDays,
       settleOnPullRequestEnd: row?.settleOnPullRequestEnd ?? true,
       keepOpenPullRequests: row?.keepOpenPullRequests ?? false,
+      pairedDevicesAddFolders: row?.pairedDevicesAddFolders ?? false,
       repositories: Object.fromEntries(
         overrides.map((o) => [
           o.repository,
@@ -1644,6 +1648,7 @@ export function openStore(options: StoreOptions): Store {
       const { autoFix, keepAwake, resumeCutTurn, paused } = patch
       const { settleAfterDays, settleOnPullRequestEnd, keepOpenPullRequests } =
         patch
+      const { pairedDevicesAddFolders } = patch
       const row = {
         ...(autoFix === undefined ? {} : { autoFix }),
         ...(keepAwake === undefined ? {} : { keepAwake }),
@@ -1654,6 +1659,9 @@ export function openStore(options: StoreOptions): Store {
           ? {}
           : { settleOnPullRequestEnd }),
         ...(keepOpenPullRequests === undefined ? {} : { keepOpenPullRequests }),
+        ...(pairedDevicesAddFolders === undefined
+          ? {}
+          : { pairedDevicesAddFolders }),
       }
       orm.transaction(
         (tx) => {

@@ -14,12 +14,14 @@ import { ANCHOR_KINDS } from "./session"
 import type {
   ApprovalEvent,
   ApprovalField,
+  ApprovalGrant,
   ApprovalOption,
   ApprovalOptionKind,
   ApprovalParts,
   ApprovalPullRequest,
   ApprovalRequestEvent,
   ApprovalState,
+  ApprovalRefusedEvent,
   ApprovalUpdateEvent,
   AttachmentRef,
   BackgroundAgentsEvent,
@@ -261,6 +263,11 @@ export const approvalOptionSchema = z.looseObject({
   label: z.string(),
   kind: approvalOptionKindSchema,
   mode: z.string().optional(),
+})
+
+export const approvalGrantSchema = z.looseObject({
+  ends: z.string(),
+  folder: z.string().optional(),
 })
 
 export const changeSummarySchema = z.looseObject({
@@ -510,6 +517,7 @@ export const approvalEventSchema = z.looseObject({
   calls: z.number(),
   state: z.literal("pending"),
   options: z.array(approvalOptionSchema).optional(),
+  grant: approvalGrantSchema.optional(),
   parts: approvalPartsSchema.optional(),
 })
 
@@ -519,6 +527,12 @@ export const approvalUpdateEventSchema = z.looseObject({
   state: approvalStateSchema.exclude(["pending"]),
   note: z.string().nullable(),
   option: z.string().nullable().optional(),
+})
+
+export const approvalRefusedEventSchema = z.looseObject({
+  type: z.literal("approval.refused"),
+  title: z.string(),
+  reason: z.string(),
 })
 
 // Version 2 also accepts questions with no choices (more drivers, 5.12).
@@ -663,6 +677,7 @@ export const storedEventSchemas = {
   "approval.request": approvalRequestEventSchema,
   approval: approvalEventSchema,
   "approval.update": approvalUpdateEventSchema,
+  "approval.refused": approvalRefusedEventSchema,
   question: questionEventSchema,
   "question.update": questionUpdateEventSchema,
   "step.usage": stepUsageEventSchema,
@@ -697,6 +712,7 @@ export const storedEventBodySchema = z.union([
   approvalRequestEventSchema,
   approvalEventSchema,
   approvalUpdateEventSchema,
+  approvalRefusedEventSchema,
   questionEventSchema,
   questionUpdateEventSchema,
   stepUsageEventSchema,
@@ -1439,6 +1455,7 @@ export type SchemaProofs = [
   Expect<Proof<ApprovalField, typeof approvalFieldSchema>>,
   Expect<Proof<ApprovalOptionKind, typeof approvalOptionKindSchema>>,
   Expect<Proof<ApprovalOption, typeof approvalOptionSchema>>,
+  Expect<Proof<ApprovalGrant, typeof approvalGrantSchema>>,
   Expect<Proof<ApprovalPullRequest, typeof approvalPullRequestSchema>>,
   Expect<Proof<ChangeSummary, typeof changeSummarySchema>>,
   Expect<Proof<RunStartEvent, typeof runStartEventSchema>>,
@@ -1466,6 +1483,7 @@ export type SchemaProofs = [
   Expect<Proof<ApprovalParts, typeof approvalPartsSchema>>,
   Expect<Proof<ApprovalEvent, typeof approvalEventSchema>>,
   Expect<Proof<ApprovalUpdateEvent, typeof approvalUpdateEventSchema>>,
+  Expect<Proof<ApprovalRefusedEvent, typeof approvalRefusedEventSchema>>,
   Expect<Proof<QuestionOption, typeof questionOptionSchema>>,
   Expect<Proof<QuestionItem, typeof questionItemSchema>>,
   Expect<Proof<QuestionReply, typeof questionReplySchema>>,
