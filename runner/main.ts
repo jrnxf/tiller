@@ -9,7 +9,8 @@
 //   FakeTurn }`. The core then plays it with the fake driver instead of
 //   Claude Code, so a test needs no agent and no account. `"messages": [{
 //   "has": string, "turn": FakeTurn }]` gives another turn to a message that
-//   holds a text: the first one that fits plays.
+//   holds a text: the first one that fits plays. A thread can branch from its
+//   first message, and from each message whose turn has a `run.start`.
 //
 // `runner mcp-bridge` runs the stdio bridge of the tools for threads
 // instead (`mcp-bridge/bridge.ts`), for an ACP agent that takes only stdio.
@@ -304,6 +305,9 @@ async function makeDriver(
       return makeFakeDriver({
         sink,
         script: (request) => fakeTurnOf(script, request),
+        // It keeps no session, so a name is a whole copy.
+        fork: async () => ({ sessionId: crypto.randomUUID() }),
+        dropFork: async () => {},
       })
     }
     if (provider === "codex") {

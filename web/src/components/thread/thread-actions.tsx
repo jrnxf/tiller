@@ -48,6 +48,16 @@ const EditContext = React.createContext<{
   serve: (edit: EditMessage | null) => void
 }>({ edit: null, serve: () => undefined })
 
+/**
+ * The first entry of the thread that a branch can start at, or null while the
+ * agent cannot branch (`can.branch`). Apart from the view, which changes with
+ * each word of an answer.
+ */
+const BranchContext = React.createContext<{
+  from: number | null
+  serve: (from: number | null) => void
+}>({ from: null, serve: () => undefined })
+
 export function ThreadActionsProvider({
   client,
   threadId,
@@ -80,10 +90,17 @@ export function ThreadActionsProvider({
     [],
   )
   const edits = React.useMemo(() => ({ edit, serve }), [edit, serve])
+  const [branchFrom, serveBranch] = React.useState<number | null>(null)
+  const branches = React.useMemo(
+    () => ({ from: branchFrom, serve: serveBranch }),
+    [branchFrom],
+  )
   return (
     <ThreadActionsContext value={value}>
       <FieldEmptyContext value={draft}>
-        <EditContext value={edits}>{children}</EditContext>
+        <EditContext value={edits}>
+          <BranchContext value={branches}>{children}</BranchContext>
+        </EditContext>
       </FieldEmptyContext>
     </ThreadActionsContext>
   )
@@ -107,6 +124,24 @@ export function useReportFieldEmpty(empty: boolean): void {
     report(empty)
     return () => report(false)
   }, [empty, report])
+}
+
+/** Whether the message at this entry can have "Branch from here". */
+export function useCanBranch(entry: number | null): boolean {
+  const { from } = React.use(BranchContext)
+  return from !== null && entry !== null && entry >= from
+}
+
+/**
+ * Tells the messages whether the agent can branch, and after which entry:
+ * `closed` is the last one that came from a deleted thread, or 0.
+ */
+export function useServeBranch(can: boolean, closed: number): void {
+  const { serve } = React.use(BranchContext)
+  React.useLayoutEffect(() => {
+    serve(can ? closed + 1 : null)
+    return () => serve(null)
+  }, [can, closed, serve])
 }
 
 /** What the pencil of a message does, or null for no pencil. */

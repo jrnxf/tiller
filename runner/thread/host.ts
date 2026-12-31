@@ -24,6 +24,7 @@ import {
   type AutomationLinkEvent,
   type AutomationNoteEvent,
   type AutomationQuietEvent,
+  type BranchOf,
   type ChatShowEvent,
   type GitDraft,
   type Command,
@@ -368,6 +369,8 @@ export type ThreadHost = {
    * folder of the thread must stay then, also when the thread is archived.
    */
   working(): boolean
+  /** An approval or a question of the thread waits for the owner. */
+  asksOwner(): boolean
   /** Ends the setup steps and the background tasks: the folder goes next. */
   leaveFolder(): Promise<void>
   /** Runs the setup of the worktree that a deleted thread did not finish. */
@@ -615,6 +618,8 @@ export type ThreadFacts = {
   firstAt: number | null
   /** The automation that sent the first message. */
   startedBy?: { id: string; name: string }
+  /** The thread that it is a branch of. */
+  branchOf?: BranchOf
   /** The place in the list, for `placeOf`. */
   listPlace: PlaceFold
   /** The last `seq` of the log, or 0. */
@@ -735,8 +740,8 @@ type Facts = {
   /** The time of the entry that archived the thread. Null: not archived. */
   archivedAt: number | null
   parent?: string
-  /** The thread is a branch: it uses a folder that is there already. */
-  branched: boolean
+  /** Of a branch, which uses a folder that is there already. Null: no branch. */
+  branchOf: BranchOf | null
   /** The last entry that a branch copied from its first thread, or 0. */
   copied: number
   /** The automation that sent the first message. Null: another sender. */
@@ -853,8 +858,8 @@ function emptyFacts(): Facts {
     provider: "",
     place: {},
     written: null,
-    branched: false,
     copied: 0,
+    branchOf: null,
     askedWork: false,
     turnsDone: 0,
     archived: false,
@@ -953,8 +958,8 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       facts.title = event.title
       facts.parent = event.parent
       if (event.branchOf !== undefined) {
-        facts.branched = true
         facts.copied = event.branchOf.copied
+        facts.branchOf = event.branchOf
         // The owner made the thread, not the automation of the first one.
         facts.origin = null
       }
@@ -1613,7 +1618,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   // then counts as removed, and an unarchive makes it.
   worktreeMade ||=
     ownWorktree !== null &&
-    (facts.branched ||
+    (facts.branchOf !== null ||
       facts.lastRunStart !== undefined ||
       (log?.entries ?? []).some(
         (entry) =>
@@ -1904,7 +1909,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     if (ownWorktree.removedAt !== null) return worktreeGone(ownWorktree)
     // Only the first run makes the worktree. Later, a missing folder was
     // removed, and a new branch from the old base would hide that.
-    if (facts.branched || facts.lastRunStart !== undefined) {
+    if (facts.branchOf !== null || facts.lastRunStart !== undefined) {
       return existsSync(ownWorktree.folder) ? null : worktreeGone(ownWorktree)
     }
     const row = ownWorktree
@@ -1953,9 +1958,26 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   /** The refusal of a step that removes the folder while `other` works there. */
   function folderWorks(other: ThreadHost, then: string): Refusal {
     const { title } = other.facts()
+    const name = `Another thread${title ? ` (${title})` : ""}`
     return {
       code: REFUSAL.turnRunning,
-      message: `Another thread${title ? ` (${title})` : ""} works in the worktree folder of this thread. Wait for it or stop it, then ${then}.`,
+      // A wait for the owner has no end of its own.
+      message: other.asksOwner()
+        ? `${name} waits for your answer in the worktree folder of this thread. Answer it or stop it, then ${then}.`
+        : `${name} works in the worktree folder of this thread. Wait for it or stop it, then ${then}.`,
+    }
+  }
+
+  /** The refusal of git work of the owner in a worktree that was removed. */
+  function folderGone(): Refusal | null {
+    const { folder } = facts.place
+    if (folder === undefined || existsSync(folder)) return null
+    if (ownWorktree === null && facts.place.worktree === undefined) return null
+    // The first run did not make the folder yet.
+    if (ownWorktree?.removedAt === null && !worktreeMade) return null
+    return {
+      code: REFUSAL.worktreeGone,
+      message: `The worktree folder ${folder} is gone. Unarchive the thread that it belongs to, then try again.`,
     }
   }
 
@@ -2200,10 +2222,17 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     const keeps = folderInUse()
     const others = keeps ? [] : await othersIn(row)
     const worker = others.find((other) => other.working())
-    if (worker !== undefined) {
+    // A push runs outside the lane, so the archive did not wait for it.
+    if (worker !== undefined || (!keeps && gitRuns > 0)) {
       const receipt = refused(
         command,
-        folderWorks(worker, "archive the thread"),
+        worker === undefined
+          ? {
+              code: REFUSAL.turnRunning,
+              message:
+                "A push of this thread still runs in its worktree folder. Wait for it, then archive the thread.",
+            }
+          : folderWorks(worker, "archive the thread"),
       )
       keepReceipt(command, receipt)
       return receipt
@@ -3530,7 +3559,11 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       try {
         const waited =
           place.folder !== undefined && (await folderFree(place.folder))
-        return (waited ? untrusted() : null) ?? (await work(command, place))
+        return (
+          (waited ? untrusted() : null) ??
+          folderGone() ??
+          (await work(command, place))
+        )
       } finally {
         gitRuns -= 1
       }
@@ -4767,6 +4800,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       return recovery
     },
     recovered: () => recovery.catch(() => undefined),
+    asksOwner,
     working: () =>
       (!closed || deleting) &&
       (queueState.turn !== null || starting || gitRuns > 0),
@@ -4834,6 +4868,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
               name: facts.origin.name,
             },
           }),
+      ...(facts.branchOf === null ? {} : { branchOf: facts.branchOf }),
       listPlace: facts.listPlace,
       seq: facts.seq,
       workSeq: facts.workSeq,

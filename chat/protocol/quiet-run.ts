@@ -69,8 +69,19 @@ export type QuietFold = {
  * Whether an entry is one that a branch copied from its first thread. Such an
  * entry is no news and no spend of the branch.
  */
-export function isCopied({ copied = 0 }: QuietFold, { seq }: { seq: number }) {
+export function isCopied(
+  { copied = 0 }: Pick<QuietFold, "copied">,
+  { seq }: { seq: number },
+) {
   return seq > 1 && seq <= copied
+}
+
+/** The last `seq` that a branch copied, or 0 for a thread that is none. */
+export function copiedOf(entries: readonly Pick<Entry, "event">[]): number {
+  const start = entries[0]?.event
+  return start?.type === "thread.start"
+    ? ((start as ThreadStartEvent).branchOf?.copied ?? 0)
+    : 0
 }
 
 export const EMPTY_QUIET_FOLD: QuietFold = Object.freeze({
