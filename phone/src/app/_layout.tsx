@@ -75,7 +75,8 @@ export default function Layout() {
   const theme = useColorScheme() === "dark" ? DarkTheme : DefaultTheme
   return (
     <GestureHandlerRootView>
-      <KeyboardProvider>
+      {/* A preload of the keyboard holds the first screen for about 0.2s. */}
+      <KeyboardProvider preload={false}>
         <ThemeProvider value={theme}>
           <Stack
             screenOptions={{
