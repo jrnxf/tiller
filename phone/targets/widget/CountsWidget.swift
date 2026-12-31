@@ -115,7 +115,7 @@ private struct TopRow: View {
       if let time {
         Text(hour(time)).geist(.regular, 11, .caption2).accessibilityLabel("Read at \(hour(time))")
       }
-      Leaf(size: 16)
+      Leaf(size: 16).foregroundStyle(Tone.brand).widgetAccentable()
     }
     .foregroundStyle(Tone.mutedFg)
     .lineLimit(1)
@@ -213,7 +213,8 @@ private struct MachineRow: View {
   var body: some View {
     let (words, tone) = row.words
     HStack(spacing: 7) {
-      Image(systemName: "desktopcomputer").font(.system(size: 12, weight: .medium)).frame(width: 15)
+      Image(systemName: "display").symbolRenderingMode(.monochrome)
+        .font(.system(size: 12, weight: .medium)).frame(width: 15)
         .foregroundStyle(Tone.mutedFg).accessibilityHidden(true)
       Text(row.name).foregroundStyle(Tone.fg)
       Spacer(minLength: 4)

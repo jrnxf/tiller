@@ -88,9 +88,9 @@ private struct LeafShape: Shape {
     arc(128, 128, 96, at(224, 128), at(128, 224), clockwise: true)
     path.closeSubpath()
     return path.applying(
+      // The box of the picture is 256 wide, with 32 free on each side.
       CGAffineTransform(translationX: rect.minX, y: rect.minY)
-        .scaledBy(x: rect.width / 192, y: rect.height / 192)
-        .translatedBy(x: -32, y: -32))
+        .scaledBy(x: rect.width / 256, y: rect.height / 256))
   }
 
   /// The center of a small arc between two points, as SVG draws it.

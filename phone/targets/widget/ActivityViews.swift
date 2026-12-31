@@ -83,7 +83,7 @@ private struct LockScreen: View {
     let state = Shown(context)
     VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 7) {
-        Leaf(size: 16).foregroundStyle(Tone.brand)
+        Leaf(size: 16).foregroundStyle(state.isStale ? Tone.mutedFg : .brand)
         Text(state.name).geist(.medium, 13)
         Spacer(minLength: 8)
         if state.isStale { Text(state.since).geist(.regular, 13).layoutPriority(1) }
