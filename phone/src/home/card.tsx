@@ -231,6 +231,7 @@ function AnswerButton({
   const { guard } = useStage()
   /** `undefined`: no touch, as with VoiceOver, which finds the button itself. */
   const touched = useRef<ListCommand | null | undefined>(undefined)
+  const end = useRef<ReturnType<typeof setTimeout>>(undefined)
   const isOut = state !== null && state.state !== "failed"
   const isMine = isOut && state.choice === choiceOf(command)
   return (
@@ -242,7 +243,14 @@ function AnswerButton({
       busy={isMine}
       disabled={isOut && !isMine}
       onPressIn={() => {
+        clearTimeout(end.current)
         touched.current = guard.isOpen(cardKey) ? command : null
+      }}
+      // The press can come right after this.
+      onPressOut={() => {
+        end.current = setTimeout(() => {
+          touched.current = undefined
+        }, 0)
       }}
       onPress={() => {
         const at = touched.current

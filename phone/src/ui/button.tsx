@@ -32,6 +32,7 @@ export function Button({
   label,
   onPress,
   onPressIn,
+  onPressOut,
   minWidth,
   look = "outline",
   large = false,
@@ -43,6 +44,7 @@ export function Button({
   label: string
   onPress: () => void
   onPressIn?: () => void
+  onPressOut?: () => void
   /** So that a short label still gives a wide target. */
   minWidth?: number
   look?: "primary" | "outline" | "plain"
@@ -65,6 +67,7 @@ export function Button({
       hitSlop={large ? 0 : 4}
       onPress={onPress}
       onPressIn={onPressIn}
+      onPressOut={onPressOut}
       style={[
         styles.box,
         large ? styles.large : styles.small,
