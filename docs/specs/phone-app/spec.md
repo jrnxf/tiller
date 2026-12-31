@@ -117,6 +117,8 @@ The native parts are Swift: the notification extension, the answer to an alert, 
 ### 5.2 Pairing and machines
 
 - The app scans the code that the runner shows today, redeems it, and keeps the credential in the Keychain.
+- A link works too: the owner pastes the https link, or opens `tiller://pair?at=<host>&code=<code>`. The app names the address and asks first. A tapped https link opens the browser, because iOS ties a web link to an app only for a fixed domain.
+- The machines are the sources of one thread list, so Home needs no second merge.
 - The Keychain item opens after the first unlock of the phone, because the answer to an alert reads it on a locked phone. It never leaves this device.
 - Machines lists each runner with its name, its state, its alerts switch and Remove. Remove calls `DELETE /v1/devices/current` first.
 - A 401 clears the saved copy and the outbox of that machine, as in the web app.

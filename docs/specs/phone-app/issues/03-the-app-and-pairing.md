@@ -1,6 +1,6 @@
 # The app and pairing
 
-Status: open.
+Status: done on 2026-12-31, except one point: no camera scanned a real code yet, because the simulator has none. The alerts switch of a machine comes with task 9. `phone/README.md` says how to build and pair.
 
 Wave 3. Spec: [the native phone app](../spec.md).
 
