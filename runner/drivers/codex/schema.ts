@@ -101,6 +101,12 @@ export const tokenUsageNotice = z.looseObject({
   ...onTurn,
   tokenUsage: z.looseObject({ last: breakdown }),
 })
+/** The answer of `thread/backgroundTerminals/list`: the commands that run. */
+export const terminalList = z.looseObject({
+  data: z.array(z.looseObject({ itemId: z.string(), processId: z.string() })),
+  nextCursor: z.string().nullish(),
+})
+export const terminalEnd = z.looseObject({ terminated: z.boolean() })
 export const errorNotice = z.looseObject({
   ...onTurn,
   error: z.looseObject({ message: z.string() }),

@@ -26,6 +26,7 @@ import { toolCallsOf } from "../fake-tool-call"
 import { calledAs, startFakeToolServer, turnTools } from "../fake-tool-server"
 import { holdsDataFolder, makeCodexDriver, type Timers } from "./driver"
 import {
+  commandPidsOf,
   makeFakeCodex,
   openTurnsOf,
   receivedBy,
@@ -173,6 +174,11 @@ const startTurn = (turn: string, after: unknown[] = []): FakeCodexStep => ({
   result: { turn: turnOf(turn) },
   after,
 })
+// Codex keeps no command of these scripts after the interrupt.
+const noTerminals: FakeCodexStep = {
+  method: "thread/backgroundTerminals/list",
+  result: { data: [] },
+}
 const interruptTurn = (turn: string): FakeCodexStep => ({
   method: "turn/interrupt",
   result: {},
@@ -227,6 +233,7 @@ function scriptOf(scenario: DriverScenario): FakeCodexStep[] {
         startTurn("t1", [...heldCommand("t1"), commandApproval("t1")]),
         { reply: { id: 50, result: { decision: "cancel" } } },
         interruptTurn("t1"),
+        noTerminals,
       ]
     case "resume":
       return [...boot("resume"), startTurn("t1", answer("t1", "Back."))]
@@ -248,6 +255,7 @@ function scriptOf(scenario: DriverScenario): FakeCodexStep[] {
           ],
         },
         interruptTurn("t1"),
+        noTerminals,
       ]
   }
 }
@@ -272,6 +280,13 @@ function make(
   })
   drivers.push(driver)
   return { driver, clock, dir }
+}
+
+/** Whether the process runs. A zombie has ended. */
+function runs(pid: number) {
+  const { stdout } = spawnSync("ps", ["-o", "stat=", "-p", String(pid)])
+  const stat = stdout.toString().trim()
+  return stat !== "" && !stat.startsWith("Z")
 }
 
 // Resolves when the fake app-server reported a Codex turn open.
@@ -389,6 +404,7 @@ test("a stop leaves a Codex turn that writes after its result", async () => {
           turnCompleted("t1"),
         ],
       },
+      noTerminals,
       startTurn("t2", answer("t2", "Hi.")),
     ],
     {
@@ -427,6 +443,81 @@ test("a stop leaves a Codex turn that writes after its result", async () => {
     kind: "tool",
     status: "stopped",
   })
+})
+
+// Bug: the page says "stopped" for a command that runs on, as Codex keeps a
+// command after an interrupt. With no answer to the list, Codex ends, and its
+// command must not outlive it. A command of an earlier turn stays.
+test.each([
+  ["Codex ends it", true],
+  ["Codex cannot end it", false],
+])("a stop leaves a Codex command running: %s", async (_, can) => {
+  const running: boolean[] = []
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const terminal = (itemId: string, processId: string) => ({
+    itemId,
+    processId,
+  })
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        item("started", "t1", command("c0", "inProgress")),
+        turnCompleted("t1"),
+      ]),
+      { ...startTurn("t2", heldCommand("t2")), command: "start" },
+      interruptTurn("t2"),
+      {
+        method: "thread/backgroundTerminals/list",
+        ...(can
+          ? { result: { data: [terminal("c0", "7"), terminal("c1", "8")] } }
+          : { error: { code: -32600, message: "unknown variant" } }),
+      },
+      {
+        method: "thread/backgroundTerminals/terminate",
+        command: "end",
+        result: { terminated: true },
+        after: [item("completed", "t2", command("c1", "failed", "", -1))],
+      },
+      ...(can ? [] : boot("resume")),
+      startTurn("t3", answer("t3", "Back.")),
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (turn === "turn-2" && event.type === "tool.input") held()
+      },
+      ended(turn, outcome) {
+        if (turn === "turn-2") running.push(...commandPidsOf(dir).map(runs))
+        record.sink.ended(turn, outcome)
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Start the server."))
+  await record.ended("turn-1")
+  await driver.start("turn-2", draft("d2", "Run the check."))
+  await still
+  expect(commandPidsOf(dir).map(runs)).toEqual([true, true])
+  await driver.stop("turn-2")
+
+  // Both ended before the page could say "stopped".
+  expect(running).toEqual([false, false])
+  expect(record.eventsOf("turn-2").at(-1)).toMatchObject({
+    type: "step.end",
+    status: "stopped",
+  })
+  const ends = receivedBy(dir).filter(
+    ({ method }) => method === "thread/backgroundTerminals/terminate",
+  )
+  expect(ends.map((one) => one.params)).toEqual(
+    can ? [{ threadId: thread, processId: "8" }] : [],
+  )
+  await driver.start("turn-3", draft("d3", "Go on."))
+  expect((await record.ended("turn-3")).result.text).toBe("Back.")
 })
 
 // Bug: the kept process never ends, so each thread that ever ran holds a
@@ -757,6 +848,7 @@ test("a Codex command that the owner denies still runs", async () => {
       },
       { reply: { id: 51, result: { decision: "cancel" } } },
       interruptTurn("t1"),
+      noTerminals,
     ],
     record.sink,
   )

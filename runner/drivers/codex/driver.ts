@@ -51,6 +51,7 @@ import {
   SECRET_LINE,
   UNFIT_QUESTION_LINE,
 } from "./asks"
+import { endCommands } from "./commands"
 import {
   codexServerName,
   makeCodexMap,
@@ -61,6 +62,8 @@ import {
 import { startCodex } from "./rpc"
 import {
   rateLimitSnapshot,
+  terminalEnd,
+  terminalList,
   threadOpened,
   turnNotice,
   turnStarted,
@@ -72,6 +75,7 @@ import type {
   ResultEvent,
   TokenCounts,
 } from "@jrnxf/tiller/chat/protocol"
+import type { z } from "zod"
 
 import type { AgentLimits } from "../../limits"
 import type { ThreadSettings } from "../../thread/host"
@@ -184,14 +188,19 @@ type Proc = {
   threadId: string | null
   /** The tool servers that Codex got as it opened the thread (`servedKey`). */
   served: string
-  /** The commands that run, by item id. One can outlive its turn. */
-  commands: Set<string>
+  /**
+   * The commands that run, by item id, each with the id of the Codex turn
+   * that started it. One can outlive its turn.
+   */
+  commands: Map<string, string>
   model: string
   /** The settings that Codex holds for the thread. */
   applied: CodexOptions
   /** The last turn that used it. */
   owner: string
   gone: boolean
+  /** The processes of its commands that did not end with it (`kill`). */
+  stuck: Promise<number[]>
   /** Resolves when the driver handled the exit. */
   handled: Promise<void>
   /** The temp folder of the process (`makeTemp`). */
@@ -217,6 +226,8 @@ type Turn = {
   proc: Proc | null
   /** The id of the Codex turn, once Codex gave it. */
   codexTurn: string | null
+  /** Codex ended the turn, and the driver ends the commands that it left. */
+  ending: boolean
   /** True once `turn/start` went out. */
   requested: boolean
   /** The notifications of a turn that came before Codex named the turn. */
@@ -663,17 +674,85 @@ export function makeCodexDriver(
       .catch(() => undefined)
   }
 
+  // Ends the process of Codex and each process under it. A command has a
+  // group of its own, so it runs on when only the group of Codex ends. The
+  // tree must be read before Codex dies: its children then move to init.
+  async function kill(p: Proc) {
+    p.stuck = endProcessGroup(p.pid, {
+      since: p.since,
+      until: Date.now(),
+      ...(config.records === undefined ? {} : { records: config.records }),
+    }).then(
+      (left) => left.filter((pid) => pid !== p.pid),
+      () => [],
+    )
+    await p.stuck
+    await p.rpc.close()
+  }
+
+  // A turn that does not end in time ends with its process.
+  function limitEnd(turn: Turn) {
+    timers.clear(turn.stopTimer)
+    turn.stopTimer = timers.set(() => {
+      const p = turn.proc ?? proc
+      if (!turn.finished && p !== null) void kill(p)
+    }, stopGraceMs)
+  }
+
   // Stops a turn: each open request of Codex gets its cancel, then the
-  // interrupt goes out. A process that does not end the turn in time ends.
+  // interrupt goes out.
   function halt(turn: Turn) {
     if (turn.stopped) return
     turn.stopped = true
     cancelAsks(turn)
     interrupt(turn)
-    turn.stopTimer = timers.set(() => {
-      const p = turn.proc ?? proc
-      if (!turn.finished && p !== null) void p.rpc.close()
-    }, stopGraceMs)
+    limitEnd(turn)
+  }
+
+  /** The commands of the turn that still run, by item id. */
+  function commandsOf(turn: Turn, p: Proc): Set<string> {
+    const ids = [...p.commands].filter(([, from]) => from === turn.codexTurn)
+    return new Set(ids.map(([id]) => id))
+  }
+
+  // Ends the commands of a turn that Codex interrupted: Codex leaves them on.
+  // A command of an earlier turn stays, as in Codex CLI and Claude Code: the
+  // agent left it in the background, and the owner stops only this turn.
+  async function endCommandsOf(turn: Turn, p: Proc) {
+    const { threadId } = p
+    const terminate = async () => {
+      const mine = commandsOf(turn, p)
+      let ended = 0
+      let cursor: string | null = null
+      do {
+        const page: z.infer<typeof terminalList> = await p.rpc.read(
+          "thread/backgroundTerminals/list",
+          { threadId, ...(cursor === null ? {} : { cursor }) },
+          terminalList,
+        )
+        cursor = page.nextCursor ?? null
+        for (const { itemId, processId } of page.data) {
+          if (!mine.has(itemId)) continue
+          const { terminated } = await p.rpc.read(
+            "thread/backgroundTerminals/terminate",
+            { threadId, processId },
+            terminalEnd,
+          )
+          if (terminated) ended += 1
+        }
+      } while (cursor !== null)
+      return ended
+    }
+    try {
+      await endCommands(p.pid, terminate, () => turn.finished || p.gone)
+      for (const id of commandsOf(turn, p)) p.commands.delete(id)
+    } catch (error) {
+      // A Codex with no such call. Its commands end with it, and the next
+      // turn resumes the thread in a new process.
+      if (p.gone) return
+      log(`runner: ended Codex to stop its commands (${messageOf(error)})`)
+      await kill(p)
+    }
   }
 
   // The id comes only from the answer of `turn/start` or a `turn/started`
@@ -691,11 +770,12 @@ export function makeCodexDriver(
 
   // A notification of a turn, once the driver knows the Codex turn id.
   function onTurn(turn: Turn, method: string, params: unknown) {
-    if (turn.finished) return
+    // The end of a command that the driver ends reads as a failure of it.
+    if (turn.finished || turn.ending) return
     if (method === "turn/started" || method === "turn/completed") {
       const one = turnNotice.safeParse(params)
       if (!one.success || one.data.turn.id !== turn.codexTurn) return
-      if (method === "turn/completed") complete(turn, one.data.turn)
+      if (method === "turn/completed") ended(turn, one.data.turn)
       return
     }
     const turnId = (params as { turnId?: unknown } | undefined)?.turnId
@@ -703,10 +783,26 @@ export function makeCodexDriver(
     emit(turn, map.notification(method, params) ?? [])
   }
 
-  function complete(
-    turn: Turn,
-    codex: { status: string; error?: { message: string } | null },
-  ) {
+  type CodexEnd = { status: string; error?: { message: string } | null }
+
+  // The page says "stopped" for each open command of a turn that was cut, so
+  // the turn ends only when they ended.
+  function ended(turn: Turn, codex: CodexEnd) {
+    const p = turn.proc
+    const cut = turn.stopped || codex.status === "interrupted"
+    if (!cut || p === null || p.gone || commandsOf(turn, p).size === 0) {
+      complete(turn, codex)
+      return
+    }
+    turn.ending = true
+    if (!turn.stopped) limitEnd(turn)
+    void endCommandsOf(turn, p).then(() => {
+      // The exit of a process that ended ends its turn.
+      if (!turn.finished && !p.gone) complete(turn, codex)
+    })
+  }
+
+  function complete(turn: Turn, codex: CodexEnd) {
     if (codex.status === "completed") {
       emit(turn, map.close("dropped"))
       save()
@@ -965,8 +1061,9 @@ export function makeCodexDriver(
     if (method !== "item/started" && method !== "item/completed") return
     const one = itemNotice.safeParse(params)
     if (!one.success || one.data.item.type !== "commandExecution") return
-    if (method === "item/started") p.commands.add(one.data.item.id)
-    else p.commands.delete(one.data.item.id)
+    const { id } = one.data.item
+    if (method === "item/started") p.commands.set(id, one.data.turnId)
+    else p.commands.delete(id)
   }
 
   function handle(
@@ -1051,6 +1148,12 @@ export function makeCodexDriver(
     sink.exited(p.owner, p.pid, { at, gone: left.length === 0 })
     const turn = turnOn(p)
     if (turn === null) return
+    const stuck = await p.stuck
+    if (stuck.length > 0) {
+      const line = `Codex left a process that did not end: ${stuck.join(", ")}.`
+      emit(turn, map.close("error"))
+      notice(turn, "stop", line)
+    }
     emit(turn, map.close(turn.stopped ? "stopped" : "error"))
     save()
     finish(
@@ -1072,6 +1175,8 @@ export function makeCodexDriver(
     const temp = await makeTemp()
     const env = { ...process.env, TMPDIR: temp.path }
     let rpc: Rpc
+    // Before the start of the process, at whole seconds, as `ps` gives it.
+    const since = Math.floor(Date.now() / 1_000) * 1_000
     try {
       rpc = startCodex(config.path, {
         cwd: config.cwd,
@@ -1093,14 +1198,15 @@ export function makeCodexDriver(
     const started: Proc = {
       rpc,
       pid: rpc.pid,
-      since: Date.now(),
+      since,
       threadId: null,
       served: servedKey(config.threadTools),
-      commands: new Set(),
+      commands: new Map(),
       model: "",
       applied: { ...turn.options },
       owner: turn.id,
       gone: false,
+      stuck: Promise.resolve([]),
       handled: Promise.resolve(),
       temp,
     }
@@ -1110,7 +1216,10 @@ export function makeCodexDriver(
     sink.process(turn.id, started.pid)
     const startup = timers.set(() => void rpc.close(), startupMs)
     try {
-      const { refused, limits } = await checkCodex(rpc)
+      // `thread/backgroundTerminals/*` needs the capability.
+      const { refused, limits } = await checkCodex(rpc, {
+        experimentalApi: true,
+      })
       started.limits = limits
       if (refused !== null) throw new Error(refused.reason)
       const { model, mode } = turn.options
@@ -1246,6 +1355,7 @@ export function makeCodexDriver(
       finished: false,
       proc: null,
       codexTurn: null,
+      ending: false,
       requested: false,
       early: [],
       error: null,
