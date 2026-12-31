@@ -15,15 +15,19 @@ const TICK_MS = 15_000
 /** Each machine with the state of its connection. */
 export function useMachineViews(): MachineView[] {
   const facts = useMachines()
-  const { sources } = useSyncExternalStore(threads.subscribe, threads.snapshot)
+  const lists = useSyncExternalStore(threads.subscribe, threads.snapshot)
   const now = useNow()
   return facts.map((machine) => {
-    const source = sources.find(({ config }) => config.key === machine.key)
+    const source = lists.find(({ key }) => key === machine.key)?.source
     const state = machineState(machine, source)
     return {
       ...machine,
       state,
-      words: stateWords(state, threads.heardAt(machine.key), now),
+      words: stateWords(
+        state,
+        threads.of(machine.key)?.heardAt(machine.key) ?? null,
+        now,
+      ),
     }
   })
 }

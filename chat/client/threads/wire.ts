@@ -15,6 +15,8 @@ import {
   sourceInfoSchema,
   threadSummarySchema,
   type ArchivedFilter,
+  type Command,
+  type Receipt,
   type RunnerReason,
   type SearchAnswer,
   type SourceInfo,
@@ -343,21 +345,25 @@ export type RowCommand =
   | { type: "thread.delete" }
 
 /**
- * Sends one command to a thread: `POST /v1/threads/:thread/commands`, with a
- * new command id. A refused receipt throws, with the words of the runner.
+ * Sends one command to a thread: `POST /v1/threads/:thread/commands`. The same
+ * command with the same id can go again: the runner gives its first receipt.
  */
-export async function sendRowCommand(
+export async function sendThreadCommand(
   fetch: Fetch,
   base: string,
-  thread: string,
-  command: RowCommand,
-): Promise<void> {
+  command: Command,
+  signal?: AbortSignal,
+): Promise<Receipt> {
   const response = await fetch(
-    sourceUrl(base, `/v1/threads/${encodeURIComponent(thread)}/commands`),
+    sourceUrl(
+      base,
+      `/v1/threads/${encodeURIComponent(command.thread)}/commands`,
+    ),
     {
       method: "POST",
       headers: headers({ "content-type": "application/json" }),
-      body: JSON.stringify({ id: crypto.randomUUID(), thread, ...command }),
+      body: JSON.stringify(command),
+      ...(signal === undefined ? {} : { signal }),
     },
   )
   if (!response.ok) throw await refusal(response)
@@ -365,11 +371,22 @@ export async function sendRowCommand(
   if (!answer.success) {
     throw new SourceError(200, "receipt_invalid", "The source gave no receipt.")
   }
-  if (answer.data.state === "refused") {
-    throw new SourceError(
-      200,
-      answer.data.reason.code,
-      answer.data.reason.message,
-    )
+  return answer.data
+}
+
+/** Sends a command of the row menu. A refused receipt throws its words. */
+export async function sendRowCommand(
+  fetch: Fetch,
+  base: string,
+  thread: string,
+  command: RowCommand,
+): Promise<void> {
+  const receipt = await sendThreadCommand(fetch, base, {
+    id: crypto.randomUUID(),
+    thread,
+    ...command,
+  })
+  if (receipt.state === "refused") {
+    throw new SourceError(200, receipt.reason.code, receipt.reason.message)
   }
 }

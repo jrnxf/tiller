@@ -3,8 +3,8 @@
 // order. The shared rule of the sections gives the group, so the phone says
 // what the sidebar says. A child has a row of its own, in the group of its
 // parent. The card of "Needs you" names its kind and its actions.
-import { needsRowsOf } from "./list-rows"
-import { sectionsOf, threadsOfTree } from "./sections"
+import { byNeed, needsRowsOf } from "./list-rows"
+import { placedSectionsOf, threadsOfTree } from "./sections"
 
 import type { ThreadSection } from "../../protocol"
 import type { OwnerAction, OwnerLabel } from "../owner-label"
@@ -22,13 +22,37 @@ export function phoneGroupsOf(
   needsYou: ReadonlySet<string>,
   now: number,
 ): PhoneGroups {
-  const sections = sectionsOf(threads, { needsYou, now })
+  return mergedPhoneGroups([{ threads, needsYou }], now)
+}
+
+/**
+ * The groups of several lists in one order. Each list keeps its own ids, so
+ * two machines can have a thread with the same id, and both show.
+ */
+export function mergedPhoneGroups(
+  lists: readonly {
+    threads: readonly ListThread[]
+    needsYou: ReadonlySet<string>
+  }[],
+  now: number,
+): PhoneGroups {
+  const placed = lists.map(({ threads, needsYou }) => ({
+    needsYou,
+    sections: placedSectionsOf(threads, { needsYou, now }),
+  }))
   const rows = (section: ThreadSection) =>
-    sections[section]
-      .flatMap(threadsOfTree)
-      .filter(({ summary }) => !needsYou.has(summary.id))
+    placed
+      .flatMap(({ needsYou, sections }) =>
+        sections[section].map(({ node, at }) => ({ node, at, needsYou })),
+      )
+      .toSorted((a, b) => b.at - a.at)
+      .flatMap(({ node, needsYou }) =>
+        threadsOfTree(node).filter(({ summary }) => !needsYou.has(summary.id)),
+      )
   return {
-    needsYou: needsRowsOf(threads, needsYou, now),
+    needsYou: lists
+      .flatMap(({ threads, needsYou }) => needsRowsOf(threads, needsYou, now))
+      .toSorted(byNeed(now)),
     active: rows("active"),
     working: rows("working"),
     snoozed: rows("snoozed"),

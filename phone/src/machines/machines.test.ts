@@ -55,7 +55,7 @@ test("a 401 clears the credential of that machine, and it gets no request more",
     (request) => (request.includes(STUDIO) ? signedOut() : Response.json([])),
     [record(STUDIO, "studio"), record(LAPTOP, "laptop")],
   )
-  const studio = machines.at(STUDIO)
+  const studio = machines.open().find(({ url }) => url === STUDIO)
   await studio?.fetch(`${STUDIO}/v1/threads`)
   expect((await studio?.fetch(`${STUDIO}/v1/threads`))?.status).toBe(401)
   expect(sent).toEqual([`GET ${STUDIO}/v1/threads`])

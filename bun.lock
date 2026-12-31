@@ -89,6 +89,7 @@
       "dependencies": {
         "@expo-google-fonts/geist": "0.4.2",
         "@expo-google-fonts/geist-mono": "0.4.3",
+        "@legendapp/list": "3.10.0",
         "core-js": "3.52.0",
         "expo": "58.1.5",
         "expo-camera": "58.0.15",
@@ -440,6 +441,8 @@
     "@jrnxf/tiller-desktop": ["@jrnxf/tiller-desktop@workspace:desktop"],
 
     "@jrnxf/tiller-phone": ["@jrnxf/tiller-phone@workspace:phone"],
+
+    "@legendapp/list": ["@legendapp/list@3.10.0", "", { "dependencies": { "use-sync-external-store": "^1.5.0" }, "peerDependencies": { "react": "*", "react-dom": "*", "react-native": "*" }, "optionalPeers": ["react-dom", "react-native"] }, "sha512-bGeLzFu1JCxnTcn0JoqWxXL5E1KCzJJaP5RRO+p7iRaS3N7e/eW1HL+J/Nelj5LeQn8T7u9LQqFesEJJpbKdXw=="],
 
     "@malept/cross-spawn-promise": ["@malept/cross-spawn-promise@2.0.0", "", { "dependencies": { "cross-spawn": "^7.0.1" } }, "sha512-1DpKU0Z5ThltBwjNySMC14g0CkbyhCaz9FkhxqNsZI6uAPJXFS8cMXlBKo26FJ8ZuW6S9GCMcR9IO5k2X5/9Fg=="],
 

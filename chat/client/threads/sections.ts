@@ -13,6 +13,9 @@ export function threadsOfTree(node: TreeNode): [ListThread, ...ListThread[]] {
   return [node.thread, ...node.children.flatMap(threadsOfTree)]
 }
 
+/** A tree with the value that places it in its section, the largest first. */
+export type PlacedTree = { node: TreeNode; at: number }
+
 /**
  * The trees of the threads by section. "Active" and "working" go newest
  * first, "snoozed" goes by the next one to wake, and "settled" goes by the
@@ -22,12 +25,28 @@ export function sectionsOf(
   threads: readonly ListThread[],
   context: { needsYou: ReadonlySet<string>; now: number },
 ): ThreadSections {
+  const sections = placedSectionsOf(threads, context)
+  const nodes = (section: ThreadSection) =>
+    sections[section].map(({ node }) => node)
+  return {
+    active: nodes("active"),
+    working: nodes("working"),
+    snoozed: nodes("snoozed"),
+    settled: nodes("settled"),
+  }
+}
+
+/** The same, with the place of each tree, to merge the lists of machines. */
+export function placedSectionsOf(
+  threads: readonly ListThread[],
+  context: { needsYou: ReadonlySet<string>; now: number },
+): Record<ThreadSection, PlacedTree[]> {
   const { needsYou, now } = context
   const inputOf = (thread: ListThread): SectionInput => ({
     summary: thread.summary,
     needs: needsYou.has(thread.summary.id),
   })
-  const sections: Record<ThreadSection, { node: TreeNode; at: number }[]> = {
+  const sections: Record<ThreadSection, PlacedTree[]> = {
     active: [],
     working: [],
     snoozed: [],
@@ -52,7 +71,7 @@ export function sectionsOf(
     sections[section].push({ node, at: timeOf() })
   }
   const placed = (section: ThreadSection) =>
-    sections[section].toSorted((a, b) => b.at - a.at).map(({ node }) => node)
+    sections[section].toSorted((a, b) => b.at - a.at)
   return {
     active: placed("active"),
     working: placed("working"),

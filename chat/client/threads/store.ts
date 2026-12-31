@@ -1200,6 +1200,12 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         },
         { once: true },
       )
+      // A list that starts again (the phone came to the front) has no stream
+      // yet, so a source that was open before connects again.
+      for (const [key, { connection }] of states) {
+        if (connection === "open") setState(key, { connection: "connecting" })
+      }
+      changed()
       // A view that opened before the start follows now.
       if (archivedViews > 0) startArchived()
       await Promise.all(configs.map((config) => startSource(config)))

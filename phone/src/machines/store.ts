@@ -53,8 +53,6 @@ export type Machines = {
   all(): readonly MachineFacts[]
   /** The machines that this phone can ask. The value is stable. */
   open(): readonly OpenMachine[]
-  /** The open machine at the origin of a URL. */
-  at(url: string): OpenMachine | null
   subscribe(listener: () => void): () => void
   /** Reads the Keychain again after a start on a locked phone. */
   wake(): void
@@ -185,10 +183,6 @@ export function createMachines({
   return {
     all: () => facts,
     open: () => reachable,
-    at(url) {
-      const { origin } = new URL(url)
-      return reachable.find((machine) => machine.url === origin) ?? null
-    },
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
