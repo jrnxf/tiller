@@ -1,8 +1,17 @@
-import { PROTOCOL_VERSION } from "@jrnxf/tiller/chat/protocol"
+import { initialThreadLog } from "@jrnxf/tiller/chat/client"
+import { formatCursor, PROTOCOL_VERSION } from "@jrnxf/tiller/chat/protocol"
 import { expect, test } from "bun:test"
 
+import { createCopies } from "./copies"
 import { readAppLink, readTarget } from "./link"
 import { createPairing } from "./pairing"
+import {
+  join,
+  readdirSync,
+  readFileSync,
+  summary,
+  testPhone,
+} from "./phone.fixtures"
 import { createMachines, type PairedMachine } from "./store"
 
 import type { Fetch } from "@jrnxf/tiller/chat/client"
@@ -23,6 +32,7 @@ const record = (url: string, runner: string): PairedMachine => ({
 function phone(
   answer: (request: string) => Response | null,
   kept: PairedMachine[] = [],
+  files = testPhone(),
 ) {
   const items = new Map(kept.map((one) => [one.runner, JSON.stringify(one)]))
   const sent: string[] = []
@@ -38,9 +48,21 @@ function phone(
     save: (runner: string, value: string) => void items.set(runner, value),
     remove: (runner: string) => void items.delete(runner),
   }
-  const machines = createMachines({ vault, send })
+  const machines = createMachines({
+    vault,
+    send,
+    copies: createCopies(files.start()),
+  })
   const pairing = createPairing({ machines, send, phoneName: "iPhone" })
   return { items, sent, machines, pairing }
+}
+
+async function until(isSo: () => Promise<boolean>) {
+  for (let tries = 0; tries < 200; tries += 1) {
+    if (await isSo()) return
+    await Bun.sleep(10)
+  }
+  throw new Error("It did not come.")
 }
 
 const versions = () =>
@@ -70,6 +92,130 @@ test("a 401 clears the credential of that machine, and it gets no request more",
   expect(machines.open().map(({ runner }) => runner)).toEqual(["laptop"])
   expect(machines.all().map(({ signedOut: out }) => out)).toEqual([false, true])
 })
+
+const message = (runner: string) => ({
+  kind: "command" as const,
+  command: {
+    type: "message.send" as const,
+    id: crypto.randomUUID(),
+    thread: "00000000-0000-4000-8000-000000000001",
+    draft: { id: crypto.randomUUID(), text: `Words for ${runner}` },
+    how: "auto" as const,
+  },
+})
+const info = { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION }
+
+// The bug: a phone that its owner removed on the machine still holds the words
+// of its threads, or another machine loses the messages that wait for it.
+test("a 401 clears the copy and the outbox of that machine only", async () => {
+  const files = testPhone()
+  const { machines } = phone(
+    (request) => (request.includes(STUDIO) ? signedOut() : null),
+    [record(STUDIO, "studio"), record(LAPTOP, "laptop")],
+    files,
+  )
+  const [studio, laptop] = ["studio", "laptop"].map((name) =>
+    machines.open().find(({ runner }) => runner === name),
+  )
+  if (studio === undefined || laptop === undefined) throw new Error("Not open.")
+  const thread = "00000000-0000-4000-8000-000000000001"
+  const logOf = (name: string) => ({
+    ...initialThreadLog(),
+    cursor: formatCursor({ log: "log-1", seq: 1 }),
+    entries: [
+      {
+        seq: 1,
+        at: 1,
+        turn: null,
+        event: { type: "user.message" as const, text: `Log of ${name}` },
+      },
+    ],
+  })
+  for (const one of [studio, laptop]) {
+    await one.saved.saveList(
+      { kind: "runner", id: one.runner, name: one.runner, versions: info },
+      [summary({ id: thread })],
+      1,
+    )
+    const copy = one.saved.follow(thread)
+    copy.keep(logOf(one.runner), 1)
+    copy.stop()
+    one.facts.keep(`Facts of ${one.runner}`)
+    await until(async () => (await one.saved.read(thread)) !== null)
+  }
+  void laptop.outbox.send(message("laptop"), "laptop")
+  await studio.outbox.send(message("studio"), "studio").catch(() => undefined)
+  await studio.fetch(`${STUDIO}/v1/threads`)
+
+  // No file has the words, not even in a part that SQLite does not use.
+  const holds = (text: string) =>
+    readdirSync(files.dir).some((file) =>
+      readFileSync(join(files.dir, file)).includes(text),
+    )
+  expect(holds("Log of laptop")).toBe(true)
+  await until(async () =>
+    ["Log of studio", "Words for studio", "Facts of studio"].every(
+      (text) => !holds(text),
+    ),
+  )
+
+  // What a restart of the app finds.
+  const copies = createCopies(files.start())
+  const fetch: Fetch = () => Promise.reject(new TypeError("Off."))
+  const read = async (url: string) => {
+    const { outbox, saved, facts } = copies.open({
+      url,
+      fetch,
+      onSignedOut: () => undefined,
+    })
+    await outbox.ready
+    return [
+      outbox.snapshot().rows.length,
+      (await saved.read(thread)) !== null,
+      facts.read(),
+    ]
+  }
+  await until(async () => (await read(STUDIO)).join() === "0,false,")
+  expect(await read(LAPTOP)).toEqual([1, true, "Facts of laptop"])
+})
+
+// The bug: a message for the older machine at an address goes to the new one.
+test("a phone pairs with no machine while the messages of the old one stay", async () => {
+  const files = testPhone()
+  const { machines, items, sent, pairing } = phone(
+    (request) => {
+      if (request.endsWith("/v1/pair/versions")) {
+        return Response.json({ versions: info })
+      }
+      if (request.endsWith("/v1/pair/redeem")) {
+        return Response.json({ id: "phone-1", credential: "bearer-1" })
+      }
+      return request.startsWith("DELETE")
+        ? new Response(null, { status: 204 })
+        : infoOf("laptop")
+    },
+    [],
+    files,
+  )
+  const old = createCopies(files.start()).open({
+    url: STUDIO,
+    fetch: () => Promise.reject(new TypeError("Off.")),
+    onSignedOut: () => undefined,
+  })
+  void old.outbox.send(message("studio"), "studio")
+  await old.outbox.ready
+  old.outbox.close()
+  {
+    using _ = files.fail("write")
+    expect(await pairing.pair({ origin: STUDIO, code: CODE })).toMatchObject({
+      ok: false,
+      problem: { why: "old-messages" },
+    })
+  }
+  expect(items.size).toBe(0)
+  expect(machines.open()).toEqual([])
+  expect(sent.at(-1)).toBe(`DELETE ${STUDIO}/v1/devices/current`)
+}, 15_000)
 
 // The bug: the camera reports one code twice, the second redeem fails, and the
 // screen says that a pairing that works did not work.

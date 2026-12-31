@@ -7,21 +7,24 @@ import {
   localDay,
   mergedPhoneGroups,
   RECONNECTING_AFTER_MS,
+  repositoryLabel,
   searchThreads,
   seenSeqOf,
   shortDay,
   type ListThread,
   type OpenCard,
 } from "@jrnxf/tiller/chat/client"
-import { isSettled } from "@jrnxf/tiller/chat/protocol"
+import { isSettled, plainLinks, plainTitle } from "@jrnxf/tiller/chat/protocol"
 
 import { machineState, type MachineState } from "../machines/words"
 
 import type { MachineFacts } from "../machines/store"
 import type { MachineThreads } from "../machines/threads"
+import type { WaitingThread } from "../machines/waiting"
 
 export type HomeSection =
   | "needs-you"
+  | "waiting"
   | "active"
   | "working"
   | "snoozed"
@@ -35,11 +38,13 @@ export type HomeMachine = {
   name: string
   /** It does not answer, so its threads are old and take no command. */
   isOff: boolean
+  /** It is off because it does not answer, and not for the owner to repair. */
+  isAway: boolean
   /** Each machine is off. The line over the list says it for all cards. */
   isEachOff: boolean
   /** The words for a machine that is off. */
   offWords: string
-  /** When it last gave a byte in this run. Only for one that is off. */
+  /** When its threads were last in step. Only for one that is off. */
   heardAt: number | null
 }
 
@@ -55,6 +60,19 @@ export type ThreadItem = {
   isLast: boolean
 }
 
+/** A new thread that waits on this phone for its machine. */
+export type WaitingItem = {
+  kind: "waiting"
+  key: string
+  machine: HomeMachine
+  thread: string
+  title: string
+  /** Its repository, or null with no project. */
+  place: string | null
+  state: string
+  isRefused: boolean
+}
+
 export type HomeItem =
   | { kind: "banner"; key: string; text: string }
   | {
@@ -65,6 +83,7 @@ export type HomeItem =
       count: number
     }
   | ThreadItem
+  | WaitingItem
   | { kind: "more"; key: string; left: number }
   | { kind: "none"; key: string; title: string; text: string }
   | { kind: "skeleton"; key: string }
@@ -95,7 +114,7 @@ const namesOf = (machines: readonly HomeMachine[]) => {
   return names.length === 0 ? last : `${names.join(", ")} and ${last}`
 }
 
-/** `heardAt`: when the machine last gave a byte in this run, or null. */
+/** `heardAt`: when its threads were last in step (`readAt`), or null. */
 export function homeMachine(
   machine: MachineFacts,
   source: MachineThreads["source"],
@@ -119,30 +138,45 @@ export function homeMachine(
     url: machine.url,
     name: machine.name,
     isOff,
+    isAway: isOff && state === "away",
     isEachOff: false,
     offWords: offWords(machine.name, state),
     heardAt: isOff ? heardAt : null,
   }
 }
 
-const copyOf = (at: number | null, whose: string) =>
-  at === null ? "" : ` You read ${whose} copy of ${clockTime(new Date(at))}.`
+/** The time of a saved copy. One of another day names the day too. */
+export function copyTime(at: number, now: number): string {
+  const day = new Date(at)
+  const today = new Date(now)
+  return localDay(day) === localDay(today)
+    ? clockTime(day)
+    : `${shortDay(day, today)}, ${clockTime(day)}`
+}
+
+/** What the owner reads while a machine is off. */
+export const copyText = (at: number | null, whose: string, now: number) =>
+  at === null ? "" : ` You read ${whose} saved copy of ${copyTime(at, now)}.`
 
 /** The line over the list, or null while each machine answers. */
-export function bannerText(machines: readonly HomeMachine[]): string | null {
+export function bannerText(
+  machines: readonly HomeMachine[],
+  now: number,
+): string | null {
   const off = machines.filter(({ isOff }) => isOff)
   const [first] = off
   if (first === undefined) return null
-  if (off.length === 1)
-    return `${first.offWords}${copyOf(first.heardAt, "its")}`
   // An update, or a new pairing, is for the owner to do, so each line stays.
-  if (off.some((one) => one.offWords !== offWords(one.name, "away"))) {
+  if (off.length > 1 && off.some(({ isAway }) => !isAway)) {
     return off.map((one) => one.offWords).join(" ")
   }
-  if (off.length === machines.length) {
+  if (off.length === machines.length && first.isAway) {
     const times = off.flatMap(({ heardAt }) => heardAt ?? [])
     const oldest = times.length === off.length ? Math.min(...times) : null
-    return `No machine answers.${copyOf(oldest, "the")}`
+    return `No connection.${copyText(oldest, "the", now)}`
+  }
+  if (off.length === 1) {
+    return `${first.offWords}${copyText(first.heardAt, "its", now)}`
   }
   return `${namesOf(off)} do not answer.`
 }
@@ -175,15 +209,51 @@ const label = (
   count,
 })
 
+/** A thread that its list names is no thread that waits. */
+function waitingItems(
+  waiting: readonly WaitingThread[],
+  machineOf: ReadonlyMap<string, HomeMachine>,
+  listOf: ReadonlyMap<string, MachineThreads["threads"]>,
+): WaitingItem[] {
+  return waiting.flatMap(({ machine: { key }, row, command }) => {
+    const machine = machineOf.get(key)
+    const { thread, message, place } = command
+    if (machine === undefined) return []
+    if (listOf.get(key)?.all.some(({ summary }) => summary.id === thread))
+      return []
+    const isRefused = row.state === "refused"
+    return {
+      kind: "waiting",
+      key: `waiting:${key}:${thread}`,
+      machine,
+      thread,
+      title: firstLineOf(message.text),
+      place: repositoryLabel(place),
+      state: isRefused
+        ? "Did not start"
+        : row.starts > 0
+          ? "No answer yet"
+          : "Not started",
+      isRefused,
+    }
+  })
+}
+
+/** The title of a thread that has only its first message. */
+export const firstLineOf = (text: string): string =>
+  plainTitle(plainLinks(text).trim().split("\n")[0]) ?? "New thread"
+
 export function homeItems({
   machines,
   lists,
+  waiting,
   now,
   query,
   settledShown,
 }: {
   machines: readonly HomeMachine[]
   lists: readonly MachineThreads[]
+  waiting: readonly WaitingThread[]
   now: number
   query: string
   settledShown: number
@@ -262,16 +332,17 @@ export function homeItems({
   }
 
   const all: HomeItem[] = []
-  const banner = bannerText(machines)
+  const banner = bannerText(machines, now)
   if (banner !== null) all.push({ kind: "banner", key: "banner", text: banner })
   const count = Object.values(groups).reduce(
     (sum, { length }) => sum + length,
     0,
   )
+  const unmade = waitingItems(waiting, machineOf, listOf)
   const isStarting = shown.some(
     ({ key, isReady }) => !isReady && machineOf.get(key)?.isOff === false,
   )
-  if (count === 0 || isStarting) {
+  if ((count === 0 && unmade.length === 0) || isStarting) {
     const isWaiting =
       isStarting ||
       machines.some(({ key, isOff }) => {
@@ -309,6 +380,9 @@ export function homeItems({
       ...items("card", "needs-you", groups.needsYou),
     )
   }
+  if (unmade.length > 0) {
+    all.push(label("waiting", "Waiting", unmade.length), ...unmade)
+  }
   all.push(...items("row", "active", groups.active))
   for (const [section, words] of SECTIONS) {
     const threads = groups[section]
@@ -334,6 +408,7 @@ const isSameMachine = (a: HomeMachine, b: HomeMachine) =>
     a.name === b.name &&
     a.url === b.url &&
     a.isOff === b.isOff &&
+    a.isAway === b.isAway &&
     a.isEachOff === b.isEachOff &&
     a.offWords === b.offWords &&
     a.heardAt === b.heardAt)
@@ -342,7 +417,7 @@ const isSameMachine = (a: HomeMachine, b: HomeMachine) =>
 export function isSameItem(a: HomeItem, b: HomeItem): boolean {
   if (a === b) return true
   if (a.key !== b.key || a.kind !== b.kind) return false
-  if ("thread" in a && "thread" in b) {
+  if ("section" in a && "thread" in a && "section" in b && "thread" in b) {
     return (
       a.section === b.section &&
       a.thread.summary === b.thread.summary &&

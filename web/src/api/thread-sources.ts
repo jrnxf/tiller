@@ -31,6 +31,7 @@ import { requireSignin } from "./client"
 import { doorFetch } from "./door-fetch"
 import { HOME, otherMachines, saysSignedOut } from "./other-machines"
 import { makeProtocolClient } from "./protocol-client"
+import { savedDevice } from "./saved-device"
 import { savedListAt, savedThreads } from "./saved-threads"
 import { shellMachines } from "./shell-machines"
 import { tabFetch } from "./tab-streams"
@@ -217,6 +218,7 @@ export function appThreadList(): ThreadList {
   if (savedThreads !== null) {
     const client = makeProtocolClient(toDoor, { keepalive: true })
     keepSavedThreads({
+      device: savedDevice,
       saved: savedThreads,
       threads,
       source: HOME,
@@ -278,6 +280,7 @@ function followOtherMachines(threads: ThreadList): void {
       kept.set(
         machine,
         keepSavedThreads({
+          device: savedDevice,
           saved: machine.saved,
           threads,
           source: machine.key,

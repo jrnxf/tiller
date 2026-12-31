@@ -61,6 +61,7 @@ export function Composer({
           multiline
           value={text}
           onChangeText={compose.type}
+          onFocus={compose.focus}
           style={composer.field}
         />
         {line === null ? null : (

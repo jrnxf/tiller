@@ -94,6 +94,24 @@ const refusalOf = (row: OutboxRow) =>
     code: row.reason?.code ?? null,
   }) as const
 
+/** The app that holds the outbox, for the words about a loss. */
+export type OutboxWords = {
+  /** What loses a message that no storage took. */
+  restart: string
+  device: string
+}
+
+const PAGE: OutboxWords = {
+  restart: "a reload of this page",
+  device: "this browser",
+}
+
+/** For an app on a phone. */
+export const APP_WORDS: OutboxWords = {
+  restart: "a restart of the app",
+  device: "this phone",
+}
+
 /**
  * The line under a command that waits. One that left has no "Take back": no
  * one can say that the machine does not have it.
@@ -109,15 +127,19 @@ export function outboxDelivery(row: OutboxRow, machine: string): Delivery {
  * What a line about a row that waits adds: no storage took it, or the browser
  * does not give it back now. It goes by itself after the next read.
  */
-export const lossOf = (row: OutboxRow) =>
+export const lossOf = (row: OutboxRow, words = PAGE) =>
   row.unsaved === true
-    ? " (a reload of this page loses it)"
+    ? ` (${words.restart} loses it)`
     : row.unread === true
-      ? " (it goes when this browser can read it again)"
+      ? ` (it goes when ${words.device} can read it again)`
       : ""
 
 /** Why the machine refused a row, and what a reload does to it. */
-export const refusalText = (reason: string | null, row?: OutboxRow) =>
+export const refusalText = (
+  reason: string | null,
+  row?: OutboxRow,
+  { restart } = PAGE,
+) =>
   row?.unsaved === true
-    ? `${reason ?? "The machine refused it."} A reload of this page loses it.`
+    ? `${reason ?? "The machine refused it."} ${restart.charAt(0).toUpperCase()}${restart.slice(1)} loses it.`
     : reason

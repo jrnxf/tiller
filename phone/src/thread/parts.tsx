@@ -1,6 +1,14 @@
 // The parts of the screen that are not a turn: the shape before the first
 // answer, the line of older turns, a message that did not arrive, and "Latest".
-import { ArrowDown, CircleX, WifiOff } from "lucide-react-native"
+import {
+  APP_WORDS,
+  lossOf,
+  refusalText,
+  type EarlierTurns,
+  type Outgoing,
+  type OutboxRow,
+} from "@jrnxf/tiller/chat/client"
+import { ArrowDown, CircleX, Clock, WifiOff } from "lucide-react-native"
 import { StyleSheet, View } from "react-native"
 import Animated, {
   Easing,
@@ -18,7 +26,6 @@ import { font, Text } from "../ui/text"
 import { color, motion, radius, space } from "../ui/theme"
 import { OwnerMessage } from "./message"
 
-import type { EarlierTurns, Outgoing } from "@jrnxf/tiller/chat/client"
 import type { DimensionValue } from "react-native"
 
 const easeOut = Easing.bezier(...motion.easeOut)
@@ -118,30 +125,74 @@ export function EarlierRow({ earlier }: { earlier: EarlierTurns }) {
   )
 }
 
-/** A message that is not in the log: it is on its way, or it did not arrive. */
+/** One that left the phone has no "Take back": the machine can have it. */
+function HeldFoot({
+  row,
+  machine,
+  onTakeBack,
+}: {
+  row: OutboxRow
+  machine: string
+  onTakeBack: () => void
+}) {
+  const hasLeft = row.starts > 0
+  const loss = lossOf(row, APP_WORDS)
+  return (
+    <View style={styles.held}>
+      <Icon as={Clock} size={12} />
+      <Text look="meta" tone="mutedFg" style={styles.shrink}>
+        {hasLeft
+          ? `Sent to ${machine}, no answer yet${loss}.`
+          : `Waiting. It goes when ${machine} answers${loss}.`}
+      </Text>
+      {hasLeft ? null : (
+        <Press testID="take-back-message" hitSlop={14} onPress={onTakeBack}>
+          <Text look="meta" style={styles.medium}>
+            Take back
+          </Text>
+        </Press>
+      )}
+    </View>
+  )
+}
+
+/**
+ * A message that is not in the log: it is on its way, it waits on this phone,
+ * or it did not arrive. `row`: what the outbox has of it.
+ */
 export function UnsentRow({
   message,
+  row,
+  machine,
   onRetry,
   onRemove,
 }: {
   message: Outgoing
+  row: OutboxRow | undefined
+  machine: string
   onRetry: () => void
   onRemove: () => void
 }) {
   const { draft } = message.command
   const isRefused = message.state === "refused"
   return (
-    <View style={!isRefused && styles.faded}>
+    <View style={message.state === "sending" && styles.faded}>
       <OwnerMessage
         message={{ type: "user.message", text: draft.text, draftId: draft.id }}
         at={null}
+        foot={
+          message.state === "held" && row !== undefined ? (
+            <HeldFoot row={row} machine={machine} onTakeBack={onRemove} />
+          ) : undefined
+        }
       />
       {isRefused ? (
         <Animated.View entering={FadeIn.duration(200).easing(easeOut)}>
           <View accessibilityRole="alert" style={styles.reason}>
             <Icon as={CircleX} size={14} tone="fail" />
             <Text look="step" tone="fail" style={styles.shrink}>
-              {message.reason ?? "The message did not arrive."}
+              {refusalText(message.reason, row, APP_WORDS) ??
+                "The message did not arrive."}
             </Text>
           </View>
           <View style={styles.buttons}>
@@ -230,6 +281,13 @@ const styles = StyleSheet.create({
   },
   medium: { fontFamily: font.medium },
   faded: { opacity: 0.6 },
+  held: {
+    minHeight: 28,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 8,
+  },
   reason: {
     flexDirection: "row",
     justifyContent: "flex-end",

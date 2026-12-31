@@ -35,6 +35,7 @@ import { Icon } from "../ui/icon"
 import { Press } from "../ui/press"
 import { Text } from "../ui/text"
 import { color, motion, space } from "../ui/theme"
+import { rowLine } from "./boxes"
 import { useStage } from "./stage"
 
 import type { LucideIcon } from "lucide-react-native"
@@ -126,7 +127,7 @@ export function SwipeRow(props: SwipeRowProps) {
         }}
       />
       {/* It stays when the row moves. */}
-      <View style={styles.under} pointerEvents="none" />
+      <View style={rowLine} pointerEvents="none" />
     </View>
   )
 }
@@ -390,14 +391,6 @@ function Pill({
 
 const styles = StyleSheet.create({
   row: { overflow: "hidden" },
-  under: {
-    position: "absolute",
-    left: space.screen,
-    right: space.screen,
-    bottom: 0,
-    height: 1,
-    backgroundColor: color.border,
-  },
   container: { backgroundColor: color.bg },
   panel: {
     flexDirection: "row",

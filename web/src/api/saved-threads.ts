@@ -13,10 +13,12 @@ import * as React from "react"
 import { atDoor } from "../lib/shell"
 import { requireSignin, signinGate } from "./client"
 import { HOME, otherMachines } from "./other-machines"
+import { savedDevice } from "./saved-device"
 
 /** The saved copy of the machine of this page, or null for a page with none. */
 export const savedThreads: SavedThreads | null = atDoor
   ? openSavedThreads({
+      device: savedDevice,
       base: window.location.origin,
       // Another tab found that this device was removed. This one reads the
       // same cookie, so it shows the pairing screen too.

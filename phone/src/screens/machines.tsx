@@ -40,13 +40,31 @@ const dots: Record<MachineState, ColorName> = {
 
 const THERE = "Remove it there too: Settings, then Phone."
 
-function confirmRemove({ name, state }: MachineView, remove: () => void) {
-  const gone = `This phone can no longer open its threads, and ${name} sends it no alert. Its threads stay on ${name}.`
-  const listed = `This phone can no longer open its threads. ${name} does not answer now, so this phone stays in its list and can still get its alerts, with no text. ${THERE}`
-  Alert.alert(`Remove ${name}?`, state === "away" ? listed : gone, [
-    { text: "Cancel", style: "cancel" },
-    { text: "Remove", style: "destructive", onPress: remove },
-  ])
+/** The messages and new threads on this phone that the machine did not get. */
+function lostWords(key: string): string[] {
+  const machine = machines.open().find((one) => one.key === key)
+  const count = machine?.outbox.snapshot().rows.length ?? 0
+  if (count === 0) return []
+  return [
+    count === 1
+      ? "1 message that waits for it will be deleted."
+      : `${count} messages that wait for it will be deleted.`,
+  ]
+}
+
+function confirmRemove({ key, name, state }: MachineView, remove: () => void) {
+  const gone = `This phone can no longer open its threads. Its threads stay on ${name}.`
+  const listed = `${name} does not answer now, so this phone stays in its list and can still get its alerts, with no text. ${THERE}`
+  Alert.alert(
+    `Remove ${name}?`,
+    [gone, ...lostWords(key), ...(state === "away" ? [listed] : [])].join(
+      "\n\n",
+    ),
+    [
+      { text: "Cancel", style: "cancel" },
+      { text: "Remove", style: "destructive", onPress: remove },
+    ],
+  )
 }
 
 /** What the owner does about a machine that the app cannot use. */
