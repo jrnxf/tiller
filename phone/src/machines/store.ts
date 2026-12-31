@@ -153,6 +153,7 @@ export function createMachines({
     else if (isMoved) {
       // Its messages go with it (`move`). The app reads the threads again.
       machine.outbox.close()
+      machine.facts.keep("")
       void machine.saved.clear()
     } else void copies.forget(machine)
   }

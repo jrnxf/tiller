@@ -229,7 +229,7 @@ export function useNewThread() {
     if (machine === null) return "No machine is paired with this phone."
     if (isOff && !machine.isAway)
       return `${machine.offWords} Your text is kept.`
-    // The facts live as long as the app.
+    // It never answered this phone since the pairing.
     if (isOff && said.value === undefined) {
       return `${machine.offWords} This phone does not know its agents yet. Your text is kept.`
     }

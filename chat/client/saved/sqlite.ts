@@ -169,6 +169,7 @@ function outboxOf({ openOutbox, removeOutbox }: SqliteDeviceOptions): {
       // `FULL` and `fullfsync`: the screen says "waiting", so the bytes must
       // be on the disk.
       db.exec(`
+        ${CLEAN};
         PRAGMA journal_mode = WAL;
         PRAGMA synchronous = FULL;
         PRAGMA fullfsync = ON;
@@ -219,7 +220,8 @@ function outboxOf({ openOutbox, removeOutbox }: SqliteDeviceOptions): {
       write: async (work) =>
         use((db) => {
           db.exec("BEGIN IMMEDIATE")
-          for (const change of work(rowsOf(db))) {
+          const changes = work(rowsOf(db))
+          for (const change of changes) {
             if ("put" in change) {
               db.run("INSERT OR REPLACE INTO commands VALUES (?, ?)", [
                 change.put.order,
@@ -230,6 +232,12 @@ function outboxOf({ openOutbox, removeOutbox }: SqliteDeviceOptions): {
             }
           }
           db.exec("COMMIT")
+          if (!changes.some((change) => "drop" in change)) return
+          try {
+            db.exec(EMPTY_LOG)
+          } catch {
+            // The change is on the disk. The next one empties the log.
+          }
         }),
       // The outbox of each other machine has the same connection.
       close: () => undefined,
@@ -247,6 +255,11 @@ function outboxOf({ openOutbox, removeOutbox }: SqliteDeviceOptions): {
     },
   }
 }
+
+// The text of a message or a thread that goes stays in no file: SQLite writes
+// zeros over it, and empties the write-ahead log, which has its own copy.
+const CLEAN = "PRAGMA secure_delete = ON"
+const EMPTY_LOG = "PRAGMA wal_checkpoint(TRUNCATE)"
 
 /** Closes a connection that failed, and first undoes its open transaction. */
 function close(db: SqlDatabase) {
@@ -301,6 +314,7 @@ function savedOf({
   async function start(): Promise<LaterSqlDatabase> {
     const db = await openSaved()
     try {
+      await db.exec(CLEAN)
       await db.exec("PRAGMA journal_mode = WAL")
       await db.exec("PRAGMA synchronous = NORMAL")
       const version = versionOf(await db.all("PRAGMA user_version", []))
@@ -353,12 +367,12 @@ function savedOf({
   ): Promise<T> {
     const db = (held ??= await start())
     await db.exec(begin)
-    const { tx, stop } = savedTx(db)
+    const { tx, stop, dropped } = savedTx(db)
+    let value: T
     try {
-      const value = await work(tx)
+      value = await work(tx)
       await stop()
       await db.exec("COMMIT")
-      return value
     } catch (error) {
       // A statement after the undo would count by itself.
       await stop()
@@ -369,6 +383,14 @@ function savedOf({
       }
       throw error
     }
+    if (dropped()) {
+      try {
+        await db.exec(EMPTY_LOG)
+      } catch {
+        // The change is on the disk. The next one empties the log.
+      }
+    }
+    return value
   }
 
   async function closeHeld() {
@@ -400,8 +422,11 @@ function savedOf({
 function savedTx(db: LaterSqlDatabase): {
   tx: SavedTx
   stop: () => Promise<unknown>
+  /** Whole threads or machines left. */
+  dropped: () => boolean
 } {
   let ended = false
+  let hasDropped = false
   let last: Promise<unknown> = Promise.resolve()
   const next = <T>(work: () => Later<T>): Promise<T> => {
     const mine = last.then(() => {
@@ -412,6 +437,7 @@ function savedTx(db: LaterSqlDatabase): {
     return mine
   }
   return {
+    dropped: () => hasDropped,
     stop() {
       ended = true
       return last
@@ -460,6 +486,7 @@ function savedTx(db: LaterSqlDatabase): {
       },
       drop(store, range) {
         const { sql, values } = where(store, range)
+        hasDropped = true
         return next(() => db.run(`DELETE FROM kept WHERE ${sql}`, values))
       },
     },

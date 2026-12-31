@@ -5,7 +5,13 @@ import { expect, test } from "bun:test"
 import { createCopies } from "./copies"
 import { readAppLink, readTarget } from "./link"
 import { createPairing } from "./pairing"
-import { summary, testPhone } from "./phone.fixtures"
+import {
+  join,
+  readdirSync,
+  readFileSync,
+  summary,
+  testPhone,
+} from "./phone.fixtures"
 import { createMachines, type MachineRecord } from "./store"
 
 import type { Fetch } from "@jrnxf/tiller/chat/client"
@@ -113,7 +119,7 @@ test("a 401 clears the copy and the outbox of that machine only", async () => {
   )
   if (studio === undefined || laptop === undefined) throw new Error("Not open.")
   const thread = "00000000-0000-4000-8000-000000000001"
-  const log = {
+  const logOf = (name: string) => ({
     ...initialThreadLog(),
     cursor: formatCursor({ log: "log-1", seq: 1 }),
     entries: [
@@ -121,10 +127,10 @@ test("a 401 clears the copy and the outbox of that machine only", async () => {
         seq: 1,
         at: 1,
         turn: null,
-        event: { type: "user.message" as const, text: "Hello" },
+        event: { type: "user.message" as const, text: `Log of ${name}` },
       },
     ],
-  }
+  })
   for (const one of [studio, laptop]) {
     await one.saved.saveList(
       { kind: "runner", id: one.runner, name: one.runner, versions: info },
@@ -132,28 +138,45 @@ test("a 401 clears the copy and the outbox of that machine only", async () => {
       1,
     )
     const copy = one.saved.follow(thread)
-    copy.keep(log, 1)
+    copy.keep(logOf(one.runner), 1)
     copy.stop()
+    one.facts.keep(`Facts of ${one.runner}`)
     await until(async () => (await one.saved.read(thread)) !== null)
   }
   void laptop.outbox.send(message("laptop"), "laptop")
   await studio.outbox.send(message("studio"), "studio").catch(() => undefined)
   await studio.fetch(`${STUDIO}/v1/threads`)
 
+  // No file has the words, not even in a part that SQLite does not use.
+  const holds = (text: string) =>
+    readdirSync(files.dir).some((file) =>
+      readFileSync(join(files.dir, file)).includes(text),
+    )
+  expect(holds("Log of laptop")).toBe(true)
+  await until(async () =>
+    ["Log of studio", "Words for studio", "Facts of studio"].every(
+      (text) => !holds(text),
+    ),
+  )
+
   // What a restart of the app finds.
   const copies = createCopies(files.start())
   const fetch: Fetch = () => Promise.reject(new TypeError("Off."))
   const read = async (url: string) => {
-    const { outbox, saved } = copies.open({
+    const { outbox, saved, facts } = copies.open({
       url,
       fetch,
       onSignedOut: () => undefined,
     })
     await outbox.ready
-    return [outbox.snapshot().rows.length, (await saved.read(thread)) !== null]
+    return [
+      outbox.snapshot().rows.length,
+      (await saved.read(thread)) !== null,
+      facts.read(),
+    ]
   }
-  await until(async () => (await read(STUDIO)).join() === "0,false")
-  expect(await read(LAPTOP)).toEqual([1, true])
+  await until(async () => (await read(STUDIO)).join() === "0,false,")
+  expect(await read(LAPTOP)).toEqual([1, true, "Facts of laptop"])
 })
 
 // The bug: a message for the older machine at an address goes to the new one.

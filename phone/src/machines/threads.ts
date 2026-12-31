@@ -17,6 +17,7 @@ import {
   type ThreadListSnapshot,
 } from "@jrnxf/tiller/chat/client"
 
+import { readFacts } from "../new-thread/facts"
 import { readsOf } from "./client"
 
 import type { Machines, OpenMachine } from "./store"
@@ -273,8 +274,12 @@ export function appThreads(
     let wasOpen = false
     const quiet = list.subscribe(() => {
       const isOpen = list.snapshot().sources[0]?.connection === "open"
-      // It answers again, so what waits for it goes now.
-      if (isOpen && !wasOpen) outbox.wake()
+      if (isOpen && !wasOpen) {
+        // It answers again, so what waits for it goes now.
+        outbox.wake()
+        // A new thread needs them, also when the machine is off by then.
+        void readFacts(machine)
+      }
       wasOpen = isOpen
       changed()
     })
