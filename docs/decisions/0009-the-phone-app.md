@@ -4,7 +4,7 @@ Status: the owner picked the option on 2026-12-19, in a review of four options. 
 
 Amended on 2026-12-28. The phone app is still the installed web app. It now keeps a saved copy of threads and an outbox on the device (decision [0024](0024-tiller-needs-no-server.md)).
 
-Amended on 2026-12-31. The Expo app starts now, for iPhone. The web app stays as the fallback, with fixes only (decision [0026](0026-the-phone-gets-a-native-app.md)).
+Amended on 2026-12-31. The Expo app starts now, for iPhone. The web app stays as the fallback, with fixes only (decision [0027](0027-the-phone-gets-a-native-app.md)).
 
 ## Question
 

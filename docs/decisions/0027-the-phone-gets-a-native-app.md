@@ -1,4 +1,4 @@
-# 0026: the phone gets a native app, and the runner sends to Apple itself
+# 0027: the phone gets a native app, and the runner sends to Apple itself
 
 Status: decided by the owner on 2026-12-30, in the review of the [phone app spec](../specs/phone-app/spec.md). The app is in review. No build is on a real iPhone yet.
 
