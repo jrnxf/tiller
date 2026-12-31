@@ -1,9 +1,10 @@
-// Where the outbox (`./outbox.ts`) keeps its rows: the database of this
-// device, and a second store beside it for what the database does not take.
+// Where the outbox (`./outbox.ts`) keeps its rows: the database of this device
+// (`./device.ts`), and a second store beside it for what the database does not
+// take.
 //
 // - The second store holds edits over the database: a row, or the mark that a
-//   row is gone. They are in the storage of the window, which writes at once,
-//   or in the memory of the page when that storage refuses too.
+//   row is gone. They are in the storage that writes at once, or in the
+//   memory of the page when that storage refuses too.
 // - `now()` is the database with these edits over it, so each id is there
 //   once, and no rule of the outbox asks where a row is.
 // - `edit()` runs one step on these rows. The database takes it together with
@@ -11,32 +12,23 @@
 // - While the database cannot be read, a row that only it has is an old copy:
 //   another page can have changed it. It shows (`unread`), and it does not go.
 import {
-  openDB,
-  type DBSchema,
-  type IDBPDatabase,
-  type IDBPObjectStore,
-} from "idb"
+  STORE_MS,
+  wait,
+  type OutboxChange,
+  type OutboxDatabase,
+  type SavedDevice,
+} from "./device"
 
 import type { StoragePort } from "../threads"
 import type { OutboxRow } from "./outbox"
 
 export const NAME = "tiller-outbox"
 
-/** A change of the shape only adds: these records exist nowhere else. */
-const VERSION = 1
-
 /** The edits that the database does not have yet, by the id of the row. */
 const BESIDE_KEY = "tiller.outbox.beside.v1"
 
-/** A browser can leave IndexedDB with no answer. */
-export const STORE_MS = 3000
 /** One step is a write, and a read when the database refuses the write. */
 export const STEP_MS = 3 * STORE_MS
-/**
- * After no answer, no call waits for the database until that answer comes, or
- * for this long.
- */
-const LATE_MS = 30_000
 /** The next try to delete the rows of a removed device. */
 const CLEAR_AGAIN_MS = 2000
 
@@ -86,152 +78,6 @@ export type OutboxStore = {
   /** Drops all rows of the machine, and takes no step after it. */
   clear(): Promise<void>
   close(): void
-}
-
-type OutboxSchema = DBSchema & {
-  commands: { key: number; value: OutboxRow; indexes: { base: string } }
-}
-type Db = IDBPDatabase<OutboxSchema>
-type Commands = IDBPObjectStore<
-  OutboxSchema,
-  ["commands"],
-  "commands",
-  "readwrite"
->
-
-export const wait = (ms: number) =>
-  new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, ms)
-    // A test process must not wait for it. A browser has no `unref`.
-    ;(timer as { unref?: () => void }).unref?.()
-  })
-
-export type Locks = Pick<LockManager, "request"> | null
-
-/** Runs `work` in one page at a time. A frozen page holds it for `ms`. */
-export async function alone<T>(
-  locks: Locks,
-  name: string,
-  ms: number,
-  work: () => Promise<T>,
-): Promise<T> {
-  if (locks === null) return work()
-  let running: Promise<T> | null = null
-  const run = () => (running ??= work())
-  try {
-    return await locks.request(name, { signal: AbortSignal.timeout(ms) }, run)
-  } catch (error) {
-    // Another page took the lock from this one, and the work goes on.
-    if (running !== null) return running
-    if (!(error instanceof DOMException)) throw error
-    return error.name === "TimeoutError"
-      ? locks.request(name, { steal: true }, run)
-      : run()
-  }
-}
-
-const transactionOf = (db: Db) =>
-  // `strict`: the screen says "waiting", so the bytes must be on the disk.
-  db.transaction("commands", "readwrite", { durability: "strict" })
-
-/** The database of the device. Each call rejects when it gives no answer. */
-function databaseOf() {
-  let opening: Promise<Db> | null = null
-  let lateUntil = 0
-
-  function open(): Promise<Db> {
-    opening ??= openDB<OutboxSchema>(NAME, VERSION, {
-      upgrade(db) {
-        if (db.objectStoreNames.contains("commands")) return
-        db.createObjectStore("commands", {
-          keyPath: "order",
-          autoIncrement: true,
-        }).createIndex("base", "base")
-      },
-      blocking: (_from, _to, event) => {
-        ;(event.target as IDBDatabase).close()
-        opening = null
-      },
-      terminated: () => (opening = null),
-    })
-    // The next call opens it again.
-    opening.catch(() => (opening = null))
-    return opening
-  }
-
-  const tooLate = () => {
-    lateUntil = performance.now() + LATE_MS
-    return new Error("IndexedDB is late.")
-  }
-  const askable = () => {
-    if (performance.now() < lateUntil) throw new Error("IndexedDB is late.")
-  }
-  /** An answer, also a late one: the next call can ask again. */
-  const answers = () => (lateUntil = 0)
-
-  return {
-    async read(): Promise<OutboxRow[]> {
-      askable()
-      const reading = open().then((db) => db.getAll("commands"))
-      reading.then(answers, answers)
-      const rows = await Promise.race([
-        reading,
-        wait(STORE_MS).then(() => null),
-      ])
-      if (rows === null) throw tooLate()
-      return rows
-    },
-    /**
-     * One write. It resolves only when the write is on the device, and rejects
-     * only when it is not and never will be: a late one is ended first.
-     */
-    async write<T>(work: (commands: Commands) => Promise<T>): Promise<T> {
-      askable()
-      const held: { tx: ReturnType<typeof transactionOf> | null } = { tx: null }
-      let late = false
-      let answered = false
-      const run = async () => {
-        const db = await open()
-        if (late) throw new Error("IndexedDB is late.")
-        const tx = transactionOf(db)
-        held.tx = tx
-        const done = tx.done
-        done.catch(() => undefined)
-        try {
-          const value = await work(tx.objectStore("commands"))
-          await done
-          return value
-        } catch (error) {
-          try {
-            tx.abort()
-          } catch {
-            // It ended by itself.
-          }
-          throw error
-        }
-      }
-      const writing = run().finally(() => {
-        answered = true
-        answers()
-      })
-      writing.catch(() => undefined)
-      const limit = wait(STORE_MS).then(() => {
-        // A refusal is an answer too, so the next call asks again.
-        if (answered) return writing
-        late = true
-        try {
-          held.tx?.abort()
-        } catch {
-          // The commit started before the limit, so the write counts.
-          return writing
-        }
-        throw tooLate()
-      })
-      limit.catch(() => undefined)
-      return Promise.race([writing, limit])
-    },
-    close: () => void opening?.then((db) => db.close()).catch(() => undefined),
-  }
 }
 
 /** The edits beside the database, of all machines. */
@@ -300,9 +146,9 @@ function besideOf(storage: StoragePort | null) {
   }
 }
 
-/** Puts an edit in the database, whose rows are `rows`. */
-async function apply(
-  commands: Commands,
+/** Puts an edit in `changes`, for the database whose rows are `rows`. */
+function apply(
+  changes: OutboxChange[],
   rows: Map<string, OutboxRow>,
   id: string,
   row: OutboxRow | null,
@@ -310,7 +156,7 @@ async function apply(
   const old = rows.get(id)
   rows.delete(id)
   if (old !== undefined && old.order !== row?.order) {
-    await commands.delete(old.order)
+    changes.push({ drop: old.order })
   }
   if (row === null) return
   // Two pages can give one place to two rows.
@@ -318,7 +164,7 @@ async function apply(
   let { order } = row
   while (taken.has(order)) order += 1
   rows.set(id, { ...row, order })
-  await commands.put({ ...row, order })
+  changes.push({ put: { ...row, order } })
 }
 
 /**
@@ -350,17 +196,15 @@ const over = (
 
 export function openOutboxStore({
   base,
-  storage,
-  locks,
+  device,
   now,
 }: {
   base: string
-  storage: StoragePort | null
-  locks: Locks
+  device: SavedDevice
   now: () => number
 }): OutboxStore {
-  const database = databaseOf()
-  const beside = besideOf(storage)
+  const database: OutboxDatabase = device.openOutbox()
+  const beside = besideOf(device.beside)
   /** The rows of the database at the last look, of all machines. */
   let known: readonly OutboxRow[] = []
   /** `known` is from the last call of the database, and not from before it. */
@@ -370,7 +214,9 @@ export function openOutboxStore({
   /** Two steps at once would each put the same edits in the database. */
   let steps: Promise<unknown> = Promise.resolve()
   const step = <T>(work: () => Promise<T>): Promise<T> => {
-    const mine = steps.then(() => alone(locks, `${NAME} rows`, STEP_MS, work))
+    const mine = steps.then(() =>
+      device.locks.alone(`${NAME} rows`, STEP_MS, work),
+    )
     steps = mine.catch(() => undefined)
     return mine
   }
@@ -418,24 +264,27 @@ export function openOutboxStore({
         if (ended) return false
         let waiting: Beside[] = []
         try {
-          const rows = await database.write(async (commands) => {
-            const all = await commands.getAll()
+          const took: { rows: readonly OutboxRow[] | null } = { rows: null }
+          await database.write((all) => {
+            took.rows = null
             // Not before: with no locks, another page can move them.
             waiting = besideAt(bases)
             const edits = work(over(all, waiting, bases), new Set())
             // A clear came first, and its delete does not see a later row.
-            if (edits === null || ended) return null
+            if (edits === null || ended) return []
+            const changes: OutboxChange[] = []
             const byId = new Map(all.map((row) => [row.id, row]))
             for (const { id, row } of waiting) {
-              await apply(commands, byId, id, newer(byId.get(id), row))
+              apply(changes, byId, id, newer(byId.get(id), row))
             }
             for (const { row, gone } of edits) {
-              await apply(commands, byId, row.id, gone ? null : row)
+              apply(changes, byId, row.id, gone ? null : row)
             }
-            return [...byId.values()]
+            took.rows = [...byId.values()]
+            return changes
           })
-          if (rows === null) return false
-          known = rows
+          if (took.rows === null) return false
+          known = took.rows
           fresh = true
           // One that changed since stays for the next step.
           const left = beside.all()
@@ -468,7 +317,9 @@ export function openOutboxStore({
         })
         if (!sure) beside.set(changes.map(([id, edit]) => [id, edit]))
         else if (!beside.setSure(changes)) {
-          throw new Error("This browser cannot store that now. Try again.")
+          throw new Error(
+            `This ${device.name} cannot store that now. Try again.`,
+          )
         }
         return true
       })
@@ -479,11 +330,11 @@ export function openOutboxStore({
       beside.set(besideAt([base]).map(({ id }) => [id, null] as const))
       known = known.filter((row) => row.base !== base)
       const empty = () =>
-        database.write(async (commands) => {
-          for (const key of await commands.index("base").getAllKeys(base)) {
-            await commands.delete(key)
-          }
-        })
+        database.write((rows) =>
+          rows.flatMap((row) =>
+            row.base === base ? [{ drop: row.order }] : [],
+          ),
+        )
       for (;;) {
         try {
           await step(empty)

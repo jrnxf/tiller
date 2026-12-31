@@ -26,16 +26,9 @@ import {
   type Refusal,
 } from "../../protocol"
 import { movedCreate } from "../branch-chip"
-import { readInfo, SourceError, type Fetch, type StoragePort } from "../threads"
-import {
-  alone,
-  NAME,
-  openOutboxStore,
-  STEP_MS,
-  STORE_MS,
-  wait,
-  type Edit,
-} from "./outbox-store"
+import { readInfo, SourceError, type Fetch } from "../threads"
+import { STORE_MS, wait, type SavedDevice } from "./device"
+import { NAME, openOutboxStore, STEP_MS, type Edit } from "./outbox-store"
 
 /** The header with the id of a change that is no command of a thread. */
 export const CHANGE_KEY_HEADER = "Idempotency-Key"
@@ -136,8 +129,10 @@ export const OUTBOX_REFUSAL = {
 } as const
 
 /** The row is an old copy, so an act on it can undo what another page did. */
-const cannotRead = () =>
-  new Error("This browser cannot read this message now. Try again.")
+const nothing = () => undefined
+
+const cannotRead = (device: SavedDevice) =>
+  new Error(`This ${device.name} cannot read this message now. Try again.`)
 
 /** This device keeps and sends nothing for the machine any more. */
 export class CannotWait extends Error {
@@ -204,15 +199,12 @@ export type Outbox = {
 }
 
 export type OutboxOptions = {
+  device: SavedDevice
   base: string
   fetch: Fetch
   /** The machine said that this device is not paired any more. */
   onSignedOut?: () => void
   now?: () => number
-  /** The locks of the browser, or null for none. */
-  locks?: Pick<LockManager, "request"> | null
-  /** The storage of the browser that writes at once, or null for none. */
-  storage?: StoragePort | null
 }
 
 /** What one send came to. */
@@ -231,24 +223,9 @@ const laneOf = (id: string, body: OutboxBody) =>
 const isMessage = (body: OutboxBody) =>
   body.kind === "command" && body.command.type === "message.send"
 
-/** The storage of the window. A browser can refuse each access. */
-const windowStorage: StoragePort = {
-  get: (key) => globalThis.localStorage?.getItem(key) ?? null,
-  set: (key, value) => globalThis.localStorage?.setItem(key, value),
-}
-
 export function openOutbox(options: OutboxOptions): Outbox {
-  const { base, fetch, now = Date.now } = options
-  const locks =
-    options.locks === undefined
-      ? ((globalThis.navigator as Navigator | undefined)?.locks ?? null)
-      : options.locks
-  const store = openOutboxStore({
-    base,
-    storage: options.storage === undefined ? windowStorage : options.storage,
-    locks,
-    now,
-  })
+  const { device, base, fetch, now = Date.now } = options
+  const store = openOutboxStore({ base, device, now })
 
   let snapshot: OutboxSnapshot = { rows: store.now(), ended: new Map() }
   /** This page sends nothing any more. */
@@ -276,9 +253,6 @@ export function openOutbox(options: OutboxOptions): Outbox {
   }
   const callers = new Map<string, Caller>()
 
-  const channel =
-    typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(NAME)
-  ;(channel as { unref?: () => void } | null)?.unref?.()
   type News = {
     base: string
     /** What the database has now. */
@@ -286,22 +260,18 @@ export function openOutbox(options: OutboxOptions): Outbox {
     ended?: [string, OutboxEnd]
     cleared?: true
   }
-  channel?.addEventListener("message", (message: MessageEvent<News>) => {
-    if (message.data.base !== base || closed) return
-    if (message.data.cleared === true) {
+  const channel = device.channel<News>(NAME, (news) => {
+    if (news.base !== base || closed) return
+    if (news.cleared === true) {
       stop()
       void clear()
       options.onSignedOut?.()
       return
     }
-    if (message.data.rows) store.hear(message.data.rows)
+    if (news.rows) store.hear(news.rows)
     // The page that sent this can end, or a browser can freeze it.
-    void reload(message.data.ended).then(later, () => undefined)
+    void reload(news.ended).then(later, () => undefined)
   })
-
-  const announce = (news: News) =>
-    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a BroadcastChannel has no target origin
-    channel?.postMessage(news)
 
   /** Shows the rows of now. */
   function show(ended?: [string, OutboxEnd]) {
@@ -334,7 +304,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
   /** Shows the rows of now in each page. */
   function publish(ended?: [string, OutboxEnd]) {
     if (closed) return
-    announce({ base, rows: store.told(), ...(ended && { ended }) })
+    channel.post({ base, rows: store.told(), ...(ended && { ended }) })
     show(ended)
   }
 
@@ -551,9 +521,9 @@ export function openOutbox(options: OutboxOptions): Outbox {
   async function pass() {
     const held = new Set<string>()
     for (;;) {
-      const went = await alone(locks, `${NAME} ${base}`, LOCK_MS, () =>
-        sendNext(held),
-      ).catch(() => "away" as const)
+      const went = await device.locks
+        .alone(`${NAME} ${base}`, LOCK_MS, () => sendNext(held))
+        .catch(() => "away" as const)
       if (went === "none" || went === "away") return
       if (went === "went") retryMs = RETRY_MS
       else held.add(went.blocked)
@@ -607,7 +577,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
   async function settle() {
     await store.edit(() => []).catch(() => false)
     // A page that cannot read the database lost sight of them.
-    if (!closed) announce({ base, rows: store.told() })
+    if (!closed) channel.post({ base, rows: store.told() })
     await reload()
   }
 
@@ -622,7 +592,9 @@ export function openOutbox(options: OutboxOptions): Outbox {
     hasText: boolean,
   ): Promise<OutboxAnswer> {
     const before = callers.get(id)
-    const { promise, resolve } = Promise.withResolvers<OutboxAnswer>()
+    // Hermes has no `Promise.withResolvers`.
+    let resolve: (answer: OutboxAnswer) => void = nothing
+    const promise = new Promise<OutboxAnswer>((tell) => (resolve = tell))
     const caller: Caller = {
       hasText,
       kept: false,
@@ -660,7 +632,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
     const emptied = store.clear()
     show()
     await emptied
-    announce({ base, cleared: true })
+    channel.post({ base, cleared: true })
   }
 
   async function send(
@@ -705,7 +677,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
         id,
         (one, old) => {
           if (one.starts > 0 || one.state !== "waiting") return null
-          if (old) throw cannotRead()
+          if (old) throw cannotRead(device)
           return "drop"
         },
         { sure: true },
@@ -728,7 +700,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
             const row = rows.find((one) => one.id === id)
             // Another page sent it again, or dropped it.
             if (row?.state !== "refused") return null
-            if (old.has(id)) throw cannotRead()
+            if (old.has(id)) throw cannotRead(device)
             const again = againOf(row, next, store.place(), now())
             return next === id
               ? [{ row: again }]
@@ -742,7 +714,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
         id,
         (one, old) => {
           if (one.state !== "refused") return null
-          if (old) throw cannotRead()
+          if (old) throw cannotRead(device)
           return "drop"
         },
         { sure: true },
@@ -773,12 +745,12 @@ export function openOutbox(options: OutboxOptions): Outbox {
       publish()
       later()
       // Some can still be at the old address, so the caller tries again.
-      if (store.told() === null) throw cannotRead()
+      if (store.told() === null) throw cannotRead(device)
     },
     clear,
     close() {
       stop()
-      channel?.close()
+      channel.close()
       store.close()
     },
   }

@@ -6,6 +6,7 @@ import { newestRows, type SavedThreads } from "./store"
 
 import type { SessionSource } from "../../protocol"
 import type { ThreadList, ThreadRow } from "../threads"
+import type { SavedDevice } from "./device"
 
 /** How many of the newest threads the device keeps (no server issue 08). */
 const NEWEST = 50
@@ -23,6 +24,7 @@ const PAUSE_MS = 5 * 60_000
 const READ_MS = 15_000
 
 export type KeepOptions = {
+  device: SavedDevice
   saved: SavedThreads
   threads: ThreadList
   /** The key of the source of the machine in the list. */
@@ -33,7 +35,7 @@ export type KeepOptions = {
 
 /** Starts the writes. They go on until the stop that it returns runs. */
 export function keepSavedThreads(options: KeepOptions): () => void {
-  const { saved, threads, source, stream } = options
+  const { device, saved, threads, source, stream } = options
   let timer: ReturnType<typeof setTimeout> | null = null
   let wait = 0
   let filling = false
@@ -135,16 +137,8 @@ export function keepSavedThreads(options: KeepOptions): () => void {
     filling = true
     try {
       // One tab reads for all tabs of the device.
-      await (navigator.locks === undefined
-        ? fill()
-        : navigator.locks.request(
-            // Each machine has its own, so a slow one holds back no other.
-            `tiller-saved-fill ${source}`,
-            { ifAvailable: true },
-            async (lock) => {
-              if (lock !== null) await fill()
-            },
-          ))
+      // Each machine has its own lock, so a slow one holds back no other.
+      await device.locks.ifFree(`tiller-saved-fill ${source}`, fill)
     } finally {
       filling = false
     }
@@ -172,15 +166,12 @@ export function keepSavedThreads(options: KeepOptions): () => void {
     // A quiet machine changes nothing in the list, so no round starts by itself.
     void retry().catch(() => undefined)
   }, TOUCH_MS)
-  const hide = () => {
-    if (document.visibilityState === "hidden") touch()
-  }
-  document.addEventListener("visibilitychange", hide)
+  const shown = device.onHide(touch)
   return () => {
     stopped = true
     unsubscribe()
     if (timer !== null) clearTimeout(timer)
     clearInterval(touching)
-    document.removeEventListener("visibilitychange", hide)
+    shown()
   }
 }
