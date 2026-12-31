@@ -4,6 +4,7 @@
 // key, so one fact sends once.
 
 import {
+  type ApprovalEvent,
   type Entry,
   replayQuestions,
   type ResultEvent,
@@ -39,6 +40,11 @@ export type ThreadPush = {
   body: string
   /** The sender claims the fact and sends nothing, now or later. */
   silent?: true
+  /**
+   * The approval that the push is about. The text of it stays out of `body`:
+   * only an alert that is encrypted for one phone says more (apple-push.ts).
+   */
+  approval?: ApprovalEvent
 }
 
 /** What the rule reads of one thread. */
@@ -73,7 +79,7 @@ export function pushTitle(summary: Pick<ThreadSummary, "title">): string {
 }
 
 type OpenCard =
-  | { kind: "approval"; entry: Entry; toolName: unknown }
+  | { kind: "approval"; entry: Entry; approval: ApprovalEvent }
   | { kind: "question"; entry: Entry }
 
 /**
@@ -89,15 +95,15 @@ function openCardIn(entries: readonly Entry[]): OpenCard | null {
   )
   const open = new Map<string, OpenCard>()
   for (const entry of entries) {
-    const event = entry.event as {
-      type: string
-      id?: unknown
-      toolName?: unknown
-    }
+    const event = entry.event as { type: string; id?: unknown }
     if (typeof event.id !== "string") continue
     if (event.type === "approval") {
       open.delete(event.id)
-      open.set(event.id, { kind: "approval", entry, toolName: event.toolName })
+      open.set(event.id, {
+        kind: "approval",
+        entry,
+        approval: entry.event as ApprovalEvent,
+      })
     } else if (event.type === "approval.update") {
       open.delete(event.id)
     } else if (
@@ -240,9 +246,10 @@ export function threadPushOf(input: ThreadPushInput): ThreadPush | null {
   if (summary.needsYou && card !== null) {
     // The tool name only: an argument of the tool can hold a secret, and a
     // push shows on the lock screen.
-    return card.kind === "approval"
-      ? push(card.entry, approvalText(card.toolName))
-      : push(card.entry, PUSH_TEXT.question)
+    if (card.kind === "question") return push(card.entry, PUSH_TEXT.question)
+    const { approval } = card
+    const asks = push(card.entry, approvalText(approval.toolName))
+    return asks && { ...asks, approval }
   }
   const end = threadEndOf(summary, now)
   if (
