@@ -181,7 +181,7 @@ Its tables:
 | `receipts` | Each command and its receipt, for the life of the thread (protocol rule 6) | The thread id and the command id |
 | `queued` | The messages that wait for their turn, in order, and the turn that runs or none | The thread id and the place in the order |
 | `driver` | What the driver needs to resume a thread, such as the Claude session id. Also the process group id of the agent process that runs, with the start time of that process. The shape of the rest belongs to each driver | The thread id |
-| `runner` | The id of the runner: a UUID that the runner makes at its first start. One row | None: the table holds one row |
+| `runner` | The id of the runner: a UUID that the runner makes at its first start. Also the start and the stop of the last run, from a normal stop to the next start (section 5.5). One row | None: the table holds one row |
 
 - **The id and the name of the runner** (the owner's answer, 2026-12-20). `GET /v1/info` and the `hello` frame give both. The id is a UUID that the runner makes at its first start and keeps in the `runner` table. The hub pairs with this id (the sign-in spec), so a new id breaks the pairing. An owner who deletes `store.db` gets a new id too. The name is the computer name of the Mac (`scutil --get ComputerName`), read at each start, so a rename of the Mac shows at the next start. The name is not stored.
 - A torn write cannot happen in SQLite: a transaction that did not commit before a crash is gone after it (rule 2). So the runner needs no repair of a last line.
@@ -312,7 +312,7 @@ The span of a shell group starts at the start time in the record of the shell. I
 
 Two reads of the start of one process can differ. macOS keeps the wall time at fork, so each read gives the same second. procps-ng 4.0.4 on Linux gives `btime` of `/proc/stat` plus the whole seconds since boot, and both parts are cut to whole seconds. So a read there can be 1 second before the wall clock: in CI, 22 of 40 reads of a new process gave the second before the wall clock, and the boot time had a fraction of about 0.5. The kernel works out `btime` from the wall clock at each read, so a clock adjustment can move it by 1 second, and in CI one shell read as two starts 1 second apart (its record and the process table). So each check allows 1 second. Two starts within 1 second are the same process. Each lower bound of a span is 1 second earlier. The bound before another process that has a shell id is 1 second earlier too. An earlier lower bound adds no process of another owner, because the group did not exist before the agent or the shell started.
 
-The same end runs when the process of the next turn comes, at a stop, at a runner stop and at a delete, for a group that is still kept. macOS reuses a process id, so the id alone can name a process of the owner. So a resume never runs a second agent on the session of a first one. The process group of a turn stays in the `driver` table after the `result` of that turn while it can still exist: until the driver tells that the group is gone, or the process of the next turn replaces it. So the restart check also ends a shell that a crash left. A runner stop writes nothing, so the row stays for the restart check.
+The same end runs when the process of the next turn comes, at a stop, at a runner stop and at a delete, for a group that is still kept. macOS reuses a process id, so the id alone can name a process of the owner. So a resume never runs a second agent on the session of a first one. The process group of a turn stays in the `driver` table after the `result` of that turn while it can still exist: until the driver tells that the group is gone, or the process of the next turn replaces it. So the restart check also ends a shell that a crash left. A runner stop writes nothing to a thread, so the row stays for the restart check.
 
 A known limit is left. An owner process can take the id of a shell that exited, lead a group, and exit while a child of it runs on in that group, all inside the span of the shell. The end then kills that child. The same holds for an owner process that takes the id of a shell or of the agent within 2 seconds of its start (1 second of slack on reads cut to whole seconds), which then counts as that process. The id must first go round all the ids. On one Mac, the runner tests used about 54 ids a second, so a round took about 31 minutes. The same Mac had 6 owner groups with no leader in 329 groups, and 1 of them started in the last hour. Before this rule, each of the 163 owner group leaders that started in the last hour was at risk. A reversible pick of the coordinator. The owner may change it.
 
@@ -335,6 +335,12 @@ Its output gives `end` for each cancelled turn with no `result`. For the turn th
 | The turn that ran, and 3 restart recoveries in a row before this one | `wait` |
 | The turn that ran, and the owner turned "resume a cut turn" off | `wait` |
 | The turn that ran, in any other case | `resume` |
+
+**The time of the stop.** At a normal stop, the runner stores the start of its run and the time of the stop, once for all threads. It stores them after each thread host closed and before the wait for the drivers, so a stop that the system kills still has them. When the write fails, the runner logs it and the stop goes on. The next start takes the two values out, so one start only can use them, and after a crash there are none. The `result` of a cut turn holds the time of the stop in `stoppedAt` when all of these are true. If not, the `result` has no `stoppedAt`.
+
+- The last work of the turn is not before the start of the run that stopped. A turn that an earlier crash cut can still have no `result`, and this stop did not cut it.
+- The last work of the turn is not after the stop.
+- The stop is not after this start. A clock that moved back can make it so.
 
 Each output that ends a turn writes its `result`, with the status `error` and the terminal reason `runner_restart`. For `resume`, the app shows an error on a turn whose work continues in the next turn. Its subtype gives the reason:
 
