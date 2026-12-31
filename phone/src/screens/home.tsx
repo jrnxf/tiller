@@ -302,7 +302,6 @@ export function Home() {
           ],
         }}
       />
-      <BottomBar onNew={openNew} />
       <AnimatedLegendList
         // A list that starts with its rows places each one before it shows.
         key={isWaiting ? "skeleton" : "threads"}
@@ -350,6 +349,8 @@ export function Home() {
           <HomeSkeleton />
         </View>
       ) : null}
+      {/* iOS folds the large title for the first child only, so the list is first. */}
+      <BottomBar onNew={openNew} />
     </StageContext>
   )
 }
