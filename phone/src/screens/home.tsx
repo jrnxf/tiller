@@ -1,0 +1,210 @@
+// Home: the threads of each machine in one list that follows them live.
+import { AnimatedLegendList } from "@legendapp/list/reanimated"
+import { Stack, useRouter } from "expo-router"
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react"
+import { StyleSheet } from "react-native"
+import { LinearTransition, useReducedMotion } from "react-native-reanimated"
+
+import { ThreadCard } from "../home/card"
+import { useSlowNow } from "../home/clock"
+import { Arrive, Banner, Label, Leaving, More, None } from "../home/parts"
+import { ThreadRow } from "../home/row"
+import {
+  homeItems,
+  homeMachine,
+  isSameItem,
+  SETTLED_FIRST,
+  SETTLED_STEP,
+  type ThreadItem,
+} from "../home/rows"
+import { HomeSkeleton } from "../home/skeleton"
+import { StageContext, useStageOf, type ShownItem } from "../home/stage"
+import { threads } from "../machines"
+import { useMachines, useMachineViews } from "../machines/use-machines"
+import { motion } from "../ui/theme"
+
+import type { ViewToken } from "@legendapp/list/react-native"
+
+const { duration, dampingRatio } = motion.listMove.spring
+const move = LinearTransition.springify(duration).dampingRatio(dampingRatio)
+
+const viewability = {
+  itemVisiblePercentThreshold: 30,
+  minimumViewTime: 150,
+}
+
+const kindOf = (item: ShownItem) =>
+  item.kind === "leaving" ? item.item.kind : item.kind
+
+const isSame = (a: ShownItem, b: ShownItem) =>
+  a.kind === "leaving" || b.kind === "leaving" ? a === b : isSameItem(a, b)
+
+/** The rows in view, for the streams that give the open cards. */
+function look({ viewableItems }: { viewableItems: ViewToken<ShownItem>[] }) {
+  const rows = new Map<string, string[]>()
+  for (const { item } of viewableItems) {
+    if (item.kind !== "card" && item.kind !== "row") continue
+    const ids = rows.get(item.machine.key) ?? []
+    ids.push(item.thread.summary.id)
+    rows.set(item.machine.key, ids)
+  }
+  threads.look(rows)
+}
+
+function useHomeItems(query: string, settledShown: number) {
+  const facts = useMachines()
+  const lists = useSyncExternalStore(threads.subscribe, threads.snapshot)
+  const now = useSlowNow(5000)
+  return useMemo(() => {
+    const machines = facts.map((machine) =>
+      homeMachine(
+        machine,
+        lists.find(({ key }) => key === machine.key)?.source,
+        threads.of(machine.key)?.heardAt(machine.key) ?? null,
+        now,
+      ),
+    )
+    return homeItems({ machines, lists, now, query, settledShown })
+  }, [facts, lists, now, query, settledShown])
+}
+
+export function Home() {
+  const router = useRouter()
+  const still = useReducedMotion()
+  const [query, setQuery] = useState("")
+  const [settledShown, setSettledShown] = useState(SETTLED_FIRST)
+  const [isDown, setDown] = useState(false)
+  const latest = useHomeItems(query, settledShown)
+  const { items, stage } = useStageOf(latest, query.trim())
+  const connected = useMachineViews().filter(
+    ({ state }) => state === "connected",
+  ).length
+
+  const openThread = useCallback(
+    ({ machine, thread }: ThreadItem) =>
+      router.push({
+        pathname: "/thread/[machine]/[id]",
+        params: { machine: machine.runner, id: thread.summary.id },
+      }),
+    [router],
+  )
+  const openMachines = useCallback(() => router.push("/machines"), [router])
+
+  const renderItem = useCallback(
+    ({ item }: { item: ShownItem }) => {
+      switch (item.kind) {
+        case "leaving":
+          return (
+            <Leaving key={`leaving:${item.key}`}>
+              {item.item.kind === "card" ? (
+                <ThreadCard item={item.item} onOpen={openThread} />
+              ) : (
+                <ThreadRow item={item.item} onOpen={openThread} />
+              )}
+            </Leaving>
+          )
+        case "card":
+          return (
+            <Arrive itemKey={item.key}>
+              <ThreadCard key={item.key} item={item} onOpen={openThread} />
+            </Arrive>
+          )
+        case "row":
+          return (
+            <Arrive itemKey={item.key}>
+              <ThreadRow item={item} onOpen={openThread} />
+            </Arrive>
+          )
+        case "label":
+          return <Label item={item} />
+        case "banner":
+          return <Banner item={item} onPress={openMachines} />
+        case "more":
+          return (
+            <More
+              item={item}
+              onPress={() => setSettledShown((count) => count + SETTLED_STEP)}
+            />
+          )
+        case "none":
+          return <None item={item} />
+        case "skeleton":
+          return <HomeSkeleton />
+      }
+    },
+    [openMachines, openThread],
+  )
+
+  return (
+    <StageContext value={stage}>
+      <Stack.Screen
+        options={{
+          headerShown: true,
+          title: "Threads",
+          headerLargeTitle: true,
+          headerSearchBarOptions: {
+            placeholder: "Search",
+            hideWhenScrolling: false,
+            onChangeText: ({ nativeEvent }) => setQuery(nativeEvent.text),
+            onCancelButtonPress: () => setQuery(""),
+          },
+          unstable_headerRightItems: () => [
+            {
+              type: "menu",
+              label: "More",
+              icon: { type: "sfSymbol", name: "ellipsis" },
+              identifier: "home-menu",
+              menu: {
+                items: [
+                  {
+                    type: "action",
+                    label: "Machines",
+                    description: `${connected} connected`,
+                    icon: { type: "sfSymbol", name: "laptopcomputer" },
+                    onPress: openMachines,
+                  },
+                ],
+              },
+            },
+          ],
+        }}
+      />
+      <AnimatedLegendList
+        data={items}
+        renderItem={renderItem}
+        keyExtractor={({ key }) => key}
+        getItemType={kindOf}
+        estimatedItemSize={88}
+        itemsAreEqual={isSame}
+        recycleItems
+        maintainVisibleContentPosition={{ data: isDown, size: true }}
+        itemLayoutAnimation={still ? undefined : move}
+        onItemSizeChanged={({ itemKey }) => stage.guard.resized(itemKey)}
+        viewabilityConfig={viewability}
+        onViewableItemsChanged={look}
+        onTouchStart={() => stage.hold("touch")}
+        onTouchEnd={() => stage.release("touch")}
+        onTouchCancel={() => stage.release("touch")}
+        onScrollBeginDrag={() => {
+          stage.hold("drag")
+          stage.closeSwiped()
+        }}
+        onScrollEndDrag={() => stage.release("drag")}
+        onScroll={({ nativeEvent: { contentInset, contentOffset } }) =>
+          setDown(contentOffset.y + contentInset.top > 40)
+        }
+        contentInsetAdjustmentBehavior="automatic"
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.list}
+        style={styles.screen}
+        testID="threads"
+      />
+    </StageContext>
+  )
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1 },
+  list: { paddingBottom: 24 },
+})

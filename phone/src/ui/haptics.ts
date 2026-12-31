@@ -15,6 +15,8 @@ const feedback = {
   failed: () => notificationAsync(NotificationFeedbackType.Error),
   /** A part snaps into its place. */
   snap: () => impactAsync(ImpactFeedbackStyle.Light),
+  /** A swipe went far enough to act. */
+  act: () => impactAsync(ImpactFeedbackStyle.Medium),
   /** A choice moved to another value. */
   pick: () => selectionAsync(),
 }

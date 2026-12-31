@@ -1,0 +1,153 @@
+// The answers that Home sends from a card: Approve, a choice of a question,
+// and Retry. One request gets one answer:
+// - While an answer is on its way, and after the runner took it, nothing more
+//   goes out for that request. The card leaves when the runner says so.
+// - After a failure the owner can press again. The same answer goes with the
+//   same command id, and the runner gives its first receipt for it again, so
+//   an answer that did arrive does not count twice.
+// - An answer waits for no connection. It arrives now, or it fails.
+import {
+  rowCommandKey,
+  sendThreadCommand,
+  SourceError,
+  type Fetch,
+  type ListCommand,
+} from "@jrnxf/tiller/chat/client"
+import { REFUSAL } from "@jrnxf/tiller/chat/protocol"
+
+/** After this time the owner gets the buttons back. */
+export const ANSWER_LIMIT_MS = 10_000
+
+export type AnswerState =
+  | { state: "sending"; choice: string }
+  | { state: "sent"; choice: string }
+  | { state: "failed"; choice: string; words: string }
+
+/** The request that an answer is about. */
+export type Asked = {
+  machine: { key: string; name: string; url: string }
+  thread: string
+  /** When its state began. A later failure is another request. */
+  since: number
+  command: ListCommand
+}
+
+export type Answers = {
+  subscribe(listener: () => void): () => void
+  of(key: string): AnswerState | null
+  /** False when it sends nothing: an answer is on its way or arrived. */
+  send(asked: Asked, fetch: Fetch): boolean
+}
+
+/** The key of a request. Each answer of the same request shares it. */
+export function askedKey({ machine, thread, since, command }: Asked): string {
+  const key = `${machine.key}|${rowCommandKey(thread, command)}`
+  return command.type === "turn.retry" ? `${key}:${since}` : key
+}
+
+/** The name of one answer, to know the button that sent it. */
+export const choiceOf = (command: ListCommand) => JSON.stringify(command)
+
+/** The request has its answer already, so its card is about to leave. */
+const CLOSED: ReadonlySet<string> = new Set([
+  REFUSAL.approvalAnswered,
+  REFUSAL.approvalUnknown,
+  REFUSAL.questionClosed,
+  REFUSAL.questionUnknown,
+])
+
+export function createAnswers({
+  newId = () => crypto.randomUUID(),
+  limitMs = ANSWER_LIMIT_MS,
+  onEnd = () => undefined,
+}: {
+  newId?: () => string
+  limitMs?: number
+  /** An answer arrived, or it did not. */
+  onEnd?: (how: "done" | "failed") => void
+} = {}): Answers {
+  const states = new Map<string, AnswerState>()
+  /** The command id of an answer that the machine may have. */
+  const unsure = new Map<string, { choice: string; id: string }>()
+  const listeners = new Set<() => void>()
+
+  function set(key: string, state: AnswerState) {
+    states.set(key, state)
+    for (const listener of listeners) listener()
+  }
+
+  async function run(key: string, id: string, asked: Asked, fetch: Fetch) {
+    const { command, machine, thread } = asked
+    const choice = choiceOf(command)
+    const isApproval = command.type === "approval.answer"
+    const stop = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<"late">((resolve) => {
+      timer = setTimeout(() => resolve("late"), limitMs)
+    })
+    const fail = (words: string, isUnsure: boolean) => {
+      if (isUnsure) unsure.set(key, { choice, id })
+      set(key, { state: "failed", choice, words })
+      onEnd("failed")
+    }
+    try {
+      const receipt = await Promise.race([
+        sendThreadCommand(
+          fetch,
+          machine.url,
+          { id, thread, ...command },
+          stop.signal,
+        ),
+        late,
+      ])
+      if (receipt === "late") {
+        stop.abort()
+        const again = isApproval ? "Approve again" : "Send it again"
+        fail(
+          `No answer from ${machine.name}. It may have your answer already. ${again}: that is safe.`,
+          true,
+        )
+      } else if (receipt.state === "accepted") {
+        set(key, { state: "sent", choice })
+        onEnd("done")
+      } else if (CLOSED.has(receipt.reason.code)) {
+        set(key, { state: "sent", choice })
+      } else {
+        fail(receipt.reason.message, false)
+      }
+    } catch (error) {
+      const said = error instanceof SourceError && error.status < 500
+      if (said) fail(error.message, false)
+      else {
+        fail(
+          isApproval
+            ? `Not approved. No connection to ${machine.name}. The agent still waits.`
+            : `Not sent. No connection to ${machine.name}.`,
+          true,
+        )
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  return {
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    of: (key) => states.get(key) ?? null,
+    send(asked, fetch) {
+      const key = askedKey(asked)
+      const old = states.get(key)
+      if (old !== undefined && old.state !== "failed") return false
+      const choice = choiceOf(asked.command)
+      const again = unsure.get(key)
+      const id = again?.choice === choice ? again.id : newId()
+      unsure.delete(key)
+      set(key, { state: "sending", choice })
+      void run(key, id, asked, fetch)
+      return true
+    },
+  }
+}

@@ -1,6 +1,7 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router"
 import { useEffect } from "react"
 import { AppState, useColorScheme } from "react-native"
+import { GestureHandlerRootView } from "react-native-gesture-handler"
 
 import { machines, threads } from "../machines"
 import { font } from "../ui/text"
@@ -33,28 +34,32 @@ export default function Layout() {
   // come from ui/theme.ts.
   const theme = useColorScheme() === "dark" ? DarkTheme : DefaultTheme
   return (
-    <ThemeProvider value={theme}>
-      <Stack
-        screenOptions={{
-          contentStyle: { backgroundColor: color.bg },
-          headerTintColor: color.fg,
-          headerBackButtonDisplayMode: "minimal",
-          headerShadowVisible: false,
-          headerTransparent: true,
-          headerTitleStyle: { fontFamily: font.strong, fontSize: 17 },
-          headerLargeTitleStyle: { fontFamily: font.strong, fontSize: 34 },
-        }}
-      >
-        <Stack.Screen name="index" options={{ title: "" }} />
-        <Stack.Screen name="pair/index" options={{ title: "" }} />
-        {/* No modal: a link that opens over a modal would be one too, with no
+    <GestureHandlerRootView>
+      <ThemeProvider value={theme}>
+        <Stack
+          screenOptions={{
+            contentStyle: { backgroundColor: color.bg },
+            headerTintColor: color.fg,
+            headerBackButtonDisplayMode: "minimal",
+            headerShadowVisible: false,
+            headerTransparent: true,
+            headerTitleStyle: { fontFamily: font.strong, fontSize: 17 },
+            headerLargeTitleStyle: { fontFamily: font.strong, fontSize: 34 },
+          }}
+        >
+          <Stack.Screen name="index" options={{ title: "" }} />
+          <Stack.Screen name="machines" options={{ title: "Machines" }} />
+          <Stack.Screen name="thread/[machine]/[id]" options={{ title: "" }} />
+          <Stack.Screen name="pair/index" options={{ title: "" }} />
+          {/* No modal: a link that opens over a modal would be one too, with no
           way back. */}
-        <Stack.Screen
-          name="pair/scan"
-          options={{ animation: "slide_from_bottom", title: "" }}
-        />
-        <Stack.Screen name="pair/link" options={{ title: "" }} />
-      </Stack>
-    </ThemeProvider>
+          <Stack.Screen
+            name="pair/scan"
+            options={{ animation: "slide_from_bottom", title: "" }}
+          />
+          <Stack.Screen name="pair/link" options={{ title: "" }} />
+        </Stack>
+      </ThemeProvider>
+    </GestureHandlerRootView>
   )
 }

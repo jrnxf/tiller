@@ -1,8 +1,7 @@
 import { useMachines } from "../machines/use-machines"
 import { FirstRun } from "../screens/first-run"
-import { Machines } from "../screens/machines"
+import { Home } from "../screens/home"
 
-/** Home comes here later. Until then a paired phone opens on Machines. */
 export default function Index() {
-  return useMachines().length === 0 ? <FirstRun /> : <Machines />
+  return useMachines().length === 0 ? <FirstRun /> : <Home />
 }

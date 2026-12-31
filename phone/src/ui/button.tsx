@@ -31,6 +31,8 @@ export function Button({
   id,
   label,
   onPress,
+  onPressIn,
+  minWidth,
   look = "outline",
   large = false,
   busy = false,
@@ -40,6 +42,9 @@ export function Button({
   id: CommandId
   label: string
   onPress: () => void
+  onPressIn?: () => void
+  /** So that a short label still gives a wide target. */
+  minWidth?: number
   look?: "primary" | "outline" | "plain"
   large?: boolean
   busy?: boolean
@@ -59,10 +64,12 @@ export function Button({
       disabled={busy || disabled}
       hitSlop={large ? 0 : 4}
       onPress={onPress}
+      onPressIn={onPressIn}
       style={[
         styles.box,
         large ? styles.large : styles.small,
         box,
+        { minWidth },
         disabled && styles.off,
       ]}
     >

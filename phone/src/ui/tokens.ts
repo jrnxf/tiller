@@ -42,6 +42,8 @@ export const colors = {
   failSoft: ["#b700121a", "#fd72731f"],
   /** A merged pull request. */
   merged: ["#6f51bb", "#a68bfb"],
+  /** A bar of a skeleton. */
+  bone: ["#ededed", "#272727"],
   /** The leaf. */
   brand: ["#667c15", "#c2de67"],
 } as const satisfies Record<string, readonly [light: string, dark: string]>
