@@ -8,7 +8,7 @@
 // an earlier one left. Each message that came is a line of `received.jsonl`.
 // The Codex turns that it reported open and not yet completed are in
 // `open-turns.json`, written before the line that changes them goes out.
-// The `TMPDIR` of each process is a line of `env.jsonl`.
+// The `TMPDIR` and the folder of each process are a line of `env.jsonl`.
 import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
@@ -95,16 +95,23 @@ console.log("runs")
 await Bun.sleep(60_000)
 `
 
-/** The `TMPDIR` of each process that the fake Codex of the folder ran. */
-export function tempsOf(folder: string): (string | null)[] {
+type Started = { TMPDIR: string | null; cwd: string }
+
+/** How each process of the fake Codex of the folder started. */
+export function startsOf(folder: string): Started[] {
   try {
     return readFileSync(join(folder, "env.jsonl"), "utf8")
       .split("\n")
       .filter(Boolean)
-      .map((line) => (JSON.parse(line) as { TMPDIR: string | null }).TMPDIR)
+      .map((line) => JSON.parse(line) as Started)
   } catch {
     return []
   }
+}
+
+/** The `TMPDIR` of each process that the fake Codex of the folder ran. */
+export function tempsOf(folder: string): (string | null)[] {
+  return startsOf(folder).map((one) => one.TMPDIR)
 }
 
 /**
@@ -161,7 +168,10 @@ if (import.meta.main) {
   const folder = dirname(script)
   appendFileSync(
     join(folder, "env.jsonl"),
-    JSON.stringify({ TMPDIR: process.env.TMPDIR ?? null }) + "\n",
+    JSON.stringify({
+      TMPDIR: process.env.TMPDIR ?? null,
+      cwd: process.cwd(),
+    }) + "\n",
   )
   const usedPath = join(folder, "used")
   const steps = readFileSync(script, "utf8")

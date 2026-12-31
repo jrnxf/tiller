@@ -539,6 +539,19 @@ function mcpConfig(
 }
 
 /**
+ * The environment of a Codex process. The process does not start in the thread
+ * folder, so a relative folder of Codex becomes the path that it had there.
+ */
+function codexEnv(cwd: string, temp: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: temp }
+  for (const name of ["CODEX_HOME", "CODEX_SQLITE_HOME"]) {
+    const given = env[name]
+    if (given) env[name] = resolve(cwd, given)
+  }
+  return env
+}
+
+/**
  * The trust decision of the runner for each folder from the thread folder up
  * to `/`, as a `projects` table in the `config` of `thread/start` and
  * `thread/resume` (runner issue 33). Codex loads the `.codex/config.toml` of
@@ -572,14 +585,14 @@ function trustConfig(cwd: string, untrusted: boolean): Record<string, unknown> {
 
 /**
  * True when the owner's own Codex config marks the thread folder untrusted.
- * The table of `trustConfig` wins over the owner's file, so without this
- * read the runner would trust a folder that the owner told Codex not to
- * trust. It reads `config.toml` in the folder that Codex itself reads:
- * `CODEX_HOME` of `env`, the env that the driver gives Codex, relative to the
- * thread folder, which is the cwd of Codex; or `~/.codex` when `CODEX_HOME`
- * is unset or empty (`find_codex_home` in `codex-rs/utils/home-dir`). It
- * reads only the `trust_level` of `projects`. It looks the folder
- * up as Codex does (`ProjectTrustContext::decision_for_dir` in
+ * The table of `trustConfig` wins over the owner's file, so without this read
+ * the runner would trust a folder that the owner told Codex not to trust. It
+ * reads `config.toml` in the folder that Codex itself reads: `CODEX_HOME` of
+ * `env`, the env that the driver gives Codex (`codexEnv`); or `~/.codex` when
+ * `CODEX_HOME` is unset or empty (`find_codex_home` in
+ * `codex-rs/utils/home-dir`). It reads only the `trust_level` of `projects`.
+ * It looks the folder up as Codex does
+ * (`ProjectTrustContext::decision_for_dir` in
  * `codex-rs/config/src/loader/mod.rs`): the folder of the thread, then the
  * root of its checkout, then, for a linked worktree, its main checkout. Each
  * one by its real path first, then by its given path, with exact, case
@@ -590,10 +603,7 @@ function trustConfig(cwd: string, untrusted: boolean): Record<string, unknown> {
  * function.
  */
 function ownerUntrusts(cwd: string, env: NodeJS.ProcessEnv): boolean {
-  const given = env["CODEX_HOME"]
-  const home = given
-    ? resolve(cwd, given)
-    : join(env["HOME"] || homedir(), ".codex")
+  const home = env["CODEX_HOME"] || join(env["HOME"] || homedir(), ".codex")
   let projects: unknown
   try {
     const text = readRegular(join(home, "config.toml"))
@@ -1391,13 +1401,16 @@ export function makeCodexDriver(
     if (proc !== null && !proc.gone) return proc
     let p: Proc | null = null
     const temp = await makeTemp()
-    const env = { ...process.env, TMPDIR: temp.path }
+    const env = codexEnv(config.cwd, temp.path)
     let rpc: Rpc
     // Before the start of the process, at whole seconds, as `ps` gives it.
     const since = Math.floor(Date.now() / 1_000) * 1_000
     try {
       rpc = startCodex(config.path, {
-        cwd: config.cwd,
+        // Codex reads the config of its own folder for the whole process, so
+        // the thread folder could name the folder of its databases and logs.
+        // Each call names the thread folder instead.
+        cwd: "/",
         env,
         handle: (message) => (p === null ? false : handle(p, message)),
         log,

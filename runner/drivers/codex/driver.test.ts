@@ -30,6 +30,7 @@ import {
   makeFakeCodex,
   openTurnsOf,
   receivedBy,
+  startsOf,
   tempsOf,
   type FakeCodexStep,
 } from "./fake-app-server"
@@ -1233,6 +1234,9 @@ test.each([
     })
     await driver.start("turn-1", draft("d1", "Say hi."))
     await record.ended("turn-1")
+    // Bug: a process that starts in the folder takes the place of its
+    // databases and logs from the config of that folder.
+    expect(startsOf(dir).map((one) => one.cwd)).toEqual(["/"])
     // The first has no `cwd`, which would add the config of the folder.
     expect(params(dir, "config/read")).toEqual([
       {},
