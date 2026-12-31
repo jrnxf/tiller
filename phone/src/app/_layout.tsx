@@ -1,0 +1,60 @@
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router"
+import { useEffect } from "react"
+import { AppState, useColorScheme } from "react-native"
+
+import { machines, threads } from "../machines"
+import { font } from "../ui/text"
+import { color } from "../ui/theme"
+
+// A pairing link that starts the app opens over the first screen.
+export const unstable_settings = { anchor: "index" }
+
+/** Each machine is followed while the app is in front. */
+function useFollow() {
+  useEffect(() => {
+    const look = (state?: string | null) => {
+      if (state === "background") return threads.pause()
+      if (state !== "active") return
+      machines.wake()
+      threads.follow()
+    }
+    look(AppState.currentState)
+    const listener = AppState.addEventListener("change", look)
+    return () => {
+      listener.remove()
+      threads.pause()
+    }
+  }, [])
+}
+
+export default function Layout() {
+  useFollow()
+  // The native bars take light or dark from this theme. The colors of the app
+  // come from ui/theme.ts.
+  const theme = useColorScheme() === "dark" ? DarkTheme : DefaultTheme
+  return (
+    <ThemeProvider value={theme}>
+      <Stack
+        screenOptions={{
+          contentStyle: { backgroundColor: color.bg },
+          headerTintColor: color.fg,
+          headerBackButtonDisplayMode: "minimal",
+          headerShadowVisible: false,
+          headerTransparent: true,
+          headerTitleStyle: { fontFamily: font.strong, fontSize: 17 },
+          headerLargeTitleStyle: { fontFamily: font.strong, fontSize: 34 },
+        }}
+      >
+        <Stack.Screen name="index" options={{ title: "" }} />
+        <Stack.Screen name="pair/index" options={{ title: "" }} />
+        {/* No modal: a link that opens over a modal would be one too, with no
+          way back. */}
+        <Stack.Screen
+          name="pair/scan"
+          options={{ animation: "slide_from_bottom", title: "" }}
+        />
+        <Stack.Screen name="pair/link" options={{ title: "" }} />
+      </Stack>
+    </ThemeProvider>
+  )
+}
