@@ -44,13 +44,13 @@ function looksPlain(value: string): boolean {
   if (/[@?#=\n]/.test(value)) return false
   return !value
     .split(/[\\/:.]/)
-    .some(
-      (part) =>
-        part.length >= 16 &&
-        /[a-z]/.test(part) &&
-        /[A-Z]/.test(part) &&
-        /\d/.test(part),
-    )
+    .some((part) => part.length >= 16 && /[a-z]/i.test(part) && /\d/.test(part))
+}
+
+/** A URL with no user and no query, or a value that is no URL. */
+function barePath(value: string): string {
+  if (!isUrl(value)) return value
+  return value.replace(/\/\/[^/?#]*@/, "//").split(/[?#]/)[0] ?? ""
 }
 
 /**
@@ -90,8 +90,9 @@ export function secretsOf(
   for (const [name, value] of Object.entries(env)) {
     if (value === undefined) continue
     if (isSecretName(name)) add(value, true)
-    // The name of a URL is no reason to hide it, but its parts can be.
-    else if (urlName.test(name)) add(value, !isUrl(value) && !looksPlain(value))
+    // The name of a URL is no reason to hide it, but a key in its path is. Its
+    // user and its query count on their own.
+    else if (urlName.test(name)) add(value, !looksPlain(barePath(value)))
   }
   for (const [name, value] of Object.entries(own)) {
     if (isSecretName(name) || !looksPlain(value)) add(value, true)

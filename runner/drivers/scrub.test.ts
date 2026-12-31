@@ -43,6 +43,9 @@ test("the stderr tail of an ACP agent shows no key of the runner or the agent", 
 // Bug: the name of an author and the word "production" became [redacted] in
 // the stored output of each command, where no one can get them back.
 test("only a value that can be a secret counts as one", () => {
+  // A key in the path of a URL.
+  const hook = "https://hooks.example.com/services/T00/B00/aB3dE6gH9jK2mN5pQ8rS"
+  const hexKey = "https://a.example.com/k/0123456789abcdef0123456789abcdef"
   const env: [string, string, string[]][] = [
     ["GIT_AUTHOR_NAME", "Robin Example", []],
     ["KEYBOARD_LAYOUT", "us-international", []],
@@ -53,6 +56,9 @@ test("only a value that can be a secret counts as one", () => {
       "https://app:demo-pw-4471@example.com/?id=demo-id-9182&t=ab12cd",
       ["demo-pw-4471", "demo-id-9182", "t=ab12cd"],
     ],
+    ["AUTH_URL", hook, [hook]],
+    ["AUTH_URL", hexKey, [hexKey]],
+    ["AUTH_URL", `${hexKey}?v=2`, [`${hexKey}?v=2`]],
     ["AUTHORIZATION", "Bearer demo-4471", ["Bearer demo-4471"]],
     ["AUTHOR_TOKEN", "demo-id-4471", ["demo-id-4471"]],
   ]
@@ -66,6 +72,8 @@ test("only a value that can be a secret counts as one", () => {
     ["BASE_URL", "https://api.example.com/v1", false],
     ["BASE_URL", "https://api.example.com/v1?id=demo-id-4471", true],
     ["HOOK", "https://example.com/T00/aB3dE6gH9jK2mN5pQ8", true],
+    ["HOOK", hook, true],
+    ["HOOK", hexKey, true],
     ["ODD", "q8Zr2LmWx7TvPk", true],
     ["ODD", "AbCdEfGhIjKlMn", true],
     ["API_KEY", "production", true],
