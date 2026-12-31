@@ -520,6 +520,98 @@ test.each([
   expect((await record.ended("turn-3")).result.text).toBe("Back.")
 })
 
+// Bug: a sub-agent runs on after "stopped" and starts its next command, as
+// Codex interrupts only the turn of its parent. One that starts in the moment
+// of the stop must end too. A sub-agent of an earlier turn stays.
+test("a stop leaves a Codex sub-agent at work", async () => {
+  const running: boolean[] = []
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const onAgent = (agent: string, method: string, turn: string, status = "") =>
+    note(method, {
+      threadId: agent,
+      turn: turnOf(turn, status || "inProgress"),
+    })
+  const spawned = (turn: string, agent: string) =>
+    item("started", turn, {
+      type: "subAgentActivity",
+      id: `call-${agent}`,
+      kind: "started",
+      agentThreadId: agent,
+    })
+  const cut = (agent: string, turn: string): FakeCodexStep => ({
+    method: "turn/interrupt",
+    result: {},
+    after: [onAgent(agent, "turn/completed", turn, "interrupted")],
+  })
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        spawned("t1", "earlier"),
+        onAgent("earlier", "turn/started", "a0"),
+        turnCompleted("t1"),
+      ]),
+      {
+        ...startTurn("t2", [
+          turnStarted("t2"),
+          spawned("t2", "agent"),
+          onAgent("agent", "turn/started", "a1"),
+          note("item/started", {
+            threadId: "agent",
+            turnId: "a1",
+            item: command("c1", "inProgress"),
+          }),
+          item("completed", "t2", agentMessage("m1", "I wait for it.")),
+        ]),
+        command: "start",
+      },
+      {
+        method: "turn/interrupt",
+        result: {},
+        after: [
+          turnCompleted("t2", "interrupted"),
+          onAgent("late", "turn/started", "a2"),
+        ],
+      },
+      cut("agent", "a1"),
+      cut("late", "a2"),
+      {
+        method: "thread/backgroundTerminals/list",
+        result: { data: [{ itemId: "c1", processId: "8" }] },
+      },
+      {
+        method: "thread/backgroundTerminals/terminate",
+        command: "end",
+        result: { terminated: true },
+      },
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (turn === "turn-2" && event.type !== "run.start") held()
+      },
+      ended(turn, outcome) {
+        if (turn === "turn-2") running.push(...commandPidsOf(dir).map(runs))
+        record.sink.ended(turn, outcome)
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Give the long job to an agent."))
+  await record.ended("turn-1")
+  await driver.start("turn-2", draft("d2", "Give the check to an agent."))
+  await still
+  expect(commandPidsOf(dir).map(runs)).toEqual([true, true])
+  await driver.stop("turn-2")
+
+  expect(running).toEqual([false, false])
+  // Codex has the sub-agent of the earlier turn open, and no other turn.
+  expect(openTurnsOf(dir)).toEqual(["a0"])
+})
+
 // Bug: the kept process never ends, so each thread that ever ran holds a
 // Codex process of about 100 MB until the runner stops.
 test("an idle Codex process stays after the thread is done", async () => {

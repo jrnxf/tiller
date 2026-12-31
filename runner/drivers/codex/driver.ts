@@ -67,8 +67,8 @@ import {
   threadOpened,
   turnNotice,
   turnStarted,
-  itemNotice,
 } from "./schema"
+import { isIdle, makeWorkLog, type Work, type WorkLog } from "./work"
 
 import type {
   Draft,
@@ -83,6 +83,8 @@ import type { ThreadSettings } from "../../thread/host"
 const defaultIdleMs = 120_000
 const defaultStopGraceMs = 5_000
 const defaultStartupMs = 60_000
+/** The time between two looks at the sub-agents that a stop interrupted. */
+const lookMs = 20
 
 export type CodexOptions = { model: string; effort?: string; mode: string }
 
@@ -189,10 +191,10 @@ type Proc = {
   /** The tool servers that Codex got as it opened the thread (`servedKey`). */
   served: string
   /**
-   * The commands that run, by item id, each with the id of the Codex turn
-   * that started it. One can outlive its turn.
+   * The commands and the sub-agents that run, by the Codex turn that started
+   * them. One can outlive its turn.
    */
-  commands: Map<string, string>
+  work: WorkLog
   model: string
   /** The settings that Codex holds for the thread. */
   applied: CodexOptions
@@ -226,7 +228,7 @@ type Turn = {
   proc: Proc | null
   /** The id of the Codex turn, once Codex gave it. */
   codexTurn: string | null
-  /** Codex ended the turn, and the driver ends the commands that it left. */
+  /** Codex ended the turn, and the driver ends the work that it left. */
   ending: boolean
   /** True once `turn/start` went out. */
   requested: boolean
@@ -669,9 +671,23 @@ export function makeCodexDriver(
   function interrupt(turn: Turn) {
     const { proc: p, codexTurn } = turn
     if (p === null || codexTurn === null || p.gone) return
-    p.rpc
-      .request("turn/interrupt", { threadId: p.threadId, turnId: codexTurn })
-      .catch(() => undefined)
+    interruptIn(p, p.threadId, codexTurn)
+    cut(p, p.work.of(codexTurn))
+  }
+
+  function interruptIn(p: Proc, threadId: string | null, turnId: string) {
+    p.rpc.request("turn/interrupt", { threadId, turnId }).catch(() => undefined)
+  }
+
+  // Codex interrupts only the turn that the request names, so each open turn
+  // of a sub-agent gets its own.
+  function cut(p: Proc, work: Work) {
+    work.cut = true
+    for (const [threadId, turn] of work.agents) {
+      if (turn.interrupted) continue
+      turn.interrupted = true
+      interruptIn(p, threadId, turn.id)
+    }
   }
 
   // Ends the process of Codex and each process under it. A command has a
@@ -709,50 +725,71 @@ export function makeCodexDriver(
     limitEnd(turn)
   }
 
-  /** The commands of the turn that still run, by item id. */
-  function commandsOf(turn: Turn, p: Proc): Set<string> {
-    const ids = [...p.commands].filter(([, from]) => from === turn.codexTurn)
-    return new Set(ids.map(([id]) => id))
-  }
-
-  // Ends the commands of a turn that Codex interrupted: Codex leaves them on.
-  // A command of an earlier turn stays, as in Codex CLI and Claude Code: the
-  // agent left it in the background, and the owner stops only this turn.
-  async function endCommandsOf(turn: Turn, p: Proc) {
-    const { threadId } = p
-    const terminate = async () => {
-      const mine = commandsOf(turn, p)
-      let ended = 0
-      let cursor: string | null = null
-      do {
-        const page: z.infer<typeof terminalList> = await p.rpc.read(
-          "thread/backgroundTerminals/list",
-          { threadId, ...(cursor === null ? {} : { cursor }) },
-          terminalList,
-        )
-        cursor = page.nextCursor ?? null
-        for (const { itemId, processId } of page.data) {
-          if (!mine.has(itemId)) continue
-          const { terminated } = await p.rpc.read(
-            "thread/backgroundTerminals/terminate",
-            { threadId, processId },
-            terminalEnd,
-          )
-          if (terminated) ended += 1
-        }
-      } while (cursor !== null)
-      return ended
-    }
+  // Ends the work of a turn that was cut: Codex leaves the commands and the
+  // sub-agents on. The work of an earlier turn stays, as in Codex CLI and
+  // Claude Code: the agent left it in the background, and the owner stops only
+  // this turn. The sub-agents end first, so that none starts a new command.
+  async function endWork(p: Proc, work: Work, over: () => boolean) {
+    work.ending = true
     try {
-      await endCommands(p.pid, terminate, () => turn.finished || p.gone)
-      for (const id of commandsOf(turn, p)) p.commands.delete(id)
+      while (!isIdle(work) && !over()) {
+        if (work.agents.size > 0) await Bun.sleep(lookMs)
+        else await endCommandsOf(p, work, over)
+      }
     } catch (error) {
       // A Codex with no such call. Its commands end with it, and the next
       // turn resumes the thread in a new process.
       if (p.gone) return
       log(`runner: ended Codex to stop its commands (${messageOf(error)})`)
       await kill(p)
+    } finally {
+      work.ending = false
     }
+  }
+
+  async function endCommandsOf(p: Proc, work: Work, over: () => boolean) {
+    const mine = new Map(work.commands)
+    const terminate = async () => {
+      let ended = 0
+      for (const threadId of new Set(mine.values())) {
+        let cursor: string | null = null
+        do {
+          const page: z.infer<typeof terminalList> = await p.rpc.read(
+            "thread/backgroundTerminals/list",
+            { threadId, ...(cursor === null ? {} : { cursor }) },
+            terminalList,
+          )
+          cursor = page.nextCursor ?? null
+          for (const { itemId, processId } of page.data) {
+            if (!mine.has(itemId)) continue
+            const { terminated } = await p.rpc.read(
+              "thread/backgroundTerminals/terminate",
+              { threadId, processId },
+              terminalEnd,
+            )
+            if (terminated) ended += 1
+          }
+        } while (cursor !== null)
+      }
+      return ended
+    }
+    await endCommands(p.pid, terminate, over)
+    for (const id of mine.keys()) work.commands.delete(id)
+  }
+
+  // Something started for a turn that was cut: a sub-agent whose first notice
+  // came after the interrupt, or a command that was on its way. The turn can
+  // have ended by now, so this has a time limit of its own.
+  async function endLate(p: Proc, work: Work) {
+    cut(p, work)
+    // The end of the turn, or an earlier call, ends it too.
+    const turn = turnOn(p)?.codexTurn ?? null
+    if (work.ending || (turn !== null && p.work.of(turn) === work)) return
+    const end = Date.now() + stopGraceMs
+    await endWork(p, work, () => p.gone || Date.now() > end)
+    if (p.gone || isIdle(work)) return
+    log("runner: ended Codex to stop a sub-agent of a stopped turn")
+    await kill(p)
   }
 
   // The id comes only from the answer of `turn/start` or a `turn/started`
@@ -786,17 +823,25 @@ export function makeCodexDriver(
   type CodexEnd = { status: string; error?: { message: string } | null }
 
   // The page says "stopped" for each open command of a turn that was cut, so
-  // the turn ends only when they ended.
+  // the turn ends only when they and its sub-agents ended.
   function ended(turn: Turn, codex: CodexEnd) {
     const p = turn.proc
-    const cut = turn.stopped || codex.status === "interrupted"
-    if (!cut || p === null || p.gone || commandsOf(turn, p).size === 0) {
+    const wasCut = turn.stopped || codex.status === "interrupted"
+    const work =
+      p === null || turn.codexTurn === null ? null : p.work.of(turn.codexTurn)
+    if (!wasCut || p === null || p.gone || work === null) {
+      complete(turn, codex)
+      return
+    }
+    // A stop did this already.
+    if (!turn.stopped) cut(p, work)
+    if (isIdle(work)) {
       complete(turn, codex)
       return
     }
     turn.ending = true
     if (!turn.stopped) limitEnd(turn)
-    void endCommandsOf(turn, p).then(() => {
+    void endWork(p, work, () => turn.finished || p.gone).then(() => {
       // The exit of a process that ended ends its turn.
       if (!turn.finished && !p.gone) complete(turn, codex)
     })
@@ -1055,17 +1100,6 @@ export function makeCodexDriver(
     return true
   }
 
-  // A command in the background has no `item/completed` when its turn ends
-  // (measured on Codex CLI 0.180.0).
-  function noteCommand(p: Proc, method: string, params: unknown) {
-    if (method !== "item/started" && method !== "item/completed") return
-    const one = itemNotice.safeParse(params)
-    if (!one.success || one.data.item.type !== "commandExecution") return
-    const { id } = one.data.item
-    if (method === "item/started") p.commands.set(id, one.data.turnId)
-    else p.commands.delete(id)
-  }
-
   function handle(
     p: Proc,
     message: { method: string; id?: string | number; params?: unknown },
@@ -1073,7 +1107,8 @@ export function makeCodexDriver(
     const { method, id, params } = message
     if (id !== undefined) return request(p, method, id, params)
     if (quiet.has(method)) return true
-    noteCommand(p, method, params)
+    const work = p.work.note(method, params, p.threadId)
+    if (work?.cut === true) void endLate(p, work)
     const turn = turnOn(p)
     const isTurn = method === "turn/started" || method === "turn/completed"
     if (isTurn || turnMethods.has(method)) {
@@ -1093,6 +1128,8 @@ export function makeCodexDriver(
           turn.early.push({ method, params })
           return true
         }
+        // A sub-agent of an earlier turn can start a turn of its own now.
+        if (one?.data?.threadId !== p.threadId) return true
         adopt(turn, codexTurn)
       }
       onTurn(turn, method, params)
@@ -1201,7 +1238,7 @@ export function makeCodexDriver(
       since,
       threadId: null,
       served: servedKey(config.threadTools),
-      commands: new Map(),
+      work: makeWorkLog(),
       model: "",
       applied: { ...turn.options },
       owner: turn.id,
@@ -1276,11 +1313,11 @@ export function makeCodexDriver(
 
   // Codex takes its tool servers only as it opens a thread, so a turn with
   // other tools goes on in the same thread in a new process (automations
-  // spec 5.7). A command in the background would end with the process, so
-  // then the old tools stay: the tool server refuses a call of a wrong turn.
+  // spec 5.7). Work in the background would end with the process, so then the
+  // old tools stay: the tool server refuses a call of a wrong turn.
   async function leaveOldTools() {
     const p = proc
-    if (p === null || p.gone || p.commands.size > 0) return
+    if (p === null || p.gone || p.work.runs()) return
     if (p.served === servedKey(config.threadTools)) return
     await p.rpc.close()
     await p.handled
