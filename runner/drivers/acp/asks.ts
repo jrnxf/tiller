@@ -18,6 +18,7 @@ import {
   textOf,
   valueOf,
 } from "../shown"
+import { bare, TITLE_KEYS } from "./details"
 import { toolView } from "./map"
 
 import type {
@@ -28,6 +29,7 @@ import type {
 import type { ApprovalOptionKind } from "@jrnxf/tiller/chat/protocol"
 
 import type { Field } from "../shown"
+import type { SaidCall } from "./map"
 
 // The keys of a raw input that repeat a part of the call that ACP names. A
 // row goes away only when its value is the same as the one that shows. Under
@@ -42,7 +44,6 @@ const PATH_KEYS = [
 ]
 const OLD_KEYS = ["old_string", "oldString", "old_text", "oldText"]
 const NEW_KEYS = ["new_string", "newString", "new_text", "newText", "content"]
-const TITLE_KEYS = ["title", "description"]
 
 /** The label of an option that the agent gave no name. */
 const kindLabels: Record<ApprovalOptionKind, string> = {
@@ -68,13 +69,6 @@ const clip = (text: string) =>
 const fits = (text: string, show: typeof flat) =>
   text.length <= NAME_MAX && textOf(show(text)) === textOf(partsOf(text))
 
-/** The title with no backticks around it: an agent can write a command so. */
-function bare(title: string): string {
-  return title.length > 2 && title.startsWith("`") && title.endsWith("`")
-    ? title.slice(1, -1).trim()
-    : title
-}
-
 /** The row of a content item that is not a change to a file. */
 function contentField(one: Exclude<ToolCallContent, { type: "diff" }>): Field {
   if (one.type === "terminal") {
@@ -96,6 +90,12 @@ function contentField(one: Exclude<ToolCallContent, { type: "diff" }>): Field {
     default:
       return { label: "Not shown", value: nameOf(block.mimeType) }
   }
+}
+
+/** The title of a call in the line that says that the runner denied it. */
+export function shownTitle({ call }: SaidCall): string {
+  const title = bare((call.title ?? "").trim())
+  return textOf(short(clip(title === "" ? toolView(call).name : title)))
 }
 
 /** The question and the fields of a call, whole. */

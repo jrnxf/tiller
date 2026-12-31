@@ -7,6 +7,7 @@
 import { isDeepStrictEqual } from "node:util"
 
 import { writable } from "../../thread/cut"
+import { contentSays, inputSays, locationsSay } from "./details"
 
 import type {
   ContentBlock,
@@ -235,31 +236,58 @@ function exitOf({ kind, rawOutput }: ToolCallUpdate): number | null {
     : null
 }
 
-// The fields of an update over those of the call so far: an update holds
-// only what changed. An empty raw input says nothing, so it takes nothing away.
-function merge(
-  known: ToolCallUpdate,
-  next: ToolCall | ToolCallUpdate,
-): ToolCallUpdate {
-  const given = Object.entries(next).filter(
-    ([key, value]) =>
-      value !== undefined &&
-      value !== null &&
-      !(
-        key === "rawInput" &&
-        isObject(value) &&
-        Object.keys(value).length === 0
-      ),
-  )
-  return { ...known, ...Object.fromEntries(given) } as ToolCallUpdate
-}
-
-/** What the agent said of a call, with one more message about it. */
+/**
+ * What the agent said of a call, with one more message about it: an update
+ * holds only what changed. A raw input, a content or a location that says
+ * nothing takes nothing away, so the details of an earlier update stay.
+ */
 export function saidMore(
-  { call, lost }: SaidCall,
+  known: SaidCall,
   next: ToolCall | ToolCallUpdate,
 ): SaidCall {
-  return { call: merge(call, next), lost: lostOf(next) ?? lost }
+  const given = new Map(
+    Object.entries(next).filter(
+      ([, value]) => value !== undefined && value !== null,
+    ),
+  )
+  const title = next.title ?? known.call.title ?? ""
+  if (
+    !inputSays(next.rawInput, title) &&
+    inputSays(known.call.rawInput, title)
+  ) {
+    given.delete("rawInput")
+  }
+  if (!locationsSay(next.locations) && locationsSay(known.call.locations)) {
+    given.delete("locations")
+  }
+  let lost = lostOf(next)
+  if (
+    !contentSays(next.content, title) &&
+    (lost ?? 0) === 0 &&
+    (contentSays(known.call.content, title) || known.lost > 0)
+  ) {
+    given.delete("content")
+    lost = null
+  }
+  return {
+    call: { ...known.call, ...Object.fromEntries(given) } as ToolCallUpdate,
+    lost: lost ?? known.lost,
+  }
+}
+
+/**
+ * True when a call says no more than its title: no input, no content and no
+ * location that holds a value. A kind or a name alone is no detail. A part
+ * that the SDK dropped is one: the card says that it is missing.
+ */
+export function onlyTitle({ call, lost }: SaidCall): boolean {
+  const title = call.title ?? ""
+  return (
+    lost === 0 &&
+    !inputSays(call.rawInput, title) &&
+    !contentSays(call.content, title) &&
+    !locationsSay(call.locations)
+  )
 }
 
 /** The fields of a call that say what it does. The status is none of them. */
@@ -524,6 +552,14 @@ export function makeAcpMap(options: {
       }
       out.push(...sendInput(tool, true))
       return { step: tool.step, ...tool.said, out }
+    },
+    /** What the agent said so far of a call, with this request. No step. */
+    said(call: ToolCallUpdate): SaidCall {
+      const known = tools.get(call.toolCallId)?.said ?? {
+        call: { toolCallId: call.toolCallId },
+        lost: 0,
+      }
+      return saidMore(known, call)
     },
     /**
      * The new input of a call that changed while it asked for permission, so

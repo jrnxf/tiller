@@ -34,11 +34,12 @@ import { servedTools } from "../../tools/tool"
 import { endProcessGroup, killGroup } from "../claude/process"
 import { liveOutputSink } from "../live-output"
 import { scrubSecrets } from "../scrub"
-import { approvalAsk } from "./asks"
+import { approvalAsk, shownTitle } from "./asks"
 import {
   countContent,
   makeAcpMap,
   noTokens,
+  onlyTitle,
   sameCall,
   saidMore,
   type MapOut,
@@ -275,6 +276,8 @@ type Turn = {
   cancels: Set<() => void>
   /** The permission requests that wait for the owner. */
   asking: Set<Asking>
+  /** The titles of the requests that the runner denied, each with one line. */
+  denied: Set<string>
   stopTimer: unknown
   done: ReturnType<typeof Promise.withResolvers<void>>
 }
@@ -413,6 +416,34 @@ function unmatched(reply: ApprovalReply) {
   return answer === "approve" ? "no allow-once option" : "no reject option"
 }
 
+/** Why the runner denies a request with only a title, for the owner. */
+const NO_DETAILS = "The agent sent no details"
+
+/** The most titles of denied requests that a turn names, each on a line. */
+const DENIED_LINES_MAX = 10
+
+/**
+ * The same for the agent. A permission answer holds only an option, with no
+ * text, so this goes after the next message of the owner. It names no title:
+ * the words of the agent must not come back as words of the owner.
+ */
+const NO_DETAILS_NOTE =
+  "[Note from the app, not from the user] In the last turn, the app denied one or more of your permission requests by itself, and the user did not see them: each had only a title. If you still need the action, ask again, with the command, the path, the input or the change in the request."
+
+/**
+ * A reject-once option lets the turn go on, where cancelled would end it.
+ * Reject-always would deny the next calls of the tool too, so the runner
+ * never picks it by itself.
+ */
+function rejected(
+  options: readonly acp.PermissionOption[],
+): acp.RequestPermissionResponse {
+  const once = options.find((one) => one.kind === "reject_once")
+  return once === undefined
+    ? cancelled
+    : { outcome: { outcome: "selected", optionId: once.optionId } }
+}
+
 const cancelled: acp.RequestPermissionResponse = {
   outcome: { outcome: "cancelled" },
 }
@@ -467,6 +498,9 @@ export function makeAcpDriver(
   const turns = new Map<string, Turn>()
   // Makes the id of each line for the owner unique, as the Codex driver does.
   let notices = 0
+  // The runner denied a request with only a title, and the agent does not
+  // know why yet.
+  let owesNote = false
   let last: Promise<void> = Promise.resolve()
   let idle: unknown = null
   let disposed = false
@@ -689,6 +723,39 @@ export function makeAcpDriver(
     )
   }
 
+  // Denies a request that has only a title. An agent that sends it again and
+  // again gets the same answer, and the turn shows one line for each title.
+  // New titles without end share the last line.
+  function denyBare(
+    turn: Turn,
+    said: SaidCall,
+    options: readonly acp.PermissionOption[],
+  ) {
+    const more = turn.denied.size >= DENIED_LINES_MAX
+    const title = more ? "more requests" : shownTitle(said)
+    log(`runner: denied a request of ${agent.name} that has only a title`)
+    owesNote = true
+    if (!turn.denied.has(title)) {
+      turn.denied.add(title)
+      sink.event(turn.id, {
+        type: "approval.refused",
+        title,
+        reason: NO_DETAILS,
+      })
+    }
+    return rejected(options)
+  }
+
+  // The text of the owner, and the note that the agent did not get yet. A
+  // command, such as `/clear`, can take each block as its argument, so the
+  // note waits for the next message.
+  function promptOf(text: string): acp.ContentBlock[] {
+    const blocks: acp.ContentBlock[] = [{ type: "text", text }]
+    if (!owesNote || /^\s*[/$]/.test(text)) return blocks
+    owesNote = false
+    return [...blocks, { type: "text", text: `\n\n${NO_DETAILS_NOTE}` }]
+  }
+
   async function onPermission(
     p: Proc,
     params: acp.RequestPermissionRequest,
@@ -699,6 +766,8 @@ export function makeAcpDriver(
     }
     const call = params.toolCall
     follow(turn, call)
+    const said = map.said(call)
+    if (onlyTitle(said)) return denyBare(turn, said, params.options)
     const { out, step, ...now } = map.ask(call)
     emit(turn, out)
     const asking: Asking = { now, changed: () => undefined }
@@ -725,9 +794,7 @@ export function makeAcpDriver(
       return { outcome: { outcome: "selected", optionId } }
     } catch (error) {
       // The approval closed with no answer. A refused ask never reached the
-      // owner: a reject-once option lets the turn go on, where cancelled
-      // would end it, and a line tells the owner why. Reject-always would
-      // deny the next calls of the tool too, so it is never picked.
+      // owner: the turn goes on, and a line tells the owner why.
       if (error instanceof AskRefused) {
         log(`runner: ${error.message}`)
         if (!turn.finished) {
@@ -741,10 +808,7 @@ export function makeAcpDriver(
             ),
           )
         }
-        const once = params.options.find((one) => one.kind === "reject_once")
-        if (once !== undefined) {
-          return { outcome: { outcome: "selected", optionId: once.optionId } }
-        }
+        return rejected(params.options)
       }
       return cancelled
     } finally {
@@ -1135,6 +1199,7 @@ export function makeAcpDriver(
   async function leaveSession() {
     if (proc !== null) await close(proc)
     sessionId = null
+    owesNote = false
     saveAs("")
   }
 
@@ -1166,7 +1231,7 @@ export function makeAcpDriver(
       const answer = await call(p, "session/prompt", () =>
         p.connection.agent.request("session/prompt", {
           sessionId: p.sessionId ?? "",
-          prompt: [{ type: "text", text }],
+          prompt: promptOf(text),
         }),
       )
       turn.prompting = false
@@ -1211,6 +1276,7 @@ export function makeAcpDriver(
       prompting: false,
       cancels: new Set(),
       asking: new Set(),
+      denied: new Set(),
       stopTimer: null,
       done: Promise.withResolvers<void>(),
     }

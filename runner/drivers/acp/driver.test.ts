@@ -944,6 +944,81 @@ test("an ACP update that changes no detail closes the open card", async () => {
   expect(cardsOf(record)).toEqual(["ls"])
 })
 
+// Bug: a request with only a title opens a card that says nothing, or its deny
+// fills the thread when the agent repeats it, picks an answer that lasts, or
+// leaves the agent with no reason.
+test("an ACP request with only a title opens a card", async () => {
+  const record = recordingSink()
+  const bare = (id: string, title: string, kinds: string[]) => ({
+    ...permission,
+    id,
+    params: {
+      ...permission.params,
+      toolCall: { toolCallId: id, title, kind: "execute", rawInput: {} },
+      options: kinds.map((kind) => ({ optionId: kind, name: kind, kind })),
+    },
+  })
+  const all = ["allow_always", "allow_once", "reject_always", "reject_once"]
+  const once = { outcome: "selected", optionId: "reject_once" }
+  const prompt = {
+    method: "session/prompt",
+    result: { stopReason: "end_turn" },
+  }
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      heldPrompt([
+        bare("a", "Run tests", all),
+        bare("b", "Run tests", all),
+        bare("c", "Deploy", ["allow_once", "reject_always"]),
+        ...Array.from({ length: 20 }, (_, i) => bare(`n${i}`, `Try ${i}`, all)),
+      ]),
+      { reply: { id: "a", result: { outcome: once } } },
+      { reply: { id: "b", result: { outcome: once } } },
+      { reply: { id: "c", result: { outcome: { outcome: "cancelled" } } } },
+      ...Array.from({ length: 20 }, (_, i) => ({
+        reply: { id: `n${i}`, result: { outcome: once } },
+        ...(i === 19 ? { answer: [prompt] } : {}),
+      })),
+      prompt,
+      prompt,
+      prompt,
+    ],
+    record.sink,
+  )
+  const words = ["Test it.", "/compact", "Go on.", "Thanks."]
+  for (const [index, text] of words.entries()) {
+    await driver.start(`turn-${index}`, draft(`d${index}`, text))
+    await record.ended(`turn-${index}`)
+  }
+
+  const events = record.calls.flatMap((call) =>
+    call.kind === "event" ? [call.event] : [],
+  )
+  expect(cardsOf(record)).toEqual([])
+  expect(events.some((event) => event.type === "step.start")).toBe(false)
+  const lines = events.flatMap((event) =>
+    event.type === "approval.refused"
+      ? [`${event.title}: ${event.reason}`]
+      : [],
+  )
+  expect(lines).toHaveLength(11)
+  expect(lines.slice(0, 2)).toEqual([
+    "Run tests: The agent sent no details",
+    "Deploy: The agent sent no details",
+  ])
+  expect(lines.at(-1)).toBe("more requests: The agent sent no details")
+  // A command such as `/compact` would take the note as its argument.
+  const prompts = receivedBy(dir).flatMap((one) =>
+    one["method"] === "session/prompt"
+      ? [(one["params"] as { prompt: { text: string }[] }).prompt]
+      : [],
+  )
+  expect(prompts.map((blocks) => blocks.length)).toEqual([1, 1, 2, 1])
+  expect(prompts[2]?.[1]?.text).toContain("not from the user")
+  expect(prompts[2]?.[1]?.text).not.toContain("Run tests")
+})
+
 // Bug: a very deep input makes the runner throw before the card, so the agent
 // gets an error in place of a deny, and the owner sees no reason. A deep
 // output throws too, and its step never ends.
