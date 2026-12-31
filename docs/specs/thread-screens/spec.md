@@ -227,7 +227,7 @@ A card shows at the end of the conversation while its turn waits. It answers in 
 
 **The approval card** (round 12: "Wants to run `pr.open`"):
 
-- The head: a shield mark and "Wants to run" with the tool name.
+- The head: a shield mark and "Wants to run" with the tool name. A tool of an MCP server reads "Wants to use send (mail)", for each agent (a name with more than one `__` after the first shows as it is, as the server is not sure), and a request for more permissions "Wants more permissions" (`chat/protocol/ask-words.ts`). The push says the same.
 - The body: the `question` and the `effect` of the `approval` event, its fields, and for a `pr.open` card the pull request and the size of the changes. Each part shows only when the event fills it. An approval of a Claude tool from the runner fills only the `question` and the `effect`, and its `effect` can be empty (section 2.1). The fields, the pull request and the size of the changes come from a `pr.open` card of the host. The tools for threads spec can bring them to the runner.
 - The answers: with no `options`, "Approve" (primary) and "Deny". With `options`, one button for each option, in the order of the list. The first `allow_once` option is primary. No primary source backs this pick (section 2.2).
 - A note field opens from the card. The note goes with the answer in `approval.answer`, and the runner keeps it in `approval.update`. The Claude driver gives the note of a deny to the agent as the message of the deny. It gives the note of an approve to no agent yet (section 2.1). The card offers the note for both answers, so the note of an approve reaches the agent when that gap closes (section 5.14).

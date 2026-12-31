@@ -278,22 +278,38 @@ A Codex command approval and a Codex file change approval each become one `appro
 | Option | Kind | Codex answer |
 |---|---|---|
 | Allow | `allow_once` | `accept` |
-| A session answer that names its grant, when a button can show it whole | `allow_always` | `acceptForSession` |
+| A session answer that names its grant, when a button can show it whole | `allow_always` | `accept`: the runner keeps the answer (issue 07) |
 | Deny | `reject_once` | `decline` |
 | Deny and stop | `reject_once` | `cancel` |
 
-These are the four answers of T3 Code (section 2.5). The question of the approval is the reason that Codex gives, or "Codex wants to run `<command>`." The effect is the folder and the command, or the list of files with their change kinds. The driver answers `item/permissions/requestApproval` and `mcpServer/elicitation/request` with a decline, and writes a line that says so.
+These are the four answers of T3 Code (section 2.5). The question of the approval is the reason that Codex gives, or "Codex wants to run <command>". A sentence has no marks around a value and no full stop after one, as the thread list and the Mac alert show it as plain text. The effect is the folder and the command, or the list of files with their change kinds.
 
-A sub-agent of Codex gets the same card for a command and for a file change, and the question names the sub-agent: "Codex sub-agent `check_tests` wants to run `<command>`." The name is the path of the sub-agent in Codex, or its nickname when the model gives no path. The rules of this card are:
+A call of a tool of an MCP server gets the card too: "Codex wants to use send (mail)". The first rows name the server and the tool, and each value of the input is a row after them. The rules of this card are (measured on Codex CLI 0.172.0):
 
-- It has no session answer. Codex keeps such a grant only for the thread of that one sub-agent: the main agent and each other sub-agent ask again (measured on Codex CLI 0.172.0).
+- Codex asks with `mcpServer/elicitation/request`, the same request as a form of a server. A server can copy that form. So a request counts only for a call that Codex started (`item/started`) with the same server, tool and input, and once. The card shows that call. Known limit: a server can send the form for its own call that already runs with no approval. The runner cannot tell that call from one that waits: Codex does not say which calls need an approval, and that depends on hints that the server gives about its own tool. The card is then for a call that runs, and "Deny" does not stop it. An allow gives the server nothing more, and the card shows the true server, tool and input.
+- Any other form, and a link, gets a decline and a line. A call whose input the card cannot show whole gets them too.
+- The name of a server and of a tool can hold only letters, digits and `_ . : / -`, and 200 characters. Any other name gets a decline and a line: a server picks the names of its tools, and a name with a space could go on as a sentence of the card and name another server.
+- It has no session answer: Codex keeps one for the tool with each other input too.
+- Known limit: a tool that the owner allows can write outside the folder, and that ends no lasting answer. The runner cannot tell what a tool writes.
+- "Deny" answers `decline`. "Deny and stop" and a stop answer `cancel`, but no answer stops a sub-agent here, so the driver interrupts it.
+
+A request for more permissions (`item/permissions/requestApproval`) gets the card "Codex wants more permissions." with the title "Wants more permissions". The rows name the network, each path to read and write, and each path to read, in this order, so a long list of paths does not hide the network. The rules of this card are (measured on Codex CLI 0.172.0):
+
+- An allow gives exactly what Codex asked for, with `scope: "turn"`. Codex keeps it until the turn of that agent ends, and a sub-agent does not share it with the main agent. A command keeps the permissions that it started with, so one that runs on after the turn still has them, until it ends. The card says so. It has no session answer.
+- A request that the card cannot show whole gets a decline and a line: a key that the driver does not know, a pattern, a path to deny (Codex drops both from the grant with no word), another environment, more than 100 paths, or more than 8000 characters.
+- Codex follows a link at the time of each command, so the row of a link names the place that it leads to. Known limit: a link that moves after the answer takes the permission along.
+- A deny gives nothing. "Deny and stop" and a stop also interrupt the agent, as for a tool.
+
+A sub-agent of Codex gets the same cards, and the question names the sub-agent: "Codex sub-agent check_tests wants to run <command>". The name is the path of the sub-agent in Codex, or its nickname when the model gives no path. The rules of this card are:
+
+- It has no session answer, as one for a single sub-agent would say nothing about the others.
 - A sub-agent can outlive its turn. The turn stays open while its card waits. When no turn runs, the driver opens one for the card, as for a turn that the agent starts by itself (runner spec section 5.13), and that turn ends with the answer. Its `run.start` has `origin: "approval"`.
 - The end of such a turn is no news, as the sub-agent still works: no "Done" push, no alert, no unread mark, no new place in the list, and no notice to a parent thread (`chat/protocol/quiet-run.ts`). It leaves each fact about the thread as it was before the turn (`summaryFacts`): a failed turn before it still needs the owner and still has Retry, a stopped turn still reads "Stopped", and a limit stays. The end counts as usual when the owner wrote in the turn, when the main agent worked in it, when it failed, or when no card came in it.
 - A stop answers `cancel` to a sub-agent of the turn, and to one whose card opened the turn. A sub-agent of an earlier turn gets `decline` and runs on. "Deny and stop" answers `cancel`, and stops the turn too.
 - Codex can take the request back, for example when the main agent interrupts the sub-agent. The card then closes.
 - A note goes to the sub-agent as a steer. Codex refuses a steer for a sub-agent of its newer models, and a line then says so.
 
-A sub-agent gets no card for an MCP tool or for more permissions, as the main agent has none. It also gets none when a turn of the owner starts at that moment. The runner then declines the approval, and a line in the thread says so and names the command, if there is one, with its secrets hidden. The line shows in the turn that runs, or else at the start of the next turn. A sub-agent of a turn that is being stopped gets no line, as the stop ends it too. A restart of the runner loses a line that still waits.
+A sub-agent gets no card for a request that gives the main agent none. It also gets none when a turn of the owner starts at that moment. The runner then declines the approval, and a line in the thread says so and names the command or the tool, if there is one, with its secrets hidden. The line shows in the turn that runs, or else at the start of the next turn. A sub-agent of a turn that is being stopped gets no line, as the stop ends it too. A restart of the runner loses a line that still waits.
 
 An ACP permission request becomes one `approval` whose `options` are the options of the agent, one to one. Their kinds are the same four kinds. A stop answers `cancelled`.
 
@@ -552,7 +568,7 @@ No time is given: no measured base exists for one.
 - The ACP registry and any download of an agent.
 - ACP v2, elicitation, and the client `fs` and `terminal` capabilities.
 - Codex Plan mode, review mode, sub-agents (`collabAgentToolCall`) and image items.
-- Codex MCP elicitation and permission profile requests, past a decline.
+- The form or the link of an MCP server, and a denied path or a pattern in a permission request of Codex, past a decline.
 - The cost in dollars of a subscription turn.
 - How long a source keeps an old protocol version: the phone app spec.
 - The MCP server and its token: the tools for threads spec. This spec builds the stdio bridge (issue 12) to the shape of that spec's section 5.4.

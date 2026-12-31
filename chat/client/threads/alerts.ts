@@ -64,22 +64,27 @@ type Seen = {
   state: string
   needsYou: boolean
   seq: number
-  since: number | undefined
-  /** The turn of the last result at the last rest. Undefined: none seen. */
-  rested: string | null | undefined
+  /**
+   * The turn of the last end that is no news: the end at the last rest, or an
+   * end from before the state that the app saw first.
+   */
+  rested: string | null
+}
+
+/** The turn of an end from before the state of a thread that is new here. */
+function endBefore({ lastResult, stateSince }: ThreadRow): string | null {
+  if (lastResult == null || stateSince === undefined) return null
+  return lastResult.at < stateSince ? lastResult.turn : null
 }
 
 /**
  * Whether a thread rests again at an end from before its last turn. That turn
- * opened only for the card of a sub-agent, so the end is no new one. An app
- * that opened in such a turn saw no rest: the time of the end says so.
+ * opened only for the card of a sub-agent, so the end is no new one.
  */
 function isOldEnd(before: Seen | undefined, { lastResult }: ThreadRow) {
   if (before?.state !== "running" && before?.state !== "waiting") return false
   if (lastResult == null || lastResult.turn === null) return false
-  return before.rested === undefined
-    ? before.since !== undefined && lastResult.at < before.since
-    : lastResult.turn === before.rested
+  return lastResult.turn === before.rested
 }
 
 /**
@@ -110,8 +115,12 @@ export function makeAlertWatch(): (
         state: summary.state,
         needsYou: snapshot.needsYou.has(summary.id),
         seq: summary.seq,
-        since: summary.stateSince,
-        rested: rests ? (summary.lastResult?.turn ?? null) : before?.rested,
+        // What ended before the list of the source loaded is no news.
+        rested: rests
+          ? (summary.lastResult?.turn ?? null)
+          : before === undefined || !loaded.has(thread.source)
+            ? endBefore(summary)
+            : before.rested,
       }
       next.set(summary.id, now)
       if (!loaded.has(thread.source)) continue

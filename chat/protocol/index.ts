@@ -4,6 +4,7 @@
 // and where an app finds the runner of a machine. Plain types, a few pure
 // functions, and the run-time schemas. The only import from outside `chat/`
 // is `zod`, a peer dependency, for the schemas.
+export * from "./ask-words"
 export * from "./call-class"
 export * from "./child-notice"
 export * from "./commands"

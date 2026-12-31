@@ -37,6 +37,34 @@ test("a later cancel with no cause keeps the cause of an earlier one", () => {
   expect(lastResult).not.toHaveProperty("cause")
 })
 
+// Bug: the `result` of a stopped turn came while the card of a sub-agent was
+// open. The end of the card dropped it, so the thread read "Failed", from the
+// turn before the stopped one.
+test("the end of a card loses the late result of the turn before it", () => {
+  const failed = {
+    type: "result",
+    status: "error",
+    subtype: "error_during_execution",
+  } as const
+  const rows: [string, object][] = [
+    ["t1", { type: "user.message", text: "a" }],
+    ["t1", failed],
+    ["t2", { type: "user.message", text: "b" }],
+    ["t2", { type: "run.cancel", from: "running", step: null }],
+    ["t3", { type: "run.start", origin: "approval" }],
+    ["t3", { type: "approval", id: "p1", toolName: "Bash", input: {} }],
+    ["t2", failed],
+    ["t3", { type: "approval.update", id: "p1", state: "approved" }],
+    ["t3", { type: "result", status: "success", subtype: "success" }],
+  ]
+  const entries = rows.map(
+    ([turn, event], index) =>
+      ({ seq: index + 1, at: index, turn, event }) as Entry,
+  )
+  const { lastResult } = summaryFactsOf(entries)
+  expect(lastResult).toMatchObject({ turn: "t2", cancelled: true, at: 6 })
+})
+
 // Thread protocol issue 16 asked for a sum of `result.totalCostUsd`, but it
 // is a running total of the session, so the sum counts each cost again.
 test("the spend sums the cost of each query, not the running total", () => {
