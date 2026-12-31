@@ -80,7 +80,6 @@ private struct Shown {
 
 private struct LockScreen: View {
   let context: ActivityViewContext<MachineActivityAttributes>
-  @Environment(\.colorScheme) private var scheme
 
   var body: some View {
     let state = Shown(context)
@@ -99,7 +98,9 @@ private struct LockScreen: View {
     .padding(.vertical, 14)
     // iOS cuts an activity at 160 points.
     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-    .activityBackgroundTint(Tone.bg.color(scheme).opacity(0.93))
+    // Not `activityBackgroundTint`: iOS keeps one color of it, and the words
+    // follow the Lock Screen, so they were pale on white in light mode.
+    .background(Tone.bg.opacity(0.93))
     .widgetURL(state.link)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(state.label)
