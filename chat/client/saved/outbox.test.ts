@@ -546,6 +546,46 @@ test("a tab with no locks said that it took back a message that ran", async () =
   for (const one of [late, page]) one.close()
 })
 
+// With no locks, a tab can still see the edit beside the database after another
+// tab moved it and sent the message. A row that an older page saved has no
+// `sends`, so the count was NaN, and Take back said yes for a message that ran.
+test.each([
+  { saver: "this", kept: '"sends":0,' },
+  { saver: "an older", kept: "" },
+])("a tab took back a message that ran: $saver page saved it", async (row) => {
+  const mac = machineOf(`moved-${row.kept.length}`)
+  const shared = memoryStorage()
+  mac.on = false
+  {
+    // The database takes no write, so the message goes beside it.
+    using _ = breakDatabase("write")
+    const saver = openOutbox({ ...mac, storage: shared, locks: null })
+    await saver.send(message("ship it", "one"), mac.id)
+    saver.close()
+  }
+  const key = "tiller.outbox.beside.v1"
+  const edits = shared.get(key) ?? ""
+  expect(edits).toContain('"sends":0,')
+  const old = edits.replace('"sends":0,', row.kept)
+  shared.set(key, old)
+
+  mac.on = true
+  // Its answer gets lost, so the row stays, with one start.
+  mac.lost = 1
+  const page = openOutbox({ ...mac, storage: shared, locks: null })
+  page.wake()
+  await until(() => mac.turns.length === 1 && mac.lost === 0)
+  const late = openOutbox({
+    ...mac,
+    storage: { ...shared, get: () => old },
+    locks: null,
+  })
+  await late.ready
+  const { rows } = late.snapshot()
+  expect(await late.takeBack(idOf(rows, "ship it"))).toBe(false)
+  for (const one of [late, page]) one.close()
+})
+
 test("the app said that a message was safe, and no storage had it", async () => {
   const mac = machineOf("nowhere")
   const storage = {

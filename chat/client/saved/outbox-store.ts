@@ -328,7 +328,9 @@ async function apply(
  * `sends`, because a send that the machine did not take lowers `starts`.
  */
 const newer = (row: OutboxRow | undefined, edit: OutboxRow | null) =>
-  row !== undefined && edit?.state === "waiting" && row.sends > edit.sends
+  row !== undefined &&
+  edit?.state === "waiting" &&
+  (row.sends ?? row.starts) > (edit.sends ?? edit.starts)
     ? row
     : edit
 
