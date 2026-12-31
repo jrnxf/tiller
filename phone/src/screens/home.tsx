@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context"
 
 import { ThreadCard } from "../home/card"
 import { useSlowNow } from "../home/clock"
+import { homeMenu } from "../home/menu"
 import { Arrive, Banner, Label, Leaving, More, None } from "../home/parts"
 import { ThreadRow } from "../home/row"
 import {
@@ -33,12 +34,16 @@ import {
   type ShownItem,
   type Stage,
 } from "../home/stage"
+import { useUsageLine } from "../home/usage"
 import { threads } from "../machines"
 import { useMachines, useMachineViews } from "../machines/use-machines"
 import { color, motion, usePlainColors } from "../ui/theme"
 
 import type { LegendListRef, ViewToken } from "@legendapp/list/react-native"
 import type { GestureResponderEvent, NativeScrollEvent } from "react-native"
+
+import type { MachineView } from "../machines/use-machines"
+import type { PageName } from "../page/pages"
 
 const { duration, dampingRatio } = motion.listMove.spring
 const move = LinearTransition.springify(duration).dampingRatio(dampingRatio)
@@ -204,9 +209,8 @@ export function Home() {
     shown.current = items
     moved()
   }, [items, moved])
-  const connected = useMachineViews().filter(
-    ({ state }) => state === "connected",
-  ).length
+  const views = useMachineViews()
+  const usage = useUsageLine(views.filter(({ state }) => state === "connected"))
 
   const openThread = useCallback(
     ({ machine, thread }: ThreadItem) =>
@@ -218,6 +222,11 @@ export function Home() {
   )
   const openNew = useCallback(() => router.push("/new-thread"), [router])
   const openMachines = useCallback(() => router.push("/machines"), [router])
+  const openPage = (machine: MachineView, page: PageName) =>
+    router.push({
+      pathname: "/page/[machine]/[page]",
+      params: { machine: machine.runner, page },
+    })
 
   const renderItem = useCallback(
     ({ item }: { item: ShownItem }) => {
@@ -281,25 +290,8 @@ export function Home() {
               setQuery("")
             },
           },
-          unstable_headerRightItems: () => [
-            {
-              type: "menu",
-              label: "More",
-              icon: { type: "sfSymbol", name: "ellipsis" },
-              identifier: "home-menu",
-              menu: {
-                items: [
-                  {
-                    type: "action",
-                    label: "Machines",
-                    description: `${connected} connected`,
-                    icon: { type: "sfSymbol", name: "laptopcomputer" },
-                    onPress: openMachines,
-                  },
-                ],
-              },
-            },
-          ],
+          unstable_headerRightItems: () =>
+            homeMenu({ machines: views, usage, openMachines, openPage }),
         }}
       />
       <AnimatedLegendList

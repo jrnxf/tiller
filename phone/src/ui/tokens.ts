@@ -84,6 +84,9 @@ export const height = {
   field: 50,
 } as const
 
+/** The bar of a screen and the space under it. */
+export const BAR = 53
+
 /** The smallest side of a part that takes a touch. */
 export const TOUCH = 44
 

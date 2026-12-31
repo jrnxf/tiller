@@ -38,9 +38,14 @@ function phone(
     save: (runner: string, value: string) => void items.set(runner, value),
     remove: (runner: string) => void items.delete(runner),
   }
-  const machines = createMachines({ vault, send })
+  const forgotten: string[] = []
+  const machines = createMachines({
+    vault,
+    send,
+    forget: (runner) => void forgotten.push(runner),
+  })
   const pairing = createPairing({ machines, send, phoneName: "iPhone" })
-  return { items, sent, machines, pairing }
+  return { items, sent, forgotten, machines, pairing }
 }
 
 const versions = () =>
@@ -58,7 +63,7 @@ const signedOut = () =>
 // The bug: the owner removes this phone on the machine, and each stream of the
 // phone asks again with the dead credential for as long as the app is open.
 test("a 401 clears the credential of that machine, and it gets no request more", async () => {
-  const { items, sent, machines } = phone(
+  const { items, sent, forgotten, machines } = phone(
     (request) => (request.includes(STUDIO) ? signedOut() : Response.json([])),
     [record(STUDIO, "studio"), record(LAPTOP, "laptop")],
   )
@@ -69,6 +74,11 @@ test("a 401 clears the credential of that machine, and it gets no request more",
   expect(items.get("studio")).not.toContain("bearer-of-studio")
   expect(machines.open().map(({ runner }) => runner)).toEqual(["laptop"])
   expect(machines.all().map(({ signedOut: out }) => out)).toEqual([false, true])
+  // The web pages of a machine keep the credential too.
+  expect(forgotten).toEqual(["studio"])
+  machines.setAlerts("laptop", false)
+  machines.drop("laptop")
+  expect(forgotten).toEqual(["studio", "laptop"])
 })
 
 // The bug: the camera reports one code twice, the second redeem fails, and the

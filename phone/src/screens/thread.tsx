@@ -47,7 +47,7 @@ import { useSlowNow } from "../home/clock"
 import { askMark } from "../home/guard"
 import { homeMachine, type HomeMachine, type ThreadItem } from "../home/rows"
 import { machines, threads } from "../machines"
-import { readsOf } from "../machines/client"
+import { pairingOf, readsOf } from "../machines/client"
 import { machineKey, type OpenMachine } from "../machines/store"
 import { useMachines } from "../machines/use-machines"
 import { ApprovalCard } from "../thread/approval"
@@ -74,12 +74,10 @@ import { QuestionCard } from "../thread/question"
 import { useOutgoing } from "../thread/send"
 import { TurnView } from "../thread/turn"
 import { primedLogs, useThreadView } from "../thread/view"
-import { color, space, usePlainColors } from "../ui/theme"
+import { BAR, color, space, usePlainColors } from "../ui/theme"
 
 import type { LegendListRef } from "@legendapp/list/react-native"
 
-/** The bar and the space under it. */
-const BAR = 53
 /** The composer with one line of text, before it gives its own height. */
 const COMPOSER = 132
 
@@ -122,20 +120,6 @@ function useListed(key: string, id: string) {
       [all],
     ),
   }
-}
-
-/**
- * A machine that is paired again is another object, with another credential.
- * The open thread must read with that one, so its key names the object.
- */
-const pairings = new WeakMap<OpenMachine, number>()
-let pairingCount = 0
-function pairingOf(open: OpenMachine): number {
-  const known = pairings.get(open)
-  if (known !== undefined) return known
-  pairingCount += 1
-  pairings.set(open, pairingCount)
-  return pairingCount
 }
 
 export function Thread() {
@@ -394,6 +378,11 @@ function OpenThread({
                 router.push({
                   pathname: "/details/[machine]/[id]",
                   params: { machine: machine.runner, id },
+                }),
+              review: () =>
+                router.push({
+                  pathname: "/page/[machine]/[page]",
+                  params: { machine: machine.runner, page: "review", id },
                 }),
               leave: () => router.back(),
             }),

@@ -134,10 +134,12 @@ export function menuOf(
   {
     running,
     details,
+    review,
     leave,
   }: {
     running: ReturnType<typeof runningTurnStart>
     details: () => void
+    review: () => void
     /** The thread leaves the list, so the screen goes too. */
     leave: () => void
   },
@@ -183,6 +185,13 @@ export function menuOf(
                         ),
                     },
                   ]),
+              {
+                type: "action",
+                label: "Review",
+                disabled: isOff,
+                icon: { type: "sfSymbol", name: "plus.forwardslash.minus" },
+                onPress: review,
+              },
               {
                 type: "action",
                 label: "Details",

@@ -25,4 +25,4 @@ export const dark = plain(1)
 /** The colors as text, for a part that does not take the colors of iOS. */
 export const usePlainColors = () => (useColorScheme() === "dark" ? dark : light)
 
-export { height, motion, radius, space, TOUCH } from "./tokens"
+export { BAR, height, motion, radius, space, TOUCH } from "./tokens"

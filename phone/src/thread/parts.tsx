@@ -21,6 +21,8 @@ import { OwnerMessage } from "./message"
 import type { EarlierTurns, Outgoing } from "@jrnxf/tiller/chat/client"
 import type { DimensionValue } from "react-native"
 
+import type { CommandId } from "../commands"
+
 const easeOut = Easing.bezier(...motion.easeOut)
 
 const comeIn = new Keyframe({
@@ -58,10 +60,12 @@ export function NoThread({
   title,
   text,
   onRetry,
+  retryId = "reload-thread",
 }: {
   title: string
   text: string | null
   onRetry: (() => void) | null
+  retryId?: CommandId
 }) {
   return (
     <View style={styles.none}>
@@ -76,7 +80,7 @@ export function NoThread({
       {onRetry === null ? null : (
         <View style={styles.retry}>
           <Button
-            id="reload-thread"
+            id={retryId}
             label="Try again"
             look="outline"
             onPress={onRetry}

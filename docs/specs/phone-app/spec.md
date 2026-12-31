@@ -131,7 +131,7 @@ The input is the [thread screens](../thread-screens/spec.md) spec, section 5.12,
 - **Thread**: the messages, the steps, the approval and question cards, and the composer with its draft. A final answer looks different from the steps. A diagram and a rendered page show in a web view.
 - **New thread**: a sheet with the machine, the project, the agent, the model and the message.
 
-Review, automations, usage and the board open as web pages of the runner.
+Review, automations, usage and the board open as web pages of the runner. Automations, the board and usage are in the menu of Home, for each machine. Review is in the menu of its thread, because the web app has a review for one thread only.
 
 ### 5.4 The saved copy and the outbox
 

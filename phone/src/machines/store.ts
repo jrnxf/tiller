@@ -106,9 +106,12 @@ function newAlertKey(): string {
 export function createMachines({
   vault,
   send,
+  forget,
 }: {
   vault: Vault
   send: Fetch
+  /** Clears what the web pages of a machine kept, its credential too. */
+  forget: (runner: string) => void
 }): Machines {
   let records: readonly MachineRecord[] = []
   let read = false
@@ -162,6 +165,7 @@ export function createMachines({
       held.delete(key)
       replaced.delete(key)
       one.stop.abort()
+      forget(one.machine.runner)
     }
     for (const record of records) {
       const key = machineKey(record.runner)

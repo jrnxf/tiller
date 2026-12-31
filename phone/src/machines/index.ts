@@ -1,6 +1,7 @@
 // The machines of the app, with the Keychain and the network of the phone.
 import { modelName } from "expo-device"
 
+import pages from "../../modules/tiller-page"
 import vault from "../../modules/tiller-vault"
 import { createAlerts } from "./alerts"
 import { network } from "./network"
@@ -9,7 +10,11 @@ import { onToken, phoneAlerts } from "./phone-alerts"
 import { createMachines } from "./store"
 import { appThreads } from "./threads"
 
-export const machines = createMachines({ vault, send: network })
+export const machines = createMachines({
+  vault,
+  send: network,
+  forget: (runner) => void pages.clear(runner).catch(() => undefined),
+})
 export const threads = appThreads(machines)
 export const pairing = createPairing({
   machines,

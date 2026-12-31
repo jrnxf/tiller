@@ -1,6 +1,6 @@
 # The web pages
 
-Status: open.
+Status: the code is written. The check in the simulator is open.
 
 Wave 9. Spec: [the native phone app](../spec.md).
 

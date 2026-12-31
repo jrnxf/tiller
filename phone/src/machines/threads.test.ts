@@ -98,6 +98,7 @@ function phone(
   )
   const machines = createMachines({
     vault: { all: () => items, save() {}, remove() {} },
+    forget: () => undefined,
     send,
   })
   return { threads: appThreads(machines), sent }

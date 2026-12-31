@@ -53,6 +53,14 @@ swiftc -swift-version 5 -o ../.derived/alert-check \
 ../.derived/alert-check ../shared/notify/apple-push.fixture.json
 ```
 
+After a change in `modules/tiller-page/ios/PageRule.swift`, run this check on a Mac, in `phone/`. It proves which address stays in a web page and which one goes to the browser:
+
+```sh
+swiftc -swift-version 5 -o ../.derived/page-check \
+  modules/tiller-page/ios/PageRule.swift modules/tiller-page/check/main.swift
+../.derived/page-check
+```
+
 ## Rules
 
 - No code outside `phone/` imports from it. Lint checks this.
@@ -64,6 +72,8 @@ swiftc -swift-version 5 -o ../.derived/alert-check \
 - Swift sends the answer of an alert (`modules/tiller-alerts`), because the JavaScript may not run then. `src/alerts/` only opens the thread and tells the cards.
 - The app reads its Apple environment from its own signature (`src/machines/phone-alerts.ts`). Never guess it: a token works in one environment only.
 - An agent wrote the text of a thread, so do not trust it. Open its links with `src/thread/links.ts` only. A web view that shows its content gets no network, no credential and no `onMessage`.
+- A web page of a machine opens with `modules/tiller-page` only. Swift puts the credential in the cookie store of that one machine, so no JavaScript has it. Give the page no script and no message handler. `src/machines/store.ts` clears that store when the credential ends.
+- The web app hides its own title and Back when the user agent holds the word of `shared/page/phone-app.ts`. When a page gets an address that the app has a screen for, `src/page/pages.ts` says which one.
 - `metro.config.js` copies Mermaid to `src/thread/generated/`. Git ignores that folder.
 - Judge a scroll in a Release build only. More than half of the work of a Debug build is React's own checks.
 - Two screens on one route share the header. Clear each option that the other one sets, and do not hide the header: a hidden one keeps the search field.

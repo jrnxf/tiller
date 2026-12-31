@@ -25,6 +25,7 @@ function phone() {
         save: (runner, value) => void items.set(runner, value),
         remove: (runner) => void items.delete(runner),
       },
+      forget: () => undefined,
       send: async (input, init) => {
         const { hostname, pathname } = new URL(input)
         const runner = hostname.split(".")[0] ?? ""

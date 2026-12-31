@@ -69,6 +69,10 @@ export default function Layout() {
               }}
             />
             <Stack.Screen
+              name="page/[machine]/[page]"
+              options={{ title: "" }}
+            />
+            <Stack.Screen
               name="new-thread"
               options={{
                 presentation: "formSheet",
