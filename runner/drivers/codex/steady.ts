@@ -6,8 +6,8 @@ import { realpathSync } from "node:fs"
 import { lstat, readdir, realpath } from "node:fs/promises"
 import { isAbsolute, join, resolve } from "node:path"
 
-import { hooksPath } from "../../github/git"
-import { findRepository } from "../../repositories/git-config"
+import { git, hooksPath } from "../../github/git"
+import { findRepository, submodulePaths } from "../../repositories/git-config"
 import { covers } from "../../repositories/path"
 
 /**
@@ -19,12 +19,20 @@ import { covers } from "../../repositories/path"
  * runs files of the work tree, and it runs outside the sandbox. Measured on
  * Codex CLI 0.172.0. A config file in the work tree needs no check here: the
  * runner starts no turn in such a repository (`git_folder_exposed`).
+ *
+ * The agent can write the git folder of a submodule, and git runs the
+ * programs of its config at a fetch, a push or a status of the checkout. So
+ * the index must hold no submodule, and the config must turn none on: with
+ * such a key, git also goes into a submodule that only a new commit has.
  */
 export async function holdsGrant(folder: string): Promise<boolean> {
   try {
     if ((await realpath(folder)) !== folder) return false
     const found = findRepository(folder)
     if (found === null || found === "none" || found.top !== folder) return false
+    const modules = submodulePaths(folder, found.gitDir)
+    if (modules === null || modules.length > 0) return false
+    if (!(await holdsNoKey(folder, SUBMODULE_KEYS))) return false
     const named = await hooksPath(folder)
     if (!named.read) return false
     if (named.path !== null && !isAbsolute(named.path)) return false
@@ -33,6 +41,22 @@ export async function holdsGrant(folder: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/** The config keys that take git into a submodule outside the index. */
+const SUBMODULE_KEYS = [
+  "config",
+  "--name-only",
+  "--get-regexp",
+  String.raw`^(submodule\..*|push\.recursesubmodules)$`,
+]
+
+/**
+ * True when the config, the global one too, holds no key that `list` finds.
+ * Git then ends with the code 1.
+ */
+async function holdsNoKey(folder: string, list: readonly string[]) {
+  return (await git(folder, list)).code === 1
 }
 
 /** True when the agent can write the path: in the folder, not in its `.git`. */

@@ -69,6 +69,14 @@ test.each<[string, (own: string) => string]>([
     },
   ],
   [
+    "a folder with a submodule",
+    (own) => {
+      const commit = "1".repeat(40)
+      git(own, "update-index", "--add", "--cacheinfo", `160000,${commit},mod`)
+      return own
+    },
+  ],
+  [
     "a hook in the git folder",
     (own) => {
       writeFileSync(join(own, ".git/hooks/pre-push"), "#!/bin/sh\n./check\n")
