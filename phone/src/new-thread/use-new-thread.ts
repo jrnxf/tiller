@@ -8,7 +8,6 @@ import {
   chipPlace,
   DEFAULT_SETTINGS,
   draftOf,
-  heldMessageOf,
   largeDraft,
   lastModel,
   needsTrust,
@@ -19,7 +18,6 @@ import {
   NO_FOLDER,
   noFolderOff,
   placeOf,
-  primeThreadLog,
   repositoryItems,
   sendStep,
   setupOf,
@@ -48,20 +46,16 @@ import { homeMachine, type HomeMachine } from "../home/rows"
 import { machines, threads } from "../machines"
 import { readsOf } from "../machines/client"
 import { useMachines } from "../machines/use-machines"
-import { draftKey, drafts } from "../thread/drafts"
-import { outgoing } from "../thread/send"
-import { primedLogs } from "../thread/view"
+import { drafts } from "../thread/drafts"
 import { haptic } from "../ui/haptics"
 import { giveBranch, readBranch, useBranch, useFacts } from "./facts"
 import { newThread } from "./index"
+import { readyStarted } from "./started"
 import { notStarted, pickedItem, WORDS } from "./store"
 
 import type { ThreadListSnapshot } from "@jrnxf/tiller/chat/client"
 
 import type { OpenMachine } from "../machines/store"
-
-/** The thread opens with its first lines, unless they take longer than this. */
-const PRIME_MS = 1500
 
 /** The machine of the newest thread, else the first one. */
 function firstMachine(
@@ -94,7 +88,7 @@ function useChosenMachine() {
         homeMachine(
           fact,
           lists.find(({ key }) => key === fact.key)?.source,
-          threads.of(fact.key)?.heardAt(fact.key) ?? null,
+          threads.readAt(fact.key),
           now,
         ),
       ),
@@ -233,10 +227,11 @@ export function useNewThread() {
   /** With one of these lines, Send is off. */
   const stops = (): string | null => {
     if (machine === null) return "No machine is paired with this phone."
-    if (isOff) {
-      return machine.offWords.endsWith("does not answer.")
-        ? `${machine.offWords} Your text stays here until it does.`
-        : `${machine.offWords} Your text is kept.`
+    if (isOff && !machine.isAway)
+      return `${machine.offWords} Your text is kept.`
+    // It never answered this phone since the pairing.
+    if (isOff && said.value === undefined) {
+      return `${machine.offWords} This phone does not know its agents yet. Your text is kept.`
     }
     if (said.value === null) return `Update tiller on ${name} first.`
     if (said.value === undefined) {
@@ -265,9 +260,18 @@ export function useNewThread() {
           ? {
               text: `The setup script does not run. Approve it on ${name} first.`,
             }
-          : isKnown && items.offered.length === 0
-            ? { text: `${name} has no trusted folder yet.` }
-            : null
+          : isOff
+            ? {
+                text: `${name} does not answer. The thread starts when it answers.${
+                  // No row names the checkout then.
+                  folder !== null && branch === undefined && !pick.worktree
+                    ? " It starts in the checkout."
+                    : ""
+                }`,
+              }
+            : isKnown && items.offered.length === 0
+              ? { text: `${name} has no trusted folder yet.` }
+              : null
   const canSend =
     stop === null &&
     said.value !== undefined &&
@@ -280,7 +284,6 @@ export function useNewThread() {
   const isHere = useRef(true)
   // Two presses can come before the next draw.
   const isGoing = useRef(false)
-  const sentHere = useRef(false)
   useEffect(() => {
     isHere.current = true
     return () => {
@@ -290,23 +293,15 @@ export function useNewThread() {
     }
   }, [])
 
-  async function finish(to: OpenMachine, command: ThreadCreate) {
-    const { thread } = command
-    haptic("done")
-    const message = heldMessageOf(command)
-    if (message !== null) {
-      outgoing.change(draftKey(to.key, thread), () => [
-        { command: message, state: "accepted", reason: null, place: "turn" },
-      ])
-    }
-    if (!isHere.current) return
-    const log = await primeThreadLog(readsOf(to).thread(thread), PRIME_MS)
-    if (!isHere.current) return
-    if (log !== null) primedLogs.give(to.key, thread, log)
+  const show = (to: OpenMachine, { thread }: ThreadCreate) =>
     router.replace({
       pathname: "/thread/[machine]/[id]",
       params: { machine: to.runner, id: thread },
     })
+  async function finish(to: OpenMachine, command: ThreadCreate) {
+    haptic("done")
+    await readyStarted(to, command, () => isHere.current)
+    if (isHere.current) show(to, command)
   }
 
   /** The place that the row shows. It reads the branch when no one said it. */
@@ -317,6 +312,8 @@ export function useNewThread() {
     if (folder === null) return { branch: null, pick }
     const isPicked = state.branch?.isPicked === true || picks.worktree === true
     if (branch !== undefined) return chipPlace(branch, pick, isPicked)
+    // The branch that no one can say now. The machine takes its own.
+    if (isOff) return chipPlace(undefined, pick, isPicked)
     // The way to start when git gives no branch. The machine asks for none.
     if (state.branch?.isPicked === true && !pick.worktree) {
       return chipPlace(null, pick, true)
@@ -374,7 +371,6 @@ export function useNewThread() {
       model,
       model === null ? undefined : picks.efforts[provider.id],
     ).effort?.value
-    sentHere.current = true
     setOpening(words)
     const answer = await newThread.send(open, name, {
       runner: open.runner,
@@ -388,29 +384,18 @@ export function useNewThread() {
       text: words,
     })
     if (answer?.is === "started") return finish(open, answer.command)
+    if (answer?.is === "waiting") {
+      haptic("done")
+      if (isHere.current) show(open, answer.command)
+      return
+    }
     setOpening(null)
     if (answer === null) return
     haptic("failed")
-    if (folder !== null && answer.failure.branch !== undefined) {
-      giveBranch(open, folder, answer.failure.branch)
+    if (folder !== null && answer.branch !== undefined) {
+      giveBranch(open, folder, answer.branch)
     }
   }
-
-  // The thread of a lost answer comes in the list of its machine.
-  const lands = useEffectEvent((seen: typeof listed) => {
-    if (open === null || state.kept === null) return
-    const command = newThread.landed(
-      open.key,
-      (id) => seen?.some(({ summary }) => summary.id === id) === true,
-    )
-    if (command === null || !sentHere.current) return
-    setOpening(command.message.text)
-    void finish(open, command)
-  })
-  // It can also come while the next Send of it runs. Then this waits.
-  useEffect(() => {
-    if (!isBusy) lands(listed)
-  }, [listed, isBusy])
 
   return {
     machines: all,

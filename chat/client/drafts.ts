@@ -42,6 +42,11 @@ export type DraftStore = {
    */
   write(thread: string, change: Partial<ThreadDraft>): void
   /**
+   * Drops each draft whose id starts with `prefix`: an app that names the
+   * machine in the id drops the drafts of one machine.
+   */
+  forget(prefix: string): void
+  /**
    * Writes the drafts that storage refused, when it takes them now. Each
    * `write` does it too. A page calls it before it ends: the owner can have
    * made room, and no key press follows.
@@ -162,18 +167,26 @@ export function draftStore(storage: StoragePort): DraftStore {
     }
   }
 
+  function write(thread: string, change: Partial<ThreadDraft>) {
+    const before = read(thread)
+    const draft: ThreadDraft = {
+      text: change.text ?? before.text,
+      notes: change.notes ?? before.notes,
+    }
+    if (save(thread, draft)) unsaved.delete(thread)
+    else unsaved.set(thread, { draft, old: inStorage(thread) })
+    flush()
+    for (const listener of listeners) listener()
+  }
+
   return {
     read,
-    write(thread, change) {
-      const before = read(thread)
-      const draft: ThreadDraft = {
-        text: change.text ?? before.text,
-        notes: change.notes ?? before.notes,
+    write,
+    forget(prefix) {
+      const threads = [...Object.keys(load() ?? {}), ...unsaved.keys()]
+      for (const thread of new Set(threads)) {
+        if (thread.startsWith(prefix)) write(thread, EMPTY)
       }
-      if (save(thread, draft)) unsaved.delete(thread)
-      else unsaved.set(thread, { draft, old: inStorage(thread) })
-      flush()
-      for (const listener of listeners) listener()
     },
     flush,
     subscribe(listener) {

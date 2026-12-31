@@ -2,6 +2,10 @@ import CryptoKit
 import Foundation
 import UserNotifications
 
+#if canImport(UIKit)
+  import UIKit
+#endif
+
 /// The words of an alert. Apple carries them in a box that only this phone
 /// opens. The runner makes the box in `shared/notify/apple-push.ts`, and
 /// `check/main.swift` opens the fixture of that file.
@@ -38,6 +42,16 @@ struct AlertBox: Decodable {
     return (thread, approval)
   }
 
+  /// At the accessibility sizes of text, iOS cuts the end of a long command,
+  /// also in the opened alert. So the owner answers in the app.
+  static var showsWhole: Bool {
+    #if canImport(UIKit)
+      !UITraitCollection.current.preferredContentSizeCategory.isAccessibilityCategory
+    #else
+      true
+    #endif
+  }
+
   /// The alert with its words. Its buttons come only here, so an alert that
   /// stays closed has none.
   func content(from closed: UNNotificationContent) -> UNNotificationContent {
@@ -45,7 +59,7 @@ struct AlertBox: Decodable {
     content.title = title
     content.subtitle = subtitle
     content.body = body
-    content.categoryIdentifier = asks == nil ? AlertCategory.thread : AlertCategory.approval
+    content.categoryIdentifier = asks != nil && Self.showsWhole ? AlertCategory.approval : AlertCategory.thread
     if let thread {
       content.threadIdentifier = thread
       content.userInfo["thread"] = thread

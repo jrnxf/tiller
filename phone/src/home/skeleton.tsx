@@ -3,7 +3,7 @@
 import { StyleSheet, View } from "react-native"
 
 import { color, radius, space } from "../ui/theme"
-import { cardBox, rowBox } from "./boxes"
+import { cardBox, rowBox, rowLine } from "./boxes"
 
 import type { DimensionValue } from "react-native"
 
@@ -68,7 +68,7 @@ function Row({ title, chip }: { title: number; chip: boolean }) {
       <Meta first={46} second={104} />
       <Bar width={title} height={15} line={22} />
       {chip ? <Bar width={106} height={20} top={5} /> : null}
-      <View style={styles.under} />
+      <View style={rowLine} />
     </View>
   )
 }
@@ -106,12 +106,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.screen,
   },
   gap: { height: 4 },
-  under: {
-    position: "absolute",
-    left: space.screen,
-    right: space.screen,
-    bottom: 0,
-    height: 1,
-    backgroundColor: color.border,
-  },
 })

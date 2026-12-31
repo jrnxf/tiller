@@ -10,6 +10,7 @@
 //   Claude Code, so a test needs no agent and no account. `"messages": [{
 //   "has": string, "turn": FakeTurn }]` gives another turn to a message that
 //   holds a text: the first one that fits plays.
+// - TILLER_RUNNER_NAME: a name in place of the computer name, for tests.
 // - TILLER_RUNNER_APPLE_HOST: a server in the place of Apple for the alerts of
 //   the phone app, for `bun run dev:phone`. It gets no real push key.
 //
@@ -686,7 +687,7 @@ async function main() {
     cli,
     sandbox,
   )
-  const name = await runnerName()
+  const name = process.env.TILLER_RUNNER_NAME ?? (await runnerName())
   const github = makeGithubClient()
   const core: Runner = startRunner({
     folder,

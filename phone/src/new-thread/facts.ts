@@ -1,6 +1,8 @@
 // What a machine says about a new thread: its projects, its agents, and the
 // branch of the project. The last answer of each machine stays, so the sheet
-// opens with it, and a new one takes its place.
+// opens with it, and a new one takes its place. The projects and the agents
+// stay over a restart too: a new thread can wait for a machine that is off.
+import { newThreadFactsSchema } from "@jrnxf/tiller/chat/protocol"
 import { useCallback, useEffect, useSyncExternalStore } from "react"
 
 import { readsOf } from "../machines/client"
@@ -17,11 +19,19 @@ const LIMIT_MS = 10_000
 type Said<T> = { value: T | undefined; isFailed: boolean }
 const NOTHING: Said<never> = { value: undefined, isFailed: false }
 
-function createSaid<T>() {
+/** `keptOf` gives what a machine said before a restart of the app. */
+function createSaid<T>(keptOf?: (machine: OpenMachine) => T | undefined) {
   const machines = new WeakMap<OpenMachine, Map<string, Said<T>>>()
   const listeners = new Set<() => void>()
-  const of = (machine: OpenMachine | null, what: string): Said<T> =>
-    (machine === null ? undefined : machines.get(machine)?.get(what)) ?? NOTHING
+  function of(machine: OpenMachine | null, what: string): Said<T> {
+    if (machine === null) return NOTHING
+    const all = machines.get(machine) ?? new Map<string, Said<T>>()
+    machines.set(machine, all)
+    // One read of the disk, and a stable value.
+    const said = all.get(what) ?? { ...NOTHING, value: keptOf?.(machine) }
+    all.set(what, said)
+    return said
+  }
   function put(machine: OpenMachine, what: string, said: Said<T>) {
     const old = of(machine, what)
     if (
@@ -45,7 +55,16 @@ function createSaid<T>() {
   }
 }
 
-const facts = createSaid<NewThreadFacts | null>()
+const facts = createSaid<NewThreadFacts | null>((machine) => {
+  const text = machine.facts.read()
+  if (text === null) return undefined
+  try {
+    return newThreadFactsSchema.parse(JSON.parse(text))
+  } catch {
+    // Another build kept it.
+    return undefined
+  }
+})
 const branches = createSaid<FolderBranch | null>()
 
 async function limited<T>(
@@ -60,12 +79,13 @@ async function limited<T>(
   }
 }
 
-async function readFacts(machine: OpenMachine): Promise<void> {
+export async function readFacts(machine: OpenMachine): Promise<void> {
   try {
     const value = await limited((signal) =>
       readsOf(machine).newThreadFacts(signal),
     )
     facts.put(machine, "", { value, isFailed: false })
+    machine.facts.keep(value === null ? "" : JSON.stringify(value))
   } catch {
     // The last answer is better than none.
     facts.put(machine, "", { ...facts.of(machine, ""), isFailed: true })

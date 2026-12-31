@@ -7,6 +7,8 @@ import { expect, test } from "bun:test"
 
 import { targetOf } from "../alerts/target"
 import { createAlerts, type Permission } from "./alerts"
+import { createCopies } from "./copies"
+import { testPhone } from "./phone.fixtures"
 import { createMachines } from "./store"
 
 const TOKEN = "ab".repeat(32)
@@ -18,14 +20,16 @@ function phone() {
   const held = new Map<string, { token: string; key: string }>()
   const off = new Set<string>()
   const says = { permission: "on" as Permission, token: TOKEN }
+  const files = testPhone()
   const start = () => {
     const machines = createMachines({
+      copies: createCopies(files.start()),
       vault: {
         all: () => [...items.values()],
         save: (runner, value) => void items.set(runner, value),
         remove: (runner) => void items.delete(runner),
       },
-      forget: () => undefined,
+      forget: async () => undefined,
       send: async (input, init) => {
         const { hostname, pathname } = new URL(input)
         const runner = hostname.split(".")[0] ?? ""

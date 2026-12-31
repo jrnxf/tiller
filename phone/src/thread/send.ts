@@ -1,11 +1,10 @@
 // The commands that a thread sends, and the messages that are on their way.
 //
-// Nothing here waits for a connection: a command arrives now, or it fails and
-// says so. A message that never left goes back to the composer. One that the
-// machine may have keeps its command id for the next try, because a runner
-// takes each id once.
+// A message goes through the outbox of its machine, so it can wait for a
+// connection. Each other command goes from here: an answer to an approval or
+// to a question, and a stop. It arrives now, or it fails and says so. Later, it
+// could approve or stop something else.
 import {
-  retryOutgoing,
   sendThreadCommand,
   SourceError,
   type Outgoing,
@@ -78,34 +77,6 @@ export async function sendCommandTo(
 
 export const NO_ANSWER = "no_answer"
 
-/** The next try of a message. One that the machine may have keeps its id. */
-export const againOf = (message: Outgoing): Outgoing =>
-  message.code === NO_ANSWER
-    ? { ...message, state: "sending", reason: null, code: null }
-    : retryOutgoing(message)
-
-/**
- * A message after a try that failed. Null: it never left the phone, so its
- * words can go back to the field. `before` is the message before the try. The
- * machine may have it from an earlier try, and then only its own answer, with
- * a code, says that it does not.
- */
-export function refusalOf(
-  before: Outgoing,
-  { reason, code, isUnsent }: NonNullable<Failure>,
-): Outgoing | null {
-  const isUnsure = before.code === NO_ANSWER && code === null
-  if (isUnsent && !isUnsure) return null
-  return {
-    ...before,
-    state: "refused",
-    reason: isUnsure
-      ? `${reason} The machine may have this already. Try again: that is safe.`
-      : reason,
-    code: isUnsure ? NO_ANSWER : code,
-  }
-}
-
 // --- The messages on their way ------------------------------------------------
 
 const NONE: readonly Outgoing[] = []
@@ -123,6 +94,16 @@ export const outgoing = {
     if (next.length === 0) byThread.delete(key)
     else byThread.set(key, next)
     for (const listener of listeners) listener()
+  },
+  /**
+   * Drops the messages of each other machine. A new pairing has the same key,
+   * and an old message would show there as sent.
+   */
+  keepOnly(machines: readonly string[]): void {
+    const gone = [...byThread.keys()].filter(
+      (key) => !machines.some((machine) => key.startsWith(`${machine}/`)),
+    )
+    for (const key of gone) outgoing.change(key, () => NONE)
   },
 }
 

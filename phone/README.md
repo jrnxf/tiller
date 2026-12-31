@@ -33,7 +33,7 @@ The test runner has a throwaway push key, and `scripts/dev-apple.ts` stands in f
 
 The simulator never starts the extension that opens an alert. So a Debug build that is in front does that work itself:
 
-1. Start a thread with the word `deploy`. It asks for an approval.
+1. Give the runner `start Please deploy the site`. The new thread asks for an approval. `wide` asks with the longest command that an alert shows whole.
 2. Close the app in the next 5s. `--alert-after 10` gives more time.
 3. The alert comes with its text and its buttons.
 
@@ -75,6 +75,9 @@ swiftc -swift-version 5 -o ../.derived/page-check \
 - A web page of a machine opens with `modules/tiller-page` only. Swift puts the credential in the cookie store of that one machine, so no JavaScript has it. Give the page no script and no message handler. `src/machines/store.ts` clears that store when the credential ends.
 - The web app hides its own title and Back when the user agent holds the word of `shared/page/phone-app.ts`. When a page gets an address that the app has a screen for, `src/page/pages.ts` says which one.
 - `metro.config.js` copies Mermaid to `src/thread/generated/`. Git ignores that folder.
+- The saved copy and the outbox have one database file each, so a clear of the copy never loses a message. `src/machines/device.ts` opens both for the whole app, and `src/machines/copies.ts` gives each machine its part. A damaged file is deleted, and for the outbox the app says so.
+- `modules/tiller-files` gives the folder of both files. It is protected until the first unlock and stays out of the iCloud backup. It also deletes a file with its `-wal` and `-shm`, which `expo-sqlite` does not do for a damaged file.
+- A message and a new thread go through the outbox of their machine. An approval, an answer to a question and a stop never do: with no connection they fail, and the app says so.
 - Judge a scroll in a Release build only. More than half of the work of a Debug build is React's own checks.
 - Two screens on one route share the header. Clear each option that the other one sets, and do not hide the header: a hidden one keeps the search field.
 - A sheet needs one box with `collapsable={false}` around a list that scrolls. Without it, iOS puts the list at the wrong place.

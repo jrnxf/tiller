@@ -50,6 +50,9 @@ export function buildApplePayload(
       aps: {
         alert: { title: "tiller", body: "A thread needs you" },
         "mutable-content": 1,
+        // An alert that stays closed has it too: iOS shows the words that the
+        // app gave this category when the owner hides the previews.
+        category: "thread",
         sound: "default",
       },
       runner,

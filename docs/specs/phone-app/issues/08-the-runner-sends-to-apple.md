@@ -23,7 +23,7 @@ For the phone app:
 Left:
 
 - A send to the real Apple, with the key of the owner and a real iPhone.
-- iOS can cut a long text in the open alert. A command fits up to 140 characters (`FIT_CHARACTERS`), which is a guess. Check on the simulator that iOS shows all of them.
+- iOS can cut a long text in the open alert. A command fits up to 140 characters (`FIT_CHARACTERS`). The simulator shows 140 wide ones whole, up to the largest normal text size. The app gives no buttons at the accessibility sizes.
 
 Wave 7. Spec: [the native phone app](../spec.md).
 
