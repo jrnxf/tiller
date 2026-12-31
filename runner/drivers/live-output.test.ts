@@ -313,6 +313,36 @@ test("no secret shows in the final output", () => {
       `a ${secret.slice(0, 9)}\n[… 9 KB omitted …]\n${secret.slice(9)} b`,
       "a [redacted]\n[… 9 KB omitted …]\n[redacted] b",
     ],
+    [
+      "at both sides of a cut in a failed command of Claude Code, and at its end",
+      `a ${secret.slice(0, 9)}\n\n... [42 characters truncated] ...\n\n${secret.slice(9)} b ${secret.slice(0, 9)}`,
+      "a [redacted]\n\n... [42 characters truncated] ...\n\n[redacted] b [redacted]",
+    ],
+    [
+      "that loses its start in a command of Claude Code that runs too long",
+      `[… earlier output omitted; full output: /tmp/b1.output]\n${secret.slice(9)} b`,
+      "[… earlier output omitted; full output: /tmp/b1.output]\n[redacted] b",
+    ],
+    [
+      "at both sides of a cut of Codex",
+      `a ${secret.slice(0, 9)}…42 chars truncated…${secret.slice(9)} b`,
+      "a [redacted]…42 chars truncated…[redacted] b",
+    ],
+    [
+      "at both sides of a cut that Codex stores",
+      `a ${secret.slice(0, 9)}\n... command output truncated for persistence ...\n${secret.slice(9)} b`,
+      "a [redacted]\n... command output truncated for persistence ...\n[redacted] b",
+    ],
+    [
+      "at both sides of a cut in a tool of OpenCode",
+      `a ${secret.slice(0, 9)}\n\n... output truncated; full content saved to /tmp/t.1 ...\n\n${secret.slice(9)} b`,
+      "a [redacted]\n\n... output truncated; full content saved to /tmp/t.1 ...\n\n[redacted] b",
+    ],
+    [
+      "that loses its start in a tool of OpenCode",
+      `...42 bytes truncated...\n\nThe tool call succeeded but the output was truncated. Full output saved to: /tmp/t\nUse Grep.\n\n${secret.slice(9)} b`,
+      "...42 bytes truncated...\n\nThe tool call succeeded but the output was truncated. Full output saved to: /tmp/t\nUse Grep.\n\n[redacted] b",
+    ],
   ]
   for (const [name, output, clean, token, other] of rows) {
     expect(stored(output, token, other), name).toBe(clean)

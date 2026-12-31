@@ -323,11 +323,44 @@ export function pieceAt(
   return text.length - (piece < shortest ? 0 : piece)
 }
 
-// Where an agent cut an output before it gave it to tiller. OpenCode 1.18.32
-// keeps the end, with its mark in front. Claude Code 2.1.332 keeps the start,
-// or the start and the end with its mark between them.
-const agentCut =
-  /^\.\.\.(?:output truncated\.\.\.\n\nFull output saved to: [^\n]*)?\n\n|\n\[… [^\]\n]* omitted …\]\n|\n\.\.\.\n(?=<\/persisted-output>)/g
+// Where an agent cut an output before it gave it to tiller. The marks are
+// those in the programs of Claude Code 2.1.353, Codex 0.172.0 and OpenCode
+// 1.18.32. Most are a note in brackets, which `cutWord` tells from other
+// brackets. The rest have dots at both ends, or stand at the start or the end.
+const cutMark = new RegExp(
+  [
+    /[[(](?:… ?)?[^[\]()\n…]{0,4096}(?: ?…)?[\])]/,
+    /…(?:\d+ (?:chars|tokens)|output) truncated…/,
+    /\.\.\. ?(?:\d+ (?:bytes|lines|chars)|(?:command )?output) (?:truncated|omitted)(?: for persistence|; full content saved to [^\n]{0,4096}?)? ?\.\.\.(?:\n\n(?:Full output saved to: [^\n]*|The tool call succeeded but the output was truncated\.[^\n]*\n[^\n]*))?/,
+    /^\.\.\.\n\n/,
+    /\n\.\.\.\n(?=<\/persisted-output>)/,
+  ]
+    .map((one) => one.source)
+    .join("|"),
+  "g",
+)
+const cutWord = /truncated|omitted|elided|cut here|^\s*\.\.\.\s*$/i
+
+/** Each cut of an agent, with the dots and the line ends around its mark. */
+function agentCuts(text: string): Span[] {
+  const cuts: Span[] = []
+  const around = /[\s.…]/
+  let endCut = false
+  for (const span of matchSpans(text, cutMark)) {
+    const mark = text.slice(span.start, span.end)
+    if (!cutWord.test(mark)) continue
+    let { start, end } = span
+    const before = cuts.at(-1)?.end ?? 0
+    while (start > before && around.test(text.charAt(start - 1))) start -= 1
+    while (end < text.length && around.test(text.charAt(end))) end += 1
+    cuts.push({ start, end })
+    endCut ||= mark.endsWith(" characters truncated]")
+  }
+  // Claude Code takes only the first 30,000 characters of a failed command,
+  // and nothing says so at the end.
+  if (endCut) cuts.push({ start: text.length, end: text.length })
+  return cuts
+}
 
 /**
  * The parts of secrets that stand at each cut of an agent. `cut` says that the
@@ -338,7 +371,7 @@ function cutSpans(
   secrets: readonly string[],
   cut: boolean,
 ): Span[] {
-  const marks = matchSpans(text, agentCut)
+  const marks = agentCuts(text)
   if (cut) marks.unshift({ start: 0, end: 0 })
   if (marks.length === 0) return []
   // The secrets that hold each run of `PIECE_CHARS`. Most cuts are not in a
