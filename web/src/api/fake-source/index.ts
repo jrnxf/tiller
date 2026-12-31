@@ -17,6 +17,7 @@ import { automationsModule } from "./automations"
 import { diffModule } from "./diff"
 import { filesModule, threadHomeModule } from "./files"
 import { automationRuns } from "./fixtures/automation-runs"
+import { branches } from "./fixtures/branches"
 import { cards } from "./fixtures/cards"
 import { bugChild, childSteps, testsChild } from "./fixtures/child-steps"
 import { noCancel, sendOff, takesFiles } from "./fixtures/controls"
@@ -137,6 +138,8 @@ export const fixtures: FakeFixture[] = [
   shownImages,
   // A parent with many children (thread family issue 03).
   ...family,
+  // A thread with messages to branch from, and its branches.
+  ...branches,
 ]
 
 /** The id of the fake runner. */
@@ -175,7 +178,7 @@ export function loadFixture(
   store.append(
     fixture.id,
     { type: "thread.start", runner: store.runner, ...fixture.start },
-    { at: now - first },
+    { at: now - (fixture.startedAgo ?? first) },
   )
   for (const line of fixture.lines) {
     store.append(fixture.id, line.event, {

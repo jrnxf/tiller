@@ -1,6 +1,6 @@
 # Proposal: edit a sent message, or branch a thread from an earlier point
 
-Status: the owner approved the branch on 2026-12-30 (section 5). The runner and the protocol are [issue 01](issues/01-runner.md), and the screens are [issue 02](issues/02-app.md). Editing a sent message in place is not approved.
+Status: the owner approved the branch on 2026-12-30 (section 5). The runner and the protocol ([issue 01](issues/01-runner.md)) and the screens ([issue 02](issues/02-app.md)) are built. Editing a sent message in place is not approved.
 
 ## 1. Objective
 
@@ -71,11 +71,11 @@ Codex can start a session from an earlier point, and the generic ACP driver cann
 
 ## 6. The screen, if option (a) is built
 
-- A menu on a message of the owner: "Branch from here". It shows on hover and on focus, and in the long-press menu on the phone.
-- The new thread opens at once, with the message in its composer and the line "Branched from <title>. The files are as they are now, not as they were then."
+- A ⋯ menu under a message of the owner, with "Branch from here" and "Copy message". The button shows on hover and on focus, and always on a touch screen. A long press on the message opens it there too.
+- The new thread opens when the runner has it, with the message in its composer. After the copied turns stands the line "Branched from <title>", with a link, and under it "The files are as they are now, not as they were then."
 - The first thread shows nothing new.
 - The menu item shows only when `can.branch` is true and the message has `branchable`.
-- The sidebar shows the branch as a thread of its own, with a link to its first thread. It has no `parent`, so a settle or a snooze of the first thread does not reach it.
+- The sidebar shows the branch as a thread of its own, and the menu of its row has "Open the first thread". It has no `parent`, so a settle or a snooze of the first thread does not reach it.
 - The build uses the `emil-design-eng` skill. A menu opens from its trigger. Nothing else animates.
 
 ## 7. Out of scope

@@ -163,6 +163,7 @@ export function ProtocolThreadPage({
     [client, threadId],
   )
   const pending = summary?.pending
+  const branchOf = summary?.branchOf
   const archived = summary?.archived === true
   const archivedAt = summary?.archivedAt
   const slots = React.useMemo(
@@ -183,7 +184,12 @@ export function ProtocolThreadPage({
       // A key on the composer would also repeat the key of the turns that
       // sit beside it in the thread view.
       composer: (
-        <ThreadComposer client={client} threadId={threadId} pending={pending} />
+        <ThreadComposer
+          client={client}
+          threadId={threadId}
+          pending={pending}
+          branchOf={branchOf}
+        />
       ),
       panel: (
         <ThreadPanel
@@ -198,7 +204,7 @@ export function ProtocolThreadPage({
         ? { terminal: <TerminalDrawer client={client} threadId={threadId} /> }
         : {}),
     }),
-    [client, threadId, summaries, pending, archived, archivedAt],
+    [client, threadId, summaries, pending, branchOf, archived, archivedAt],
   )
   // A thread with child threads has the views of its family (thread family
   // spec 5.2). Until the list comes, no one knows if it has one.

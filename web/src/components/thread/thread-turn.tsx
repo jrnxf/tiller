@@ -52,6 +52,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { useBranchMessage } from "./branch-message"
 import { ChildChatCard } from "./child-chat"
 import { ChildMark, childStateOf } from "./child-mark"
 import { holdLive, type LiveHold } from "./live-hold"
@@ -1149,12 +1150,17 @@ function EndLine({
   )
 }
 
+/** On a touch screen a long press opens the menu, so it selects no text. */
+const NO_HOLD_SELECT =
+  "pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]"
+
 /** A message of the owner: its device, its files and its bubble. */
 function OwnerMessage({
   message,
   steer = null,
   at,
   editable,
+  branchAt = null,
   waiting = false,
 }: {
   message: ThreadTurn["messages"][number]
@@ -1163,10 +1169,14 @@ function OwnerMessage({
   at: number | null
   /** The pencil can put it back in the field. */
   editable: boolean
+  /** The entry that a new thread can branch from, or null for none. */
+  branchAt?: number | null
   /** The agent has not read it yet: it is faded, with a clock beside it. */
   waiting?: boolean
 }) {
   const edit = useEditMessage()
+  const branch = useBranchMessage(message, branchAt)
+  const bubble = React.useRef<HTMLDivElement>(null)
   const place = usePlaceRef((at) => steer !== null && at.steer === steer)
   return (
     <div ref={place} className="group/message isolate flex flex-col gap-2">
@@ -1179,10 +1189,14 @@ function OwnerMessage({
         message.notes !== undefined ||
         (message.attachments?.length ?? 0) === 0) && (
         <div
+          ref={bubble}
           data-slot="thread-message"
           data-waiting={waiting || undefined}
-          // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
-          className="relative max-w-[84%] self-end rounded-xl bg-muted px-3 py-2 text-[13.5px]/[21px] wrap-break-word whitespace-pre-wrap"
+          className={cn(
+            // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
+            "relative max-w-[84%] self-end rounded-xl bg-muted px-3 py-2 text-[13.5px]/[21px] wrap-break-word whitespace-pre-wrap",
+            branch !== null && NO_HOLD_SELECT,
+          )}
         >
           <div
             className={cn(
@@ -1223,6 +1237,7 @@ function OwnerMessage({
           text={message.text}
           at={at}
           edit={editable && edit !== null ? () => edit(message) : undefined}
+          menu={branch === null ? undefined : { branch, bubble }}
         />
       </div>
     </div>
@@ -1443,6 +1458,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
           message={message}
           at={turn.sentAt[index] ?? null}
           editable={message === editable}
+          branchAt={turn.branchAt[index] ?? null}
         />
       ))}
       {turn.startLines.map((line, index) => (

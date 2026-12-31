@@ -118,6 +118,8 @@ function turn(
     clears: [],
     shown: [],
     sentAt: [],
+    branchAt: [],
+    copied: false,
     notices: [],
     calls: [],
     steps: steps.map((step) => ({
