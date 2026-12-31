@@ -10,6 +10,8 @@ import {
   EXIT_PLAN_TOOL,
   askedWords,
   askWords,
+  bareAskOf,
+  bareAskWords,
   PERMISSIONS_TOOL,
   causeOf,
   copiedOf,
@@ -958,6 +960,10 @@ function askedStep(
 ): string {
   const words = askedWords(event)
   if (words !== null) return afterVerb(words)
+  // The step is of the command that runs, and the card is of its input.
+  const bare = bareAskOf(event.toolName, event.input)
+  const asked = bare === null ? null : bareAskWords(bare)
+  if (asked !== null) return asked.words
   if (step === undefined) return askedInput(event, folder)
   const { verb, argument } = stepLabel(step, folder)
   return askedCall(event.toolName, verb, argument)
@@ -972,15 +978,6 @@ function askedInput(
   folder: string | null,
 ): string {
   const input = held ?? null
-  // Codex asks for the network and for the input of a running command with no
-  // command in the call. Its folder is no command.
-  if (toolName === "Bash" && typeof input?.["command"] !== "string") {
-    const host = input?.["host"]
-    if (typeof host === "string") return `network access to ${host}`
-    return input?.["stdin"] === undefined
-      ? "run a command"
-      : "send input to a running command"
-  }
   const call = { toolName, input }
   return askedCall(
     toolName,

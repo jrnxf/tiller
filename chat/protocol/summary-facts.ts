@@ -2,6 +2,7 @@
 // event, the last result, the last card answer, the limit and the spend.
 // One fold, so the runner, the saved copy and the screens of the app give the
 // same values.
+import { bareAskOf } from "./ask-words"
 import {
   classifyCall,
   COMMAND_MAX,
@@ -435,6 +436,10 @@ function callOf(
   if (toolName !== "Bash") {
     const arg = oneLine(stepArgument(toolName, input))
     return { tool, arg: arg === "" ? null : arg }
+  }
+  const bare = bareAskOf(toolName, input)
+  if (bare !== null) {
+    return { tool, ...bare, arg: bare.arg === null ? null : oneLine(bare.arg) }
   }
   // The `cd` in front can be all of the first line, or most of the cut.
   const arg = oneLine(stripCd(commandOf(input).slice(0, COMMAND_MAX)))

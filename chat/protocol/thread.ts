@@ -213,7 +213,8 @@ export const LATEST_EVENT_KINDS = [
 
 /**
  * What a command does (`CallKind`), from the whole command: `arg` is its
- * first line, cut, and names another verb than the thread at times. Any text
+ * first line, cut, and names another verb than the thread at times. A card
+ * with no command has what it asks for (`bareAskOf`). Any text
  * passes, so a kind of a newer runner does not fail the summary. Only a call
  * of Bash has it: another tool says what it does by its name.
  */

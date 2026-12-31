@@ -7,6 +7,7 @@
 // needs a new runner.
 import {
   askWords,
+  bareAskWords,
   EXIT_PLAN_TOOL,
   knownLatestEvent,
   STEP_ARGUMENT_KEYS,
@@ -55,6 +56,9 @@ function callWords({ tool, arg, does }: Call) {
 
 /** The line of a call: "Run bun test". */
 function callLine(call: Call): string {
+  const bare = bareAskWords(call)?.words
+  if (bare !== undefined)
+    return `${bare.slice(0, 1).toUpperCase()}${bare.slice(1)}`
   const { verb, words } = callWords(call)
   return `${verb} ${words}`.trim()
 }
@@ -63,6 +67,8 @@ function callLine(call: Call): string {
 function askLine(call: Call): string {
   const { tool } = call
   if (tool === EXIT_PLAN_TOOL) return "The plan is ready"
+  const bare = bareAskWords(call)
+  if (bare !== null) return `Asks ${bare.join} ${bare.words}`
   const { verb, words } = callWords(call)
   if (tool === "Bash") return `Asks to run ${words || "a command"}`
   if (ASK_VERBS.has(verb) || toolVerb(tool) !== null) {
@@ -79,8 +85,9 @@ function answerLine(call: Call, state: string, asked: string | null): string {
   const head = answerHead(state)
   if (head === null) return callLine(call)
   if (call.tool === EXIT_PLAN_TOOL && state === "denied") return KEPT_PLANNING
+  if (asked !== null) return `${head}: ${afterVerb(asked)}`
   const { verb, words } = callWords(call)
-  return `${head}: ${asked === null ? askedCall(call.tool, verb, words) : afterVerb(asked)}`
+  return `${head}: ${bareAskWords(call)?.words ?? askedCall(call.tool, verb, words)}`
 }
 
 /** The line of a `result`, as the end of a turn reads in the thread. */
