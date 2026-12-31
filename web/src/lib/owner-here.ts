@@ -3,10 +3,18 @@
 // rule (desktop/main/owner.ts). The alerts and the seen mark both read this.
 import type { ShellApi } from "../../../desktop/contract"
 
-type OwnerShell = Pick<ShellApi, "isOwnerHere">
+export type OwnerShell = Pick<ShellApi, "readOwner">
 
-/** How long the shell has to say that the owner is here. */
-const HERE_MS = 1_000
+/** The owner at the Mac, on the clock of the window. */
+export type Owner = {
+  /** Their last input came at this time or later, in ms. */
+  inputAt: number
+  /** With no new input they count as away from this time on, in ms. */
+  awayAt: number
+}
+
+/** How long the shell has to say where the owner is. */
+const ANSWER_MS = 1_000
 
 /** How often a window asks again. */
 const AGAIN_MS = 1_000
@@ -15,16 +23,40 @@ const AGAIN_MS = 1_000
 const FRESH_MS = 2_000
 
 /**
- * When the window asked for the last answer, if that was "here". It is a time
+ * The last answer, if that was "here", and when the window asked. It is a time
  * of the wall clock, so an answer from before a sleep is old after it.
  */
-let hereAt: number | null = null
+let last: { owner: Owner; at: number } | null = null
 
-/** The shell said "here" a moment ago. */
-function wasJustHere(): boolean {
-  if (hereAt === null || !document.hasFocus()) return false
-  const age = Date.now() - hereAt
-  return age >= 0 && age < FRESH_MS
+/** The owner, when the shell said "here" a moment ago. */
+function justHere(): Owner | null {
+  if (last === null || !document.hasFocus()) return null
+  const age = Date.now() - last.at
+  return age >= 0 && age < FRESH_MS ? last.owner : null
+}
+
+/** The owner at the Mac, null when they are away, or undefined: no answer. */
+async function askOwner(shell: OwnerShell): Promise<Owner | null | undefined> {
+  const at = Date.now()
+  let timer: number | undefined
+  const late = new Promise<undefined>((resolve) => {
+    timer = window.setTimeout(() => resolve(undefined), ANSWER_MS)
+  })
+  let owner: Owner | null | undefined
+  try {
+    const answer = await Promise.race([shell.readOwner(), late])
+    // The shell cuts the idle time to whole seconds.
+    owner = answer && {
+      inputAt: at - (answer.idle + 1) * 1000,
+      awayAt: at + answer.left * 1000,
+    }
+  } catch {
+    // An error is no answer.
+  } finally {
+    window.clearTimeout(timer)
+  }
+  last = owner ? { owner, at } : null
+  return owner
 }
 
 /**
@@ -33,21 +65,30 @@ function wasJustHere(): boolean {
  */
 export async function ownerInFront(shell: OwnerShell): Promise<boolean> {
   if (!document.hasFocus()) return false
-  const asked = Date.now()
+  return Boolean(await askOwner(shell))
+}
+
+/**
+ * Gives each answer of the shell, one each second, until the returned function
+ * runs: the owner, or null when they are away. No answer gives nothing.
+ */
+export function followOwner(
+  shell: OwnerShell,
+  hear: (owner: Owner | null) => void,
+): () => void {
+  let ended = false
   let timer: number | undefined
-  const late = new Promise<boolean>((resolve) => {
-    timer = window.setTimeout(() => resolve(false), HERE_MS)
-  })
-  let here = false
-  try {
-    here = await Promise.race([shell.isOwnerHere(), late])
-  } catch {
-    // An error is no answer.
-  } finally {
+  const ask = async () => {
+    const owner = await askOwner(shell)
+    if (ended) return
+    timer = window.setTimeout(() => void ask(), AGAIN_MS)
+    if (owner !== undefined) hear(owner)
+  }
+  void ask()
+  return () => {
+    ended = true
     window.clearTimeout(timer)
   }
-  hereAt = here ? asked : null
-  return here
 }
 
 /**
@@ -55,10 +96,7 @@ export async function ownerInFront(shell: OwnerShell): Promise<boolean> {
  * has an answer at hand while the owner is here.
  */
 export function keepAskingForOwner(shell: OwnerShell): () => void {
-  const ask = () => void ownerInFront(shell)
-  ask()
-  const timer = window.setInterval(ask, AGAIN_MS)
-  return () => window.clearInterval(timer)
+  return followOwner(shell, () => {})
 }
 
 /**
@@ -67,21 +105,18 @@ export function keepAskingForOwner(shell: OwnerShell): () => void {
  */
 export function whenOwnerInFront(
   shell: OwnerShell,
-  then: () => void,
+  then: (owner: Owner) => void,
 ): () => void {
-  let ended = false
-  let timer: number | undefined
-  const ask = async () => {
-    const here = await ownerInFront(shell)
-    if (ended) return
-    if (here) then()
-    else timer = window.setTimeout(() => void ask(), AGAIN_MS)
-  }
   // With no wait, the row of an open thread does not flash as new.
-  if (wasJustHere()) then()
-  else void ask()
-  return () => {
-    ended = true
-    window.clearTimeout(timer)
+  const here = justHere()
+  if (here !== null) {
+    then(here)
+    return () => {}
   }
+  const stop = followOwner(shell, (owner) => {
+    if (owner === null || !document.hasFocus()) return
+    stop()
+    then(owner)
+  })
+  return stop
 }

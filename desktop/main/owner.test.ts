@@ -26,7 +26,7 @@ test("a Mac that wakes with nobody there has no owner until new input", () => {
       idle() >= threshold ? "idle" : "active",
   })
   const context = { window: () => null, dataDir: "", hidden: true }
-  const here = () => ownerFeature.handlers?.isOwnerHere?.(context)
+  const here = () => ownerFeature.handlers?.readOwner?.(context) !== null
   ownerFeature.start?.(context)
 
   seconds = 1000

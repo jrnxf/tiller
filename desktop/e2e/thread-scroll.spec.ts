@@ -258,14 +258,19 @@ test.afterAll(async () => {
   await runner?.stop()
 })
 
-/** The `seq` of each `PUT /seen` of a thread that reached the runner. */
+/**
+ * The `seq` of each seen mark of a thread that reached the runner. A write
+ * with `quiet` only holds the push back, and marks nothing (protocol 5.16).
+ */
 function seenWrites(thread: string): number[] {
   return runner.requests
     .filter(
       ({ method, path }) =>
         method === "PUT" && path === `/v1/threads/${thread}/seen`,
     )
-    .map(({ body }) => (JSON.parse(body) as { seq: number }).seq)
+    .map(({ body }) => JSON.parse(body) as { seq: number; quiet?: unknown })
+    .filter(({ quiet }) => quiet === undefined)
+    .map(({ seq }) => seq)
 }
 
 /** The id of the first message that shows at the top of the thread view. */

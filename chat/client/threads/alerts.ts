@@ -44,9 +44,12 @@ export function needsYouOf(snapshot: ThreadListSnapshot): NeedsYouSummary {
 /**
  * The line of a thread that starts to need you: the text of the owner label
  * (the question of an approval, as "Wants to push to main"), or "Failed"
- * for a failed turn.
+ * for a failed turn, seen or not.
  */
-function needsYouLine(snapshot: ThreadListSnapshot, thread: ListThread) {
+export function needsYouLine(
+  snapshot: ThreadListSnapshot,
+  thread: ListThread,
+): string {
   const { summary } = thread
   const owner = ownerOf(
     ownerInputOf(summary, {
@@ -55,7 +58,9 @@ function needsYouLine(snapshot: ThreadListSnapshot, thread: ListThread) {
       now: snapshot.now,
     }),
   )
-  return owner.case === "failed-unseen" || owner.case === "failed-check-unseen"
+  return owner.case === "failed" ||
+    owner.case === "failed-unseen" ||
+    owner.case === "failed-check-unseen"
     ? "Failed"
     : owner.text
 }
