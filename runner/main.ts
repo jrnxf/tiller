@@ -23,6 +23,7 @@
 // `runner home` and `runner machine` name the other machines of the owner.
 import {
   approvalEventSchema,
+  questionEventSchema,
   deltaEventSchema,
   resultEventSchema,
   storedEventBodySchema,
@@ -174,6 +175,10 @@ const fakeStepSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("approval"),
     request: approvalEventSchema.omit({ type: true, id: true, state: true }),
+  }),
+  z.object({
+    kind: z.literal("question"),
+    request: questionEventSchema.omit({ type: true, id: true, state: true }),
   }),
   z.object({ kind: z.literal("hold"), until: z.string().optional() }),
 ])

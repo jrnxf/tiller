@@ -132,9 +132,56 @@ const cases: Case[] = [
           reason: null,
           question: "Run the deploy?",
           effect: "It deploys the site.",
-          fields: [],
+          fields: [{ label: "Command", value: "bun run deploy" }],
           body: null,
           calls: 1,
+        },
+      },
+      ...textStep(1, "You answered, so the turn went on."),
+    ],
+  },
+  {
+    has: "release",
+    shows: "an approval that only the thread can show whole",
+    steps: [
+      {
+        kind: "approval",
+        request: {
+          step: null,
+          toolUseId: "tool-1",
+          toolName: "Bash",
+          input: { command: "git push origin main" },
+          reason: null,
+          question: "Run 2 commands?",
+          effect: "It pushes the main branch.",
+          fields: [{ label: "Command", value: "git push origin main" }],
+          body: null,
+          calls: 2,
+        },
+      },
+      ...textStep(1, "You answered, so the turn went on."),
+    ],
+  },
+  {
+    has: "choose",
+    shows: "a question with two answers",
+    steps: [
+      {
+        kind: "question",
+        request: {
+          step: null,
+          toolUseId: "tool-1",
+          questions: [
+            {
+              question: "Which limit does the password field use?",
+              header: "Limit",
+              options: [
+                { label: "72 characters", description: "The bcrypt limit." },
+                { label: "128 characters", description: "It needs a hash." },
+              ],
+              multiSelect: false,
+            },
+          ],
         },
       },
       ...textStep(1, "You answered, so the turn went on."),
@@ -182,6 +229,8 @@ const threads = [
   "Please fix the login form",
   "Please break the build",
   "Please watch the log",
+  "Please release the new version",
+  "Please choose the password limit",
   "Please deploy the site",
 ]
 
