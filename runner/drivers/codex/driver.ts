@@ -262,6 +262,12 @@ type Proc = {
    */
   starts: Map<string, number>
   /**
+   * The MCP servers whose tools get no lasting answer (`runOf`), until Codex
+   * starts one again: a server at a web address, and one whose state did not
+   * come in time.
+   */
+  unsure: Set<string>
+  /**
    * The lasting answers of the owner (`Asked.keys`). The driver keeps them and
    * Codex does not: its process has no way to end one. After a plain `accept`
    * it asks again for the same command, change or tool (measured on Codex CLI
@@ -678,6 +684,16 @@ function cwdConfig(
     }),
   )
 }
+
+/** The names of the servers at a web address, of `mcp_servers` tables. */
+const webServers = (...tables: unknown[]) =>
+  new Set(
+    tables.flatMap((table) =>
+      Object.keys(table ?? {}).filter(
+        (name) => typeof at(at(table, name), "url") === "string",
+      ),
+    ),
+  )
 
 /** Two tables of `mcp_servers` entries as one, key by key. */
 function joined(one: McpServers, other: McpServers): McpServers {
@@ -1394,14 +1410,16 @@ export function makeCodexDriver(
    * word from Codex, so such a server gets none. With a config that changed
    * since the start, Codex gives no state, and then the address can be of
    * another server (all measured on Codex CLI 0.172.0).
+   *
+   * For the state of a server at a web address, Codex calls that server, and
+   * waits for it. So the runner asks for it once for each start, and not at
+   * all when the config has the address (`Proc.unsure`).
    */
   async function runOf(p: Proc, server: string): Promise<number | null> {
     const run = p.starts.get(server) ?? 0
     const holds = () =>
       p.grants !== null && !p.wrote && (p.starts.get(server) ?? 0) === run
-    if (!holds()) return null
-    const late = Promise.withResolvers<null>()
-    const timer = timers.set(() => late.resolve(null), serverMs)
+    if (!holds() || p.unsure.has(server)) return null
     // With the name and the thread, Codex uses the connection that it has.
     const read = p.rpc
       .read(
@@ -1414,15 +1432,29 @@ export function makeCodexDriver(
         mcpServerStatus,
       )
       .catch(() => null)
-    const answer = await Promise.race([read, late.promise])
+      .then((answer) => {
+        const [one, ...others] = answer?.data ?? []
+        const isWeb = (one?.httpOrigin ?? null) !== null
+        // A late answer of a program lets the next card ask again.
+        if ((p.starts.get(server) ?? 0) === run) {
+          if (isWeb) p.unsure.add(server)
+          else p.unsure.delete(server)
+        }
+        return (
+          !isWeb &&
+          one?.name === server &&
+          others.length === 0 &&
+          (one.environmentId ?? null) === null &&
+          one.runtimeStatus === "connected"
+        )
+      })
+    const late = Promise.withResolvers<false>()
+    const timer = timers.set(() => {
+      if ((p.starts.get(server) ?? 0) === run) p.unsure.add(server)
+      late.resolve(false)
+    }, serverMs)
+    const isProgram = await Promise.race([read, late.promise])
     timers.clear(timer)
-    const [one, ...others] = answer?.data ?? []
-    const isProgram =
-      one?.name === server &&
-      others.length === 0 &&
-      (one.environmentId ?? null) === null &&
-      one.runtimeStatus === "connected" &&
-      one.httpOrigin === null
     // The owner can allow a write in that time.
     return isProgram && holds() ? run : null
   }
@@ -1904,7 +1936,10 @@ export function makeCodexDriver(
       // A sub-agent starts servers of its own.
       const isOwn = (one?.threadId ?? p.threadId) === p.threadId
       if (one?.status === "starting" && isOwn) {
-        p.starts.set(one.name, (p.starts.get(one.name) ?? 0) + 1)
+        const run = p.starts.get(one.name) ?? 0
+        p.starts.set(one.name, run + 1)
+        // The first start is the one of the config that the runner read.
+        if (run > 0) p.unsure.delete(one.name)
       }
       return true
     }
@@ -2058,6 +2093,7 @@ export function makeCodexDriver(
       lasting: false,
       wrote: false,
       starts: new Map(),
+      unsure: new Set(),
       grants: new Set(),
       applied: { ...turn.options },
       owner: turn.id,
@@ -2088,6 +2124,10 @@ export function makeCodexDriver(
       const untrusted =
         (config.inside?.() ?? true) || ownerUntrusts(config.cwd, env)
       const loaded = untrusted ? undefined : folder.nearest
+      started.unsure = webServers(
+        started.access.servers,
+        at(loaded, "mcp_servers"),
+      )
       const common = {
         cwd: config.cwd,
         ...(model === "" ? {} : { model }),

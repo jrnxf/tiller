@@ -2326,6 +2326,47 @@ test.each<[string, object, ToolOf]>([
   },
 )
 
+// Bug: before each card of a tool at a web address, Codex called the server
+// seven times for its state. With a server that hangs, each card and its alert
+// came 2s late.
+test.each<[string, object, FakeCodexStep[], number]>([
+  ["whose address is in the config", { url: "https://example.com" }, [], 0],
+  [
+    "that Codex says is at an address",
+    {},
+    [serverState({ httpOrigin: "https://example.com" })],
+    1,
+  ],
+  ["that hangs", {}, [{ method: "mcpServerStatus/list" }], 1],
+])(
+  "each card of a tool waits for the state of a server %s",
+  async (_, mail, states, reads) => {
+    const record = heldCards()
+    const { driver, dir, clock } = make(
+      [
+        ...boot("start", { mcp_servers: { mail } }),
+        ...states,
+        startTurn("t1", [turnStarted("t1"), ...oneTool(50, { to: "a" })]),
+        toolAnswer(50, "accept", oneTool(51, { to: "b" })),
+        toolAnswer(51, "accept", answer("t1", "Sent.").slice(1)),
+      ],
+      record.sink,
+    )
+    await driver.start("turn-1", draft("d1", "Send it."))
+    const asked = () =>
+      receivedBy(dir).filter(({ method }) => method === "mcpServerStatus/list")
+    while (asked().length < reads) await Bun.sleep(5)
+    clock.advance(2_000)
+    for (let card = 0; card < 2; card += 1) {
+      const { ask, answer: give } = await record.card("wants to use")
+      expect(lastingOf(ask)).toBe(false)
+      give("approve")
+    }
+    await record.ended("turn-1")
+    expect(asked()).toHaveLength(reads)
+  },
+)
+
 // Bug: a push card was open while the owner allowed a sub-agent to write to
 // the hooks folder. "Always allow" on that card then let each push run.
 test("a lasting answer on an open card outlives an allowed write", async () => {
