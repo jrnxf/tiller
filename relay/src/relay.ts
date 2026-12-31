@@ -93,7 +93,7 @@ async function toApple(
   { token }: RelayToken,
   { payload, slot: _slot, ...push }: RelayPush,
   provider: string,
-): Promise<AppleOutcome | "refused"> {
+): Promise<AppleOutcome | "refused" | "foreign"> {
   const topic =
     push.type === "alert" ? RELAY_APP : `${RELAY_APP}${LIVE_TOPIC_SUFFIX}`
   try {
@@ -107,6 +107,7 @@ async function toApple(
     const body = (await answer.text()).slice(0, APPLE_ANSWER_CHARS)
     // The key of the relay is at fault, and not the runner.
     if (answer.status === 403) return "refused"
+    if (body.includes('"DeviceTokenNotForTopic"')) return "foreign"
     return outcomeOf({ status: answer.status, body })
   } catch {
     return {
@@ -215,7 +216,7 @@ export function makeRelay(hosts: AppleHosts) {
     }
     // The object answers in one short call, and the Worker waits for Apple. So
     // the wait costs no time of the object.
-    const token = await one.admit(use, said.data.slot)
+    const token = await one.admit(use, said.data)
     if ("code" in token) return refuse(token)
     const outcome = await toApple(
       hosts[token.environment],
@@ -228,6 +229,15 @@ export function makeRelay(hosts: AppleHosts) {
         code: "apple",
         message: "Apple does not take the key of the relay.",
       })
+    }
+    if (outcome === "foreign") {
+      // A token of another app. No phone with this app gives one.
+      await one.drop(said.data.slot, false)
+      return Response.json({
+        state: "failed",
+        message: "Apple does not know this phone for this app",
+        again: false,
+      } satisfies AppleOutcome)
     }
     if (outcome.state === "gone") {
       await one.drop(said.data.slot, outcome.since !== null)

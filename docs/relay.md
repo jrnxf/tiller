@@ -13,7 +13,12 @@ A runner makes three signed requests: its list of push tokens, one push, and "re
 - The hosts of Apple and the app are constants in the code. A runner says only `sandbox` or `production`.
 - The relay does not read a push, and does not keep it. It writes no log.
 
-For each machine it keeps the push tokens, the counts of the day and the time of its last list. All of it goes when the person turns the relay off, or after 90 days with no runner.
+For each machine it keeps the push tokens, the counts of the day and the time of its last list. The tokens go at once when the person turns the relay off, and the rest goes 10m later. After 90 days with no runner, all of it goes.
+
+Two others can see more than that:
+
+- **Cloudflare** runs the relay, so it can see what the relay sees: the network address of the runner, the push tokens and each push. It can also bring back the rows of the last 30 days, and the publisher can ask for that ([point in time recovery](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#pitr-point-in-time-recovery-api)). So a removed token is gone for good after 30 days.
+- **Apple** gets each push, as with a key of your own. The text of an alert is encrypted. The counts of a Live Activity, the id of the runner and the id of the first thread that needs you are not.
 
 ## Limits
 
@@ -22,11 +27,14 @@ The values are in `relay/src/machine.ts` and `relay/wrangler.jsonc`. They are fi
 | Limit | Value |
 | --- | --- |
 | Pushes of a machine | 60 a minute, about 2,000 a day |
+| Updates of its Live Activities, in the limits above | 45 a minute, about 1,500 a day |
 | Push tokens of a machine | 16 |
-| Tokens that come or go | 500 a day |
-| Tokens that Apple never knew | 3 a day, then no push until the next day |
+| Tokens that come | 500 a day. A token that goes does not count |
+| Tokens that Apple never knew for this app | 3 a day, then no push until the next day |
 | Requests from one network | About 300 a minute |
 | New machines from one network | About 5 a minute |
+
+The updates have a lower limit, so that an alert does not lose to one. Ten busy agents with a phone and an iPad make about 1,750 pushes in 8h. A start, an end and a thread that begins to need you count as alerts here.
 
 A day ends at 00:00 UTC. Cloudflare counts the last two in each of its locations, so they are not exact.
 
@@ -34,7 +42,7 @@ A day ends at 00:00 UTC. Cloudflare counts the last two in each of its locations
 
 A stored row costs more than a request. So most pushes write nothing.
 
-- **The count of the day** goes to the storage for one push in 50, by chance, and that push counts for 50. The limit of 2,000 is then exact to about 300. Nothing of it waits in memory, so no count gets lost.
+- **The count of the day** goes to the storage for one push in 50, by chance, and that push counts for 50. The limits of the day are then exact to about 300. Nothing of it waits in memory, so no count gets lost.
 - **The count of the minute and the ids of the pushes** are in memory only. Cloudflare takes an object with no work out of memory after some seconds, and at a deploy.
 
 After that, a machine can send its 60 pushes again before the minute ends. The limit of the day still holds. And a copy of a push works again, until its signature is 5m old. The copy goes to the same phone with the same text, and it counts for the limits. Only a person who reads the traffic inside TLS can make one.

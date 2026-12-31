@@ -10,7 +10,11 @@ import { DurableObject } from "cloudflare:workers"
 
 import { RELAY_CLOCK_MS } from "../../shared/relay/signed-request"
 
-import type { RelayRefusal, RelayToken } from "../../shared/relay/contract"
+import type {
+  RelayPush,
+  RelayRefusal,
+  RelayToken,
+} from "../../shared/relay/contract"
 import type { Env } from "./env"
 
 const MINUTE_MS = 60 * 1000
@@ -19,9 +23,14 @@ const DAY_MS = 24 * 60 * MINUTE_MS
 /** First values, with no data of real use behind them. */
 const PUSHES_A_MINUTE = 60
 const PUSHES_A_DAY = 2000
+/**
+ * The part of both limits that updates of a Live Activity can use. A busy day
+ * has more of them than the limit, and an alert must still go out.
+ */
+const UPDATE_SHARE = 3 / 4
 /** How many writes count the pushes of a day up to its limit. */
 const DAY_STEPS = 40
-/** Tokens that come or go. A Live Activity brings one of its own. */
+/** Tokens that come. A Live Activity brings one of its own. */
 const CHANGES_A_DAY = 500
 /** Tokens that never were good. Too many cost the trust of Apple in the key. */
 const BAD_TOKENS_A_DAY = 3
@@ -97,8 +106,9 @@ export class Machine extends DurableObject<Env> {
     }
     const had = old?.tokens ?? {}
     const day = old?.day ?? today(now)
-    for (const slot of new Set([...Object.keys(had), ...Object.keys(tokens)])) {
-      if (had[slot]?.environment !== tokens[slot]?.environment) day.changes += 1
+    // One that goes does not count: a removed phone must leave the list always.
+    for (const [slot, { environment }] of Object.entries(tokens)) {
+      if (had[slot]?.environment !== environment) day.changes += 1
     }
     if (day.changes > CHANGES_A_DAY) {
       return refuse(
@@ -117,7 +127,10 @@ export class Machine extends DurableObject<Env> {
   }
 
   /** The token for one push, when the limits of the machine allow it. */
-  admit({ id, time }: Call, slot: string): RelayRefusal | RelayToken {
+  admit(
+    { id, time }: Call,
+    { priority, slot }: Pick<RelayPush, "priority" | "slot">,
+  ): RelayRefusal | RelayToken {
     const now = Date.now()
     const state = this.#read(now)
     if (!isLive(state)) {
@@ -139,21 +152,25 @@ export class Machine extends DurableObject<Env> {
         day.start + DAY_MS,
       )
     }
+    // The runner sends each alert with priority 10, and a start or an end too.
+    const isUpdate = priority === 5
+    const share = isUpdate ? UPDATE_SHARE : 1
+    const what = isUpdate ? "Lock Screen updates" : "alerts"
     const limit = this.#dayLimit()
-    if (day.pushes >= limit) {
+    if (day.pushes >= limit * share) {
       return refuse(
         "day",
-        "This machine sent too many alerts today.",
+        `This machine sent too many ${what} today.`,
         day.start + DAY_MS,
       )
     }
     if (now - this.#minute.start >= MINUTE_MS) {
       this.#minute = { start: now, pushes: 0 }
     }
-    if (this.#minute.pushes >= PUSHES_A_MINUTE) {
+    if (this.#minute.pushes >= PUSHES_A_MINUTE * share) {
       return refuse(
         "minute",
-        "This machine sent too many alerts in a minute.",
+        `This machine sent too many ${what} in a minute.`,
         this.#minute.start + MINUTE_MS,
       )
     }

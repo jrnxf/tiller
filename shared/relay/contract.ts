@@ -19,8 +19,11 @@ export const RELAY_TOKENS = 16
 export const RELAY_BODY_BYTES = 16 * 1024
 
 const tokenSchema = z.strictObject({
-  /** Hex. It goes into the path of the request to Apple. */
-  token: z.string().regex(/^[0-9a-f]{64,400}$/),
+  /**
+   * Hex. It goes into the path of the request to Apple. A runner takes these
+   * lengths from a phone, and one that is not good refuses the whole list.
+   */
+  token: z.string().regex(/^(?:[0-9a-f]{2}){32,256}$/),
   environment: z.enum(["sandbox", "production"]),
 })
 export type RelayToken = z.infer<typeof tokenSchema>

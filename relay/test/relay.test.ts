@@ -71,18 +71,19 @@ async function machineAt(url: URL, keys?: CryptoKeyPair) {
     const answer = await send(call, await sign(call))
     return { status: answer.status, body: (await answer.json()) as unknown }
   }
-  const pushCall = {
+  const callOf = (what: Pick<RelayPush, "priority" | "type">) => ({
     method: "POST",
     path: `/m/${machine}/push`,
     body: JSON.stringify({
+      ...what,
       slot,
-      type: "alert",
-      priority: 10,
       expiresAt: Date.now() + 60_000,
       id: crypto.randomUUID(),
       payload: JSON.stringify({ aps: {}, box: BOX }),
     } satisfies RelayPush),
-  }
+  })
+  const pushCall = callOf({ type: "alert", priority: 10 })
+  const updateCall = callOf({ type: "liveactivity", priority: 5 })
   const claimCall = {
     method: "PUT",
     path: `/m/${machine}`,
@@ -99,6 +100,7 @@ async function machineAt(url: URL, keys?: CryptoKeyPair) {
     send,
     claim: () => ask("PUT", claimCall.path, claimCall.body),
     push: () => ask("POST", pushCall.path, pushCall.body),
+    update: () => ask("POST", updateCall.path, updateCall.body),
     remove: () => ask("DELETE", claimCall.path, ""),
   }
 }
@@ -182,6 +184,39 @@ test("a machine over its limit gets the reason, and another machine still sends"
   expect((await other.push()).status).toBe(200)
   expect(apple.got).toHaveLength(61)
 })
+
+// The bug: a busy day has more updates than the limit, so no alert goes out
+// until the next day.
+test("the updates of a Live Activity leave a part of the day for alerts", async () => {
+  const { relay } = await setup({ PUSHES_A_DAY: "8" })
+  const machine = await machineAt(relay.url)
+  await machine.claim()
+  for (let sent = 0; sent < 6; sent += 1) {
+    expect((await machine.update()).status).toBe(200)
+  }
+  expect((await machine.update()).body).toMatchObject({ code: "day" })
+  expect((await machine.push()).status).toBe(200)
+  expect((await machine.push()).status).toBe(200)
+  expect((await machine.push()).body).toMatchObject({ code: "day" })
+})
+
+// The bug: a stranger tries tokens without an end, and Apple stops to trust the
+// key that all machines share.
+test.each(["BadDeviceToken", "DeviceTokenNotForTopic"])(
+  "a machine whose phones Apple never knew (%s) is stopped for the day",
+  async (reason) => {
+    const { apple, relay } = await setup()
+    const machine = await machineAt(relay.url)
+    apple.reply = () => AppleResponse.json({ reason }, { status: 400 })
+    for (let tries = 0; tries < 3; tries += 1) {
+      await machine.claim()
+      expect((await machine.push()).status).toBe(200)
+    }
+    await machine.claim()
+    expect((await machine.push()).body).toMatchObject({ code: "bad-tokens" })
+    expect(apple.got).toHaveLength(3)
+  },
+)
 
 test("a phone that Apple does not know, and a machine that turned the relay off, get no more pushes", async () => {
   const { apple, relay } = await setup()
