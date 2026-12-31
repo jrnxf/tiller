@@ -84,6 +84,7 @@ import {
 import { randomUUID, type UUID } from "node:crypto"
 import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs"
 import { resolve as resolvePath } from "node:path"
+import { z } from "zod"
 
 import { runsPushHook } from "../../github/hooks"
 import {
@@ -118,6 +119,7 @@ import {
   modelRowOf,
   reportDefaultModel,
 } from "./default-model"
+import { dropCopy, forkBefore } from "./fork"
 import { makeInput, readMessageOf, userContent, type Input } from "./input"
 import { denyLaterRun, readCheckoutDeny } from "./later-run"
 import { makeLiveLines, type LiveLines } from "./live-lines"
@@ -297,6 +299,8 @@ type EndCause = Omit<TasksEnded, "tasks">
 
 /** A user message of a turn: the prompt, a resume note or a steer. */
 type Message = { id: string; content: string | UserContent }
+
+const isUuid = (id: string): id is UUID => z.uuid().safeParse(id).success
 
 const isDefaultCommand = (content: Message["content"] | undefined): boolean =>
   typeof content === "string" && /^\s*\/model\s+default\s*$/i.test(content)
@@ -2589,7 +2593,9 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   ): Turn {
     const { promise: ended, resolve: end } = Promise.withResolvers<void>()
     const { promise: taken, resolve: take } = Promise.withResolvers<void>()
-    const prompt: UUID = randomUUID()
+    // Claude Code keeps the uuid in the session, so the id of the turn finds
+    // the message again for `fork`. The queue makes each id with randomUUID.
+    const prompt: UUID = isUuid(id) ? id : randomUUID()
     const turn: Turn = {
       id,
       live: q,
@@ -3022,6 +3028,20 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         },
       )
     },
+    // The steps of the copy go on from the steps of this thread, so no step
+    // of the new thread has the number of a copied one.
+    async fork(point, title) {
+      const nextStep = session?.nextStep ?? 1
+      const sessionId = point === null ? "" : await forkBefore(point, title)
+      return {
+        sessionId,
+        nextStep,
+        ...(sessionId !== "" && session?.ownModel === true
+          ? { ownModel: true }
+          : {}),
+      } satisfies ClaudeData
+    },
+    dropFork: (made) => dropCopy((made as ClaudeData).sessionId),
   }
 }
 

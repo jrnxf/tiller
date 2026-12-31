@@ -14,6 +14,18 @@ function ownMark(thread: string): string {
 }
 
 /**
+ * The threads whose lock counts as our own: the thread, and each other thread
+ * that works in the same worktree (a branch and its first thread). One of
+ * them made the lock.
+ */
+export type Holders = string | readonly string[]
+
+function isOwn(reason: string, holders: Holders): boolean {
+  const threads = typeof holders === "string" ? [holders] : holders
+  return threads.some((thread) => reason.startsWith(ownMark(thread)))
+}
+
+/**
  * The reason that git prints when it refuses. git adds "use 'remove -f -f'
  * to override or unlock first", so the reason says what to do instead.
  */
@@ -61,7 +73,7 @@ function realPath(path: string): string {
 export async function readLock(
   main: string,
   folder: string,
-  thread: string,
+  holders: Holders,
 ): Promise<WorktreeLock | null> {
   const fields = await readNul(main, ["worktree", "list", "--porcelain", "-z"])
   if (fields === null) return null
@@ -76,7 +88,7 @@ export async function readLock(
       realPath(path) === real
     ) {
       const reason = text.slice("locked ".length)
-      return reason.startsWith(ownMark(thread)) || reason === CUT_ADD
+      return isOwn(reason, holders) || reason === CUT_ADD
         ? { kind: "own", path }
         : { kind: "other", reason }
     }
@@ -101,12 +113,12 @@ export async function lockWorktree(
   return done.code === 0 ? null : lastLine(done)
 }
 
-/** Drops the lock of the thread, and no other one. */
+/** Drops the lock of a holder, and no other one. */
 export async function unlockWorktree(
   main: string,
   folder: string,
-  thread: string,
+  holders: Holders,
 ): Promise<void> {
-  const lock = await readLock(main, folder, thread)
+  const lock = await readLock(main, folder, holders)
   if (lock?.kind === "own") await run(main, ["worktree", "unlock", lock.path])
 }

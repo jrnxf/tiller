@@ -4,6 +4,7 @@ import {
   EMPTY_QUIET_FOLD,
   foldQuiet,
   quietReason,
+  quietTurn,
   runnerLineId,
   silentTurns,
 } from "./quiet-run"
@@ -138,4 +139,22 @@ test("a card turn ends with news only when more than the card was in it", () => 
   for (const [name, rows, expected] of cases) {
     expect([name, silentTurns(logOf(rows)).has("t1")]).toEqual([name, expected])
   }
+})
+
+// Bug: a card turn gives back the run before it. In a branch, that was the
+// quiet run of an automation in the first thread, whose work it only copied.
+test("the first own turn of a branch goes on with a copied run", () => {
+  const log = logOf([
+    ["", { type: "thread.start", branchOf: { copied: 4 } }],
+    start,
+    quiet,
+    done,
+    ["t2", { type: "run.start", origin: "approval" }],
+    ["t2", { type: "approval", id: "p1" }],
+    result("t2", "success"),
+  ])
+  const copy = log.slice(0, 4).reduce(foldQuiet, EMPTY_QUIET_FOLD)
+  expect(quietTurn(copy)).toBe("t1")
+  expect(quietTurn(log.reduce(foldQuiet, EMPTY_QUIET_FOLD))).toBeNull()
+  expect(silentTurns(log)).toEqual(new Set(["t2"]))
 })

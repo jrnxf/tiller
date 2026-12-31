@@ -41,6 +41,11 @@ export type Capabilities = {
   cancel: boolean
   approvals: boolean
   attachments: false | AttachmentCapability
+  /**
+   * The thread takes `thread.branch` for a message with `branchable`. Unset
+   * from an older runner, and for an agent that cannot branch.
+   */
+  branch?: boolean | undefined
 }
 
 /**
@@ -437,6 +442,10 @@ export type QueuedDraft = {
  *
  * `session` and `options` are those of the command, so a retry and a restart
  * start the turn the same way.
+ *
+ * `branchable`: the agent keeps the exact point of the message, so a new
+ * thread can start before it (`thread.branch`). A message from before this
+ * field and one that went into a running turn have none.
  */
 export type UserMessageEvent = {
   type: "user.message"
@@ -448,6 +457,7 @@ export type UserMessageEvent = {
   timeZone?: string
   command?: string
   from?: MessageFrom
+  branchable?: boolean | undefined
 } & TurnSetup
 
 /** A message that a tool of another thread sent. */

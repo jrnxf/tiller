@@ -27,7 +27,10 @@ import { titleSchema } from "./title"
 const base = {
   /** The id of the command. The sender makes it. */
   id: z.uuid(),
-  /** The id of the thread. For `thread.create`, the sender makes it too. */
+  /**
+   * The id of the thread. For `thread.create` and `thread.branch`, the sender
+   * makes it too.
+   */
   thread: z.uuid(),
 }
 
@@ -96,6 +99,27 @@ export const threadCreateSchema = z.looseObject({
     })
     .optional(),
 })
+
+/**
+ * "Branch from here": makes a new thread that holds the conversation of
+ * another thread before one message of it (edit and branch spec 5). The new
+ * thread takes the place, the agent and the settings of that thread as they
+ * are now, and has no first message. That thread does not change. Send it
+ * only for a thread whose `can.branch` is true and a message with
+ * `branchable`.
+ */
+export const threadBranchSchema = z.looseObject({
+  ...base,
+  type: z.literal("thread.branch"),
+  /**
+   * The id of the thread that holds the message. Not `from`: on a command
+   * that is the sender.
+   */
+  source: z.uuid(),
+  /** The `seq` of the `user.message` in that thread. */
+  entry: z.number().int().positive(),
+})
+export type ThreadBranch = z.infer<typeof threadBranchSchema>
 
 export const messageSendSchema = z.looseObject({
   ...base,
@@ -371,6 +395,7 @@ export const prCreateSchema = z.looseObject({
 
 export const commandSchema = z.discriminatedUnion("type", [
   threadCreateSchema,
+  threadBranchSchema,
   messageSendSchema,
   queueRemoveSchema,
   queueSteerSchema,
@@ -546,6 +571,15 @@ export const REFUSAL = {
   // More drivers issue 11: the ACP agents of the runner.
   /** The runner holds no ACP agent with this id. */
   agentUnknown: "agent_unknown",
+  // "Branch from here" (edit and branch spec 5).
+  /**
+   * `thread.branch` names a message that no thread can start from: it has no
+   * `branchable`, or the agent has no session of that point any more. The
+   * message says which.
+   */
+  branchUnavailable: "branch_unavailable",
+  /** The agent could not copy its session. The command can come again. */
+  branchFailed: "branch_failed",
   // The owner's git buttons (owner git spec 5.7).
   /**
    * A turn runs or waits for an answer: on `turn.retry`, and on each git

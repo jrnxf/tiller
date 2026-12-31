@@ -68,6 +68,18 @@ export const threadOpened = z.looseObject({
   thread: z.looseObject({ id: z.string() }),
   model: z.string().optional(),
 })
+/** A page of `thread/turns/list`. */
+export const turnPage = z.looseObject({
+  data: z.array(
+    z.looseObject({
+      id: z.string(),
+      items: z.array(
+        z.looseObject({ type: z.string(), clientId: z.string().nullish() }),
+      ),
+    }),
+  ),
+  nextCursor: z.string().nullish(),
+})
 /**
  * The answer of `thread/read` for a sub-agent. It has a path (`/root/tests`) or
  * only a nickname, as its model gives (measured on Codex CLI 0.172.0).

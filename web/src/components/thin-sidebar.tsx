@@ -1061,22 +1061,20 @@ export function ThinSidebar({
         ].filter((part) => part.nodes.length > 0)
       case "state": {
         const ids = new Set(pinned)
-        return partsByState(
-          {
-            active: byTreeTime(sections.active, needsYou, now).filter(
-              (node) => !ids.has(node),
-            ),
-            working: byTreeTime(sections.working, needsYou, now).filter(
-              (node) => !ids.has(node),
-            ),
-          },
-          { needsYou, marks },
-        )
+        return partsByState({
+          active: byTreeTime(sections.active, needsYou, now).filter(
+            (node) => !ids.has(node),
+          ),
+          working: byTreeTime(sections.working, needsYou, now).filter(
+            (node) => !ids.has(node),
+          ),
+          pinned: pinned.length > 0,
+        })
       }
       case "day":
         return partsByDay(rest, { needsYou, now, today })
     }
-  }, [rows.groupBy, pinned, rest, sections, needsYou, marks, today])
+  }, [rows.groupBy, pinned, rest, sections, needsYou, today])
   // The list as flat items, for the virtual list: only the items in view
   // are in the page.
   const { items, indexOfKey, itemOfRow, rowIds } = React.useMemo(() => {

@@ -9,7 +9,7 @@ import { isAutomationFrom } from "./session"
 import { movesThread } from "./thread"
 
 import type { ResultEvent, RunStartEvent, StepStartEvent } from "./events"
-import type { AutomationQuietEvent } from "./schema"
+import type { AutomationQuietEvent, ThreadStartEvent } from "./schema"
 import type { UserMessageEvent } from "./session"
 import type { Entry } from "./thread"
 
@@ -61,6 +61,16 @@ export type QuietFold = {
   own: number
   /** The `seq` of the last news of anything else, or 0. */
   other: number
+  /** The last `seq` that a branch copied (`branchOf`). Unset: no branch. */
+  copied?: number
+}
+
+/**
+ * Whether an entry is one that a branch copied from its first thread. Such an
+ * entry is no news and no spend of the branch.
+ */
+export function isCopied({ copied = 0 }: QuietFold, { seq }: { seq: number }) {
+  return seq > 1 && seq <= copied
 }
 
 export const EMPTY_QUIET_FOLD: QuietFold = Object.freeze({
@@ -140,6 +150,13 @@ function step(run: QuietRun, event: Entry["event"]): QuietRun {
 /** The fold after one more entry of the log, in `seq` order. */
 export function foldQuiet(fold: QuietFold, entry: Entry): QuietFold {
   const { event, turn, seq } = entry
+  if (event.type === "thread.start") {
+    const copied = (event as ThreadStartEvent).branchOf?.copied
+    return copied === undefined ? fold : { ...fold, copied }
+  }
+  // The copy of a branch ended. A run of the first thread is not the run
+  // before the first own turn of the branch.
+  if (fold.copied !== undefined && seq > fold.copied) fold = EMPTY_QUIET_FOLD
   let { run, own, other } = fold
   if (
     turn !== undefined &&
@@ -166,7 +183,7 @@ export function foldQuiet(fold: QuietFold, entry: Entry): QuietFold {
   }
   return run === fold.run && own === fold.own && other === fold.other
     ? fold
-    : { run, own, other }
+    : { ...fold, run, own, other }
 }
 
 /** Why a run had nothing to report, or null when it was not quiet. */
@@ -266,6 +283,9 @@ export function foldPlace(
   quiet: QuietFold,
   entry: Entry,
 ): PlaceFold {
+  // A branch stands where its own start puts it, not where its first thread
+  // stood, so it is at the top of the list and does not settle by its age.
+  if (isCopied(quiet, entry)) return { news, work }
   const moves = movesUp(quiet, entry)
   const { run } = quiet
   const inCard = run?.card === true && run.turn === entry.turn

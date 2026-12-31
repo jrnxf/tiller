@@ -53,6 +53,7 @@ import { threadFolders, writerOf } from "../repositories/thread-folders"
 import { startSettleLoop } from "../settle/loop"
 import { openStore, type Store, type StoredSettings } from "../store/store"
 import { machineReader } from "../system/machine"
+import { makeBranch } from "../thread/branch"
 import { follow, type Follow, type FollowSource } from "../thread/follow"
 import {
   HostStopped,
@@ -76,6 +77,7 @@ import {
 } from "../watch/watch"
 import { makeWork } from "../work/work"
 import { workingIn, type WorkingThread } from "../worktrees/folder-branch"
+import { isIn } from "../worktrees/folder-lane"
 import { defaultWorktreeRoot } from "../worktrees/place"
 import { makeChildren, type Children } from "./children"
 import { makeThreadList, type ListFollow } from "./list"
@@ -96,6 +98,7 @@ import type {
   SearchQuery,
   RunnerSettingsPatch,
   SlashCommand,
+  ThreadBranch,
   ThreadPlace,
   ThreadState,
   ThreadSummary,
@@ -1038,6 +1041,24 @@ export function startRunner(options: RunnerOptions): Runner {
     ]
   }
 
+  /** See `hostsIn` of the host: each open thread there but `except`. */
+  async function hostsIn(
+    folder: string,
+    except: string,
+  ): Promise<ThreadHost[]> {
+    const ids = store
+      .threads()
+      .filter(
+        ({ id, place }) => id !== except && isIn(folder, place.folder ?? ""),
+      )
+      .map(({ id }) => id)
+    // A thread that failed opens again, and its cut turn can go on.
+    await Promise.all(ids.map((id) => reopening.get(id)?.opened))
+    const found = ids.flatMap((id) => hosts.get(id) ?? [])
+    await Promise.all(found.map((host) => host.recovered()))
+    return found
+  }
+
   function makeHost(thread: string): ThreadHost {
     const host = makeThreadHost({
       ...(watch ? { pullRequest: watch.command } : {}),
@@ -1094,11 +1115,15 @@ export function startRunner(options: RunnerOptions): Runner {
       },
       // A title is never worth the runner: a failed read or write of the
       // store keeps the first message.
+      onWorktree: (sharers) => {
+        for (const one of sharers) hosts.get(one)?.worktreeChanged()
+      },
       onUntitled: (turn) => {
         writeTitle(thread, turn).catch(() =>
           console.error("runner: no thread title: the store failed"),
         )
       },
+      hostsIn: (folder) => hostsIn(folder, thread),
       working: (folder) => workingIn(checkoutOf(folder), workNow()),
       // "" for a thread with no title, undefined for no thread: a link to
       // a thread that is gone gets its own reference block.
@@ -1492,6 +1517,13 @@ export function startRunner(options: RunnerOptions): Runner {
       if (stopped) throw new Error("The runner stopped.")
     }
     const thread = command.thread
+    // A second press or a retry of a branch waits for the first one. Then it
+    // finds the thread, and its receipt for the same command.
+    for (let first = branching.get(thread); first !== undefined;) {
+      await first.catch(() => undefined)
+      if (stopped) throw new Error("The runner stopped.")
+      first = branching.get(thread)
+    }
     const waiting = reopening.get(thread)
     if (waiting !== undefined) {
       await waiting.opened
@@ -1531,6 +1563,15 @@ export function startRunner(options: RunnerOptions): Runner {
     }
     const kept = keptReceipt(command)
     if (kept !== null) return kept
+    if (command.type === "thread.branch") {
+      const making = branch(command)
+      branching.set(thread, making)
+      try {
+        return await making
+      } finally {
+        branching.delete(thread)
+      }
+    }
     if (command.type !== "thread.create") return unknown(command)
     if (command.parent !== undefined && !live(command.parent)) {
       return {
@@ -1564,6 +1605,21 @@ export function startRunner(options: RunnerOptions): Runner {
     } finally {
       countTurns()
     }
+  }
+
+  /** The branches that are in work, by the id of the new thread. */
+  const branching = new Map<string, Promise<Receipt>>()
+
+  /** Makes a branch, and opens it as a start of the runner does. */
+  async function branch(command: ThreadBranch): Promise<Receipt> {
+    const receipt = await makeBranch(command, {
+      store,
+      sourceOf: (thread) => hosts.get(thread)?.branchSource() ?? null,
+      stopped: () => stopped,
+      unknown,
+    })
+    if (receipt.state === "accepted") await open(command.thread)
+    return receipt
   }
 
   /**
