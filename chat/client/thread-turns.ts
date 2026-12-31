@@ -70,6 +70,7 @@ import {
 import { limitHolds, limitWindowName } from "./owner-label"
 import { closedQuestionOf, type AnsweredQuestion } from "./question-card"
 import { noticeFromOf, type NoticeFrom } from "./sender"
+import { threadSubagents, type ThreadSubagent } from "./thread-subagents"
 import { toolNameOf, toolVerb, toolWords } from "./tool-verbs"
 import {
   activeMs,
@@ -377,6 +378,17 @@ export type ThreadTurn = {
    */
   liveOpening: string | null
   /**
+   * The subagents of the turn, in the order of their start, with what each
+   * does now. A done one stays, and all go once the turn ends. Empty for an
+   * agent whose log has no subagents.
+   */
+  subagents: ThreadSubagent[]
+  /**
+   * The main agent has nothing to do until a subagent ends: it waits for its
+   * call, or it gave its result. The live row closes, and keeps no slot.
+   */
+  liveIdle: boolean
+  /**
    * The texts of the turn before its answer, in order. They stay in view
    * while the turn runs and after it ends, so nothing folds away at the end.
    */
@@ -673,6 +685,12 @@ function threadStep(
         : Math.max(0, activeMs(from, to, waits) - held),
     child,
   }
+}
+
+const NO_SUBAGENTS: ReturnType<typeof threadSubagents> = {
+  subagents: [],
+  shown: new Set(),
+  waited: false,
 }
 
 /** `liveStepOf` while a text with a word streams: it takes the row's place. */
@@ -1215,6 +1233,19 @@ export function afterVerb(text: string): string {
     : line
 }
 
+/** The title of a subagent of an earlier turn, from the end of its task. */
+function taskTitle(
+  entries: readonly ThreadEntry[],
+  task: string,
+): string | null {
+  for (const { event } of entries) {
+    if ((event.type as string) !== "task.ended") continue
+    const { data } = taskEndedEventSchema.safeParse(event)
+    if (data?.task === task) return oneLine(data.description) || null
+  }
+  return null
+}
+
 /** The name of a task in its row. A task with no words shows its command. */
 function taskName({
   description,
@@ -1553,6 +1584,9 @@ export function threadTurns(
   const placeFolder =
     threadStartOf(log.entries)?.place.folder ?? input.placeFolder ?? null
   const updates = approvalStates(log.entries)
+  // Another agent can name a tool of its own "Agent".
+  const tellsSubagents =
+    (threadStartOf(log.entries)?.provider ?? "claude") === "claude"
   // The update of a question can come with no turn too.
   const questions = new Map(
     replayQuestions(log.entries.map((e) => e.event)).map((card) => [
@@ -1727,14 +1761,35 @@ export function threadTurns(
           questionCalls.has(s.toolUseId)
         ),
     )
-    const live =
-      running && !waiting ? liveStepOf(own, folder, waits, now) : null
     // While its approval waits, the gated call is no step after the text:
     // the card shows the call, so the text before it shows as for a
     // question. The call stays a step of the fold.
     const gated = waiting
       ? pendingApprovalCalls(entries, updates)
       : new Set<string>()
+    const {
+      subagents,
+      shown: ofSubagents,
+      waited,
+    } = running && tellsSubagents
+      ? threadSubagents({
+          entries,
+          steps: ran,
+          pending: gated,
+          now,
+          wordsOf: (step) => stepLabel(step, folder),
+          titleOf: (agent) => taskTitle(log.entries, agent),
+        })
+      : NO_SUBAGENTS
+    const works = subagents.some(
+      ({ line }) => !["done", "failed", "ended"].includes(line.kind),
+    )
+    // The rows of the subagents show these steps.
+    const mine =
+      ofSubagents.size === 0 ? own : own.filter((s) => !ofSubagents.has(s))
+    const live =
+      running && !waiting ? liveStepOf(mine, folder, waits, now) : null
+    const liveOpening = running && !waiting ? liveOpeningOf(mine) : null
     const last = own.findLast(
       (s) =>
         s.kind !== "thinking" &&
@@ -1817,6 +1872,10 @@ export function threadTurns(
     for (const entry of entries) {
       const type = entry.event.type as string
       if (type === "task.ended" || type === "task.stopped") {
+        // Its row says so while the turn runs.
+        if (field(entry.event, "kind") === "agent" && subagents.length > 0) {
+          continue
+        }
         const line =
           type === "task.ended" ? taskEndLine(entry) : taskStopLine(entry)
         if (line !== null) taskLines.push(line)
@@ -1925,7 +1984,13 @@ export function threadTurns(
             },
       liveStep: live === TEXT ? null : live,
       liveText: live === TEXT,
-      liveOpening: running && !waiting ? liveOpeningOf(own) : null,
+      liveOpening,
+      subagents,
+      liveIdle:
+        live === null &&
+        liveOpening === null &&
+        works &&
+        (waited || view?.resultEnded === true),
       notes: notes.map((s) => ({ step: s.step, text: s.text })),
       answer:
         answerStep === null

@@ -2139,3 +2139,193 @@ describe("the task turns", () => {
     ])
   })
 })
+
+describe("the subagents of a turn", () => {
+  const start = (turn: string, step: number, at: number, title: string) =>
+    bash(turn, step, "", at).map((line) => ({
+      ...line,
+      body: {
+        ...line.body,
+        toolName: "Agent",
+        ...(line.body.type === "tool.input" && {
+          input: { description: title, subagent_type: "general-purpose" },
+        }),
+      },
+    }))
+  /** The end of the call that started one in the background. */
+  const launched = (step: number, from: number, at: number): Line[] =>
+    bash("a", step, "", from, at).slice(2)
+  const works = (at: number, ids: string[], end?: string): Line => ({
+    turn: "a",
+    at,
+    body: {
+      type: "background.agents",
+      count: ids.length,
+      ids,
+      ...(end !== undefined && { end }),
+    },
+  })
+  const under = (parent: string, lines: Line[]): Line[] =>
+    lines.map((line) => ({
+      ...line,
+      body: { ...line.body, parentToolUseId: parent },
+    }))
+  const one: Line[] = [
+    { turn: "a", at: 0, body: message("Show the results live") },
+    { turn: "a", at: 0, body: runStart() },
+    works(s, ["tool-1"]),
+    ...start("a", 1, s, "Send each split to the page"),
+    ...launched(1, s, s),
+  ]
+  const at = (lines: Line[], now: number) =>
+    threadTurns({ log: play(lines), now, clock })[0]
+
+  // Bug: a turn with a subagent in the background said only "Working", and
+  // the command that the owner approved for it showed as one of the main agent.
+  test("a command of a subagent shows under its title, not as the one of the main agent", () => {
+    const push = under("tool-1", bash("a", 2, "git push", 4 * s))
+    const asked: Line[] = [
+      ...one,
+      ...bash("a", 3, "bun test", 3 * s),
+      ...push,
+      {
+        turn: "a",
+        at: 5 * s,
+        body: {
+          type: "approval",
+          id: "approval-1",
+          step: 2,
+          toolUseId: "tool-2",
+          toolName: "Bash",
+          input: { command: "git push" },
+          question: "Run the push?",
+          reason: null,
+          fields: [],
+          body: null,
+          calls: 1,
+        },
+      },
+    ]
+    expect(at(asked, 9 * s)?.subagents).toMatchObject([
+      {
+        title: "Send each split to the page",
+        ms: 8 * s,
+        line: { kind: "waits", argument: "git push", ms: 4 * s },
+      },
+    ])
+    const approved = at(
+      [
+        ...asked,
+        {
+          turn: "a",
+          at: 10 * s,
+          body: {
+            type: "approval.update",
+            id: "approval-1",
+            state: "approved",
+          },
+        },
+      ],
+      12 * s,
+    )
+    // The time of the command leaves out the wait for the owner.
+    expect(approved?.subagents[0]?.line).toMatchObject({
+      kind: "call",
+      argument: "git push",
+      ms: 3 * s,
+    })
+    expect(approved?.liveStep).toMatchObject({ argument: "bun test" })
+  })
+
+  // Bug: a subagent that failed looked the same as one that was done, or
+  // its row left while the turn ran and the rows under it jumped up.
+  test("a subagent that failed says why until the turn ends", () => {
+    const failed: Line[] = [
+      ...one,
+      {
+        turn: null,
+        at: 6 * s,
+        body: {
+          type: "task.ended",
+          task: "agent-1",
+          kind: "agent",
+          description: "Send each split to the page",
+          status: "failed",
+          exitCode: null,
+          command: null,
+          durationMs: 5 * s,
+          output: "API Error: the connection to the model closed",
+        },
+      },
+      works(6 * s, [], "error"),
+    ]
+    const running = at(failed, 60 * s)
+    expect(running?.subagents).toMatchObject([
+      {
+        ms: 5 * s,
+        line: {
+          kind: "failed",
+          argument: "· the connection to the model closed",
+        },
+      },
+    ])
+    expect(running?.lines).toEqual([])
+    const ended = at(
+      [...failed, { turn: "a", at: 61 * s, body: result("success") }],
+      62 * s,
+    )
+    expect(ended?.subagents).toEqual([])
+    expect(ended?.lines).toMatchObject([{ kind: "taskFailed" }])
+  })
+
+  // Bug: a subagent that was done and got a new message stayed "Done", or
+  // its clock began again at 0s.
+  test("a new message to a done subagent goes on with its row and its clock", () => {
+    const lines: Line[] = [
+      ...one,
+      ...under("tool-1", bash("a", 2, "ls src", 2 * s, 4 * s)),
+      works(5 * s, []),
+      ...bash("a", 3, "", 20 * s).map((line) => ({
+        ...line,
+        body: {
+          ...line.body,
+          toolName: "SendMessage",
+          ...(line.body.type === "tool.input" && {
+            input: { to: "agent-1", message: "Also test a late split" },
+          }),
+        },
+      })),
+      works(20 * s, ["tool-1"]),
+    ]
+    expect(at(lines.slice(0, -3), 10 * s)?.subagents).toMatchObject([
+      { ms: 4 * s, line: { kind: "done", argument: "· 1 call" } },
+    ])
+    expect(at(lines, 21 * s)?.subagents).toMatchObject([
+      {
+        ms: 5 * s,
+        line: { kind: "thinking" },
+        still: { line: { argument: "· Also test a late split" } },
+      },
+    ])
+  })
+
+  // Bug: an agent that tells no steps of its subagents got a row that says
+  // "Thinking" for the whole turn.
+  test("a turn of Codex shows no row of a subagent", () => {
+    const codex: Line = {
+      turn: null,
+      at: 0,
+      body: {
+        type: "thread.start",
+        runner: "runner-1",
+        place: { repository: "/home/user/shop", folder: "/home/user/shop" },
+        provider: "codex",
+        model: "gpt-5",
+        permissionMode: "default",
+      },
+    }
+    const turn = at([codex, ...one.slice(0, 2), ...one.slice(3, 5)], 9 * s)
+    expect(turn?.subagents).toEqual([])
+    expect(turn?.liveStep?.argument).toContain("Send each split to the page")
+  })
+})

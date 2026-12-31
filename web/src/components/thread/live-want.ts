@@ -8,14 +8,15 @@ import type { LiveHold, LiveWant } from "./live-hold"
 /**
  * What the live row of the turn wants to show now: the call that runs or
  * "Thinking" while a thought streams, no row while a text streams in its
- * place, a quiet gap while no step streams, or the end once the turn ended
- * or a card waits. A call that waits for its input counts its reveal from
- * its open, and the quiet gap stands for it.
+ * place, a quiet gap while no step streams, or the end once the turn ended,
+ * a card waits or the main agent waits for a subagent. A call that waits for
+ * its input counts its reveal from its open, and the quiet gap stands for it.
  */
 export function liveWant(turn: ThreadTurn): LiveWant<LiveRow | null> {
   if (!turn.running || turn.waiting) {
     return { key: "end", value: null, kind: "end" }
   }
+  if (turn.liveIdle) return { key: "idle", value: null, kind: "end" }
   const row = turn.liveStep
   const want: LiveWant<LiveRow | null> =
     row !== null
@@ -44,7 +45,7 @@ export type LiveDraw = {
    * `live` draws the label. `slot` keeps the 22px of a label that faded
    * out, as no step streams. `none` is no row: a text took its place, or
    * the turn is quiet with no label before. `end` is no row once the turn
-   * ended or a card waits.
+   * ended, a card waits or the main agent waits for a subagent.
    */
   mode: "live" | "slot" | "none" | "end"
   /** The label of `live`, else null. */
