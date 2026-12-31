@@ -181,6 +181,7 @@ const fakeStepSchema = z.discriminatedUnion("kind", [
     request: questionEventSchema.omit({ type: true, id: true, state: true }),
   }),
   z.object({ kind: z.literal("hold"), until: z.string().optional() }),
+  z.object({ kind: z.literal("pause"), ms: z.number() }),
 ])
 
 const fakeTurnSchema = z.object({

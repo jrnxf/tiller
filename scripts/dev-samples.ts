@@ -86,7 +86,174 @@ const explanation = `The form reads the password in **one place**, \`readPasswor
 const password = readPassword(field.value)
 \`\`\``
 
+/** The text step `step` as a model writes it: some words each 40ms. */
+function written(step: number, text: string): Steps {
+  const pieces = text.match(/\S+\s*/g) ?? []
+  const groups = Array.from({ length: Math.ceil(pieces.length / 3) }, (_, at) =>
+    pieces.slice(at * 3, at * 3 + 3).join(""),
+  )
+  const [start, ...end] = textStep(step, text)
+  return [
+    ...(start === undefined ? [] : [start]),
+    ...groups.flatMap((words): Steps => [
+      {
+        kind: "live",
+        delta: { type: "text.delta", step, text: words, stored: false },
+      },
+      { kind: "pause", ms: 40 },
+    ]),
+    ...end,
+  ]
+}
+
+const story = Array.from(
+  { length: 12 },
+  (_, at) => `## Part ${at + 1}
+
+The runner keeps each event in a **log**, and the view reads it from the start. A turn that runs adds to the end of the log, so \`seq\` goes up by one for each entry. The view folds the log into turns, and a turn into steps.
+
+- The first step reads the file.
+- The second step writes it.
+
+\`\`\`ts
+export const part${at + 1} = (log: readonly Entry[]) => log.filter(({ seq }) => seq > ${at * 10} && seq <= ${at * 10 + 10})
+\`\`\``,
+).join("\n\n")
+
+const flow = `The login goes through three parts.
+
+\`\`\`mermaid
+flowchart LR
+  Field --> Form --> Server
+\`\`\`
+
+The server gives the last word.`
+
+const longCommand = `ssh build@198.51.100.7 'set -eu
+cd /srv/app
+git fetch origin main
+git checkout --detach origin/main
+bun install --frozen-lockfile
+bun run build
+systemctl --user restart app.service
+systemctl --user status app.service --no-pager'`
+
+const plan = `## Keep the whole password
+
+1. Change \`readPassword\` in \`src/login-form.ts\` so it cuts at the limit.
+2. Add a test with 72 characters.
+3. Run the tests of the form.
+
+The server takes 72 characters already, so it does not change.`
+
 const cases: Case[] = [
+  {
+    has: "story",
+    shows: "a long reply that the agent writes in front of you",
+    steps: written(1, story),
+  },
+  {
+    has: "diagram",
+    shows: "a reply with a diagram",
+    steps: textStep(1, flow),
+  },
+  {
+    has: "server",
+    shows: "an approval with a long command",
+    steps: [
+      {
+        kind: "approval",
+        request: {
+          step: null,
+          toolUseId: "tool-1",
+          toolName: "Bash",
+          input: { command: longCommand },
+          reason: null,
+          question: "Run this command?",
+          effect: "It builds the site on the server and starts it again.",
+          fields: [{ label: "Command", value: longCommand }],
+          body: null,
+          calls: 1,
+        },
+      },
+      ...textStep(1, "You answered, so the turn went on."),
+    ],
+  },
+  {
+    has: "tests",
+    shows: "an approval that you can give for the whole thread",
+    steps: [
+      {
+        kind: "approval",
+        request: {
+          step: null,
+          toolUseId: "tool-1",
+          toolName: "Bash",
+          input: { command: "bun test" },
+          reason: null,
+          question: "Run the tests?",
+          effect: "It runs a command.",
+          fields: [
+            { label: "Command", value: "bun test" },
+            { label: "Folder", value: "/home/user/app" },
+          ],
+          body: null,
+          calls: 1,
+          options: [
+            { id: "once", label: "Approve", kind: "allow_once" },
+            {
+              id: "always",
+              label: "Always allow bun test in this thread",
+              kind: "allow_always",
+            },
+            { id: "deny", label: "Deny", kind: "reject_once" },
+          ],
+        },
+      },
+      ...textStep(1, "You answered, so the turn went on."),
+    ],
+  },
+  {
+    has: "plan",
+    shows: "a plan that waits for your word",
+    steps: [
+      {
+        kind: "approval",
+        request: {
+          step: null,
+          toolUseId: "tool-1",
+          toolName: "ExitPlanMode",
+          input: { plan },
+          reason: null,
+          question: "Build the plan?",
+          effect: "",
+          fields: [],
+          body: null,
+          calls: 1,
+          options: [
+            {
+              id: "build-acceptEdits",
+              label: "Build it (Accept edits)",
+              kind: "allow_once",
+              mode: "acceptEdits",
+            },
+            {
+              id: "build-default",
+              label: "Build it (Ask)",
+              kind: "allow_once",
+              mode: "default",
+            },
+            {
+              id: "keep-planning",
+              label: "Keep planning",
+              kind: "reject_once",
+            },
+          ],
+        },
+      },
+      ...textStep(1, "You answered, so the turn went on."),
+    ],
+  },
   {
     has: "fix",
     shows: "a read, an edit with a diff, and a command",

@@ -56,6 +56,8 @@ export type FakeStep =
    * when that file exists, for a test outside the process of the runner.
    */
   | { kind: "hold"; until?: string }
+  /** Waits for `ms`, as a model that writes. A stop cuts it. */
+  | { kind: "pause"; ms: number }
 
 /** What one turn plays, and the result that ends it when nothing stops it. */
 export type FakeTurn = { steps: FakeStep[]; result: ResultEvent }
@@ -214,6 +216,16 @@ export function makeFakeDriver(options: {
             }),
           ])
           turn.cancelAsk = null
+          break
+        case "pause":
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, step.ms)
+            turn.wake = () => {
+              clearTimeout(timer)
+              resolve()
+            }
+          })
+          turn.wake = null
           break
         case "hold": {
           const { until } = step
