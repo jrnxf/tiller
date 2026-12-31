@@ -127,7 +127,11 @@ const command = (
 const delta = (method: string, turn: string, itemId: string, text: string) =>
   note(method, { threadId: thread, turnId: turn, itemId, delta: text })
 
-function boot(how: "start" | "resume" = "start"): FakeCodexStep[] {
+/** `owner` is the config of the owner, with no key of the folder. */
+function boot(
+  how: "start" | "resume" = "start",
+  owner: Record<string, unknown> = {},
+): FakeCodexStep[] {
   return [
     {
       method: "initialize",
@@ -138,6 +142,7 @@ function boot(how: "start" | "resume" = "start"): FakeCodexStep[] {
       method: "account/read",
       result: { account: { type: "chatgpt" }, requiresOpenaiAuth: true },
     },
+    { method: "config/read", result: { config: owner, origins: {} } },
     {
       method: how === "start" ? "thread/start" : "thread/resume",
       result: { thread: { id: thread }, model: "gpt-test" },
@@ -1155,6 +1160,80 @@ test("a Codex thread can write the shared temp folder", async () => {
     "sandbox_workspace_write.exclude_tmpdir_env_var": false,
   })
 })
+
+// Bug: the `.codex/config.toml` of a trusted folder gave its agent the data
+// folder of the runner and its socket in the auto mode, with no card. The
+// values must come from the owner's config, and the owner must lose none.
+test.each([
+  {
+    name: "an owner with no value",
+    owner: {},
+    roots: [],
+    network: false,
+  },
+  {
+    name: "an owner with a root and the network",
+    owner: {
+      sandbox_workspace_write: {
+        writable_roots: ["/home/user/cache"],
+        network_access: true,
+      },
+    },
+    roots: ["/home/user/cache"],
+    network: true,
+  },
+])(
+  "the sandbox of a Codex thread takes its access from the owner: $name",
+  async ({ owner, roots, network }) => {
+    let mode = "read-only"
+    const record = recordingSink()
+    const { driver, dir } = make(
+      [
+        ...boot("start", owner),
+        startTurn("t1", answer("t1", "Hi.")),
+        startTurn("t2", answer("t2", "Hi again.")),
+      ],
+      record.sink,
+      { options: () => ({ model: "", mode }) },
+    )
+    const params = (folder: string, method: string) =>
+      receivedBy(folder)
+        .filter((one) => one.method === method)
+        .map((one) => one.params as Record<string, unknown>)
+    // The keys win over the config of the folder. The roots win over the
+    // ones that Codex saved with the thread.
+    const opened = (cwd: string) => ({
+      runtimeWorkspaceRoots: [cwd, ...roots],
+      config: {
+        "sandbox_workspace_write.writable_roots": roots,
+        "sandbox_workspace_write.network_access": network,
+      },
+    })
+    await driver.start("turn-1", draft("d1", "Say hi."))
+    await record.ended("turn-1")
+    // A `cwd` would add the config of the folder to the answer.
+    expect(params(dir, "config/read")).toEqual([{}])
+    expect(params(dir, "thread/start")[0]).toMatchObject(opened(dir))
+    mode = "auto"
+    await driver.start("turn-2", draft("d2", "Say hi again."))
+    await record.ended("turn-2")
+    expect(params(dir, "turn/start")[1]?.sandboxPolicy).toMatchObject({
+      type: "workspaceWrite",
+      writableRoots: roots,
+      networkAccess: network,
+    })
+
+    const later = recordingSink()
+    const back = make(
+      [...boot("resume", owner), startTurn("t1", answer("t1", "Back."))],
+      later.sink,
+      { data: { threadId: thread, nextStep: 2 } },
+    )
+    await back.driver.start("turn-1", draft("d1", "Back?"))
+    await later.ended("turn-1")
+    expect(params(back.dir, "thread/resume")[0]).toMatchObject(opened(back.dir))
+  },
+)
 
 // Bug: a Codex thread whose folder holds the data folder ran in the
 // workspace-write sandbox, so its agent could write the store of the runner

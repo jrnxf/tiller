@@ -63,6 +63,7 @@ import {
 } from "./map"
 import { startCodex } from "./rpc"
 import {
+  configRead,
   rateLimitSnapshot,
   terminalEnd,
   terminalList,
@@ -202,6 +203,8 @@ type Proc = {
    */
   work: WorkLog
   model: string
+  /** The access that the owner's Codex config gives (`readOwnerAccess`). */
+  access: OwnerAccess
   /** The settings that Codex holds for the thread. */
   applied: CodexOptions
   /** The last turn that used it. */
@@ -273,7 +276,8 @@ type Preset = {
  * git config, hook or program that the agent puts in a shared temp folder
  * runs outside the sandbox at the next git call there. So the policy leaves
  * out `/tmp`, and keeps `TMPDIR`, which is the private folder of the process
- * (`makeTemp`). The same two keys go in the `config` of `thread/start` and
+ * (`makeTemp`). The roots and the network come from the owner's config
+ * (`policyOf`). The same four keys go in the `config` of `thread/start` and
  * `thread/resume` (`sandboxConfig`), which take no sandbox policy.
  */
 const autoPreset: Preset = {
@@ -288,10 +292,45 @@ const autoPreset: Preset = {
   },
 }
 
-/** The temp keys of `autoPreset`, as `-c` overrides of the Codex CLI. */
-const sandboxConfig = {
-  "sandbox_workspace_write.exclude_slash_tmp": true,
-  "sandbox_workspace_write.exclude_tmpdir_env_var": false,
+/** What the owner's own Codex config adds to the workspace-write sandbox. */
+type OwnerAccess = { writableRoots: string[]; networkAccess: boolean }
+
+/**
+ * Reads the access that the owner gave in their Codex config. A trusted
+ * folder can set the same keys in its `.codex/config.toml`, and its value
+ * wins over the owner's file: its agent could then write the data folder of
+ * the runner and reach its socket, with no card. `config/read` with no `cwd`
+ * gives the config of the owner and of the system, and no config of a folder.
+ * A failed read fails the start, so the owner's access is never lost silently.
+ */
+async function readOwnerAccess(rpc: Rpc): Promise<OwnerAccess> {
+  const { config } = await rpc.read("config/read", {}, configRead)
+  const own = config.sandbox_workspace_write
+  return {
+    writableRoots: own?.writable_roots ?? [],
+    networkAccess: own?.network_access ?? false,
+  }
+}
+
+/**
+ * Each key of the workspace-write sandbox, as `-c` overrides of the Codex
+ * CLI. They win over the config of the folder. Codex keeps the writable roots
+ * of the start for the whole thread, in each later mode too.
+ */
+function sandboxConfig({ writableRoots, networkAccess }: OwnerAccess) {
+  return {
+    "sandbox_workspace_write.writable_roots": writableRoots,
+    "sandbox_workspace_write.network_access": networkAccess,
+    "sandbox_workspace_write.exclude_slash_tmp": true,
+    "sandbox_workspace_write.exclude_tmpdir_env_var": false,
+  }
+}
+
+/** The sandbox policy of a preset, with the access of the owner. */
+function policyOf({ sandboxPolicy }: Preset, access: OwnerAccess) {
+  return sandboxPolicy["type"] === "workspaceWrite"
+    ? { ...sandboxPolicy, ...access }
+    : sandboxPolicy
 }
 
 type Temp = {
@@ -1275,6 +1314,7 @@ export function makeCodexDriver(
       served: servedKey(config.threadTools),
       work: makeWorkLog(),
       model: "",
+      access: { writableRoots: [], networkAccess: false },
       applied: { ...turn.options },
       owner: turn.id,
       gone: false,
@@ -1294,6 +1334,7 @@ export function makeCodexDriver(
       })
       started.limits = limits
       if (refused !== null) throw new Error(refused.reason)
+      started.access = await readOwnerAccess(rpc)
       const { model, mode } = turn.options
       const preset = presetOf(mode, config.holdsData?.() === true)
       // Both are read at each process start, as Codex reads its config.
@@ -1304,8 +1345,11 @@ export function makeCodexDriver(
         ...(model === "" ? {} : { model }),
         sandbox: preset.sandbox,
         approvalPolicy: preset.approvalPolicy,
+        // A resume takes the roots that Codex saved with the thread, unless
+        // the call gives them. A saved root can come from the folder.
+        runtimeWorkspaceRoots: [config.cwd, ...started.access.writableRoots],
         config: {
-          ...sandboxConfig,
+          ...sandboxConfig(started.access),
           ...mcpConfig(config.threadTools),
           ...trustConfig(config.cwd, untrusted),
         },
@@ -1397,7 +1441,7 @@ export function makeCodexDriver(
           ...(mode !== applied.mode
             ? {
                 approvalPolicy: preset.approvalPolicy,
-                sandboxPolicy: preset.sandboxPolicy,
+                sandboxPolicy: policyOf(preset, p.access),
               }
             : {}),
         },
