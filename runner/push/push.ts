@@ -202,6 +202,8 @@ export function startPush(options: PushOptions): Push {
     claimMs: options.claimMs,
   })
 
+  /** The alerts of Apple that run are cut, and the store is still open. */
+  let stopping = false
   let stopped = false
   const running = new Set<Promise<unknown>>()
   const timers = new Set<ReturnType<typeof setTimeout>>()
@@ -327,8 +329,10 @@ export function startPush(options: PushOptions): Push {
       payload,
     })
     if (outcome.state !== "gone") return outcome
-    // The phone wrote its token again after the time that Apple names.
-    return outcome.since !== null && outcome.since <= row.madeAt
+    // The phone wrote its token again after the time that Apple names, or while
+    // the alert was on its way.
+    return (outcome.since !== null && outcome.since <= row.madeAt) ||
+      (!stopped && (core.push.of(row.device)?.madeAt ?? 0) > row.madeAt)
       ? {
           state: "failed",
           message: `${outcome.reason} for an older subscription`,
@@ -609,7 +613,7 @@ export function startPush(options: PushOptions): Push {
           if (outcome.state === "failed" && outcome.again) again = true
           // One that is gone has no subscription, so no try follows. When its
           // owner turns the notifications on again, it gets this reminder.
-          else if (outcome.state !== "gone" && !stopped) {
+          else if (outcome.state !== "gone" && !stopping) {
             core.push.settle(key, outcome.state === "sent", now())
           }
         } catch (error) {
@@ -640,9 +644,13 @@ export function startPush(options: PushOptions): Push {
   }
 
   function appleState(): AppleKeyState {
+    let fault: string | null = null
+    for (const row of live()) {
+      if (row.kind === "apple") fault ??= apple.fault(row.environment)
+    }
     return {
       keyId: appleKey.read()?.keyId ?? null,
-      fault: apple.fault(),
+      fault,
       phones: targets().filter((row) => row.kind === "apple").length,
     }
   }
@@ -825,8 +833,12 @@ export function startPush(options: PushOptions): Push {
         }),
       ])
       clearTimeout(wait)
+      stopping = true
+      // An alert that did not start goes to the store for the next start.
+      await apple.close()
+      // Each outcome reaches the store before the next task.
+      await Bun.sleep(0)
       stopped = true
-      apple.close()
     },
   }
 }

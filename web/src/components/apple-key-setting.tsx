@@ -60,6 +60,7 @@ const FAULTS: Record<Name, string> = {
 const FAULT_HELP: Record<string, string> = {
   InvalidProviderToken: "Check the key id and the team id, or add a new key.",
   ExpiredProviderToken: "Check the clock of this Mac.",
+  BadEnvironmentKeyIdInToken: "Add a key for both Sandbox and Production.",
 }
 
 function messageOf(error: unknown): string {
@@ -323,6 +324,8 @@ function KeyRow({ state: { keyId, fault } }: { state: AppleKeyState }) {
 function TestRow({ phones }: { phones: number }) {
   const test = useTestAppleKey()
   const problem = test.isError ? messageOf(test.error) : test.data?.problem
+  // A test can remove the last phone, and its result says so.
+  if (phones === 0 && test.isIdle) return null
   return (
     <SettingRow
       data-slot="apple-key-test"
@@ -344,7 +347,7 @@ function TestRow({ phones }: { phones: number }) {
         variant="outline"
         size="sm"
         className="relative"
-        disabled={test.isPending}
+        disabled={test.isPending || phones === 0}
         onClick={() => test.mutate()}
       >
         {test.isPending && <Spinner className="absolute" />}
@@ -382,7 +385,7 @@ export function AppleKeySetting() {
         <>
           <KeyRow state={data} />
           {/* A new key starts with no result of the old one. */}
-          {data.keyId !== null && data.phones > 0 && (
+          {data.keyId !== null && (
             <TestRow key={data.keyId} phones={data.phones} />
           )}
         </>

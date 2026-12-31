@@ -57,10 +57,14 @@ async function startApple() {
   const got: Got[] = []
   const sessions: ServerHttp2Session[] = []
   const closing = new Set<unknown>()
+  /** The key id of the first request of each connection. */
+  const keyIds = new Map<unknown, string>()
   const apple = {
     got,
     sessions,
     reply: { status: 200 } as Reply,
+    /** Each answer waits for it. */
+    gate: Promise.resolve(),
     host: "",
     /** Closes the connection, with `lastStream` as the last request it took. */
     hangUp(lastStream: number) {
@@ -78,9 +82,21 @@ async function startApple() {
     let body = ""
     stream.setEncoding("utf8")
     stream.on("data", (text: string) => (body += text))
-    stream.on("end", () => {
+    stream.on("end", async () => {
       got.push({ headers, body })
-      const { body: answer, status } = apple.reply
+      await apple.gate
+      if (stream.destroyed) return
+      const token = headers.authorization?.replace("bearer ", "") ?? ""
+      const { kid } = JSON.parse(
+        Buffer.from(token.split(".")[0] ?? "", "base64url").toString(),
+      ) as { kid: string }
+      const first = keyIds.get(stream.session) ?? kid
+      keyIds.set(stream.session, first)
+      // Apple takes a second key on a new connection only.
+      const { body: answer, status } =
+        first === kid
+          ? apple.reply
+          : { status: 403, body: { reason: "UnrelatedKeyIdInToken" } }
       stream.respond({ ":status": status })
       stream.end(answer === undefined ? "" : JSON.stringify(answer))
     })
@@ -145,15 +161,17 @@ async function setup() {
       }),
     keepAwake: { setTurns() {}, stop() {} },
   })
-  const server = startServer({
-    folder,
-    core,
-    name: "test mac",
-    push: {
-      retryMs: [],
-      appleHosts: { sandbox: apple.host, production: "http://127.0.0.1:1" },
-    },
-  })
+  const start = () =>
+    startServer({
+      folder,
+      core,
+      name: "test mac",
+      push: {
+        retryMs: [10],
+        appleHosts: { sandbox: apple.host, production: "http://127.0.0.1:1" },
+      },
+    })
+  let server = start()
   await core.ready
   cleanups.push(async () => {
     await server.stop()
@@ -176,11 +194,13 @@ async function setup() {
 
   const pair = generateKeyPairSync("ec", { namedCurve: "P-256" })
   const pem = String(pair.privateKey.export({ type: "pkcs8", format: "pem" }))
-  const added = await socket("PUT", "/v1/push/apple-key", {
-    key: pem,
-    keyId: "ABCDE12345",
-    teamId: "TEAM567890",
-  })
+  const addKey = (keyId: string) =>
+    socket("PUT", "/v1/push/apple-key", {
+      key: pem,
+      keyId,
+      teamId: "TEAM567890",
+    })
+  const added = await addKey("ABCDE12345")
   expect(added.status).toBe(200)
 
   const made = await socket("POST", "/v1/pairings", {})
@@ -226,9 +246,28 @@ async function setup() {
     subscription: { threadEnds: false },
   })
 
+  /** Starts a thread that asks to run `command`, and gives its id. */
+  const ask = async (command: string) => {
+    const thread = crypto.randomUUID()
+    await core.command({
+      id: crypto.randomUUID(),
+      thread,
+      type: "thread.create",
+      runner: "mac-1",
+      place: {},
+      provider: "claude",
+      model: "m",
+      permissionMode: "default",
+      message: { id: crypto.randomUUID(), text: command },
+    })
+    return thread
+  }
+
   return {
     apple,
     added: await added.text(),
+    addKey,
+    ask,
     boxKey,
     folder,
     pem,
@@ -241,21 +280,14 @@ async function setup() {
         await (await socket("GET", "/v1/push/apple-key")).json(),
       ),
     test: () => socket("POST", "/v1/push/apple-key/test"),
+    async restart() {
+      await server.stop()
+      server = start()
+    },
     /** Starts a thread that asks to run `command`, and gives its alert. */
     async alert(command: string) {
       const before = apple.got.length
-      const thread = crypto.randomUUID()
-      await core.command({
-        id: crypto.randomUUID(),
-        thread,
-        type: "thread.create",
-        runner: "mac-1",
-        place: {},
-        provider: "claude",
-        model: "m",
-        permissionMode: "default",
-        message: { id: crypto.randomUUID(), text: command },
-      })
+      const thread = await ask(command)
       await waitFor(() => apple.got.length > before, "the alert")
       const last = apple.got.at(-1)
       if (last === undefined) throw new Error("No alert.")
@@ -404,4 +436,47 @@ test("the alerts use one connection, and a new one after Apple closes it", async
   await h.test()
   expect(h.apple.sessions).toHaveLength(2)
   expect(h.apple.got).toHaveLength(3)
+})
+
+// Bug: I open the app, the answer about its old token comes a moment later, and
+// my phone gets no alerts until I open the app again.
+test("an answer about the old token leaves the new one", async () => {
+  const h = await setup()
+  const gate = Promise.withResolvers<void>()
+  h.apple.gate = gate.promise
+  h.apple.reply = { status: 400, body: { reason: "BadDeviceToken" } }
+  const sending = h.test()
+  await waitFor(() => h.apple.got.length === 1, "the send")
+  await h.subscribe()
+  gate.resolve()
+  await sending
+  expect(await h.subscribed()).toBe(true)
+})
+
+// Bug: Apple is slow, I restart the runner, and the threads that waited their
+// turn never tell me that they need me.
+test("a restart keeps the alerts that did not start", async () => {
+  const h = await setup()
+  const gate = Promise.withResolvers<void>()
+  cleanups.push(() => gate.resolve())
+  h.apple.gate = gate.promise
+  for (const command of ["one", "two", "three"]) await h.ask(command)
+  await waitFor(() => h.apple.got.length === 1, "the first alert")
+  h.apple.gate = Promise.resolve()
+  await h.restart()
+  await waitFor(() => h.apple.got.length === 3, "the alerts that waited")
+  // The first one can have come, so it does not go out again.
+  await Bun.sleep(100)
+  expect(h.apple.got).toHaveLength(3)
+})
+
+// Bug: I replace the key, and the test alert says that Apple refused the new one.
+test("a new key works at once", async () => {
+  const h = await setup()
+  await h.test()
+  await h.addKey("FGHIJ67890")
+  expect(await (await h.test()).json()).toMatchObject({
+    sent: 1,
+    problem: null,
+  })
 })

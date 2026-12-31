@@ -67,11 +67,21 @@ export type AppleOutcome =
 export type AppleSender = {
   /** It never rejects. No message holds a token or a key. */
   send(request: AppleRequest): Promise<AppleOutcome>
-  /** The word of Apple when it refused the key, until a send works. */
-  fault(): string | null
-  /** The key changed: forget the token and the fault of the old one. */
+  /**
+   * The word of Apple when it refused the key, until a send works. A key can be
+   * good for one environment and not for the other.
+   */
+  fault(environment: AppleEnvironment): string | null
+  /**
+   * The key changed: forget the token and the faults of the old one. Apple
+   * refuses a second key on an open connection, so the next send makes one.
+   */
   reset(): void
-  close(): void
+  /**
+   * Cuts the request that runs: it can have come, so it is not `again`. One
+   * that waits for its turn is. It ends when each send has its outcome.
+   */
+  close(): Promise<void>
 }
 
 type Answer = { status: number; body: string }
@@ -130,11 +140,13 @@ export function openAppleSender(options: {
   const idleMs = options.idleMs ?? IDLE_MS
 
   let closed = false
-  let fault: string | null = null
+  const faults = new Map<AppleEnvironment, string>()
   let made: { token: string; at: number } | null = null
   const sessions = new Map<string, ClientHttp2Session>()
   const queues = new Map<string, Promise<unknown>>()
   const idle = new Map<string, ReturnType<typeof setTimeout>>()
+  /** Each ends a request that runs, also one on a connection that closes. */
+  const cuts = new Set<() => void>()
 
   function bearer(key: AppleKey): string {
     const at = now()
@@ -179,18 +191,22 @@ export function openAppleSender(options: {
         if (ended) return
         ended = true
         clearTimeout(limit)
+        cuts.delete(cut)
         session.off("goaway", onGoaway)
         session.off("error", onError)
         resolve(tried)
       }
       const onError = (error: NodeJS.ErrnoException) =>
         end({ broken: error.code ?? "the connection failed" })
-      const limit = setTimeout(() => {
-        end({ broken: "no answer in time" })
-        // The connection can be dead, as after a sleep of the Mac.
+      const giveUp = (broken: string) => {
+        end({ broken })
         drop(host, session)
         session.destroy()
-      }, limitMs)
+      }
+      // The connection can be dead, as after a sleep of the Mac.
+      const limit = setTimeout(() => giveUp("no answer in time"), limitMs)
+      const cut = () => giveUp("the runner stopped")
+      cuts.add(cut)
       session.on("goaway", onGoaway)
       session.on("error", onError)
       try {
@@ -247,17 +263,18 @@ export function openAppleSender(options: {
     const token = bearer(key)
     let tried: Tried = { refused: true }
     for (let tries = 0; tries < 2 && "refused" in tried; tries += 1) {
-      if (closed) return failed("the runner stops", false)
+      if (closed) return failed("the runner stops", true)
       tried = await tryOnce(host, request, token)
     }
     if ("refused" in tried) return failed("the connection was refused", true)
-    if ("broken" in tried) return failed(tried.broken, true)
+    if ("broken" in tried) return failed(tried.broken, !closed)
     const outcome = outcomeOf(tried)
     // The key can change while a request runs. The answer is about the old one.
     if (options.key() !== key) return outcome
-    if (outcome.state === "sent") fault = null
+    if (outcome.state === "sent") faults.delete(request.environment)
     if (outcome.state === "failed" && tried.status === 403) {
-      fault = outcome.message.replace("status 403", "").trim() || "Forbidden"
+      const word = outcome.message.replace("status 403", "").trim()
+      faults.set(request.environment, word || "Forbidden")
     }
     return outcome
   }
@@ -283,16 +300,21 @@ export function openAppleSender(options: {
       queues.set(host, next)
       return next
     },
-    fault: () => fault,
+    fault: (environment) => faults.get(environment) ?? null,
     reset() {
       made = null
-      fault = null
+      faults.clear()
+      // A request that runs still gets its answer.
+      for (const session of sessions.values()) session.close()
+      sessions.clear()
     },
-    close() {
+    async close() {
       closed = true
       for (const timer of idle.values()) clearTimeout(timer)
+      for (const cut of cuts) cut()
       for (const session of sessions.values()) session.destroy()
       sessions.clear()
+      await Promise.all(queues.values())
     },
   }
 }
