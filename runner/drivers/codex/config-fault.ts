@@ -27,10 +27,10 @@ const CLOSED = new RegExp(
 )
 /**
  * The key of a value of a wrong kind, at the end, after the value itself. Only
- * its first two names: a key further down, such as one of `http_headers` or
- * `env`, is a text of the owner, which can be a secret too.
+ * its first name: each name after it can be a text of the owner, such as the
+ * name of a profile, the path of a project or a header with a secret.
  */
-const KEY = /\nin `([^`\n.]+(?:\.[^`\n.]+)?)[^`\n]*`\n?$/
+const KEY = /\nin `([^`\n.]+)[^`\n]*`\n?$/
 /**
  * The faults of the TOML parser of Codex, without the part ", expected ...",
  * which is fixed text too. Its other faults can quote the file: it gives a

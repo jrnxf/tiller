@@ -2061,6 +2061,7 @@ test("a folder names a tool that the owner limits by its title or its link", asy
 // Bug: with a config file that Codex cannot read, each turn ended with "Codex
 // config/read failed (-32603)." and named no file. The message of Codex can
 // quote a value of the file, and that value can be a secret.
+// A name in the key can be a text of the owner too, such as a project path.
 test.each([
   {
     name: "a file that is not TOML",
@@ -2074,7 +2075,7 @@ test.each([
     message:
       'invalid configuration: invalid type: string "a secret", expected a string\nin `mcp_servers.x.http_headers.Authorization: Bearer a.secret`\n',
     shown:
-      /^Codex could not read your config, \/.+\/config\.toml\. The value of `mcp_servers\.x` is not valid\.$/,
+      /^Codex could not read your config, \/.+\/config\.toml\. The value of `mcp_servers` is not valid\.$/,
   },
   {
     name: "a message that quotes a value at its line",
