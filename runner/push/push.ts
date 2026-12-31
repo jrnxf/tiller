@@ -45,6 +45,7 @@ import type {
   PushState,
   PushSubscribe,
   SeenBody,
+  ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
 
 import type { AutomationNews, Taken } from "../clock/clock"
@@ -410,7 +411,8 @@ export function startPush(options: PushOptions): Push {
     const summary = core.thread(fact.thread)
     if (summary === null) return null
     // The owner put the thread away in the wait.
-    if (isSnoozeHeld(summary, now()) || isSettled(summary)) return null
+    if (isSnoozeHeld(summary, now())) return null
+    if (isSettled(summary) && settledAt(summary) > 0) return null
     // The fact can be over, and the device can have its switch off.
     const found = pushOf(fact.thread, [row])
     if (found?.push.key === fact.key) {
@@ -424,6 +426,15 @@ export function startPush(options: PushOptions): Push {
     return cutCardText({ summary, logId, seq, seenSeq, entries }, fact.key)
   }
 
+  /**
+   * When the owner settled a thread, or 0. A settle of the runner itself does
+   * not count: its pull request ended, say, and nobody saw the thread.
+   */
+  function settledAt({ id, settled }: ThreadSummary): number {
+    if (settled === undefined) return 0
+    return core.push.settledByItself(id, settled.at) ? 0 : settled.at
+  }
+
   /** False once the owner dealt with a reminder on any device. */
   function isNews({ run, thread }: Reminder): boolean {
     const fired = core.clock.reminded(run)
@@ -431,10 +442,10 @@ export function startPush(options: PushOptions): Push {
     if (thread === null) return true
     const summary = core.thread(thread)
     if (summary === null) return false
-    const { seenSeq = 0, settled, snooze } = summary
+    const { seenSeq = 0, snooze } = summary
     // A thread that they put away before still gives its reminders.
     const at = fired.at.getTime()
-    if ((settled?.at ?? 0) > at || (snooze?.at ?? 0) > at) return false
+    if (settledAt(summary) > at || (snooze?.at ?? 0) > at) return false
     return fired.line === null || seenSeq < fired.line
   }
 

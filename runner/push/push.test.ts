@@ -489,13 +489,17 @@ async function appWindow(
 }
 
 /** Makes a reminder that is due now. Gives the read of its outcome. */
-async function dueReminder(h: Awaited<ReturnType<typeof setup>>) {
+async function dueReminder(
+  h: Awaited<ReturnType<typeof setup>>,
+  thread?: string,
+) {
   const { api } = h.core().clock
   const made = await api.create({
     kind: "reminder",
     name: "Bank",
     prompt: "Call the bank",
     madeBy: { kind: "page" },
+    ...(thread === undefined ? {} : { line: { thread, runner: h.core().id } }),
     trigger: {
       kind: "time",
       rule: { type: "cron", cron: "0 9 1 1 *", timeZone: "UTC" },
@@ -565,8 +569,8 @@ test("a reminder waits while an owner in front makes no input, then goes once", 
   const waits = (count: number) =>
     waitFor(() => h.core().push.retries().length === count, "the waits")
   /** A reminder that waits, with what a computer then says of its owner. */
-  const due = async () => {
-    const outcome = await dueReminder(h)
+  const due = async (thread?: string) => {
+    const outcome = await dueReminder(h, thread)
     await waits(1)
     const fact = h.core().push.retries()[0]?.fact
     const run = fact && "reminder" in fact ? fact.reminder : ""
@@ -595,6 +599,19 @@ test("a reminder waits while an owner in front makes no input, then goes once", 
   await deleted.say("mac", "away")
   await deleted.say("laptop", "away")
   await waits(0)
+
+  // The runner settles the thread with the time of the line of the reminder.
+  const thread = await h.thread("idle")
+  const summary = () => h.core().thread(thread)
+  await waitFor(() => summary()?.state === "idle", "the end of the turn")
+  const seq = summary()?.seq ?? 0
+  const settled = await due(thread)
+  await waitFor(() => (summary()?.seq ?? 0) > seq, "the line")
+  await settleByItself(h, thread)
+  await settled.say("mac", "away")
+  await settled.say("laptop", "away")
+  await waitFor(() => h.sent.length > 0, "the push of the settled thread")
+  expect(h.sent.splice(0)).toEqual(["phone: Call the bank"])
 
   const locked = await due()
   await locked.say("mac", "away")
@@ -870,6 +887,7 @@ async function openThread(
   if (follow === null) throw new Error("No stream.")
   cleanups.push(() => follow.close())
   await before?.(thread)
+  const first = h.core().thread(thread)?.lastResult?.turn
   await h.core().command({
     id: crypto.randomUUID(),
     thread,
@@ -877,11 +895,26 @@ async function openThread(
     draft: { id: crypto.randomUUID(), text: tool },
     how: "auto",
   })
-  await waitFor(
-    () => h.core().thread(thread)?.needsYou === true,
-    "the question",
-  )
+  await waitFor(() => {
+    const summary = h.core().thread(thread)
+    const last = summary?.lastResult?.turn
+    return summary?.needsYou === true || (last != null && last !== first)
+  }, "the question or the end")
   return thread
+}
+
+/** Settles a thread as the runner does it, with the time of its last entry. */
+async function settleByItself(
+  h: Awaited<ReturnType<typeof setup>>,
+  thread: string,
+) {
+  await h.core().command({
+    id: crypto.randomUUID(),
+    thread,
+    type: "thread.settle",
+    settled: true,
+    at: h.core().thread(thread)?.lastAt ?? 0,
+  })
 }
 
 // "I left tiller open on my desk, and my phone says nothing", and "my phone
@@ -939,7 +972,7 @@ test("an open window holds the alert back only while the owner reads it", async 
 // question", and "my phone buzzed for what I read on my other computer".
 test("an alert waits while an owner makes no input, then goes once", async () => {
   const h = await setup()
-  await h.phone("phone")
+  const phone = await h.phone("phone")
   /** A window says that its owner makes no input. 0: they are away. */
   const quiet = async (thread: string, ms: number, window = "mac") => {
     const answer = await h.socket("PUT", `/v1/threads/${thread}/seen`, {
@@ -983,6 +1016,18 @@ test("an alert waits while an owner makes no input, then goes once", async () =>
     await quiet(away, 0)
     await waits(0)
   }
+
+  // The runner settled it in the wait: its pull request had merged.
+  const merged = await openThread(h, "idle", (thread) => {
+    h.core().push.setThreadEnds(phone.id, Date.now())
+    return quiet(thread, 60_000)
+  })
+  await waits(1)
+  await settleByItself(h, merged)
+  await quiet(merged, 0)
+  await waitFor(() => h.sent.length > 0, "the push of the settled thread")
+  expect(h.sent.splice(0)).toEqual(["phone: Done"])
+  h.core().push.setThreadEnds(phone.id, null)
 
   const locked = await openThread(h, "Bash", async (thread) => {
     await quiet(thread, 60_000)

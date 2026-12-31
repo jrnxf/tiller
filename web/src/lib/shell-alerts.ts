@@ -114,7 +114,10 @@ function isOver(late: LateAlert, snapshot: ThreadListSnapshot): boolean {
   const summary = rowOf(snapshot, late.alert.thread)?.summary
   if (summary === undefined) return Date.now() - late.at > LATE_KEEP_MS
   const now = Date.now()
-  if (isSnoozeHeld(summary, now) || isSettled(summary)) return true
+  if (isSnoozeHeld(summary, now)) return true
+  // The runner settles a thread by itself with the time of its last activity,
+  // which is before the alert. Only a settle of the owner is after it.
+  if (isSettled(summary) && (summary.settled?.at ?? 0) > late.at) return true
   const seenSeq = summary.seenSeq ?? 0
   // The seen mark of the source counts, not the one of this window. An ask can
   // change its state and stay: a restart of the runner cuts a turn that waits.
