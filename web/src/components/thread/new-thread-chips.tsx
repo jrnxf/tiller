@@ -8,8 +8,8 @@ import {
 } from "@jrnxf/tiller/chat/client"
 // The three chips under the field of the new thread page (thread screens spec
 // 5.13): the repository, a menu with "No project" first (no-folder threads
-// spec 4.1), the folders with a search, and "Choose a folder" last, the
-// place, where the thread runs, and the branch, with a new worktree.
+// spec 4.1), the folders with a search that puts them before "No project",
+// and "Choose a folder" last, the place, where the thread runs, and the branch, with a new worktree.
 import {
   ChevronDownIcon,
   FolderGit2Icon,
@@ -96,6 +96,36 @@ export function matches(item: MenuItem, query: string): boolean {
   )
 }
 
+/**
+ * "No project", the folders, then "Choose a folder", each in a group of its
+ * own: a listbox holds options and groups only, so no separator. The first
+ * row is on when the list opens and while the owner types. So "No project" is
+ * not the first while it is off, and not while the search has text: Enter
+ * then takes a folder that matches.
+ */
+export function menuGroups(
+  items: readonly RepositoryItem[],
+  {
+    query,
+    noFolder,
+    choose,
+  }: {
+    query: string
+    /** "No project" can start. */
+    noFolder: boolean
+    /** The window has a folder dialog. */
+    choose: boolean
+  },
+): MenuGroup[] {
+  const folders: MenuGroup = { value: "folders", items: [...items] }
+  return [
+    ...(noFolder && query.trim() === ""
+      ? [NONE_GROUP, folders]
+      : [folders, NONE_GROUP]),
+    ...(choose ? [CHOOSE_GROUP] : []),
+  ]
+}
+
 /** The parts of a folder path, with a home folder as `~`. */
 function pathParts(folder: string): string[] {
   const home = /^\/(?:Users|home)\/[^/]+(?=\/|$)/
@@ -170,18 +200,12 @@ export function RepositoryChip({
   /** Why "No project" is off, or null: it is on. */
   noFolderOff: string | null
 }) {
-  // "No project", the folders, then "Choose a folder", each in a group of
-  // its own: a listbox holds options and groups only, so no separator. The
-  // first row is on when the list opens, so "No project" is not the first
-  // while it is off.
-  const groups = React.useMemo<MenuGroup[]>(
-    () => [
-      ...(noFolderOff === null ? [NONE_GROUP] : []),
-      { value: "folders", items: [...items] },
-      ...(noFolderOff === null ? [] : [NONE_GROUP]),
-      ...(onChoose === null ? [] : [CHOOSE_GROUP]),
-    ],
-    [items, onChoose, noFolderOff],
+  const [query, setQuery] = React.useState("")
+  const noFolder = noFolderOff === null
+  const choose = onChoose !== null
+  const groups = React.useMemo(
+    () => menuGroups(items, { query, noFolder, choose }),
+    [items, query, noFolder, choose],
   )
   const hints = React.useMemo(() => clashHints(items), [items])
   const focus = usePickFocus(field)
@@ -207,6 +231,7 @@ export function RepositoryChip({
         if (item.choose === true) onChoose?.()
         else onPick(item)
       }}
+      onInputValueChange={setQuery}
       filter={matches}
       itemToStringLabel={(item) => item.label}
       isItemEqualToValue={(a, b) =>
