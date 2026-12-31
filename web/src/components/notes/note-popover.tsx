@@ -54,6 +54,8 @@ export type NotePopoverProps = {
   within?: Element | null
   /** The comment, for a part that gives it the focus later. */
   fieldRef?: React.RefObject<HTMLTextAreaElement | null>
+  /** The ref of the popover, for a part that counts it as its own. */
+  boxRef?: (box: HTMLElement) => () => void
   /** False when another part takes the focus as the popover closes. */
   returnsFocus?: boolean
   /** Adds or saves the note. With `send`, the message goes too. */
@@ -84,6 +86,7 @@ export function NotePopover({
   positionMethod,
   within,
   fieldRef,
+  boxRef,
   returnsFocus = true,
   onSubmit,
   keepsFor,
@@ -96,6 +99,17 @@ export function NotePopover({
   const ownField = React.useRef<HTMLTextAreaElement>(null)
   const field = fieldRef ?? ownField
   const popup = React.useRef<HTMLDivElement>(null)
+  const setPopup = React.useCallback(
+    (box: HTMLDivElement) => {
+      popup.current = box
+      const release = boxRef?.(box)
+      return () => {
+        popup.current = null
+        release?.()
+      }
+    },
+    [boxRef],
+  )
   const line = copy.trim().split("\n", 1)[0] ?? ""
   const hasOver = over !== undefined && over !== null
   const keepsRow = over !== undefined && blocked === null
@@ -141,7 +155,7 @@ export function NotePopover({
           className="isolate z-50"
         >
           <Popover.Popup
-            ref={popup}
+            ref={setPopup}
             {...{ [NOTE_UI]: "" }}
             data-slot="note-popover"
             initialFocus={() => {

@@ -222,12 +222,24 @@ export function useBranchMessage(
   async function run(entry: number, again = false) {
     if (branches.get(key)?.busy === true) return
     const page = router.state.location.pathname
+    // Words of the owner in any field since the press. Another page in the
+    // middle of a word sends the rest of it to the wrong field.
+    let wrote = false
+    const press = new AbortController()
+    // A field that takes a paste itself sends no "beforeinput" for it.
+    for (const type of ["beforeinput", "paste"]) {
+      window.addEventListener(type, () => (wrote = true), {
+        capture: true,
+        signal: press.signal,
+      })
+    }
     const made = await makeBranch(
       client,
       key,
       { source, entry },
       { again, retry: () => void run(entry, true) },
     )
+    press.abort()
     if (made === null) return
     const { thread, log } = made
     if (handOffMessage(thread, message)) {
@@ -245,11 +257,11 @@ export function useBranchMessage(
         // No list names the new thread yet, so the link names its machine.
         search: runner === undefined ? {} : { machine: runner },
       })
-    if (router.state.location.pathname === page) {
+    if (router.state.location.pathname === page && !wrote) {
       open()
       return
     }
-    // The owner went to another page, and stays there.
+    // The owner writes, or went to another page, and stays there.
     const id = toast.add({
       title: "The branch is ready",
       description: "Your message is in its field.",

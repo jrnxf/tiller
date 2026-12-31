@@ -6,6 +6,7 @@
 import * as React from "react"
 
 import { isMac } from "@/lib/keys"
+import { keysGoTo } from "@/lib/review-drawer"
 import { isTextTarget, openLayer } from "@/lib/shortcut"
 
 type Press = Pick<
@@ -54,6 +55,8 @@ export function useTypeToField(
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || !typesText(event)) return
       if (isTextTarget(event.target)) return
+      // The review beside the chat has keys of its own: J, K, V.
+      if (keysGoTo() === "review") return
       if (field.current === null || !takesText(field.current)) return
       // The letter is text now, so no one-key key of the page takes it.
       event.stopPropagation()

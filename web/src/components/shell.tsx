@@ -31,6 +31,7 @@ import { newThreadTo, screens } from "@/components/nav"
 import { SidebarHiddenContext, SidebarSheetContext } from "@/components/page"
 import { Palette, type PaletteActions } from "@/components/palette"
 import { PhoneHomeContext } from "@/components/phone-home"
+import { DrawerSized } from "@/components/review/drawer-sized"
 import {
   inTurn,
   RenameDialog,
@@ -71,6 +72,18 @@ import {
 import { ChatTakesLetters } from "@/lib/new-thread-key"
 import { keepAskingForOwner } from "@/lib/owner-here"
 import { markWhenRead } from "@/lib/quiet-reads"
+import {
+  BESIDE_FROM,
+  drawerNow,
+  expandDrawer,
+  inDrawer,
+  keysGoTo,
+  leaveDrawer,
+  measureRoom,
+  setAppFrame,
+  setDrawerHost,
+  useDrawer,
+} from "@/lib/review-drawer"
 import { reviewFocus, useThreadChanged } from "@/lib/review-entry"
 import { useReviewRoute } from "@/lib/review-route"
 import { atDoor, shell } from "@/lib/shell"
@@ -135,6 +148,15 @@ function useSidebarHidden() {
 
 const sidebarCss = (width: number) => cssWidth(SIDEBAR, width, SIDEBAR_ROOM_CSS)
 
+/** The room of the sidebar in a window of this width. */
+const roomNow = (windowWidth: number): number =>
+  // The review beside the chat keeps its place: a drag cannot push it over
+  // the app.
+  Math.min(
+    sidebarRoom(windowWidth),
+    drawerNow().beside ? windowWidth - BESIDE_FROM : windowWidth,
+  )
+
 /**
  * The width of the sidebar and its edge. A drag writes the width to the
  * window box and not to the state, so no move draws the rows of the list
@@ -168,14 +190,12 @@ function useSidebarWidth(
       side="left"
       width={hidden ? 0 : width}
       min={SIDEBAR.min}
-      maxAt={(room) => clampWidth(SIDEBAR, SIDEBAR.max, sidebarRoom(room))}
-      measure={() => clampWidth(SIDEBAR, width, sidebarRoom(window.innerWidth))}
+      maxAt={(room) => clampWidth(SIDEBAR, SIDEBAR.max, roomNow(room))}
+      measure={() => clampWidth(SIDEBAR, width, roomNow(window.innerWidth))}
       onDrag={(next) => {
         const close = closesAt(SIDEBAR, next)
         show(
-          close
-            ? width
-            : clampWidth(SIDEBAR, next, sidebarRoom(window.innerWidth)),
+          close ? width : clampWidth(SIDEBAR, next, roomNow(window.innerWidth)),
         )
         if (close === live.current.hidden) return
         live.current.hidden = close
@@ -195,7 +215,7 @@ function useSidebarWidth(
       )}
     />
   )
-  return { css: sidebarCss(width), edge }
+  return { css: sidebarCss(width), edge, width }
 }
 
 const FOCUS_EVENTS = ["focus", "blur", "pageshow", "pagehide"] as const
@@ -231,8 +251,9 @@ function useMarkSeen(thread: string | undefined) {
   const list = useThreadList()
   const snapshot = useThreadListSnapshot()
   const focused = useWindowFocused()
-  // The review covers the thread, so its end is not in view.
-  const covered = useReviewRoute(thread).review !== null
+  // A review over the thread hides its end. One beside it does not.
+  const beside = useDrawer((drawer) => drawer.beside && !drawer.full)
+  const covered = useReviewRoute(thread).review !== null && !beside
   const atEnd = useThreadAtEnd(thread) && !covered
   const open =
     thread === undefined
@@ -287,11 +308,13 @@ function rowMenuOf(thread: ListThread) {
 /**
  * A layer over the page that takes the keys: a dialog, a confirm, a menu,
  * the palette or the key list. The sheet of the sidebar in a narrow window
- * is the sidebar, not a layer over it.
+ * is the sidebar, not a layer over it. `but` names a layer that does not count.
  */
-function layerOpen(): boolean {
+function layerOpen(but?: (layer: Element) => boolean): boolean {
   return [...document.querySelectorAll(openLayer)].some(
-    (layer) => layer.getAttribute("data-slot") !== "sidebar-sheet",
+    (layer) =>
+      layer.getAttribute("data-slot") !== "sidebar-sheet" &&
+      but?.(layer) !== true,
   )
 }
 
@@ -337,6 +360,13 @@ function ShellBody() {
   const openId = openThreadId(pathname)
   const sidebar = useSidebarHidden()
   const box = React.useRef<HTMLDivElement>(null)
+  const appBox = React.useCallback((element: HTMLDivElement | null) => {
+    box.current = element
+    setAppFrame(element)
+  }, [])
+  const drawerFull = useDrawer((drawer) => drawer.full)
+  const drawerMoving = useDrawer((drawer) => drawer.moving)
+  const drawerBeside = useDrawer((drawer) => drawer.beside && !drawer.full)
   const sidebarWidth = useSidebarWidth(sidebar, box)
   const navigate = useNavigate()
   const router = useRouter()
@@ -452,13 +482,33 @@ function ShellBody() {
     }
   }, [openThread, snoozed, hasFolder, openFolder, rowActions, setRenaming])
 
+  /**
+   * A command that shows a part of the app needs the app in view: the review
+   * over it goes back to its side, or closes where it has no room there.
+   */
+  const showApp = React.useCallback(() => {
+    const { full, fits } = drawerNow()
+    if (!full) return
+    if (fits) expandDrawer(false, false)
+    else leaveDrawer(false, closeReview)
+  }, [closeReview])
+  const { width: sidebarPx } = sidebarWidth
+  /** Shows the sidebar, also when the review then has no room beside. */
+  const showSidebar = React.useCallback(() => {
+    showApp()
+    if (!sidebar.hidden) return
+    if (drawerNow().beside && window.innerWidth - sidebarPx < BESIDE_FROM)
+      leaveDrawer(false, closeReview)
+    sidebar.set(false)
+  }, [showApp, sidebar, sidebarPx, closeReview])
+
   /** Shows the "Needs you" filter in the sidebar, or in the sheet. */
   const showNeedsYou = React.useCallback(() => {
     setNeedsOnly(true)
     setArchivedOpen(false)
-    if (window.matchMedia(WIDE_QUERY).matches) sidebar.set(false)
+    if (window.matchMedia(WIDE_QUERY).matches) showSidebar()
     else openSheet()
-  }, [sidebar, openSheet])
+  }, [showSidebar, openSheet])
 
   /**
    * The commands of the key table and of the menus of the main process: a
@@ -491,13 +541,17 @@ function ShellBody() {
             fullList.shrink()
             return
           }
-          sidebar.set(!sidebar.hidden)
+          // Under an expanded review the sidebar is out of view, so the key
+          // shows it. A review with no room beside can get it from the
+          // sidebar.
+          if (sidebar.hidden || drawerNow().expanded) showSidebar()
+          else sidebar.set(true)
           return
         case "full-list":
           // A wide window only. It shows the sidebar that ⌘B hid.
           if (!window.matchMedia(WIDE_QUERY).matches) return
           setArchivedOpen(false)
-          if (sidebar.hidden) sidebar.set(false)
+          showSidebar()
           fullList.toggle()
           return
         case "needs-you":
@@ -532,7 +586,9 @@ function ShellBody() {
           return
         case "terminal":
           // Only a thread of this Mac has a drawer: elsewhere it does nothing.
-          if (openId !== undefined) toggleTerminal(openId)
+          if (openId === undefined) return
+          showApp()
+          toggleTerminal(openId)
           return
       }
     },
@@ -543,6 +599,8 @@ function ShellBody() {
       openId,
       fullList,
       sidebar,
+      showSidebar,
+      showApp,
       needsOnly,
       showNeedsYou,
       closeSheet,
@@ -560,6 +618,7 @@ function ShellBody() {
           menuCommandOf(event) !== null ||
           matchesKey(event, "palette") ||
           matchesKey(event, "review") ||
+          matchesKey(event, "review-expand") ||
           matchesKey(event, "thread-settle") ||
           matchesKey(event, "thread-snooze")
         ) {
@@ -590,8 +649,18 @@ function ShellBody() {
         if (!reviewing && !hasChanges) return
         event.preventDefault()
         if (layerOpen()) return
-        if (reviewing) closeReview()
+        // A review on its way out comes back.
+        if (reviewing && !drawerNow().leaving) leaveDrawer(false, closeReview)
         else openReview()
+        return
+      }
+      if (matchesKey(event, "review-expand")) {
+        const { thread, leaving, fits, full } = drawerNow()
+        if (thread === null) return
+        event.preventDefault()
+        // An open note goes along with its words.
+        if (leaving || !fits || fullListOpen || layerOpen(inDrawer)) return
+        expandDrawer(!full, false)
         return
       }
       // The open thread settles and snoozes from its field too. A second
@@ -610,22 +679,35 @@ function ShellBody() {
       // Esc closes the top layer (spec 5.16). Base UI closes a dialog, a
       // menu and the palette, and the full list takes its own Esc first.
       if (isKey(key, "escape")) {
-        if (archivedOpen) {
+        const keys = keysGoTo()
+        // The review closes its own layers first. An expanded one goes back
+        // to its side, and the next press closes it.
+        if (reviewing && keys === "review") {
+          event.preventDefault()
+          const { expanded, fits } = drawerNow()
+          if (expanded && fits) expandDrawer(false, false)
+          else leaveDrawer(false, closeReview)
+        } else if (archivedOpen) {
           event.preventDefault()
           setArchivedOpen(false)
         } else if (needsOnly) {
           event.preventDefault()
           setNeedsOnly(false)
-        } else if (reviewing) {
+        } else if (reviewing && keys === null) {
+          // The phone, or a review on its way out.
           event.preventDefault()
-          closeReview()
+          leaveDrawer(false, closeReview)
         }
         return
       }
       // V goes from Tree or Timeline to the next view of the open thread, as
       // its switch does. In the chat the field takes the letter, and in the
       // review V marks the file.
-      if (isKey(key, "thread-view-next") && hasViews && !reviewing) {
+      if (
+        isKey(key, "thread-view-next") &&
+        hasViews &&
+        (!reviewing || keysGoTo() === "chat")
+      ) {
         event.preventDefault()
         showThreadView(nextThreadView(threadView))
         return
@@ -691,7 +773,6 @@ function ShellBody() {
   // The phone home list: search opens the palette (thread screens issue
   // 09).
   const phoneHome = React.useMemo(() => ({ openSearch: openMenu }), [openMenu])
-  const setSidebarHidden = sidebar.set
   // "Open" on a repository row (spec 5.13): the full list on a wide window,
   // the thread list in the sheet on a narrow one, then a flash on the group.
   const [flash, setFlash] = React.useState<{ key: string } | null>(null)
@@ -701,12 +782,12 @@ function ShellBody() {
       // The filter would hide a group with no thread that needs the owner.
       setNeedsOnly(false)
       if (window.matchMedia(WIDE_QUERY).matches) {
-        setSidebarHidden(false)
+        showSidebar()
         growFullList()
       } else openSheet()
       setFlash({ key })
     },
-    [growFullList, setSidebarHidden, openSheet],
+    [growFullList, showSidebar, openSheet],
   )
   React.useEffect(() => {
     if (flash === null) return
@@ -773,7 +854,7 @@ function ShellBody() {
         fullList.shrink()
         setArchivedOpen(true)
         if (window.matchMedia(WIDE_QUERY).matches) {
-          sidebar.set(false)
+          showSidebar()
         } else setSheetOpen(true)
         // The back button of the view that shows: the sidebar or the sheet.
         return () =>
@@ -788,7 +869,7 @@ function ShellBody() {
       showNeedsYou,
       fullList,
       runCommand,
-      sidebar,
+      showSidebar,
       settingsDialog,
       hasViews,
       threadView,
@@ -831,8 +912,12 @@ function ShellBody() {
       <SidebarSheetContext.Provider value={openSheet}>
         <SidebarHiddenContext.Provider value={hiddenValue}>
           {/* The full list grows over the page from the left edge of this box. */}
-          <div
-            ref={box}
+          <DrawerSized
+            ref={appBox}
+            data-slot="app-frame"
+            data-pushed={drawerFull ? "" : undefined}
+            data-moving={drawerMoving ? "" : undefined}
+            inert={drawerFull}
             className="relative flex h-full min-w-0"
             style={
               {
@@ -844,7 +929,7 @@ function ShellBody() {
               hidden={sidebar.hidden}
               onToggle={() => {
                 if (sidebar.hidden) {
-                  sidebar.set(false)
+                  showSidebar()
                   return
                 }
                 fullList.shrink()
@@ -876,6 +961,7 @@ function ShellBody() {
             {/* The full list covers the page: no focus, no click, no key. */}
             <div
               data-slot="main-column"
+              ref={measureRoom}
               inert={fullList.full}
               className="flex min-w-0 flex-1 flex-col"
             >
@@ -885,7 +971,14 @@ function ShellBody() {
                 </PhoneHomeContext.Provider>
               </main>
             </div>
-          </div>
+          </DrawerSized>
+          {/* The review of a wide window. The full list goes over it. */}
+          <div
+            ref={setDrawerHost}
+            data-slot="drawer-host"
+            inert={fullList.full}
+            className="pointer-events-none fixed inset-0 z-10 overflow-clip"
+          />
           <Sheet
             open={sheetOpen}
             onOpenChange={(next) => (next ? openSheet() : closeSheet())}
@@ -959,10 +1052,13 @@ function ShellBody() {
       </SidebarSheetContext.Provider>
     </OpenGroupContext.Provider>
   )
-  // The review and the full list cover the chat, and Tree and Timeline take
-  // its place.
+  // The full list and a review over the app cover the chat, and Tree and
+  // Timeline take its place.
   const chatTakesLetters =
-    openId !== undefined && threadView === "chat" && !reviewing && !fullListOpen
+    openId !== undefined &&
+    threadView === "chat" &&
+    (!reviewing || drawerBeside) &&
+    !fullListOpen
   return (
     <ChatTakesLetters.Provider value={chatTakesLetters}>
       <RowKeysContext.Provider value={rowKeys}>{body}</RowKeysContext.Provider>

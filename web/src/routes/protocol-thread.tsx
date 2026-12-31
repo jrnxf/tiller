@@ -342,7 +342,10 @@ export function ThreadPending({ threadId }: { threadId: string }) {
       slots={
         review === null
           ? slots
-          : { review: <ReviewPending threadId={threadId} summary={found} /> }
+          : {
+              ...slots,
+              review: <ReviewPending threadId={threadId} summary={found} />,
+            }
       }
     />
   ) : (

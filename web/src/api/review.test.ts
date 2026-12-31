@@ -260,6 +260,11 @@ test("the words of my note go to the page when the agent copies a file and then 
   expect(boxFor("a.ts")).toBe(first)
   expect(boxFor("b.ts")).toBe(second)
   expect(boxFor(null)).toBe(first)
+
+  // A file that comes in the same step is not the one whose box went.
+  const files = [...pair.files, changed("c.ts", { isNew: true })]
+  const next = keepBoxes(both, { ...pair, files, mine: null })
+  expect(next.get("c.ts")?.id).not.toBe(second)
 })
 
 test("a new file shows the diff of a rename that another file has", () => {

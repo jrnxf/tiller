@@ -102,6 +102,8 @@ import { FileLinkContext } from "@/components/ai/markdown"
 import { ThreadAutomationsProvider } from "@/components/automations/thread-automations"
 import { SidebarButton } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
+import { DrawerSized } from "@/components/review/drawer-sized"
+import { KeepChat } from "@/components/review/keep-chat"
 import { ProjectName } from "@/components/row-fields"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -114,6 +116,7 @@ import {
 import { useIsPhone } from "@/hooks/use-media-query"
 import { useClockValue } from "@/lib/clock"
 import { OpenPathContext, type OpenTarget, useOpenInEditor } from "@/lib/editor"
+import { useDrawer } from "@/lib/review-drawer"
 import { setThreadChanged } from "@/lib/review-entry"
 import { shell } from "@/lib/shell"
 import { setThreadAtEnd } from "@/lib/thread-at-end"
@@ -529,14 +532,21 @@ function TopBar({
         {openIn !== null && <OpenInEditor thread={openIn} />}
         {/* The agent pill waits on the gap of the agent (spec 5.14). */}
         {place === null ? (
-          <PillShape>
-            <LaptopIcon />
-            This Mac
-          </PillShape>
+          <div className="hidden @lg/thread-top-bar:flex">
+            <PillShape>
+              <LaptopIcon />
+              This Mac
+            </PillShape>
+          </div>
         ) : (
           <Pill
             data-slot="thread-place"
-            className={cn(setup === "failed" && "text-attn [&_svg]:text-attn")}
+            className={cn(
+              // Beside the review the title needs the room more.
+              setupWords(setup) === null &&
+                "hidden @lg/thread-top-bar:inline-flex",
+              setup === "failed" && "text-attn [&_svg]:text-attn",
+            )}
           >
             <LaptopIcon />
             {place}
@@ -804,6 +814,9 @@ function EarlierTurnsSkeleton({
   )
 }
 
+/** The room of the drawer of the review beside the thread. */
+const BESIDE = "mr-(--drawer-width)"
+
 /**
  * The view of a thread before its stream says anything. The thread route
  * shows it while it loads too, so the owner sees one skeleton. The top bar
@@ -828,7 +841,8 @@ export function ThreadViewSkeleton({
       <ThreadComposerSkeleton />
     </>
   )
-  if (slots.review !== undefined) return slots.review
+  const beside = useDrawer((drawer) => drawer.beside)
+  if (phone && slots.review !== undefined) return slots.review
   if (phone) {
     return (
       <div
@@ -843,11 +857,12 @@ export function ThreadViewSkeleton({
     )
   }
   return (
-    <div
+    <DrawerSized
       data-slot="thread-view-skeleton"
       aria-busy
-      className="flex h-full min-h-0 flex-col"
+      className={cn("flex h-full min-h-0 flex-col", beside && BESIDE)}
     >
+      {slots.review}
       {head === null ? (
         <header className="flex h-[52px] shrink-0 items-center gap-2.5 border-b pr-4 pl-5">
           <SidebarButton />
@@ -868,18 +883,18 @@ export function ThreadViewSkeleton({
           pending
           views={slots.views}
           reconnecting={false}
-          panel={{ open: panelOpen, toggle: togglePanel }}
+          panel={beside ? null : { open: panelOpen, toggle: togglePanel }}
         />
       )}
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">{body}</div>
-        {panelOpen && (
+        {panelOpen && !beside && (
           <ThreadPanelSide onClose={togglePanel}>
             <ThreadPanelSkeleton />
           </ThreadPanelSide>
         )}
       </div>
-    </div>
+    </DrawerSized>
   )
 }
 
@@ -1502,6 +1517,7 @@ function Turns({
   dockRef,
   runner,
   provider,
+  beside,
   first,
 }: {
   turns: readonly ThreadTurn[]
@@ -1521,6 +1537,8 @@ function Turns({
   /** The runner of the thread, and its name in the header of the view. */
   runner: { id: string | null; name: string | null }
   provider: string | null
+  /** The review stands beside the thread. */
+  beside: boolean
   /** The thread that this one is a branch of, or null. */
   first: string | null
 }) {
@@ -1872,6 +1890,7 @@ function Turns({
         closed={outputClosed}
       />
       <ThreadFoot viewport={viewport} />
+      <KeepChat beside={beside} viewport={viewport} />
     </ConversationProvider>
   )
 }
@@ -2041,9 +2060,18 @@ export function ThreadView({
   const [moreOpen, setMoreOpen] = React.useState(false)
   const moreButton = React.useRef<HTMLButtonElement>(null)
   const reviewing = slots.review !== undefined
+  // The drawer of a wide window takes room beside the thread. The thread
+  // panel gives it its place, and comes back when the drawer goes.
+  const beside = useDrawer((drawer) => drawer.beside) && reviewing && !phone
+  const drawerFull = useDrawer((drawer) => drawer.full)
+  const covered = reviewing && (phone || drawerFull)
   // The review opens from the sheet too, and covers it.
   if (reviewing && moreOpen) setMoreOpen(false)
-  const lastFocusRef = useFocusBack(reviewing, moreButton)
+  // A closed review can still hold the app out of reach for a moment.
+  const holdsApp = useDrawer(
+    (drawer) => drawer.full && drawer.thread === threadId,
+  )
+  const lastFocusRef = useFocusBack(reviewing || holdsApp, moreButton)
   const sendScrollRef = React.useRef<(() => () => void) | null>(null)
   const toEnd = React.useCallback(
     () => sendScrollRef.current?.() ?? (() => {}),
@@ -2181,19 +2209,22 @@ export function ThreadView({
       <ThreadViewContext value={slotState}>
         <ThreadLogContext value={log}>
           <ComposerDockContext value={composerDock}>
-            <div
+            <DrawerSized
               data-slot="thread-view"
-              // The review covers the view. It keeps its size, so its scroll
-              // place, its terminal and its composer stay as they are.
-              inert={reviewing}
+              // The review of a phone covers the view. It keeps its size, so
+              // its scroll place, its terminal and its composer stay as they
+              // are. The drawer of a wide window takes the whole app out of
+              // reach when it covers it.
+              inert={reviewing && phone}
               // The composer in the dock of the review sends its focus here
               // too, and the place to go back to stays.
               onFocus={(event) => {
-                if (!reviewing) lastFocusRef.current = event.target
+                if (!covered) lastFocusRef.current = event.target
               }}
               className={cn(
                 "flex h-full min-h-0 flex-col",
-                reviewing && "invisible",
+                reviewing && phone && "invisible",
+                beside && BESIDE,
               )}
             >
               {phone ? (
@@ -2238,7 +2269,7 @@ export function ThreadView({
                   status={status}
                   reconnecting={reconnecting}
                   panel={
-                    slots.panel === undefined
+                    slots.panel === undefined || beside
                       ? null
                       : { open: panelOpen, toggle: togglePanel }
                   }
@@ -2268,6 +2299,7 @@ export function ThreadView({
                           dockRef={dock}
                           runner={{ id: runner ?? null, name: place }}
                           provider={provider}
+                          beside={beside}
                           first={branchOf?.thread ?? null}
                         />
                       ) : (
@@ -2295,7 +2327,7 @@ export function ThreadView({
                   {terminalOn && slots.terminal}
                 </div>
                 {!phone && panelOpen && slots.panel !== undefined && (
-                  <ThreadPanelSide onClose={togglePanel}>
+                  <ThreadPanelSide hidden={beside} onClose={togglePanel}>
                     {slots.panel}
                   </ThreadPanelSide>
                 )}
@@ -2314,7 +2346,7 @@ export function ThreadView({
                   </PanelPlaceContext>
                 </PhoneSheet>
               )}
-            </div>
+            </DrawerSized>
             {slots.review}
           </ComposerDockContext>
         </ThreadLogContext>

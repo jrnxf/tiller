@@ -130,6 +130,7 @@ import {
 } from "@/components/ui/tooltip"
 import { useIsPhone } from "@/hooks/use-media-query"
 import { keyAria, keyLabel, keyRow, type KeyChord } from "@/lib/keys"
+import { useDrawer } from "@/lib/review-drawer"
 import { cn } from "@/lib/utils"
 
 import type {
@@ -283,6 +284,8 @@ export function ThreadComposer({
   // The note dock of the review shows this composer while the review is open.
   const dock = useComposerDock()
   const docked = useIsLent(dock)
+  // The review is open beside the chat, and shows the lines of a note.
+  const beside = useDrawer((drawer) => drawer.beside && !drawer.full)
 
   // A question of the agent takes the place of the composer while it waits
   // (spec 5.4). When it closes, the field comes back with the focus.
@@ -974,7 +977,11 @@ export function ThreadComposer({
   const [opensHanded] = React.useState(() => handedMessageOf(threadId) !== null)
   const focusHanded = React.useEffectEvent(() => {
     // On a phone the focus opens the keyboard over the thread.
-    if (opensHanded && !phone) focusEditor()
+    if (!opensHanded || phone) return
+    // A review over the app that leaves in this step gives the app back only
+    // after it, and a box out of use takes no focus.
+    if (field.current?.closest("[inert]")) requestAnimationFrame(focusEditor)
+    else focusEditor()
   })
   React.useLayoutEffect(() => {
     takeHanded()
@@ -1316,7 +1323,9 @@ export function ThreadComposer({
                   notePlace(note, { entries: log.entries, turns })
                 }
                 onRemove={removeNote}
-                {...(docked && dock !== null ? { onShow: dock.show } : {})}
+                {...((docked || beside) && dock !== null
+                  ? { onShow: dock.show }
+                  : {})}
               />
             )
           }

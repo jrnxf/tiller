@@ -43,12 +43,19 @@ export function WidthEdge({
   measure: () => number
   /** Each move of a drag, with the width that the pointer asks for. */
   onDrag: (width: number) => void
-  /** The end of a drag, or an arrow key, after its `onDrag`. */
+  /**
+   * The end of a drag, or an arrow key, after its `onDrag`. Not of a click. An
+   * edge that leaves the page in the middle of a drag ends it too.
+   */
   onDone: () => void
   onReset: () => void
   className?: string
 }) {
-  const start = React.useRef<{ x: number; width: number } | null>(null)
+  const start = React.useRef<{
+    x: number
+    width: number
+    moved: boolean
+  } | null>(null)
   const [dragging, setDragging] = React.useState(false)
   const max = React.useSyncExternalStore(subscribeResize, () =>
     maxAt(window.innerWidth),
@@ -56,10 +63,13 @@ export function WidthEdge({
   const outward = side === "left" ? 1 : -1
   const end = () => {
     if (start.current === null) return
+    const { moved } = start.current
     start.current = null
     setDragging(false)
-    onDone()
+    if (moved) onDone()
   }
+  const leave = React.useEffectEvent(end)
+  React.useLayoutEffect(() => () => leave(), [])
   // The drag that closes a side keeps its edge until the pointer lets go, so
   // the same drag can open the side again.
   if (width === 0 && !dragging) return null
@@ -84,14 +94,18 @@ export function WidthEdge({
         if (event.button !== 0) return
         event.preventDefault()
         event.currentTarget.setPointerCapture(event.pointerId)
-        start.current = { x: event.clientX, width: measure() }
+        start.current = { x: event.clientX, width: measure(), moved: false }
         setDragging(true)
       }}
       onPointerMove={(event) => {
         if (start.current === null) return
+        // Another window can take the release of the button.
+        if (event.buttons === 0) return end()
         const by = event.clientX - start.current.x
-        // A click moves the pointer by a pixel at times. It is no drag.
-        if (Math.abs(by) < 2) return
+        // A click moves the pointer by a pixel at times. It is no drag. A drag
+        // can go back to its start.
+        if (Math.abs(by) < 2 && !start.current.moved) return
+        start.current.moved = true
         onDrag(start.current.width + by * outward)
       }}
       onPointerUp={end}
