@@ -6,6 +6,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller"
 
 import { machines, threads } from "../machines"
 import { outboxLoss } from "../machines/device"
+import { outgoing } from "../thread/send"
 import { font } from "../ui/text"
 import { color } from "../ui/theme"
 
@@ -30,6 +31,17 @@ function useFollow() {
   }, [])
 }
 
+/** A machine that left takes its messages out of the memory of the app too. */
+function useLeft() {
+  useEffect(
+    () =>
+      machines.subscribe(() =>
+        outgoing.keepOnly(machines.open().map(({ key }) => key)),
+      ),
+    [],
+  )
+}
+
 /** A message that waited can be gone, and only the owner knows its words. */
 function useOutboxLoss() {
   useEffect(() => {
@@ -52,6 +64,7 @@ function useOutboxLoss() {
 
 export default function Layout() {
   useFollow()
+  useLeft()
   useOutboxLoss()
   // The native bars take light or dark from this theme. The colors of the app
   // come from ui/theme.ts.
