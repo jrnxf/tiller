@@ -239,7 +239,7 @@ function AppleKeyForm({
 const RELAY_TERMS: readonly { term: string; text: string }[] = [
   {
     term: "It sees",
-    text: "The IP address of this Mac, a random address for this Mac, and the push token of each iPhone. For each alert, its time and size. For the Lock Screen, how many threads work and how many need you.",
+    text: "The IP address of this Mac, a random address for this Mac, and the push token of each iPhone. For each alert, its time and size, and a random id of this Mac. For the Lock Screen, how many threads work, how many need you, and the random id of one of them.",
   },
   {
     term: "It cannot read",
@@ -247,11 +247,11 @@ const RELAY_TERMS: readonly { term: string; text: string }[] = [
   },
   {
     term: "It keeps",
-    text: "The push tokens, and about how many alerts it sent today. It deletes them when you turn it off, or after 90 days with no use. It keeps no alert and no list of IP addresses.",
+    text: "The push tokens, about how many alerts it sent today, and when it last heard from this Mac. It deletes the tokens when you turn it off, and the rest 10m later. With no use, all of it goes after 90 days. Cloudflare can hold an old copy for 30 days more. The relay keeps no alert and no list of IP addresses.",
   },
   {
     term: "Who runs it",
-    text: "The maker of tiller, on Cloudflare. Cloudflare and Apple keep their own records.",
+    text: "The maker of tiller, on Cloudflare. Cloudflare can see what the relay sees. Apple gets each alert, as with a key of your own. Both keep their own records.",
   },
   {
     term: "No promise",
@@ -347,7 +347,7 @@ function RelayRow({
       <AlertDialog open={asking} onOpenChange={setAsking}>
         <AlertDialogContent
           data-slot="apple-relay-dialog"
-          className="sm:max-w-md"
+          className="data-[size=default]:sm:max-w-md"
         >
           <AlertDialogHeader>
             <AlertDialogTitle>Turn on the tiller relay?</AlertDialogTitle>
@@ -356,7 +356,8 @@ function RelayRow({
               there through Apple to your iPhone.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <dl className="grid gap-3 text-sm">
+          {/* The buttons stay on the screen in a low window. */}
+          <dl className="grid max-h-[calc(100dvh-16rem)] scroll-fade-y gap-3 overflow-y-auto text-sm">
             {RELAY_TERMS.map(({ term, text }) => (
               <div key={term} className="grid gap-0.5">
                 <dt className="font-medium">{term}</dt>
