@@ -46,7 +46,10 @@ export function needsYouOf(snapshot: ThreadListSnapshot): NeedsYouSummary {
  * (the question of an approval, as "Wants to push to main"), or "Failed"
  * for a failed turn.
  */
-function needsYouLine(snapshot: ThreadListSnapshot, thread: ListThread) {
+export function needsYouLine(
+  snapshot: ThreadListSnapshot,
+  thread: ListThread,
+): string {
   const { summary } = thread
   const owner = ownerOf(
     ownerInputOf(summary, {

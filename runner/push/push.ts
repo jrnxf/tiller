@@ -38,6 +38,7 @@ import type {
   PushReport,
   PushState,
   PushSubscribe,
+  SeenBody,
 } from "@jrnxf/tiller/chat/protocol"
 
 import type { AutomationNews, Taken } from "../clock/clock"
@@ -138,6 +139,12 @@ export type Push = {
    * subscription that needs that pair or that a page of another machine made.
    */
   leaveHome(): void
+  /**
+   * A window has the thread in front, and its owner made no input since `seq`
+   * came (protocol 5.16). The push of the thread waits for the mark until they
+   * count as away. A wait of 0 ends the one of this window.
+   */
+  quiet(thread: string, seq: number, wait: NonNullable<SeenBody["quiet"]>): void
   stop(): Promise<void>
 }
 
@@ -176,6 +183,24 @@ export function startPush(options: PushOptions): Push {
   const checked = new Map<string, string>()
   /** The pushes that wait to see whether the owner looks at the thread. */
   const looks = new Map<string, { key: string; seq: number; over: boolean }>()
+  /** The windows with a quiet owner, by thread and window (`Push.quiet`). */
+  const quiets = new Map<string, Map<string, { seq: number; until: number }>>()
+
+  /** Until when a push of the entries up to `seq` waits for the mark, in ms. */
+  function quietUntil(thread: string, seq: number): number {
+    let last = 0
+    for (const one of quiets.get(thread)?.values() ?? []) {
+      if (one.seq >= seq) last = Math.max(last, one.until)
+    }
+    return last
+  }
+
+  function forgetQuiets(): void {
+    for (const [thread, of] of quiets) {
+      for (const [id, { until }] of of) if (until <= now()) of.delete(id)
+      if (of.size === 0) quiets.delete(thread)
+    }
+  }
 
   function track(work: Promise<unknown>): void {
     const safe = work.catch((error: unknown) => {
@@ -302,7 +327,13 @@ export function startPush(options: PushOptions): Push {
   }
 
   function plan(retry: PushRetry): void {
-    later(retryMs[retry.tries - 1] ?? 0, () => {
+    // One with no try yet waits until the owner counts as away. After a start
+    // of the runner that time can be over, and the window needs a moment.
+    const wait =
+      retry.tries === 0
+        ? Math.max(retry.at - now(), lookMs)
+        : (retryMs[retry.tries - 1] ?? 0)
+    later(wait, () => {
       try {
         sendAgain(retry)
       } catch (error) {
@@ -315,8 +346,19 @@ export function startPush(options: PushOptions): Push {
    * The next try. It leaves the store before its send, as a claim does: one
    * that a stop of the runner cuts off can have come, and is not sent again.
    */
-  function sendAgain({ id, device, notice, fact, tries, at }: PushRetry): void {
-    if (stopped || !core.push.takeRetry(id)) return
+  function sendAgain(retry: PushRetry): void {
+    const { id, device, notice, fact, tries, at } = retry
+    if (stopped) return
+    if (tries === 0 && fact !== null) {
+      // Another computer has the thread in front since.
+      const seq = core.thread(fact.thread)?.seq ?? 0
+      const until = quietUntil(fact.thread, seq)
+      if (until > now()) {
+        plan({ ...retry, at: until })
+        return
+      }
+    }
+    if (!core.push.takeRetry(id)) return
     if (now() - at > PUSH_MAX_AGE_MS) return
     // It can have a new subscription, or none, by now.
     const row = targets().find((one) => one.device === device)
@@ -413,12 +455,14 @@ export function startPush(options: PushOptions): Push {
     }
     const { push, seq, seenSeq, endAt } = found
     let seen = false
+    let until = 0
     const look = looks.get(thread)
     if (look?.key === push.key) {
       if (!look.over) return
       // The owner can look at the card and close the thread before the wait
       // is over, so the mark counts also with no stream now.
       seen = seenSeq >= look.seq
+      until = quietUntil(thread, look.seq)
     } else if (push.silent !== true && core.watched(thread)) {
       const next = { key: push.key, seq, over: false }
       looks.set(thread, next)
@@ -434,22 +478,52 @@ export function startPush(options: PushOptions): Push {
     if (seen || push.silent === true) return
     const rows = targets()
     const done = summary.needsYou === false
-    sendAll(
-      done
-        ? rows.filter(
-            ({ threadEndsSince }) =>
-              threadEndsSince !== null && threadEndsSince <= endAt,
-          )
-        : rows,
-      {
-        notice: {
-          title: push.title,
-          body: push.body,
-          url: `/threads/${thread}`,
-        },
-        fact: { thread, key: push.key },
+    const to = done
+      ? rows.filter(
+          ({ threadEndsSince }) =>
+            threadEndsSince !== null && threadEndsSince <= endAt,
+        )
+      : rows
+    const what: Send = {
+      notice: {
+        title: push.title,
+        body: push.body,
+        url: `/threads/${thread}`,
       },
-    )
+      fact: { thread, key: push.key },
+    }
+    if (until <= now()) {
+      sendAll(to, what)
+      return
+    }
+    // In the store, so a restart of the runner in that time keeps it.
+    for (const { device } of to) {
+      const id = randomUUID()
+      const waiting: PushRetry = { id, device, ...what, tries: 0, at: until }
+      core.push.addRetry(waiting)
+      plan(waiting)
+    }
+  }
+
+  function quiet(
+    thread: string,
+    seq: number,
+    { window, ms }: NonNullable<SeenBody["quiet"]>,
+  ): void {
+    if (stopped || core.thread(thread) === null) return
+    forgetQuiets()
+    const of =
+      quiets.get(thread) ?? new Map<string, { seq: number; until: number }>()
+    quiets.set(thread, of)
+    if (ms > 0) {
+      // The mark of an input at the last moment needs the time of a look.
+      of.set(window, { seq, until: now() + ms + lookMs })
+      return
+    }
+    of.delete(window)
+    for (const retry of core.push.retries()) {
+      if (retry.tries === 0 && retry.fact?.thread === thread) sendAgain(retry)
+    }
   }
 
   function attempt(thread: string): void {
@@ -659,6 +733,7 @@ export function startPush(options: PushOptions): Push {
         if (changed || origin !== own) core.push.remove(device)
       }
     },
+    quiet,
     async stop() {
       if (stopped) return
       offThreads()

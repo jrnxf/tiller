@@ -1,6 +1,6 @@
-import { type ShellApi } from "../contract"
+import { type OwnerAtMac, type ShellApi } from "../contract"
 import { invoke } from "./invoke"
 
-export const ownerCalls: Pick<ShellApi, "isOwnerHere"> = {
-  isOwnerHere: () => invoke("isOwnerHere") as Promise<boolean>,
+export const ownerCalls: Pick<ShellApi, "readOwner"> = {
+  readOwner: () => invoke("readOwner") as Promise<OwnerAtMac | null>,
 }

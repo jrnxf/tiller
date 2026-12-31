@@ -3,13 +3,29 @@
 // it. It is not an entry of the log (rule 1).
 import { z } from "zod"
 
+/** The longest time that one `quiet` holds the push of a thread. */
+const QUIET_MAX_MS = 10 * 60 * 1000
+
 /**
  * The body of `PUT /v1/threads/:thread/seen`, and its answer: the mark,
  * a whole number from 0. The answer gives the mark that the source holds
  * after the write.
+ *
+ * With `quiet` the write moves no mark. The thread is open in a window in
+ * front, on a computer whose owner made no input since `seq` came. They can
+ * read it, or they left a moment ago. After `ms` with no input they count as
+ * away, so the push of the thread waits that long for the mark. 0 ends the
+ * wait: the owner is away now.
  */
 export const seenBodySchema = z.looseObject({
   seq: z.number().int().nonnegative(),
+  quiet: z
+    .object({
+      /** The id of the window: two computers can have the thread open. */
+      window: z.string().min(1).max(64),
+      ms: z.number().int().nonnegative().max(QUIET_MAX_MS),
+    })
+    .optional(),
 })
 export type SeenBody = z.infer<typeof seenBodySchema>
 

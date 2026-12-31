@@ -946,7 +946,12 @@ export function startServer(options: ServerOptions): RunnerServer {
         "The body must be { seq }, a whole number from 0.",
       )
     }
-    const seq = core.markSeen(thread, parsed.data.seq)
+    const { quiet } = parsed.data
+    if (quiet !== undefined) push.quiet(thread, parsed.data.seq, quiet)
+    const seq =
+      quiet === undefined
+        ? core.markSeen(thread, parsed.data.seq)
+        : (core.thread(thread)?.seenSeq ?? null)
     if (seq === null) {
       return problem(404, "thread_unknown", "This runner holds no such thread.")
     }

@@ -42,6 +42,11 @@ export type LocalMarks = {
   readonly seen: Readonly<Record<string, number>>
   /** The snoozes that did not move to their runner yet, by id. */
   readonly snoozes: Readonly<Record<string, Snooze>>
+  /**
+   * What was in view of a window whose owner made no input since, by id. The
+   * lists show it as seen. It is in no store: nobody knows that it was read.
+   */
+  readonly looked?: Readonly<Record<string, number>>
 }
 
 export const NO_MARKS: LocalMarks = { seen: {}, snoozes: {} }

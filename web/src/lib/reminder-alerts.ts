@@ -17,13 +17,13 @@ import { followLive } from "@/api/live-stream"
 import { otherMachines } from "@/api/other-machines"
 import { runnerRequest } from "@/api/runner-settings"
 import { FAKE_BASE, sendTo, toBridge } from "@/api/thread-sources"
+import { machineId } from "@/lib/machine-id"
 import { ownerInFront } from "@/lib/owner-here"
 import { recall, remember } from "@/lib/remember"
 import { followWindowSettings, windowSettings } from "@/lib/window-settings"
 
 import type { ShellApi } from "../../../desktop/contract"
 
-const MACHINE = "reminder-alerts-machine"
 const SHOWN = "reminder-alerts-shown"
 
 /** A runner asks again for 24h. No owner has so many reminders in a day. */
@@ -34,18 +34,9 @@ type Shown = { run: string; front: boolean }
 
 type Send = ReturnType<typeof runnerRequest>
 
-/** The id of this computer: every window of the app reads the same one. */
-function machineId(): string {
-  const kept = recall<string>(MACHINE)
-  if (kept !== null) return kept
-  const id = crypto.randomUUID()
-  remember(MACHINE, id)
-  return id
-}
-
 /** Follows the reminders until the returned function runs. */
 export function startReminderAlerts(
-  shell: Pick<ShellApi, "notify" | "isOwnerHere">,
+  shell: Pick<ShellApi, "notify" | "readOwner">,
 ): () => void {
   const machine = machineId()
   /** The alerts that showed. The storage can be blocked, so also here. */

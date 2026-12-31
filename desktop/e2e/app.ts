@@ -72,6 +72,7 @@ export async function startHiddenApp(
     // reaches the screen of a check, so after 2 minutes they would be away.
     await app.evaluate(({ powerMonitor }) => {
       powerMonitor.getSystemIdleState = () => "active"
+      powerMonitor.getSystemIdleTime = () => 0
     })
     await options.beforeWindow?.(app)
   } catch (error) {
