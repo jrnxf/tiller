@@ -1046,7 +1046,7 @@ test("the owner cannot allow a tool of an MCP server in Codex", async () => {
       .eventsOf("turn-1")
       .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
   ).toEqual(Array(2).fill(expect.stringContaining("The runner declined")))
-  const late = await record.card("sub-agent `late`")
+  const late = await record.card("sub-agent late")
   expect(late.turn).not.toBe("turn-1")
   late.answer({ option: "cancel" })
   await record.ended(late.turn)
@@ -1126,7 +1126,7 @@ test("the owner cannot give Codex more permissions", async () => {
       value: `${link} (leads to ${join(place, "missing/cache")})`,
     },
     { label: "Read", value: "/srv/data" },
-    { label: "Network", value: "Every host" },
+    { label: "Network", value: "Any site or server" },
   ])
   card.answer("approve")
   await record.ended("turn-1")
@@ -1189,7 +1189,7 @@ test("a stop ends the wrong sub-agent that waits for the owner", async () => {
   void driver.start("turn-2", draft("d2", "Give it to another."))
   const early = await record.card("touch /early")
   expect(early.turn).toBe("turn-2")
-  expect(early.ask.question).toContain("sub-agent `early`")
+  expect(early.ask.question).toContain("sub-agent early")
   const late = await record.card("touch /late")
   late.answer({ option: "cancel" })
   const again = await record.card("touch /again")

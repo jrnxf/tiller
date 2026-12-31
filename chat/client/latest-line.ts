@@ -6,6 +6,7 @@
 // `chat/protocol/summary-facts.ts`), so a change to the plain-text rules
 // needs a new runner.
 import {
+  askWords,
   EXIT_PLAN_TOOL,
   knownLatestEvent,
   STEP_ARGUMENT_KEYS,
@@ -64,9 +65,13 @@ function askLine(call: Call): string {
   if (tool === EXIT_PLAN_TOOL) return "The plan is ready"
   const { verb, words } = callWords(call)
   if (tool === "Bash") return `Asks to run ${words || "a command"}`
-  return ASK_VERBS.has(verb) || toolVerb(tool) !== null
-    ? `Asks to ${afterVerb(verb)} ${words}`.trim()
-    : `Asks to run ${toolWords(tool)} ${words}`.trim()
+  if (ASK_VERBS.has(verb) || toolVerb(tool) !== null) {
+    return `Asks to ${afterVerb(verb)} ${words}`.trim()
+  }
+  const { does, name } = askWords(tool)
+  if (name === null) return `Asks for ${does}`
+  // A name that is no tool of a server reads as words: "get_forecast".
+  return `Asks ${does} ${name === tool ? toolWords(tool) : name} ${words}`.trim()
 }
 
 /** The line of an answered card, as the thread says it: "Denied: run bun test". */

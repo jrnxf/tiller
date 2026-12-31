@@ -15,7 +15,7 @@ import {
   type PlanAsk,
   type ThreadRow,
 } from "@jrnxf/tiller/chat/client"
-import { plainTitle } from "@jrnxf/tiller/chat/protocol"
+import { askWords, plainTitle, wantsLine } from "@jrnxf/tiller/chat/protocol"
 import { Link } from "@tanstack/react-router"
 import {
   ChevronDownIcon,
@@ -587,6 +587,7 @@ export function ApprovalCardView({
     subject,
     actions: actionsRef,
   })
+  const wants = askWords(card.toolName)
   const question = card.question.trim()
   const effect = card.effect.trim()
   return (
@@ -595,7 +596,7 @@ export function ApprovalCardView({
       actionsRef={actionsRef}
       data-approval-id={card.id}
       aria-busy={busy}
-      aria-label={`Wants to run ${card.toolName}`}
+      aria-label={wantsLine(card.toolName)}
       error={error}
       actions={
         <>
@@ -667,13 +668,18 @@ export function ApprovalCardView({
           ref={place === "head" ? subjectRef : undefined}
           className="min-w-0 truncate"
         >
-          Wants to run{" "}
-          <code
-            // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
-            className="font-mono text-[12.5px] font-semibold"
-          >
-            {card.toolName}
-          </code>
+          Wants {wants.does}
+          {wants.name !== null && (
+            <>
+              {" "}
+              <code
+                // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
+                className="font-mono text-[12.5px] font-semibold"
+              >
+                {wants.name}
+              </code>
+            </>
+          )}
         </span>
       </CardHead>
       {question !== "" && (

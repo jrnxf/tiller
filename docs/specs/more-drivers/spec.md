@@ -282,7 +282,7 @@ A Codex command approval and a Codex file change approval each become one `appro
 | Deny | `reject_once` | `decline` |
 | Deny and stop | `reject_once` | `cancel` |
 
-These are the four answers of T3 Code (section 2.5). The question of the approval is the reason that Codex gives, or "Codex wants to run `<command>`." The effect is the folder and the command, or the list of files with their change kinds.
+These are the four answers of T3 Code (section 2.5). The question of the approval is the reason that Codex gives, or "Codex wants to run <command>". A sentence has no marks around a value and no full stop after one, as the thread list and the Mac alert show it as plain text. The effect is the folder and the command, or the list of files with their change kinds.
 
 A call of a tool of an MCP server gets the card too: "Codex wants to use send (mail)". The first rows name the server and the tool, and each value of the input is a row after them. The rules of this card are (measured on Codex CLI 0.172.0):
 
@@ -292,14 +292,14 @@ A call of a tool of an MCP server gets the card too: "Codex wants to use send (m
 - It has no session answer: Codex keeps one for the tool with each other input too.
 - "Deny" answers `decline`. "Deny and stop" and a stop answer `cancel`, but no answer stops a sub-agent here, so the driver interrupts it.
 
-A request for more permissions (`item/permissions/requestApproval`) gets the card "Codex wants more permissions." The rows name each path to read and write, each path to read, and the network. The rules of this card are (measured on Codex CLI 0.172.0):
+A request for more permissions (`item/permissions/requestApproval`) gets the card "Codex wants more permissions." with the title "Wants more permissions". The rows name each path to read and write, each path to read, and the network. The rules of this card are (measured on Codex CLI 0.172.0):
 
 - An allow gives exactly what Codex asked for, with `scope: "turn"`. Codex keeps it until the turn of that agent ends, and a sub-agent does not share it with the main agent. A command keeps the permissions that it started with, so one that runs on after the turn still has them, until it ends. The card says so. It has no session answer.
 - A request that the card cannot show whole gets a decline and a line: a key that the driver does not know, a pattern, a path to deny (Codex drops both from the grant with no word), another environment, more than 100 paths, or more than 8000 characters.
 - Codex follows a link at the time of each command, so the row of a link names the place that it leads to. Known limit: a link that moves after the answer takes the permission along.
 - A deny gives nothing. "Deny and stop" and a stop also interrupt the agent, as for a tool.
 
-A sub-agent of Codex gets the same cards, and the question names the sub-agent: "Codex sub-agent `check_tests` wants to run `<command>`." The name is the path of the sub-agent in Codex, or its nickname when the model gives no path. The rules of this card are:
+A sub-agent of Codex gets the same cards, and the question names the sub-agent: "Codex sub-agent check_tests wants to run <command>". The name is the path of the sub-agent in Codex, or its nickname when the model gives no path. The rules of this card are:
 
 - It has no session answer, as one for a single sub-agent would say nothing about the others.
 - A sub-agent can outlive its turn. The turn stays open while its card waits. When no turn runs, the driver opens one for the card, as for a turn that the agent starts by itself (runner spec section 5.13), and that turn ends with the answer. Its `run.start` has `origin: "approval"`.

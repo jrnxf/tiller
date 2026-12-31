@@ -205,7 +205,7 @@ test("a Codex card for a command hides the permissions that come with it", () =>
   expect(ask(wanted)).toMatchObject({
     ask: {
       effect:
-        "Read and write: /var/cache-a\n/var/cache-b\nNetwork: Every host\n$ make",
+        "Read and write: /var/cache-a\n/var/cache-b\nNetwork: Any site or server\n$ make",
     },
   })
   const declined = expect.stringContaining("could not show all of them")

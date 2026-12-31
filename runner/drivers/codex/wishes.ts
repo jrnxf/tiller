@@ -1,3 +1,4 @@
+import { PERMISSIONS_TOOL } from "@jrnxf/tiller/chat/protocol"
 // The requests of Codex that are no command and no file change: a call of a
 // tool of an MCP server, and more permissions (more drivers spec, section
 // 5.5). An allow gives only
@@ -240,7 +241,7 @@ export function permissionWish(params: unknown): Wish | null {
       turnId,
       ask: {
         step,
-        toolName: "request_permissions",
+        toolName: PERMISSIONS_TOOL,
         toolUseId: itemId,
         input: permissions as JsonObject,
         reason: null,

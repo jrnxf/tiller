@@ -321,7 +321,7 @@ The hub pushes for runner threads with the Web Push of today. The push of host r
 
 | What changed | Push text | Setting |
 |---|---|---|
-| `needsYou` became true: an approval | Title, then "Wants to run <tool name>", or "Wants approval" when the name does not have the shape of a tool name | "Push to the phone" |
+| `needsYou` became true: an approval | Title, then the title of the card, such as "Wants to run <tool name>", or "Wants approval" when the name does not have the shape of a tool name | "Push to the phone" |
 | `needsYou` became true: a question | Title, then "Asks a question" | "Push to the phone" |
 | `needsYou` became true with the state `failed` and no open card newer than the last result: a failed turn (a cut turn with no session to resume counts as one), or a host stop, also one that a failed restart check made (a failed turn or a host stop pushes even when a card from before the last result is still open). A cut turn that waits and a limit stop do not fail the turn, and a failed check that no agent fixes leaves the thread `idle`, so none of the three pushes. The runner sets `needsYou` for them since thread-protocol issue 11, but the push rule does not read them yet. A provider that is gone sends no push: the summary carries its `reason`, and the lists show the failed state | Title, then "Failed" | "Push to the phone" |
 | A turn ended with `result` and no card waits. Not for a child thread, a quiet run of an automation (automations spec 5.7), a turn that the owner stopped, or an end that the owner saw. None while a subagent or a child thread still runs (see "The end of a thread" below) | Title, then "Done" | "Push when a thread ends": off by default |

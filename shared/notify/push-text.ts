@@ -1,3 +1,5 @@
+import { wantsLine } from "@jrnxf/tiller/chat/protocol"
+
 /** The texts of a push (spec 5.11). The payload is a contract. */
 export const PUSH_TEXT = {
   approval: "Wants approval",
@@ -18,6 +20,6 @@ const TOOL_NAME = /^[A-Za-z0-9_.:-]{1,64}$/
  */
 export function approvalText(toolName: unknown): string {
   return typeof toolName === "string" && TOOL_NAME.test(toolName)
-    ? `Wants to run ${toolName}`
+    ? wantsLine(toolName)
     : PUSH_TEXT.approval
 }

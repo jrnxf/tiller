@@ -245,12 +245,16 @@ export function unknownKindLine(kind: string) {
 /** The sub-agent that asks, with the name that Codex gives it, if any. */
 export type AskingAgent = { name: string | null }
 
-/** Who asks, as the start of the title of a card. */
+/**
+ * Who asks, as the start of the sentence of a card. A sentence has no marks
+ * around a value, as the list and an alert show it as plain text. So it ends
+ * with the value and no full stop: `rm -rf .` must not read as another command.
+ */
 export function asker(agent: AskingAgent | null): TextPart[] {
   if (agent === null) return ["Codex"]
   return agent.name === null
     ? ["A Codex sub-agent"]
-    : join("Codex sub-agent `", short(agent.name), "`")
+    : join("Codex sub-agent ", short(agent.name))
 }
 
 /**
@@ -433,9 +437,9 @@ export function approvalAsk(
     const texts = shown({
       question:
         command !== null
-          ? join(who, " wants to run `", short(command), "`.")
+          ? join(who, " wants to run ", short(command))
           : host !== null
-            ? join(who, " wants network access to `", short(host), "`.")
+            ? join(who, " wants network access to ", short(host))
             : join(who, " wants to run a command."),
       effect: lines([
         // A grant is only for the folder of the thread, so it needs no line.
@@ -505,7 +509,7 @@ export function approvalAsk(
     )
     const texts = shown({
       question: only
-        ? join(who, " wants to change `", short(only.path), "`.")
+        ? join(who, " wants to change ", short(only.path))
         : changes.length > 1
           ? join(who, ` wants to change ${changes.length} files.`)
           : join(who, " wants to change files."),

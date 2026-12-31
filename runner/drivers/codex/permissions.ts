@@ -123,7 +123,7 @@ export function permissionFields(permissions: unknown): Field[] | null {
     ...row(WRITES, write),
     ...row("Read", read),
     ...(network?.enabled === true
-      ? [{ label: "Network", value: ["Every host"] }]
+      ? [{ label: "Network", value: ["Any site or server"] }]
       : []),
   ]
   return JSON.stringify(fields).length > TEXT_MAX ? null : fields
