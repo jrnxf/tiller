@@ -3,7 +3,11 @@
 // test or a fake runner shows what the real one shows. This file imports no
 // code of the SDK, so the fake driver reads it with no SDK loaded.
 
-import { claudeModeRanks, defaultModeOf } from "@jrnxf/tiller/chat/protocol"
+import {
+  claudeModeNames,
+  claudeModeRanks,
+  defaultModeOf,
+} from "@jrnxf/tiller/chat/protocol"
 
 import type {
   EffortLevel,
@@ -12,17 +16,18 @@ import type {
 
 import type { DriverChoice, DriverModes } from "../../queue/types"
 
-// Each mode of the pinned SDK, one time, in the order of the pick: the type
-// refuses a missing mode and an unknown one. The names are those of the
-// mode selector of Claude desktop, as the provider list of the app names
-// them (`chat/client/providers.ts`). Claude desktop does not name `dontAsk`.
-const modeLabels: Record<PermissionMode, string> = {
-  default: "Ask",
-  acceptEdits: "Accept edits",
-  plan: "Plan",
-  auto: "Auto",
-  dontAsk: "Don't ask",
-  bypassPermissions: "Bypass permissions",
+// The names of the modes, as the app shows them. The type refuses a mode of
+// the pinned SDK that has no name.
+const modeLabels: Record<PermissionMode, string> = claudeModeNames
+
+/** What each mode does, as the mode menu says under its name. */
+const modeLines: Record<PermissionMode, string> = {
+  default: "Asks before edits and most commands",
+  acceptEdits: "Edits and deletes files, asks for most else",
+  plan: "Plans, edits no files, asks before most commands",
+  auto: "Works alone, a safety check stops risky steps",
+  dontAsk: "Denies each step that would need a question",
+  bypassPermissions: "Runs all, with no checks",
 }
 
 // The type refuses a mode of the SDK that has no rank.
@@ -31,12 +36,13 @@ const modeRanks: Record<PermissionMode, number> = claudeModeRanks
 /**
  * The permission modes of the pinned SDK. With no mode, Claude Code starts
  * in `permissions.defaultMode` of the loaded settings, and else in `auto`
- * where auto mode is available (sdk.d.ts of 0.3.332, `permissionMode`).
+ * where auto mode is available (sdk.d.ts, `permissionMode`).
  */
 export const claudeModes: DriverModes = {
   modes: Object.entries(modeLabels).map(([value, label]) => ({
     value,
     label,
+    ...(isClaudeMode(value) ? { line: modeLines[value] } : {}),
   })),
   default: defaultModeOf("claude"),
   ranks: modeRanks,

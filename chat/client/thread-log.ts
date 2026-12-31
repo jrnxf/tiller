@@ -11,12 +11,14 @@ import * as React from "react"
 
 import {
   entryFrame,
+  frameBytes,
   type ApiCommandDelta,
   type ApiRunDelta,
   type ApiToolOutput,
   type Cursor,
   type Entry,
   type HistoryPage,
+  PAGE_TURNS_MAX,
   type SessionEvent,
   type SessionFrame,
   type SessionInfo,
@@ -342,6 +344,8 @@ function deltaFrame(
           toolUseId: frame.toolUseId,
           text: frame.text,
           ...(frame.cut ? { cut: true as const } : {}),
+          ...(frame.replace ? { replace: true as const } : {}),
+          ...(frame.last ? { last: true as const } : {}),
         }
       : frame.kind === "command"
         ? {
@@ -430,6 +434,7 @@ export function reduceThreadLog(
           text: output.text,
           snapshot: true,
           ...(output.cut ? { cut: true as const } : {}),
+          ...(output.last ? { last: true as const } : {}),
         }
         next = onStep(next, output.step, { event: data.type, data })
       }
@@ -521,11 +526,25 @@ export async function primeThreadLog(
   return log.live ? log : null
 }
 
-/** Loads a history page of the thread (thread protocol 5.14). */
+/**
+ * Loads a history page of the thread (thread protocol 5.14). With no `turns`,
+ * the source gives a page of its own size.
+ */
 export type LoadHistory = (
   before: Cursor,
   signal: AbortSignal,
+  turns?: number,
 ) => Promise<HistoryPage>
+
+/** True for the page that holds the place that a view opens at. */
+export type HoldsPlace = (page: HistoryPage) => boolean
+
+/**
+ * The bytes that a long load gathers before the view draws them. One draw of
+ * 300 turns of 30 KB froze the window for 14s, and draws of this size freeze
+ * it for 1s each. A log of 300 small turns takes about 5 draws.
+ */
+const DRAW_BYTES = 300_000
 
 /** The turns before the first entry of a tail, and their load. */
 export type EarlierTurns = {
@@ -535,8 +554,15 @@ export type EarlierTurns = {
   loading: boolean
   /** True when the last load failed. A new `load` tries again. */
   failed: boolean
-  /** Loads the next page, once: a second call while it loads does nothing. */
-  load(): void
+  /**
+   * Loads the next page, once: a second call while it loads does nothing.
+   * With `holds`, it loads more pages at a time: back to the one that holds
+   * the place, or up to `DRAW_BYTES`. The caller asks again for the rest. A
+   * call with no `holds` takes the place of such a long load.
+   */
+  load(holds?: HoldsPlace): void
+  /** Ends a load with `holds`. The pages that came go into the log. */
+  stop(): void
 }
 
 /**
@@ -673,38 +699,83 @@ export function useThreadLog(
   }, [source, start])
   // The cursor of the page that loads, and of the page whose load failed.
   // A page that lands moves `before`, so the load of that cursor ends.
-  const [asked, setAsked] = React.useState<Cursor | null>(null)
+  const [asked, setAsked] = React.useState<{
+    from: Cursor
+    holds: HoldsPlace | undefined
+  } | null>(null)
   const [failed, setFailed] = React.useState<Cursor | null>(null)
   React.useEffect(() => {
     if (asked === null || history === undefined) return
+    const { from, holds } = asked
     const controller = new AbortController()
-    history(asked, controller.signal).then(
-      (page) => dispatch({ type: "page", from: asked, page }),
-      () => {
-        if (controller.signal.aborted) return
-        setFailed(asked)
-        setAsked(null)
-      },
-    )
-    return () => controller.abort()
+    const { signal } = controller
+    // The pages that came and are not in the log yet, as one page. The view
+    // then draws a few times. A view that drew after each page of 5 turns took
+    // 9s to a hit 300 turns back.
+    let read: HistoryPage | null = null
+    let bytes = 0
+    const land = () => {
+      if (read !== null) dispatch({ type: "page", from, page: read })
+      read = null
+    }
+    const readBack = async () => {
+      const turns = holds === undefined ? undefined : PAGE_TURNS_MAX
+      let next: Cursor | null = from
+      while (next !== null) {
+        const page: HistoryPage = await history(next, signal, turns)
+        if (signal.aborted) return
+        const later: readonly Entry[] = read?.entries ?? []
+        read = { ...page, entries: [...page.entries, ...later] }
+        bytes += frameBytes(page.entries)
+        next =
+          holds === undefined || holds(page) || bytes >= DRAW_BYTES
+            ? null
+            : page.before
+      }
+      land()
+    }
+    readBack().catch(() => {
+      if (signal.aborted) return
+      // The pages before the failure stay, so the retry goes on after them.
+      setFailed(read?.before ?? from)
+      setAsked(null)
+      land()
+    })
+    return () => {
+      controller.abort()
+      // A long load that stops part-way keeps what came.
+      land()
+    }
   }, [asked, history])
   const { before } = log
-  const load = React.useCallback(() => {
-    if (before === null) return
-    setFailed(null)
-    setAsked(before)
-  }, [before])
+  const load = React.useCallback(
+    (holds?: HoldsPlace) => {
+      if (before === null) return
+      setFailed(null)
+      setAsked((now) =>
+        now?.from === before && (now.holds === undefined || holds !== undefined)
+          ? now
+          : { from: before, holds },
+      )
+    },
+    [before],
+  )
+  const stop = React.useCallback(
+    () => setAsked((now) => (now?.holds === undefined ? now : null)),
+    [],
+  )
   const earlier = React.useMemo(
     () =>
       history === undefined || before === null
         ? null
         : {
             count: log.earlier,
-            loading: asked === before,
+            loading: asked?.from === before,
             failed: failed === before,
             load,
+            stop,
           },
-    [history, before, log.earlier, asked, failed, load],
+    [history, before, log.earlier, asked, failed, load, stop],
   )
   const inStepAt = log.live && inStep ? null : lastInStep
   return { log, connection, earlier, inStepAt, sureAt }

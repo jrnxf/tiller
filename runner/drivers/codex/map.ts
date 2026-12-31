@@ -34,7 +34,13 @@ type Step = {
   kind: "text" | "thinking" | "tool"
   toolUseId: string
   startedAt: number
+  /** The live outputs that Codex sent for the step. */
+  outputs: number
 }
+
+// Codex sends this many live outputs for one command, and then none until
+// the command ends (measured with Codex 0.172.0).
+const outputsMax = 10_000
 
 /**
  * The Codex name of a server of the tools for threads. Codex merges a
@@ -173,10 +179,16 @@ function toolOf(
       if (!one.success) return null
       const { command, status, aggregatedOutput, exitCode } = one.data
       const code = exitCode ?? null
+      const text = aggregatedOutput ?? ""
       return {
         name: "Bash",
         input: { command: innerCommand(command) },
-        output: aggregatedOutput ?? "",
+        // The last line says how a failed command ended, as Claude Code writes
+        // it, so its terminal shows the exit code.
+        output:
+          code === null || code === 0
+            ? text
+            : `${text.replace(/\n$/, "")}\nExit code ${code}`,
         isError:
           status === "failed" ||
           status === "declined" ||
@@ -277,7 +289,7 @@ export function makeCodexMap(options: {
     if (type === "agentMessage" || type === "reasoning") {
       const kind = type === "agentMessage" ? "text" : "thinking"
       const step = nextStep++
-      open.set(id, { step, kind, toolUseId: id, startedAt: now() })
+      open.set(id, { step, kind, toolUseId: id, startedAt: now(), outputs: 0 })
       lastModelStep = step
       return [{ kind: "event", event: { type: "step.start", step, kind } }]
     }
@@ -287,7 +299,13 @@ export function makeCodexMap(options: {
       return []
     }
     const step = nextStep++
-    open.set(id, { step, kind: "tool", toolUseId: id, startedAt: now() })
+    open.set(id, {
+      step,
+      kind: "tool",
+      toolUseId: id,
+      startedAt: now(),
+      outputs: 0,
+    })
     return [
       {
         kind: "event",
@@ -375,6 +393,7 @@ export function makeCodexMap(options: {
     const one = deltaNotice.safeParse(params)
     const step = one.success ? open.get(one.data.itemId) : undefined
     if (!one.success || step === undefined || step.kind !== kind) return []
+    if (kind === "tool") step.outputs += 1
     const out: MapOut[] = [
       kind === "tool"
         ? {
@@ -384,6 +403,7 @@ export function makeCodexMap(options: {
               step: step.step,
               toolUseId: step.toolUseId,
               text: one.data.delta,
+              ...(step.outputs === outputsMax ? { last: true } : {}),
               stored: false,
             },
           }

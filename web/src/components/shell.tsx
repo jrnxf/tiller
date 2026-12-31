@@ -1,4 +1,9 @@
-import { familyChildrenOf, type ListThread } from "@jrnxf/tiller/chat/client"
+import {
+  familyChildrenOf,
+  isSnoozed,
+  type ListThread,
+} from "@jrnxf/tiller/chat/client"
+import { isSettled } from "@jrnxf/tiller/chat/protocol"
 import {
   Outlet,
   useNavigate,
@@ -11,6 +16,7 @@ import { type MenuCommand } from "../../../desktop/contract"
 import { useAutomationChanges } from "@/api/automations"
 import { useDevicePush, useMachinePushes } from "@/api/device-push"
 import { keepAutomations } from "@/api/keep-automations"
+import { HOME } from "@/api/other-machines"
 import { useOutboxWake } from "@/api/outbox"
 import { hasProtocolSource } from "@/api/protocol-source"
 import {
@@ -25,7 +31,14 @@ import { newThreadTo, screens } from "@/components/nav"
 import { SidebarHiddenContext, SidebarSheetContext } from "@/components/page"
 import { Palette, type PaletteActions } from "@/components/palette"
 import { PhoneHomeContext } from "@/components/phone-home"
-import { RowMenu, useRowActions } from "@/components/row-menu"
+import {
+  inTurn,
+  RenameDialog,
+  RowKeysContext,
+  storedNameOf,
+  RowMenu,
+  useRowActions,
+} from "@/components/row-menu"
 import { useRunnerSlots } from "@/components/runner-state"
 import { SettingsDialog } from "@/components/settings/settings-dialog"
 import { useSettings } from "@/components/settings/use-settings"
@@ -46,6 +59,7 @@ import {
   flashGroup,
 } from "@/components/workspace/parts"
 import { isPhoneNow, WIDE_QUERY } from "@/hooks/use-media-query"
+import { useOpenInEditor } from "@/lib/editor"
 import {
   isKey,
   keyTable,
@@ -54,6 +68,10 @@ import {
   menuKeys,
   type KeyRow,
 } from "@/lib/keys"
+import { ChatTakesLetters } from "@/lib/new-thread-key"
+import { keepAskingForOwner, whenOwnerInFront } from "@/lib/owner-here"
+import { reviewFocus, useThreadChanged } from "@/lib/review-entry"
+import { useReviewRoute } from "@/lib/review-route"
 import { atDoor, shell } from "@/lib/shell"
 import { openLayer, shortcutKey } from "@/lib/shortcut"
 import {
@@ -66,7 +84,12 @@ import {
   sidebarRoom,
   writeWidth,
 } from "@/lib/side-width"
-import { toggleTerminal } from "@/lib/terminal"
+import {
+  terminalField,
+  terminalShows,
+  toggleTerminal,
+  useHasTerminal,
+} from "@/lib/terminal"
 import { useThreadAtEnd } from "@/lib/thread-at-end"
 import {
   nextThreadView,
@@ -144,6 +167,7 @@ function useSidebarWidth(
       side="left"
       width={hidden ? 0 : width}
       min={SIDEBAR.min}
+      maxAt={(room) => clampWidth(SIDEBAR, SIDEBAR.max, sidebarRoom(room))}
       measure={() => clampWidth(SIDEBAR, width, sidebarRoom(window.innerWidth))}
       onDrag={(next) => {
         const close = closesAt(SIDEBAR, next)
@@ -196,26 +220,40 @@ function useWindowFocused(): boolean {
 /**
  * The owner saw the open thread of this Mac up to its last entry: the view
  * is open, the window has the focus and the last entry is in view
- * (protocol 5.16). A window in the background writes no mark. The store
+ * (protocol 5.16). A window in the background writes no mark. The window of
+ * the Mac app also waits until the owner is at the Mac: a mark with nobody
+ * there keeps the push from the phone. A browser cannot tell. The store
  * writes to the source at most once each 2s for each thread.
  */
 function useMarkSeen(thread: string | undefined) {
   const list = useThreadList()
   const snapshot = useThreadListSnapshot()
   const focused = useWindowFocused()
-  const atEnd = useThreadAtEnd(thread)
+  // The review covers the thread, so its end is not in view.
+  const covered = useReviewRoute(thread).review !== null
+  const atEnd = useThreadAtEnd(thread) && !covered
   const open =
     thread === undefined
       ? undefined
       : snapshot.threads.find((row) => row.summary.id === thread)
   const seq = open?.summary.seq
+  const reads = focused && atEnd
   React.useEffect(() => {
-    if (thread === undefined || seq === undefined) return
-    if (!focused || !atEnd) return
-    list.markSeen(thread).catch(() => {
-      // The local mark is kept. Only a source write can fail.
-    })
-  }, [list, seq, thread, focused, atEnd])
+    if (shell === undefined || !reads) return undefined
+    return keepAskingForOwner(shell)
+  }, [reads])
+  React.useEffect(() => {
+    if (thread === undefined || seq === undefined) return undefined
+    if (!reads) return undefined
+    const mark = () => {
+      list.markSeen(thread).catch(() => {
+        // The local mark is kept. Only a source write can fail.
+      })
+    }
+    if (shell !== undefined) return whenOwnerInFront(shell, mark)
+    mark()
+    return undefined
+  }, [list, seq, thread, reads])
 }
 
 /**
@@ -313,7 +351,7 @@ function ShellBody() {
   useMarkSeen(openId)
   useOpenThread(openId)
   const fullList = useFullList()
-  const { shrink: shrinkFullList } = fullList
+  const { shrink: shrinkFullList, full: fullListOpen } = fullList
   const closeSheet = React.useCallback(() => setSheetOpen(false), [])
 
   // Another page shrinks the full list: the page opens under it.
@@ -340,12 +378,76 @@ function ShellBody() {
   // The views of the open thread (thread family spec 5.2). A thread with no
   // child thread has only its chat.
   const { view: threadView, show: showThreadView } = useThreadView(openId)
+  const {
+    review,
+    open: openReview,
+    close: closeReview,
+  } = useReviewRoute(openId)
+  const reviewing = review !== null
+  const hasChanges = useThreadChanged(openId)
   const hasViews =
     openId !== undefined &&
     familyChildrenOf(
       snapshot.all.map(({ summary }) => summary),
       openId,
     ).length > 0
+
+  // What the palette does to the open thread. Each command has a row only
+  // while it can run.
+  /**
+   * The thread that the open Rename dialog names, or null while it is closed.
+   * Back can show another thread under the dialog. The dialog then closes, so
+   * a name never goes to a thread that the owner did not pick.
+   */
+  const [renaming, setRenaming] = React.useState<ListThread | null>(null)
+  if (renaming !== null && renaming.summary.id !== openId) setRenaming(null)
+  /** What had the focus before the palette, which is gone at the close. */
+  const renamedFrom = React.useRef<HTMLElement | null>(null)
+  const hasTerminal = useHasTerminal(openId)
+  const { current: editor, openLast: openFolder } = useOpenInEditor(
+    openId ?? "",
+  )
+  // The folder is on this Mac, and only the shell opens it (desktop shell 17).
+  const hasFolder =
+    editor !== undefined &&
+    openThread?.source === HOME &&
+    openThread.summary.place.folder !== undefined
+  const snoozed =
+    openThread !== undefined && isSnoozed(openThread, snapshot.now)
+  const threadCommands = React.useMemo((): PaletteActions => {
+    if (openThread === undefined) return {}
+    const { summary } = openThread
+    const settled = isSettled(summary)
+    const canSettle = !settled && !summary.archived && !inTurn(summary)
+    return {
+      "rename-thread": (from) => {
+        renamedFrom.current = from
+        setRenaming(openThread)
+        return false
+      },
+      ...(hasFolder ? { "open-folder": () => openFolder() } : {}),
+      ...(settled
+        ? { "unsettle-thread": () => void rowActions.unsettle(openThread) }
+        : {}),
+      ...(canSettle
+        ? { "settle-thread": () => void rowActions.settle(openThread) }
+        : {}),
+      ...(snoozed
+        ? { "wake-thread": () => void rowActions.wake(openThread) }
+        : {
+            "snooze-thread": () =>
+              void rowActions.snooze(openThread, "tomorrow"),
+          }),
+      ...(summary.archived
+        ? {
+            "unarchive-thread": () =>
+              void rowActions.archive(openThread, false),
+          }
+        : {
+            "archive-thread": () => void rowActions.archive(openThread, true),
+          }),
+    }
+  }, [openThread, snoozed, hasFolder, openFolder, rowActions, setRenaming])
 
   /** Shows the "Needs you" filter in the sidebar, or in the sheet. */
   const showNeedsYou = React.useCallback(() => {
@@ -451,7 +553,13 @@ function ShellBody() {
         // A held key runs its command once. On a Mac the menu bar owns the
         // key too, and a repeat that the page lets through runs the menu
         // item on each repeat: the page takes the repeat and drops it.
-        if (menuCommandOf(event) !== null || matchesKey(event, "palette")) {
+        if (
+          menuCommandOf(event) !== null ||
+          matchesKey(event, "palette") ||
+          matchesKey(event, "review") ||
+          matchesKey(event, "thread-settle") ||
+          matchesKey(event, "thread-snooze")
+        ) {
           event.preventDefault()
         }
         return
@@ -474,6 +582,26 @@ function ShellBody() {
         runCommand(command)
         return
       }
+      // The same chord opens and closes the review of the open thread.
+      if (matchesKey(event, "review")) {
+        if (!reviewing && !hasChanges) return
+        event.preventDefault()
+        if (layerOpen()) return
+        if (reviewing) closeReview()
+        else openReview()
+        return
+      }
+      // The open thread settles and snoozes from its field too. A second
+      // press takes the thread back, or wakes it. The full list covers the
+      // thread, so its own keys work there.
+      const settles = matchesKey(event, "thread-settle")
+      if (settles || matchesKey(event, "thread-snooze")) {
+        event.preventDefault()
+        if (openThread === undefined || fullListOpen || layerOpen()) return
+        if (settles) void rowActions.toggleSettled(openThread)
+        else void rowActions.toggleSnoozed(openThread)
+        return
+      }
       const key = shortcutKey(event)
       if (key === null) return
       // Esc closes the top layer (spec 5.16). Base UI closes a dialog, a
@@ -485,23 +613,16 @@ function ShellBody() {
         } else if (needsOnly) {
           event.preventDefault()
           setNeedsOnly(false)
+        } else if (reviewing) {
+          event.preventDefault()
+          closeReview()
         }
         return
       }
-      // S snoozes the open thread until tomorrow, and wakes a snoozed one.
-      if (isKey(key, "snooze") && openThread !== undefined) {
-        event.preventDefault()
-        void rowActions.toggleSnoozed(openThread)
-        return
-      }
-      // E settles the open thread, and takes a settled one back.
-      if (isKey(key, "settle") && openThread !== undefined) {
-        event.preventDefault()
-        void rowActions.toggleSettled(openThread)
-        return
-      }
-      // V goes to the next view of the open thread, as its switch does.
-      if (isKey(key, "thread-view-next") && hasViews) {
+      // V goes from Tree or Timeline to the next view of the open thread, as
+      // its switch does. In the chat the field takes the letter, and in the
+      // review V marks the file.
+      if (isKey(key, "thread-view-next") && hasViews && !reviewing) {
         event.preventDefault()
         showThreadView(nextThreadView(threadView))
         return
@@ -521,11 +642,16 @@ function ShellBody() {
     archivedOpen,
     needsOnly,
     openThread,
+    fullListOpen,
     rowActions,
     closeSheet,
     hasViews,
     threadView,
     showThreadView,
+    reviewing,
+    hasChanges,
+    openReview,
+    closeReview,
   ])
 
   const runCommandRef = React.useRef(runCommand)
@@ -604,6 +730,15 @@ function ShellBody() {
       ...(hasProtocolSource()
         ? { "new-thread-no-folder": () => runCommand("new-thread-no-folder") }
         : {}),
+      // The review takes the focus, not the part that the palette covered.
+      ...(hasChanges && !reviewing
+        ? {
+            review: () => {
+              openReview()
+              return reviewFocus
+            },
+          }
+        : {}),
       ...(hasViews
         ? {
             "thread-view-chat": () => showThreadView("chat"),
@@ -612,6 +747,19 @@ function ShellBody() {
             ...(threadView === "chat"
               ? {}
               : { "family-subagents": toggleFamilySubagents }),
+          }
+        : {}),
+      ...threadCommands,
+      ...(hasTerminal && openId !== undefined
+        ? {
+            terminal: () => {
+              runCommand("terminal")
+              // The shown terminal takes the focus. A hidden one that had it
+              // gives it to the composer.
+              if (terminalShows(openId)) return false
+              return (from) =>
+                from?.checkVisibility() === true ? from : terminalField(openId)
+            },
           }
         : {}),
       settings: () => settingsDialog.open(),
@@ -642,10 +790,20 @@ function ShellBody() {
       hasViews,
       threadView,
       showThreadView,
+      hasChanges,
+      reviewing,
+      openReview,
+      threadCommands,
+      hasTerminal,
+      openId,
     ],
   )
   // The runner states (desktop shell spec 5.5). The browser build shows none.
   const runnerSlots = useRunnerSlots()
+  const rowKeys = React.useMemo(
+    () => ({ fullList: fullListOpen, openThread: openId }),
+    [fullListOpen, openId],
+  )
   const sidebarProps = {
     needsOnly,
     onNeedsOnly: setNeedsOnly,
@@ -658,14 +816,14 @@ function ShellBody() {
       foot: <UpdateRow />,
       // The quota of the plan week, beside Settings (settings dialog spec
       // 5.2). Nothing with no sample.
-      quota: <QuotaButton />,
+      quota: <QuotaButton provider={openThread?.summary.provider} />,
       openArchived: () => {
-        paletteActions.archived?.()
+        paletteActions.archived?.(null)
       },
       rowActions: rowMenuOf,
     },
   }
-  return (
+  const body = (
     <OpenGroupContext.Provider value={openGroup}>
       <SidebarSheetContext.Provider value={openSheet}>
         <SidebarHiddenContext.Provider value={hiddenValue}>
@@ -751,7 +909,12 @@ function ShellBody() {
                   {...sidebarProps}
                   slots={{
                     ...sidebarProps.slots,
-                    quota: <QuotaButton onOpen={closeSheet} />,
+                    quota: (
+                      <QuotaButton
+                        provider={openThread?.summary.provider}
+                        onOpen={closeSheet}
+                      />
+                    ),
                   }}
                   onSearch={() => {
                     closeSheet()
@@ -768,18 +931,46 @@ function ShellBody() {
             onOpenChange={setMenuOpen}
             actions={paletteActions}
           />
+          <RenameDialog
+            open={renaming !== null}
+            onOpenChange={(open) => {
+              if (!open) setRenaming(null)
+            }}
+            title={storedNameOf(renaming?.summary ?? {})}
+            onRename={async (title) =>
+              renaming !== null && (await rowActions.rename(renaming, title))
+            }
+            // Back can take the field away with its page, or no field had the
+            // focus. The body then gives the focus to the first button of the
+            // window, and the Enter that was for the dialog presses it.
+            finalFocus={() => {
+              const from = renamedFrom.current
+              return from?.isConnected === true && from !== document.body
+                ? from
+                : false
+            }}
+          />
           <KeyList open={keysOpen} onOpenChange={setKeysOpen} />
           <SettingsDialog />
         </SidebarHiddenContext.Provider>
       </SidebarSheetContext.Provider>
     </OpenGroupContext.Provider>
   )
+  // The review and the full list cover the chat, and Tree and Timeline take
+  // its place.
+  const chatTakesLetters =
+    openId !== undefined && threadView === "chat" && !reviewing && !fullListOpen
+  return (
+    <ChatTakesLetters.Provider value={chatTakesLetters}>
+      <RowKeysContext.Provider value={rowKeys}>{body}</RowKeysContext.Provider>
+    </ChatTakesLetters.Provider>
+  )
 }
 
 /** The sidebar and the page. */
 export function Shell() {
   return (
-    <div className="h-dvh text-sm">
+    <div data-slot="shell" className="h-dvh text-sm">
       <Toaster>
         <ThreadListProvider>
           <ShellBody />

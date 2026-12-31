@@ -1,8 +1,10 @@
 // The family of a thread (thread family spec 5): the parent, its child
 // threads and the subagents of each, from the joined list only. The Tree and
 // the Timeline of the thread page draw it. No log and no read of the runner.
+import { plainTitle } from "../protocol"
 import { formatDuration } from "./duration"
 import { latestLineOf } from "./latest-line"
+import { wasStopped } from "./owner-label"
 import { childThreadsOf } from "./thread-panel"
 import { shownState } from "./threads/band"
 import { titleOf } from "./threads/search"
@@ -11,7 +13,8 @@ import type { ThreadRow } from "./threads/gaps"
 
 /**
  * The state of a part of a family. `stopped` is a subagent that a stop ended,
- * or a thread that has ended: it is over, with no good or bad end.
+ * a thread whose last turn the owner stopped, or a thread that has ended: it
+ * is over, with no good or bad end.
  */
 export type FamilyState =
   | "needs"
@@ -80,7 +83,9 @@ function stateOf(
   if (state === "failed") return "failed"
   if (state === "waiting" || needsYou.has(summary.id)) return "needs"
   if (state === "running") return "working"
-  return state === "ended" ? "stopped" : "finished"
+  return state === "ended" || wasStopped(summary.lastResult)
+    ? "stopped"
+    : "finished"
 }
 
 function threadOf(
@@ -93,22 +98,26 @@ function threadOf(
   const list = summary.subagents?.list ?? []
   // Only such a thread has a turn, so only its clock goes on.
   const live = summary.state === "running" || summary.state === "waiting"
-  const lastAt = summary.lastAt ?? summary.firstAt ?? null
+  // The next start of the runner writes the end of a cut turn, and that entry
+  // moves `lastAt`. The time that the runner was off is no work.
+  const endedAt = live
+    ? null
+    : (summary.lastResult?.cutAt ?? summary.lastAt ?? summary.firstAt ?? null)
   return {
     key: summary.id,
     kind,
     title,
     state: stateOf(summary, needsYou, now),
     startedAt: summary.firstAt ?? null,
-    endedAt: live ? null : lastAt,
+    endedAt,
     thread: summary.id,
-    ask: summary.state === "waiting" ? latestLineOf(summary.latestEvent) : "",
+    ask: summary.state === "waiting" ? latestLineOf(summary) : "",
     pullRequests: summary.pullRequests,
     place: summary.place,
     subagents: list.map((each) => ({
       key: `${summary.id} ${each.id}`,
       kind: "subagent",
-      title: each.title ?? "Subagent",
+      title: plainTitle(each.title) ?? "Subagent",
       state:
         each.endedAt === undefined
           ? // A runner that stopped leaves its subagents with no end.
@@ -121,7 +130,7 @@ function threadOf(
               ? "stopped"
               : "finished",
       startedAt: each.startedAt,
-      endedAt: each.endedAt ?? (live ? null : lastAt),
+      endedAt: each.endedAt ?? endedAt,
       thread: summary.id,
       seq: each.seq,
       of: title,

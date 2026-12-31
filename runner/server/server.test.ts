@@ -3,6 +3,7 @@
 // a socket there, and talks to it with `fetch` and `unix`, as the app does.
 import {
   fileAnswerSchema,
+  fileDiffSchema,
   firstGap,
   PROTOCOL_VERSION,
   searchAnswerSchema,
@@ -31,7 +32,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 
 import { runDevice, runPair, runPhone } from "../access/cli"
 import { keepAwakeOnPower } from "../awake/fake"
@@ -1105,13 +1106,46 @@ describe("the log search", () => {
           .hits.map((hit) => hit.thread),
       ).toEqual([thread])
     }
-    // A NUL reached SQLite and answered 500. Blank ends and code points
-    // count as the palette counts them.
-    for (const q of ["NE", "x".repeat(201), "ab\0", "  ab  ", "😀😀"]) {
+    // A NUL reached SQLite and answered 500. Blank ends do not count.
+    for (const q of ["", "   ", "x".repeat(201), "ab\0"]) {
       const refused = await search(q)
       expect(refused.status).toBe(400)
       expect(await refused.json()).toMatchObject({ code: "query_invalid" })
     }
+  })
+
+  // The bug: an archived thread was not found by its own title, and a hit of
+  // one named a thread that the reader did not hold.
+  test("the answer carries each archived thread that a title or a message finds", async () => {
+    const h = harness()
+    const thread = crypto.randomUUID()
+    await h.post(
+      `/v1/threads/${thread}/commands`,
+      create(thread, "Write the flag parser."),
+    )
+    await waitFor(
+      () => h.core.threads().find((one) => one.id === thread)?.state === "idle",
+      "the first turn",
+    )
+    await h.post(`/v1/threads/${thread}/commands`, {
+      type: "thread.update",
+      id: crypto.randomUUID(),
+      thread,
+      title: "Command line",
+      archived: true,
+    })
+    const search = async (q: string) => {
+      const found = await h.get(`/v1/search?${new URLSearchParams({ q })}`)
+      const { hits, archived } = searchAnswerSchema.parse(await found.json())
+      return [
+        hits.map((hit) => hit.thread),
+        archived?.map((summary) => summary.id),
+      ]
+    }
+    expect(await search("command")).toEqual([[], [thread]])
+    // One letter finds titles only.
+    expect(await search("c")).toEqual([[], [thread]])
+    expect(await search("parser")).toEqual([[thread], [thread]])
   })
 })
 
@@ -1137,6 +1171,16 @@ describe("the settings path", () => {
     expect(await answer.json()).toMatchObject({ keepAwake: "off" })
     expect(power.held()).toBe(false)
   })
+})
+
+// The bug: a machine with an agent at work says that it runs nothing.
+test("a turn that runs is missing in the numbers of the machine", async () => {
+  const h = harness()
+  h.hold = true
+  const thread = crypto.randomUUID()
+  await h.post(`/v1/threads/${thread}/commands`, create(thread, "a"))
+  await h.drivers[0]?.held()
+  expect(await (await h.get("/v1/machine")).json()).toMatchObject({ runs: 1 })
 })
 
 // Thread protocol issue 09: the seen mark (spec 5.16).
@@ -1579,11 +1623,14 @@ describe("the terminals of a thread", () => {
 // folder with no trust mark must give nothing, and a trusted one gives what
 // the first message there can name.
 describe("the composer of a folder with no thread yet", () => {
-  test("only a trusted folder gives its files and its slash commands", async () => {
+  test("only a trusted folder gives its files, its slash commands and its branch", async () => {
     const h = harness()
     const place = mkdtempSync(join(markableTempdir(), "runner-server-place-"))
     cleanups.push(() => rmSync(place, { recursive: true, force: true }))
     writeFileSync(join(place, "notes.md"), "n")
+    Bun.spawnSync(["git", "init", "--quiet", "--initial-branch=main"], {
+      cwd: place,
+    })
     const folder = encodeURIComponent(place)
     const files = async () =>
       (await h.get(`/v1/folder-files?folder=${folder}&q=no`)).json()
@@ -1591,9 +1638,13 @@ describe("the composer of a folder with no thread yet", () => {
       (
         await h.get(`/v1/folder-commands?provider=claude&folder=${folder}`)
       ).json()
+    const branch = async () =>
+      (await h.get(`/v1/folder-branch?folder=${folder}`)).json()
     expect(await files()).toEqual({ files: [], truncated: false })
+    expect(await branch()).toEqual({ branch: null })
 
     await h.core.repositories.add(place, true)
+    expect(await branch()).toMatchObject({ branch: { current: "main" } })
     expect(await files()).toEqual({
       files: [{ path: "notes.md", kind: "file" }],
       truncated: false,
@@ -1661,6 +1712,87 @@ describe("the file list", () => {
     const answer = await h.get(`/v1/threads/${crypto.randomUUID()}/files?q=a`)
     expect(answer.status).toBe(404)
     expect(await answer.json()).toMatchObject({ code: "thread_unknown" })
+  })
+})
+
+describe("the diff of a changed file", () => {
+  /** A thread in a repository with an edit, a new file and a clean file. */
+  async function place(h: Harness) {
+    // A trust mark refuses a folder in the temp folder (runner spec 5.11).
+    const folder = mkdtempSync(join(markableTempdir(), "runner-server-place-"))
+    cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
+    const git = (...args: string[]) => {
+      const run = Bun.spawnSync(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+        { cwd: folder },
+      )
+      if (run.exitCode !== 0) throw new Error(run.stderr.toString())
+    }
+    git("init", "--quiet")
+    writeFileSync(join(folder, "edit.txt"), "one\ntwo\n")
+    writeFileSync(join(folder, "same.txt"), "same\n")
+    git("add", "-A")
+    git("commit", "--quiet", "-m", "start")
+    writeFileSync(join(folder, "edit.txt"), "one\n2\n")
+    writeFileSync(join(folder, "new.txt"), "hello\n")
+    await h.core.repositories.add(folder, true)
+    const thread = crypto.randomUUID()
+    const made = await h.post(`/v1/threads/${thread}/commands`, {
+      ...create(thread, "a"),
+      place: { folder },
+    })
+    expect(await made.json()).toMatchObject({ state: "accepted" })
+    const diff = (path: string, view = "uncommitted") =>
+      h.get(
+        `/v1/threads/${thread}/diff?view=${view}&path=${encodeURIComponent(path)}`,
+      )
+    return { folder, diff }
+  }
+
+  test("a new file that git does not track yet shows no diff", async () => {
+    const { diff } = await place(harness())
+    const answer = await diff("new.txt")
+    expect(answer.status).toBe(200)
+    expect(fileDiffSchema.parse(await answer.json())).toMatchObject({
+      path: "new.txt",
+      state: "text",
+      diff: "@@ -0,0 +1 @@\n+hello\n",
+      cut: false,
+    })
+  })
+
+  test("a review request reads a file outside the thread's folder", async () => {
+    const { folder, diff } = await place(harness())
+    const beside = `${folder}-beside.txt`
+    writeFileSync(beside, "secret\n")
+    cleanups.push(() => rmSync(beside, { force: true }))
+
+    for (const path of [
+      `../${basename(beside)}`,
+      beside,
+      join(folder, "edit.txt"),
+      "same.txt",
+    ]) {
+      const answer = await diff(path)
+      expect(answer.status).toBe(404)
+      expect(await answer.json()).toMatchObject({ code: "file_unknown" })
+    }
+    const view = await diff("edit.txt", "all")
+    expect(view.status).toBe(400)
+    expect(await view.json()).toMatchObject({ code: "query_invalid" })
+  })
+
+  test("a failed diff read ends the runner", async () => {
+    const h = harness()
+    const { folder, diff } = await place(h)
+    writeFileSync(join(folder, ".git/index"), "no index")
+
+    const failed = await diff("edit.txt")
+    expect(failed.status).toBe(503)
+    expect(await failed.json()).toMatchObject({ code: "diff_failed" })
+
+    rmSync(join(folder, ".git/index"))
+    expect((await h.get("/v1/threads")).status).toBe(200)
   })
 })
 

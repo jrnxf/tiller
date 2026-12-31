@@ -23,10 +23,13 @@ function DrawerContent({
   className: given,
   children,
   backdrop = true,
+  stands = false,
   ...props
 }: DrawerPrimitive.Popup.Props & {
   /** False for a sheet that keeps the page above it in view and in reach. */
   backdrop?: boolean
+  /** True for a sheet that was on the page before: it opens with no motion. */
+  stands?: boolean
 }) {
   // With no backdrop, an edge keeps the sheet apart from the page under it,
   // also in the dark theme, where the shadow does not show.
@@ -47,6 +50,13 @@ function DrawerContent({
           data-slot="drawer-content"
           className={cn(
             "pointer-events-auto relative flex max-h-[85dvh] w-full [transform:translateY(var(--drawer-swipe-movement-y,0px))] flex-col rounded-t-[14px] bg-background text-sm text-foreground shadow-[0_-10px_30px_-10px_rgb(0_0_0/0.3)] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] outline-none data-ending-style:[transform:translateY(100%)] data-ending-style:duration-[calc(var(--drawer-swipe-strength,1)*300ms)] data-starting-style:[transform:translateY(100%)] data-swiping:duration-0",
+            // With reduced motion the sheet fades in its place. It still
+            // follows the finger. The fade waits for `data-closed`: at the
+            // release of a swipe the drawer has the ending style before its
+            // owner closes it, or keeps it open.
+            "motion-reduce:transition-opacity motion-reduce:data-ending-style:[transform:translateY(var(--drawer-swipe-movement-y,0px))] motion-reduce:data-ending-style:duration-200 motion-reduce:data-starting-style:[transform:none] motion-reduce:data-starting-style:opacity-0 motion-reduce:data-closed:opacity-0",
+            stands &&
+              "data-starting-style:[transform:none] motion-reduce:data-starting-style:opacity-100",
             className,
           )}
           {...props}

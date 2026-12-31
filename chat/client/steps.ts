@@ -3,12 +3,19 @@
 // of a diff with the line numbers of the new file. The run view picks a
 // block from the output format of the tool, never from its name. No React
 // and no DOM, so `bun test` covers it.
-import { toolArgument, type Json } from "../protocol"
-import { callPhase, type ApiJsonObject, type StreamStep } from "./run-stream"
+import {
+  cdFolder,
+  commandOf,
+  plainText,
+  stripCd,
+  toolArgument,
+  type Json,
+} from "../protocol"
+import { callPhase, type StreamStep } from "./run-stream"
 
-// The summary of a thread picks its argument with the same function
-// (protocol spec 5.17), so it lives in the protocol.
-export { toolArgument }
+// The summary of a thread picks its argument and its verb with the same
+// functions (protocol spec 5.17), so they live in the protocol.
+export { cdFolder, commandOf, stripCd, toolArgument }
 
 /* ------------------------------------------------------------------
    The terminal block
@@ -36,6 +43,8 @@ export type TerminalEnd =
 export type TerminalCut =
   /** A live output over the cap of the page: its start is gone. */
   | { at: "start" }
+  /** No output came with the end of the command, so no one knows it. */
+  | { at: "all" }
   /**
    * A result over the cap of the model: its middle is gone. `log` is the
    * file with the full output. The counts are the characters that the model
@@ -56,40 +65,10 @@ export type TerminalView = {
   /** The part after the cut of a result. */
   tail: string | null
   cut: TerminalCut | null
+  /** True when the output stands still, though the command runs. */
+  stands?: boolean
   /** The output as the model got it, for the copy button. */
   text: string
-}
-
-/**
- * The command of a call with a terminal block: the `command` field of its
- * input, else its first plain value.
- */
-export function commandOf(input: ApiJsonObject | null): string {
-  const command = input?.command
-  return typeof command === "string" ? command : toolArgument(input)
-}
-
-// A bare folder does not start with a quote, so the open quote of a folder
-// that is still being written is not one.
-const CD_PREFIX = /^\s*cd\s+("[^"]*"|'[^']*'|[^\s;&|"'][^\s;&|]*)\s*(?:;|&&)\s*/
-
-/**
- * The command without the `cd <folder>;` or `cd <folder> &&` in front of
- * it, as each command of the agent starts in its repository.
- */
-export function stripCd(command: string): string {
-  let rest = command
-  for (;;) {
-    const next = rest.replace(CD_PREFIX, "")
-    if (next === rest) return rest
-    rest = next
-  }
-}
-
-/** The folder of the first `cd` of a command, or null. */
-export function cdFolder(command: string): string | null {
-  const match = CD_PREFIX.exec(command)
-  return match?.[1]?.replace(/^["']|["']$/g, "") ?? null
 }
 
 /**
@@ -165,24 +144,34 @@ function resultParts(text: string): { end: TerminalEnd; output: string } {
 // An output ends with a line end. The block needs no empty last line.
 const withoutLineEnd = (text: string) => text.replace(/\n$/, "")
 
+// How a call with no result ended. A dropped call says nothing: Codex can end
+// its turn while the command goes on.
+const liveEnds: Partial<Record<StreamStep["status"], "running" | "stopped">> = {
+  running: "running",
+  stopped: "stopped",
+}
+
 /** The terminal block of a tool step: live while it runs, then its result. */
 export function terminalView(step: StreamStep): TerminalView {
   const command = stripCd(commandOf(step.input))
   if (step.output === null) {
-    const live = step.liveOutput ?? ""
-    const capped = step.liveCut
-    // The cap can fall in the middle of a line. That line is left out.
-    const text = capped ? live.slice(live.indexOf("\n") + 1) : live
+    const text = step.liveOutput ?? ""
+    // The thread keeps no live output. A command that ended with no result, as
+    // in a turn that failed, can have printed some: it does not say "(no
+    // output)" after a reload. One that never started printed nothing.
+    const lost =
+      text === "" && step.status !== "running" && step.callStartedAt !== null
     return {
       command,
-      end: { kind: step.status === "running" ? "running" : "stopped" },
+      end: { kind: liveEnds[step.status] ?? "unknown" },
       head: withoutLineEnd(text),
       tail: null,
-      cut: capped ? { at: "start" } : null,
+      cut: lost ? { at: "all" } : step.liveCut ? { at: "start" } : null,
+      stands: step.status === "running" && step.liveLast === true,
       text,
     }
   }
-  const { end, output } = resultParts(step.output)
+  const { end, output } = resultParts(plainText(step.output))
   const cut = cutLine.exec(output)
   if (cut === null) {
     return {

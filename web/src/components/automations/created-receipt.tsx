@@ -1,10 +1,7 @@
 // The receipt under the sentence field (automations spec 5.15): what the
 // preview turns into after the create. The parts are those of the receipt of
 // a thread. The state is live, so a pause from the list shows here too.
-import {
-  repositoryLabel,
-  type AutomationReceipt,
-} from "@jrnxf/tiller/chat/client"
+import { type AutomationReceipt } from "@jrnxf/tiller/chat/client"
 import { Link } from "@tanstack/react-router"
 import {
   BellIcon,
@@ -39,8 +36,9 @@ import {
   whenWords,
   zoneOf,
 } from "@/api/receipt-view"
+import { usePlaceName } from "@/app/thread-list"
 import { Button } from "@/components/ui/button"
-import { useMinute } from "@/hooks/use-minute"
+import { useNearClock } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
@@ -72,8 +70,9 @@ export function CreatedReceipt({
   away: boolean
   onDismiss: () => void
 }) {
+  const placeName = usePlaceName()
   const { id, name, state, place } = automation
-  const now = useMinute()
+  const now = useNearClock(automation.next)
   const reminder = automation.kind === "reminder"
   const paused = state === "paused"
   const next = nextTimes(automation.next, zoneOf(automation), now)
@@ -83,6 +82,7 @@ export function CreatedReceipt({
   const facts = factsOf(entryOf(made), made, {
     thread: undefined,
     runner: () => machine,
+    place: placeName,
   })
   const error = acts.errors.get(id)
   // Pause leaves with its answer, and Resume comes at another place. The focus
@@ -106,8 +106,8 @@ export function CreatedReceipt({
         : paused
           ? "No run starts while it is paused."
           : reminder
-            ? "A push. No model runs."
-            : "You get a push when a run waits on you.")
+            ? "An alert. No model runs."
+            : "You get an alert when a run waits on you.")
   const press = (what: PageAct) => ({
     disabled:
       away ||
@@ -120,8 +120,9 @@ export function CreatedReceipt({
     },
   })
   return (
+    // The page says "Created" in a live element of its own: the count in here
+    // moves each second, and a live card would be read again each time.
     <div
-      role="status"
       data-panel="created-automation"
       className="@container/receipt animate-in duration-200 ease-out-strong fade-in-0"
     >
@@ -133,7 +134,7 @@ export function CreatedReceipt({
           name={name}
           kind={automation.kind}
           repository={place?.repository}
-          label={reminder ? null : repositoryLabel(place ?? undefined)}
+          label={reminder ? null : placeName(place)}
           state={
             paused ? (
               "Paused"

@@ -11,7 +11,6 @@ import { Meter } from "@/components/chat/meter"
 import { PageHeader, SectionLabel } from "@/components/page"
 import { Skeleton } from "@/components/ui/skeleton"
 import { WorkspaceColumn } from "@/components/workspace/parts"
-import { useMinute } from "@/hooks/use-minute"
 import { cn } from "@/lib/utils"
 
 /** The parts of a meter card. The skeleton uses them too. */
@@ -26,13 +25,7 @@ const meterBox = {
 /** The grid of the meters: a provider has two windows. */
 const meterGrid = "mt-1 grid gap-3 sm:grid-cols-2"
 
-/**
- * The inset of the label and the lines: the border and the padding of a
- * meter card, so their text lines up with the card text.
- */
-const inset = "px-3.75"
-
-const line = cn(inset, "mt-1 text-ui leading-5 text-muted-foreground")
+const line = "mt-1 text-ui leading-5 text-muted-foreground"
 
 /** The words of the section. */
 const wordsOf = (machine: OwnMachine, others: boolean) => ({
@@ -71,23 +64,20 @@ function MetersSkeleton() {
 
 /**
  * Each current plan window of each provider, with its use and its reset time.
- * Claude gives its windows only after its first turn since the runner
- * started, so the section may be empty. A number that is not live is pale and
+ * Claude gives its windows only with a turn, so before its first one the
+ * section may be empty. A number that is not live is pale and
  * says how old it is.
  */
 function PlanLimitsSection() {
-  const { limits, failed } = usePlanUsageRead()
+  const { limits, failed, now } = usePlanUsageRead()
   const providers = useMacProviders()
   const words = wordsOf(useOwnMachine(), useOtherMachines().length > 0)
-  const now = useMinute()
   const meters = limits === undefined ? null : limitMeters(limits, now)
   const signIn =
     meters !== null && !failed && codexSignInLine(providers, meters)
   return (
     <section data-panel="plan-limits" aria-busy={meters === null || undefined}>
-      <div className={cn("flex h-7 items-center", inset)}>
-        <SectionLabel>{words.label}</SectionLabel>
-      </div>
+      <SectionLabel className="mb-2">{words.label}</SectionLabel>
       {meters === null ? (
         <MetersSkeleton />
       ) : failed ? (
@@ -114,7 +104,10 @@ function PlanLimitsSection() {
                       : meter.age !== null && "text-muted-foreground",
                   )}
                 >
-                  {meter.percent}%
+                  {meter.percent}%{" "}
+                  <span className="text-sm font-normal tracking-normal text-muted-foreground">
+                    used
+                  </span>
                 </span>
                 {meter.age !== null && (
                   <span
@@ -127,7 +120,7 @@ function PlanLimitsSection() {
               </div>
               <Meter
                 value={meter.percent}
-                label={meter.title}
+                label={`${meter.title}, percent used`}
                 className={cn(
                   meterBox.meter,
                   meter.age !== null && "opacity-50",

@@ -53,6 +53,20 @@ export function openRun({ lastRun }: Automation): AutomationRun | null {
     : null
 }
 
+/** Each time that the words of a view count from: see `useNearClock`. */
+export const timesOf = (automation: Automation): (number | null)[] => [
+  ...automation.next,
+  ...(automation.lastRun === null ? [] : runTimesOf(automation.lastRun)),
+  automation.noteAt,
+]
+
+export const runTimesOf = (run: AutomationRun): (number | null)[] => [
+  run.dueAt,
+  run.startedAt,
+  run.endedAt,
+  run.waitsSince,
+]
+
 export type HeadLine = {
   state: string
   attention: boolean
@@ -80,29 +94,40 @@ export function headLine(automation: Automation, now: number): HeadLine {
   if (automation.state === "ended") return plain("Ended")
   if (isEvent(automation)) return plain("Active", "On event")
   const next = nextTimes(automation.next, zoneOf(automation), now)
-  return next === null
-    ? plain("Active")
-    : plain("Active", `Next ${inSentence(next.time)}`, next.until)
+  return next === null ? plain("Active") : plain("Active", `Next ${next.until}`)
 }
 
+/** Some browsers put a narrow space before AM and PM, others a plain one. */
+const plainSpaces = (text: string): string => text.replaceAll("\u202F", " ")
+
 /**
- * The next times, each with only what the one before does not say: "Today,
- * 12:00 PM", "2:00 PM", "4:00 PM", or "Tomorrow, 9:00 AM", "Tue, Dec 29".
+ * The next times, each with only what the rule and the one before do not say:
+ * "Today, 12:00 PM", "2:00 PM", "4:00 PM". Where the words of the rule name
+ * the one hour of all of them, they show the day: "Tomorrow", "Tue, Dec 29".
  */
 export function nextChips(
   times: readonly number[],
   timeZone: string,
   now: number,
+  rule: string,
 ): { at: number; text: string }[] {
   const ahead = times.filter((at) => at > now)
-  const oneClock = new Set(ahead.map((at) => clockOf(at, timeZone))).size === 1
+  const clocks = [...new Set(ahead.map((at) => clockOf(at, timeZone)))]
+  // The space keeps "2:30 AM" out of "12:30 AM".
+  const ruleSaysClock =
+    ahead.length > 1 &&
+    clocks.length === 1 &&
+    clocks.every((clock) =>
+      ` ${plainSpaces(rule)}`.includes(` ${plainSpaces(clock)}`),
+    )
   return ahead.map((at, index) => {
     const before = ahead[index - 1]
     const day = longDay(at, now, timeZone)
     const clock = clockOf(at, timeZone)
-    if (before === undefined) return { at, text: `${day}, ${clock}` }
-    if (longDay(before, now, timeZone) === day) return { at, text: clock }
-    return { at, text: oneClock ? day : `${day}, ${clock}` }
+    if (ruleSaysClock) return { at, text: day }
+    return before !== undefined && longDay(before, now, timeZone) === day
+      ? { at, text: clock }
+      : { at, text: `${day}, ${clock}` }
   })
 }
 
@@ -246,7 +271,7 @@ export type HistoryRow = {
   passed: boolean
   /** "4 times", for a row that holds more than one due time. */
   times: string | null
-  /** What happened, in one line. Null for a push of a reminder. */
+  /** What happened, in one line. Null for an alert of a reminder. */
   detail: string | null
   /** What the owner can do about a failure. */
   todo: string | null
@@ -341,8 +366,7 @@ export function historyRow(
           ...base,
           state: "Working",
           tone: "plain",
-          // The page clock is slow, and the shortest age is a minute.
-          took: now - startedAt < MINUTE ? null : ageWords(now - startedAt),
+          took: ageWords(now - startedAt),
           detail: "The agent works on it now.",
         }
   }
@@ -390,7 +414,7 @@ export function historyRow(
           "No run started.",
       }
     default:
-      // A push of a reminder is no run, and it takes no time.
+      // An alert of a reminder is no run, and it takes no time.
       return names.kind === "reminder" && outcome === "ran"
         ? { ...base, state: "Sent", tone: "plain", detail: run.detail }
         : {

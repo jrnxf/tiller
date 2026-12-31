@@ -5,10 +5,7 @@
 //
 // The view model is `web/src/api/receipt-view.ts`. The live state comes from
 // `./thread-automations`, which reads it once for the thread.
-import {
-  repositoryLabel,
-  type AutomationReceipt,
-} from "@jrnxf/tiller/chat/client"
+import { type AutomationReceipt } from "@jrnxf/tiller/chat/client"
 import { Link } from "@tanstack/react-router"
 import {
   BellIcon,
@@ -56,10 +53,11 @@ import {
   type Fact,
   type ShownFields,
 } from "@/api/receipt-view"
+import { usePlaceName } from "@/app/thread-list"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useClockValue } from "@/lib/clock"
+import { useClockValue, useNearClock } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
 import type { LiveState, ThreadAutomations } from "./thread-automations"
@@ -76,13 +74,8 @@ const ResumeNext = React.lazy(() =>
   import("./resume-next").then((module) => ({ default: module.ResumeNext })),
 )
 
-const MINUTE = 60_000
 /** A receipt this new came while the thread was open. */
 const NEW_MS = 10_000
-
-/** The start of the minute, so a card draws again once a minute. */
-const useMinute = () =>
-  useClockValue((now) => Math.floor(now / MINUTE)) * MINUTE
 
 /** Each receipt of a turn, in the place of its tool step. */
 export function Receipts({
@@ -378,9 +371,11 @@ function AutomationCard(card: CardProps) {
   const { receipt, shown, automations, loading, error } = card
   const wait = loading ? null : waitOf(shown)
   const problem = useProblemLine(card)
+  const placeName = usePlaceName()
   const facts = factsOf(receipt, shown, {
     thread: automations.threadId,
     runner: automations.runnerName,
+    place: placeName,
   })
   const here = wait !== null && wait.thread === automations.threadId
   const line = error ?? problem
@@ -392,14 +387,14 @@ function AutomationCard(card: CardProps) {
         : "The question is in the thread of the run."
       : shown.state === "paused"
         ? "No run starts while it is paused."
-        : "You get a push when a run waits on you.")
+        : "You get an alert when a run waits on you.")
   return (
     <ReceiptFrame loading={loading}>
       <ReceiptHead
         icon={shown.state === "paused" ? PauseIcon : triggerIcon(shown)}
         name={shown.name}
         repository={shown.place?.repository}
-        label={repositoryLabel(shown.place ?? undefined)}
+        label={placeName(shown.place)}
         state={
           wait === null
             ? (STATE_WORDS[shown.state] ?? shown.state)
@@ -491,16 +486,18 @@ function ReminderCard(card: CardProps) {
   const paused = shown.state === "paused"
   const problem = useProblemLine(card)
   const line = error ?? problem
+  const placeName = usePlaceName()
   const facts = factsOf(receipt, shown, {
     thread: automations.threadId,
     runner: automations.runnerName,
+    place: placeName,
   })
   const where =
     shown.thread === null
-      ? "A push"
+      ? "An alert"
       : shown.thread === automations.threadId
-        ? "A line here, and a push"
-        : "A line in another thread, and a push"
+        ? "A line here, and an alert"
+        : "A line in another thread, and an alert"
   return (
     <ReminderFrame loading={loading}>
       <ReminderHead
@@ -552,7 +549,7 @@ function ReminderCard(card: CardProps) {
 /** The When line and the Next line. */
 function Times({ card, waits }: { card: CardProps; waits: boolean }) {
   const { receipt, shown, automations, loading } = card
-  const now = useMinute()
+  const now = useNearClock(shown.next)
   const old = oldTimes(receipt, shown)
   const zone = zoneOf(shown)
   const next = nextTimes(shown.next, zone, now)
@@ -785,7 +782,7 @@ function EditorSkeleton({ automation }: { automation: ShownFields }) {
         icon={PencilIcon}
         name={automation.name}
         repository={automation.place?.repository}
-        label={repositoryLabel(automation.place ?? undefined)}
+        label={usePlaceName()(automation.place)}
         kind={automation.kind}
         state="Editing"
       />

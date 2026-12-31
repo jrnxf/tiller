@@ -100,7 +100,11 @@ export type FormData = Pick<FormView, "base" | "runners" | "device"> & {
   reader: string | null
   /** The folders and the providers of a runner. */
   placesOf: (runner: string | null) => PlaceOption[]
-  providersOf: (runner: string | null) => FormView["providers"]
+  /** `place`: the default model differs by folder. */
+  providersOf: (
+    runner: string | null,
+    place: ThreadPlace | null,
+  ) => FormView["providers"]
   /** The runner told its providers. For another machine, its threads tell some. */
   knowsProviders: (runner: string) => boolean
 }
@@ -261,7 +265,7 @@ export function AutomationForm({
   const names: FormView["names"] = {
     ...data.names,
     model: (provider, model) =>
-      modelWords(data.providersOf(base.runner), provider, model),
+      modelWords(data.providersOf(base.runner, base.place), provider, model),
   }
   const [tried, setTried] = React.useState(false)
   const [busy, setBusy] = React.useState<"save" | "delete" | null>(null)
@@ -297,7 +301,7 @@ export function AutomationForm({
   const values = valuesOf(base, form, settings, now, edit)
   const found = problemsOf(values, settings, edit ? base : null, now)
   const places = data.placesOf(values.runner)
-  const providers = data.providersOf(values.runner)
+  const providers = data.providersOf(values.runner, values.place)
   // An automation that exists keeps its model until the owner moves it.
   const moves =
     !edit ||
@@ -417,7 +421,7 @@ export function AutomationForm({
   })
   const [reader, setReader] = React.useState(readerOf)
   const kind = data
-    .providersOf(noAgent ? data.reader : base.runner)
+    .providersOf(noAgent ? data.reader : base.runner, base.place)
     .find((one) => one.id === reader.provider)?.kind
   // A runner that is not on this Mac lists only what its threads used.
   const { provider } = reader
@@ -516,6 +520,7 @@ export function AutomationForm({
       id: "automation-form-cancel",
       title: edit ? "Your changes are gone" : "The automation is not saved",
       timeout: 8_000,
+      data: { undo: true },
       actionProps: {
         children: "Undo",
         onClick: () => {
@@ -551,6 +556,7 @@ export function AutomationForm({
       id: `automation-deleted-${id}`,
       title: `Deleted “${base.name}”`,
       timeout: 8_000,
+      data: { undo: true },
       actionProps: {
         children: "Undo",
         onClick: () => {
@@ -575,6 +581,7 @@ export function AutomationForm({
   // The save and the form of a gap are one act here: both check each field.
   const trySave = () => void save().catch(() => {})
   const field = useSentenceDraft({
+    placeName: names.place,
     defaults,
     limits: settings.limits,
     read: (text, signal) =>
@@ -654,6 +661,7 @@ export function AutomationForm({
       : previewOf(withHome(draft, values.home), defaults, {
           now: new Date(now),
           limits: settings.limits,
+          placeName: names.place,
         }).notes.flatMap((note) => {
           const at: FormField | null =
             note.field === "trigger" ? "schedule" : note.field

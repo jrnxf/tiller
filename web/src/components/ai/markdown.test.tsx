@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 
-import { MarkdownText } from "./markdown"
+import { DiagramContext, MarkdownText } from "./markdown"
 
 // A code block shows its text in parts of 50 lines, each part a block.
 const parts = /<span class="block">([^<]*)<\/span>/g
@@ -40,6 +40,47 @@ describe("MarkdownText", () => {
     expect(html).toContain('<a href="../x"')
     // Raw HTML stays text.
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;")
+  })
+
+  // The bug: a Mermaid block that is still streaming draws a broken diagram,
+  // or a closed one stays code in one of the ways that the text renders.
+  test("only a closed Mermaid block is a diagram", () => {
+    const codes = (text: string, props: { static?: boolean } = {}) => {
+      const seen: string[] = []
+      renderToStaticMarkup(
+        <DiagramContext
+          value={(code) => {
+            seen.push(code)
+            return null
+          }}
+        >
+          <MarkdownText text={text} streaming={!props.static} {...props} />
+        </DiagramContext>,
+      )
+      return seen
+    }
+    const code = "flowchart LR\n  A --> B"
+    const listed = "- one\n\n  ```mermaid\n  flowchart LR\n    A --> B\n"
+    const quoted = "> ```mermaid\n> flowchart LR\n>   A --> B\n"
+    for (const whole of [false, true]) {
+      const read = (text: string) => codes(text, { static: whole })
+      expect(read(`Text\n\n\`\`\`mermaid\n${code}\n\`\`\`\n\nMore`)).toEqual([
+        code,
+      ])
+      expect(read(`~~~~ Mermaid\n${code}\n~~~~`)).toEqual([code])
+      expect(read(`${listed}  \`\`\`\n`)).toEqual([code])
+      expect(read(`${quoted}> \`\`\`\n`)).toEqual([code])
+      // Open, or closed by a shorter fence or by another mark.
+      expect(read(`\`\`\`mermaid\n${code}`)).toEqual([])
+      expect(read(`\`\`\`mermaid\n${code}\n\`\``)).toEqual([])
+      expect(read(`\`\`\`\`mermaid\n${code}\n\`\`\``)).toEqual([])
+      expect(read(`\`\`\`mermaid\n${code}\n~~~`)).toEqual([])
+      expect(read(listed)).toEqual([])
+      expect(read(quoted)).toEqual([])
+      // Another language, and no code at all.
+      expect(read(`\`\`\`mermaidish\n${code}\n\`\`\``)).toEqual([])
+      expect(read("```mermaid\n\n```")).toEqual([])
+    }
   })
 
   // The bug: the caret of a streaming reply shows in the wrong place, or

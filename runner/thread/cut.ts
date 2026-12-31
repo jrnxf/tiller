@@ -358,19 +358,25 @@ export function cutEvent<T extends { type: string }>(
  */
 export const MAX_DEPTH = 1000
 
+const nests = (value: unknown) => value !== null && typeof value === "object"
+
 /**
- * Whether the value nests objects and arrays more than `MAX_DEPTH` levels
- * deep. It walks with its own stack and stops at the first level over, so a
- * value of any depth costs at most `MAX_DEPTH` steps down one branch. A
- * cycle is too deep too.
+ * Whether the value nests objects and arrays more than `max` levels deep.
+ * It walks with its own stack and stops at the first level over, so a
+ * value of any depth costs at most `max` steps down one branch. A cycle is
+ * too deep too.
  */
-export function tooDeep(value: unknown): boolean {
-  const stack: { value: unknown; level: number }[] = [{ value, level: 1 }]
+export function tooDeep(value: unknown, max = MAX_DEPTH): boolean {
+  // Only what nests goes on the stack: a list of 500,000 numbers took 180ms.
+  const stack = nests(value) ? [{ value, level: 1 }] : []
   for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
-    if (next.value === null || typeof next.value !== "object") continue
-    if (next.level > MAX_DEPTH) return true
-    for (const child of Object.values(next.value)) {
-      stack.push({ value: child, level: next.level + 1 })
+    if (next.level > max) return true
+    const level = next.level + 1
+    const { value: parent } = next
+    for (const child of Array.isArray(parent)
+      ? parent
+      : Object.values(parent as object)) {
+      if (nests(child)) stack.push({ value: child, level })
     }
   }
   return false
@@ -390,6 +396,11 @@ export function writable(value: unknown): boolean {
   } catch {
     return false
   }
+}
+
+/** Why the runner denied a call whose input is not `writable`. */
+export function unwritableCall(toolName: string): string {
+  return `The runner denied this ${toolName} call, and the owner did not see it: its input nests more than ${MAX_DEPTH} levels or is not JSON, so the runner cannot store it.`
 }
 
 /**

@@ -99,7 +99,25 @@ const refusalOf = (row: OutboxRow) =>
  * one can say that the machine does not have it.
  */
 export function outboxDelivery(row: OutboxRow, machine: string): Delivery {
+  const loss = lossOf(row)
   return row.starts === 0
-    ? { kind: "waiting", text: `Waiting for ${machine}`, since: row.at }
-    : { kind: "sent", text: `Sent to ${machine}, no answer yet` }
+    ? { kind: "waiting", text: `Waiting for ${machine}${loss}`, since: row.at }
+    : { kind: "sent", text: `Sent to ${machine}, no answer yet${loss}` }
 }
+
+/**
+ * What a line about a row that waits adds: no storage took it, or the browser
+ * does not give it back now. It goes by itself after the next read.
+ */
+export const lossOf = (row: OutboxRow) =>
+  row.unsaved === true
+    ? " (a reload of this page loses it)"
+    : row.unread === true
+      ? " (it goes when this browser can read it again)"
+      : ""
+
+/** Why the machine refused a row, and what a reload does to it. */
+export const refusalText = (reason: string | null, row?: OutboxRow) =>
+  row?.unsaved === true
+    ? `${reason ?? "The machine refused it."} A reload of this page loses it.`
+    : reason

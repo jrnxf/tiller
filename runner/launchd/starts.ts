@@ -74,14 +74,21 @@ export function countStart(times: readonly number[], now: number): StartCount {
 /**
  * The text of a small regular file, or null for each other case: no file, a
  * link, a FIFO, a device, a folder, or a file over `limit` bytes. The open
- * does not follow a link at the path, and does not wait for a writer.
+ * does not follow a link at the path, and does not wait for a writer. With
+ * `follow`, a link counts as the file that it names.
  */
-export function readSmallFile(path: string, limit: number): string | null {
+export function readSmallFile(
+  path: string,
+  limit: number,
+  { follow = false }: { follow?: boolean } = {},
+): string | null {
   let fd: number
   try {
     fd = openSync(
       path,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      constants.O_RDONLY |
+        constants.O_NONBLOCK |
+        (follow ? 0 : constants.O_NOFOLLOW),
     )
   } catch {
     return null

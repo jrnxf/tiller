@@ -19,7 +19,7 @@ The owner makes one in three ways:
 
 An automation has one of two weights:
 
-- A **reminder** tells the owner something. The service sends a push and adds one line to a thread. No model runs.
+- A **reminder** tells the owner something. The service sends an alert and adds one line to a thread. No model runs.
 - An **automation** runs an agent in a thread.
 
 Three flaws of a comparable tool drive the design. Each one must be impossible here:
@@ -54,7 +54,7 @@ Read on 2026-12-25, on `main` at `d2afbb5ec`.
 | Term | Meaning |
 |---|---|
 | Automation | A saved prompt with a trigger. The one word for the concept in the glossary, the code and the UI |
-| Reminder | The light kind of automation. It sends a push and adds a line to a thread. No model runs. The UI says "Reminder" on its card and its row |
+| Reminder | The light kind of automation. It sends an alert and adds a line to a thread. No model runs. The UI says "Reminder" on its card and its row |
 | Trigger | The field of an automation that says when it fires. It holds a time or a GitHub event |
 | Schedule | Only the time rule inside a time trigger: "the schedule in words". No screen and no table has this name |
 | Run | One firing of an automation that runs an agent. A reminder has no runs |
@@ -107,7 +107,7 @@ One table in the service, `automations`.
 | `trigger` | json | Section 5.2 |
 | `state` | text: `active`, `paused`, `ended` | `ended` is a "once" automation that fired |
 | `next_at` | timestamptz, optional | The next due time. Empty while paused or ended |
-| `runner` | text, optional | The run place. Required for a run. For a reminder: the runner of the thread that gets the line, or empty for a push only |
+| `runner` | text, optional | The run place. Required for a run. For a reminder: the runner of the thread that gets the line, or empty for an alert only |
 | `place` | json, optional | A run: the repository or the folder (`threadPlaceSchema`) |
 | `result` | text: `new_thread`, `continue`, `fresh_session` | A run only. The default is `fresh_session` |
 | `thread` | uuid, optional | The one thread of `continue` and `fresh_session`, once it exists. For a reminder: the thread that gets the line |
@@ -406,7 +406,7 @@ Each screen follows its approved mock. The mocks are not in the repository. Each
 | The preview and the receipt on the page | Section 5.13. After Enter, the preview becomes the receipt of the new automation, and the list gets its row |
 | The form | "Say it, then check it": the sentence, then the summary with the next three times, then each field in the groups of a settings page. A field that the sentence set and a field that took a default carry different quiet marks |
 | The receipt in a thread | A head with the icon, the name and the state. Then one labelled line for each fact: When, Next (the heaviest line, with its zone, then the two later times), Result, Mode, Runs on. The actions on the right: Delete, Pause, Edit. A reminder gets a smaller card with two facts and "No model runs". A change strikes out the old value, and the earlier card folds to one line |
-| The detail view | Two columns. Left: the summary sentence with the next three times, the settings, the prompt and the note. Right: the run history. The head has Run now, Pause, Edit and a menu with Delete. When it waits on the owner, the view leads with the ask and a button that opens the thread |
+| The detail view | Two columns. Left: the summary sentence with the next three times, the settings, the prompt and the note. The sentence says the rule, the next times say the day, and the clock time unless the words of the rule name it, and the head says only how far away the next one is, so no time shows twice. Right: the run history. The head has Run now, Pause, Edit and a menu with Delete. When it waits on the owner, the view leads with the ask and a button that opens the thread |
 | The thread list | A thread that an automation started sits in the list like any thread, with the automation icon before its title. A quiet run shows "Quiet" in place of the age. The summary names the automation in `startedBy` |
 | The entry points | A row "Automations" at the top of the sidebar, beside Needs you, with no count. The palette has "Automations" in "Go to", the commands "New automation" and "Pause all automations", and it reads a typed sentence into one row with what it understood. The key is ⌘⌥S |
 | Settings, Automations | A section of the settings dialog with the limits and the defaults of a new automation (section 5.10) |

@@ -78,7 +78,7 @@ export function usePageActs(
             toast.add({
               title:
                 automation.kind === "reminder"
-                  ? "The push goes out now"
+                  ? "The alert goes out now"
                   : "The run starts now",
               description: name,
               timeout: 4000,
@@ -98,6 +98,7 @@ export function usePageActs(
             const shown = toast.add({
               title: `Deleted “${name}”`,
               timeout: UNDO_MS,
+              data: { undo: true },
               actionProps: {
                 children: "Undo",
                 onClick: () => {

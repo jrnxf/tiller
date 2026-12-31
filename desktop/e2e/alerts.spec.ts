@@ -7,17 +7,23 @@
 // in place of `Notification.prototype.show` in the main process, and proves
 // that it holds. A click is the `click` event of the recorded alert.
 
-import { type ThreadSummary } from "@jrnxf/tiller/chat/protocol"
+import {
+  REMINDER_EVENT,
+  type ReminderAlert,
+  type ThreadSummary,
+} from "@jrnxf/tiller/chat/protocol"
 import {
   expect,
   test,
   type ElectronApplication,
   type Page,
 } from "@playwright/test"
+import { type ServerResponse } from "node:http"
 
 import {
   fakeSummary,
   fromThreadList,
+  sse,
   startFakeRunner,
   type FakeRunner,
 } from "../test/fake-runner"
@@ -27,6 +33,9 @@ let runner: FakeRunner
 let hidden: HiddenApp
 let app: ElectronApplication
 let page: Page
+
+/** The open streams of reminders of the window. */
+const reminders = new Set<ServerResponse>()
 
 test.describe.configure({ mode: "serial" })
 
@@ -46,6 +55,7 @@ async function recordAlerts(electronApp: ElectronApplication): Promise<void> {
     const shown: Electron.Notification[] = []
     function record(this: Electron.Notification) {
       shown.push(this)
+      this.emit("show")
     }
     Notification.prototype.show = record
     Object.assign(globalThis, { shownAlerts: shown })
@@ -62,6 +72,26 @@ function alerts(): Promise<string[]> {
     (
       globalThis as unknown as { shownAlerts: Electron.Notification[] }
     ).shownAlerts.map(({ title, body }) => `${title}: ${body}`),
+  )
+}
+
+/**
+ * How long nobody used the Mac, and its lock. A stand-in: a Linux machine in
+ * CI has neither, and a Mac would give those of the person at it.
+ */
+function mac(
+  idle: number,
+  state: "unlocked" | "locked" | "broken",
+): Promise<void> {
+  return app.evaluate(
+    ({ powerMonitor }, now) => {
+      powerMonitor.getSystemIdleState = (threshold) => {
+        if (now.state === "broken") throw new Error("No answer.")
+        if (now.state === "locked") return "locked"
+        return now.idle >= threshold ? "idle" : "active"
+      }
+    },
+    { idle, state },
   )
 }
 
@@ -87,6 +117,27 @@ test.beforeAll(async () => {
   runner = await startFakeRunner({
     script: true,
     threads: [thread("base", { state: "idle" })],
+    routes: [
+      {
+        method: "GET",
+        path: /^\/v1\/alerts\/events$/,
+        handle({ response }) {
+          response.writeHead(200, { "content-type": "text/event-stream" })
+          response.write(sse("open", {}))
+          reminders.add(response)
+          response.on("close", () => reminders.delete(response))
+        },
+      },
+      {
+        method: "POST",
+        path: /^\/v1\/alerts\/[^/]+$/,
+        handle({ request, response }) {
+          const { state } = JSON.parse(request.body) as { state: string }
+          response.writeHead(200, { "content-type": "application/json" })
+          response.end(JSON.stringify({ show: state === "claim" }))
+        },
+      },
+    ],
   })
   hidden = await startHiddenApp({
     env: { TILLER_DESKTOP_RUNNER_SOCKET: runner.path },
@@ -99,6 +150,107 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await hidden?.close()
   await runner?.stop()
+})
+
+/** What the window said about reminders, in order. */
+const said = () =>
+  runner.requests.flatMap(({ method, path, body }) =>
+    method === "POST" && path.startsWith("/v1/alerts/")
+      ? [(JSON.parse(body) as { state: string }).state]
+      : [],
+  )
+
+const AUTOMATION = "00000000-0000-4000-8000-0000000000a1"
+
+/** The runner gives the window a due reminder. */
+function remind(run: string): void {
+  const reminder: ReminderAlert = {
+    run,
+    automation: AUTOMATION,
+    thread: null,
+    title: "Bank",
+    body: "Call the bank.",
+  }
+  for (const response of reminders) {
+    response.write(sse(REMINDER_EVENT, reminder))
+  }
+}
+
+/** Whether the owner was in front, by each report of a shown reminder. */
+function fronts(run: string): boolean[] {
+  return runner.requests.flatMap(({ path, body }) => {
+    if (path !== `/v1/alerts/${run}`) return []
+    const { front } = JSON.parse(body) as { front?: boolean }
+    return front === undefined ? [] : [front]
+  })
+}
+
+// "My reminder came to nobody while the Mac app was open", and "it came two
+// times after the runner restarted".
+test("a reminder alerts once, and the runner hears that it showed", async () => {
+  await expect.poll(() => reminders.size).toBe(1)
+  const before = (await alerts()).length
+  remind("run-1")
+  await expect.poll(said).toEqual(["claim", "shown"])
+  // The runner did not hear it, so it asks again.
+  remind("run-1")
+  await expect.poll(said).toEqual(["claim", "shown", "shown"])
+  expect((await alerts()).slice(before)).toEqual(["Bank: Call the bank."])
+  await app.evaluate(() => {
+    ;(
+      globalThis as unknown as { shownAlerts: Electron.Notification[] }
+    ).shownAlerts
+      .at(-1)
+      ?.emit("click")
+  })
+  await page.waitForURL(`app://app/automations/${AUTOMATION}`)
+  await app.evaluate(() => {
+    ;(
+      globalThis as unknown as { shownAlerts: Electron.Notification[] }
+    ).shownAlerts.length = 0
+  })
+})
+
+// "I left the Mac with tiller in front, a reminder came, and my phone stayed
+// quiet." The runner sends no push for a reminder that the window reports as
+// `front`.
+test("a reminder on a Mac that the owner left does not count as seen", async () => {
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true })
+  await expect.poll(() => reminders.size).toBe(1)
+
+  await mac(119, "unlocked")
+  // The window waits 1s for the shell and then says "not here", so a slow
+  // machine asks again.
+  await expect(async () => {
+    const before = fronts("here").length
+    remind("here")
+    await expect.poll(() => fronts("here").length).toBeGreaterThan(before)
+    expect(fronts("here").at(-1)).toBe(true)
+  }).toPass()
+  await mac(0, "locked")
+  remind("locked")
+  await expect.poll(() => fronts("locked")).toEqual([false])
+  await mac(0, "broken")
+  remind("broken")
+  await expect.poll(() => fronts("broken")).toEqual([false])
+  await mac(120, "unlocked")
+  remind("left")
+  await expect.poll(() => fronts("left")).toEqual([false])
+  // The runner lost that report and asks again, when the owner is back.
+  await mac(0, "unlocked")
+  remind("left")
+  await expect.poll(() => fronts("left")).toEqual([false, false])
+  // The Mac shows each one, also while nobody is there.
+  expect(await alerts()).toHaveLength(4)
+
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false })
+  await cdp.detach()
+  await app.evaluate(() => {
+    ;(
+      globalThis as unknown as { shownAlerts: Electron.Notification[] }
+    ).shownAlerts.length = 0
+  })
 })
 
 test("a reconnect alerts again for the same thread", async () => {
@@ -151,6 +303,42 @@ test("an alert shows for the thread the owner is reading", async () => {
   await expect
     .poll(async () => (await alerts()).slice(shown))
     .toEqual(["Thread e: Waits for you"])
+
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false })
+  await cdp.detach()
+})
+
+// "I left the Mac with a thread open, it asked for my approval, and neither the
+// Mac nor my phone said so." The runner sends no push for a card that a window
+// marks as seen. Value score: 80.
+test("a thread that asks on a Mac that the owner left waits as not seen", async () => {
+  const open = thread("left", { state: "running" })
+  runner.write(open)
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true })
+  const before = listStreams()
+  await page.goto(`app://app/threads/${open.id}`)
+  await listFollows(before)
+  const seen = () =>
+    runner.threads.find((one) => one.id === open.id)?.seenSeq ?? 0
+  await expect.poll(seen).toBe(open.seq)
+  const shown = (await alerts()).length
+
+  await mac(120, "unlocked")
+  // The window takes an answer of the last 2s.
+  await page.waitForTimeout(2_500)
+  const asks = open.seq + 1
+  runner.write({ ...open, state: "waiting", seq: asks, seenSeq: open.seq })
+  await expect
+    .poll(async () => (await alerts()).slice(shown))
+    .toEqual(["Thread left: Waits for you"])
+  // A write of the mark waits up to 2s.
+  await page.waitForTimeout(2_500)
+  expect(seen()).toBe(open.seq)
+
+  await mac(0, "unlocked")
+  await expect.poll(seen).toBe(asks)
+  expect((await alerts()).slice(shown)).toHaveLength(1)
 
   await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false })
   await cdp.detach()

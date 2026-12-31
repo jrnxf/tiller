@@ -11,10 +11,9 @@ import type {
   ChatShowEvent,
   Command,
   Entry,
-  GithubSignIn,
   PrLinkEvent,
   Receipt,
-  SearchAnswer,
+  SearchHits,
   SearchQuery,
   ThreadState,
   ThreadSummary,
@@ -24,7 +23,11 @@ import type { z } from "zod"
 import type { StoredAttachment } from "../attachments/store"
 import type { ClockApi } from "../clock/clock"
 import type { Children } from "../core/children"
-import type { GithubClient, PullRequestRead } from "../github/client"
+import type {
+  GithubClient,
+  GithubSignInCheck,
+  PullRequestRead,
+} from "../github/client"
 import type {
   ApprovalAsk,
   ApprovalReply,
@@ -118,8 +121,14 @@ export type ThreadMode = {
 export type PullRequestAccess = {
   /** The GitHub client of the runner: `gh` with the owner's sign-in. */
   github: GithubClient
-  /** The sign-in of the last check, or undefined before the first one. */
-  signIn(): GithubSignIn | undefined
+  /** The data folder of the runner, for the bare repository of a push. */
+  data: string
+  /**
+   * The sign-in of `gh`, or undefined with no answer yet. After a check that
+   * found none, it checks again now (`Watch.signInNow`), and says `timeout`
+   * when that check got no answer.
+   */
+  signIn(): Promise<GithubSignInCheck | undefined>
   /** The pull request rows of a thread, oldest link first. */
   rows(thread: string): StoredPullRequest[]
   /**
@@ -168,6 +177,8 @@ export type AutomationAccess = {
     ClockApi,
     "list" | "read" | "settings" | "create" | "change" | "act" | "remove"
   >
+  /** Whether a reminder that is due now could reach the owner. */
+  reaches(): boolean
   /**
    * Writes the `automation.link` entry of a call in its turn, also when that
    * turn ended during the call. False when the thread is gone.
@@ -192,7 +203,7 @@ export type ToolRunner = {
   /** The whole log of a thread, archived ones too, or null. */
   log(thread: string): Entry[] | null
   /** The search of log text (protocol 5.22), from the index of the store. */
-  search(query: SearchQuery): SearchAnswer
+  search(query: SearchQuery): SearchHits
   /** A queued message of the thread starts a turn later (ThreadHost). */
   startsLater(thread: string): boolean
   /**

@@ -21,6 +21,7 @@ import type {
   DeltaEvent,
   Draft,
   ResultEvent,
+  RunOrigin,
   SlashCommand,
   StoredEventBody,
   ThreadTask,
@@ -47,8 +48,11 @@ export type FakeStep =
   | { kind: "live"; delta: DeltaEvent }
   | { kind: "saved"; data: DriverData }
   | { kind: "process"; pid: number }
-  /** Asks the sink, and waits for the answer, the close or a stop. */
-  | { kind: "approval"; request: ApprovalAsk }
+  /**
+   * Asks the sink, and waits for the answer, the close or a stop. The agent
+   * takes the ask back at an abort of `withdrawn`.
+   */
+  | { kind: "approval"; request: ApprovalAsk; withdrawn?: AbortSignal }
   /**
    * Stands still until `release()` or a stop. With `until`, it also goes on
    * when that file exists, for a test outside the process of the runner.
@@ -77,9 +81,9 @@ export type FakeDriver = Driver & {
   /**
    * Starts a turn by itself, as Claude Code does at the end of a task in
    * the background (runner spec 5.13). It gives the id of the turn, or
-   * null when the sink did not take it.
+   * null when the sink did not take it. `origin` says why it opened.
    */
-  task(): Promise<string | null>
+  task(origin?: RunOrigin): Promise<string | null>
   /** Reports the list of the live tasks to the sink. */
   reportTasks(list: readonly ThreadTask[]): void
   /** Reports the options that wait for a new process to the sink. */
@@ -134,6 +138,8 @@ type Playing = {
   wake: (() => void) | null
   /** Ends the wait of an `approval` step. */
   cancelAsk: (() => void) | null
+  /** The draft ids of the steers that the agent did not read. */
+  unread: string[]
 }
 
 const noop = () => {}
@@ -155,6 +161,8 @@ export function makeFakeDriver(options: {
   stopTasks?: number
   /** The driver takes files. Default true. */
   attachments?: boolean
+  /** The agent reads a steer as it comes. False: never. Default true. */
+  readsSteers?: boolean
 }): FakeDriver {
   const { sink } = options
   const takesFiles = options.attachments ?? true
@@ -198,7 +206,9 @@ export function makeFakeDriver(options: {
           break
         case "approval":
           await Promise.race([
-            sink.approval(turn.id, step.request).catch(() => undefined),
+            sink
+              .approval(turn.id, step.request, step.withdrawn)
+              .catch(() => undefined),
             new Promise<void>((resolve) => {
               turn.cancelAsk = resolve
             }),
@@ -231,6 +241,7 @@ export function makeFakeDriver(options: {
     playing.delete(turn.id)
     sink.ended(turn.id, {
       result: turn.stopped ? stoppedResult : script.result,
+      ...(turn.unread.length > 0 ? { unread: turn.unread } : {}),
     })
     end()
   }
@@ -248,6 +259,7 @@ export function makeFakeDriver(options: {
       }),
       wake: null,
       cancelAsk: null,
+      unread: [],
     }
     live = turn
     playing.set(id, turn)
@@ -258,6 +270,7 @@ export function makeFakeDriver(options: {
     modes: options.modes ?? fakeModes,
     models: options.models ?? fakeModels,
     attachments: takesFiles,
+    steers: true,
     requests,
     async start(turn, message, setup) {
       checkFiles(message)
@@ -277,6 +290,8 @@ export function makeFakeDriver(options: {
       checkFiles(message)
       if (live?.id !== turn) throw new Error(`The turn ${turn} does not run.`)
       requests.push({ kind: "steer", turn, message })
+      if (options.readsSteers === false) live.unread.push(message.id)
+      else sink.event(turn, { type: "steer.read", id: message.id })
     },
     async stop(turn) {
       const own = playing.get(turn)
@@ -314,9 +329,9 @@ export function makeFakeDriver(options: {
         hold.resolve(took)
       }
     },
-    async task() {
+    async task(origin = "task") {
       const id = crypto.randomUUID()
-      if (!(await sink.begin(id))) return null
+      if (!(await sink.begin(id, undefined, origin))) return null
       begin(id, "task", "")
       return id
     },

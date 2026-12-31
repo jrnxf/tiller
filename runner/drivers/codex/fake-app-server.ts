@@ -8,7 +8,7 @@
 // an earlier one left. Each message that came is a line of `received.jsonl`.
 // The Codex turns that it reported open and not yet completed are in
 // `open-turns.json`, written before the line that changes them goes out.
-// The `TMPDIR` of each process is a line of `env.jsonl`.
+// The `TMPDIR` and the folder of each process are a line of `env.jsonl`.
 import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
@@ -30,6 +30,15 @@ export type FakeCodexStep = ({ method: string } | { reply: unknown }) & {
    * open for 30s. Its PID is in `outsider.pid`.
    */
   outsider?: boolean
+  /**
+   * `start`: before the answer, run a command as Codex does, in a group of
+   * its own. It has a child in another session. Both live 60s, and
+   * `command.pids` holds their ids. `end`: kill the group of the command, as
+   * Codex does for `thread/backgroundTerminals/terminate`.
+   */
+  command?: "start" | "end"
+  /** The id of the item of that command. Codex puts it in the environment. */
+  commandItem?: string
   /**
    * Before the answer, calls this tool of the `thread` server of the
    * `config` of the request, as Codex does (`tool-calls.jsonl`).
@@ -73,16 +82,38 @@ export function receivedBy(folder: string): Record<string, unknown>[] {
     .map((line) => JSON.parse(line) as Record<string, unknown>)
 }
 
-/** The `TMPDIR` of each process that the fake Codex of the folder ran. */
-export function tempsOf(folder: string): (string | null)[] {
+/** The process of the `command` of the folder, then its child. */
+export function commandPidsOf(folder: string): number[] {
+  return JSON.parse(
+    readFileSync(join(folder, "command.pids"), "utf8"),
+  ) as number[]
+}
+
+/** The command of a `command` step: it writes the ids, then it waits. */
+const commandSource = `
+const child = Bun.spawn(["sleep", "60"], { detached: true, stdio: ["ignore", "ignore", "ignore"] })
+await Bun.write(process.argv[1], JSON.stringify([process.pid, child.pid]))
+console.log("runs")
+await Bun.sleep(60_000)
+`
+
+type Started = { TMPDIR: string | null; cwd: string }
+
+/** How each process of the fake Codex of the folder started. */
+export function startsOf(folder: string): Started[] {
   try {
     return readFileSync(join(folder, "env.jsonl"), "utf8")
       .split("\n")
       .filter(Boolean)
-      .map((line) => (JSON.parse(line) as { TMPDIR: string | null }).TMPDIR)
+      .map((line) => JSON.parse(line) as Started)
   } catch {
     return []
   }
+}
+
+/** The `TMPDIR` of each process that the fake Codex of the folder ran. */
+export function tempsOf(folder: string): (string | null)[] {
+  return startsOf(folder).map((one) => one.TMPDIR)
 }
 
 /**
@@ -139,7 +170,10 @@ if (import.meta.main) {
   const folder = dirname(script)
   appendFileSync(
     join(folder, "env.jsonl"),
-    JSON.stringify({ TMPDIR: process.env.TMPDIR ?? null }) + "\n",
+    JSON.stringify({
+      TMPDIR: process.env.TMPDIR ?? null,
+      cwd: process.cwd(),
+    }) + "\n",
   )
   const usedPath = join(folder, "used")
   const steps = readFileSync(script, "utf8")
@@ -161,12 +195,13 @@ if (import.meta.main) {
     const step = steps[index]
     if (!step) process.exit(2)
     appendFileSync(usedPath, `${index}\n`)
-    const config = (
-      message as { params?: { config?: Record<string, unknown> } }
-    ).params?.config
-    const clash = step.ownerStdio?.find(
-      (name) => config?.[`mcp_servers.${name}`] !== undefined,
-    )
+    const servers =
+      (
+        message as {
+          params?: { config?: { mcp_servers?: Record<string, ServerConfig> } }
+        }
+      ).params?.config?.mcp_servers ?? {}
+    const clash = step.ownerStdio?.find((name) => servers[name] !== undefined)
     if (clash !== undefined) {
       const text = `failed to load configuration: url is not supported for stdio\nin \`mcp_servers.${clash}\`\n`
       print({ id, error: { code: -32600, message: text } }, folder)
@@ -174,9 +209,10 @@ if (import.meta.main) {
     }
     for (const one of step.send ?? []) print(one, folder)
     if (step.callTool !== undefined) {
-      const server = (Object.values(config ?? {}).find((entry) =>
-        String((entry as ServerConfig).url).endsWith("/thread"),
-      ) ?? {}) as ServerConfig
+      const server =
+        Object.values(servers).find((one) =>
+          String(one.url).endsWith("/thread"),
+        ) ?? {}
       await callTool(
         folder,
         {
@@ -188,6 +224,18 @@ if (import.meta.main) {
     }
     if (step.grandchild) {
       Bun.spawn(["sleep", "30"], { stdio: ["ignore", "inherit", "ignore"] })
+    }
+    if (step.command === "start") {
+      const path = join(folder, "command.pids")
+      const shell = Bun.spawn([process.execPath, "-e", commandSource, path], {
+        detached: true,
+        env: { ...process.env, CODEX_TOOL_CALL_ID: step.commandItem ?? "" },
+        stdio: ["ignore", "pipe", "ignore"],
+      })
+      await shell.stdout.getReader().read()
+    }
+    if (step.command === "end") {
+      process.kill(-(commandPidsOf(folder)[0] ?? 0), "SIGKILL")
     }
     if (step.outsider) {
       // `detached`: a session of its own, so the kill of the group misses it.

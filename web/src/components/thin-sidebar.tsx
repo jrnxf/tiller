@@ -29,6 +29,7 @@ import { restrictToVerticalAxis } from "@dnd-kit/modifiers"
 import { getEventCoordinates } from "@dnd-kit/utilities"
 import {
   finishedButtonsOf,
+  groupStartOf,
   isSnoozed,
   capOrder,
   moveGroup,
@@ -64,16 +65,23 @@ import { Link, useNavigate } from "@tanstack/react-router"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
 import {
   ArchiveIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
   ChevronDownIcon,
   EllipsisIcon,
+  FolderOpenIcon,
   GripVerticalIcon,
   InboxIcon,
   KanbanIcon,
+  PlusIcon,
   Settings2Icon,
+  SquarePenIcon,
 } from "lucide-react"
 import * as React from "react"
 import { flushSync } from "react-dom"
 
+import { HOME, useOtherMachines } from "@/api/other-machines"
+import { useHasUnsentThreads } from "@/api/unsent-threads"
 import { useReportShown, useThreadListSnapshot } from "@/app/thread-list"
 import {
   bandsOpenMs,
@@ -83,7 +91,7 @@ import {
   type FullList,
 } from "@/components/full-list"
 import { LostCommands } from "@/components/lost-commands"
-import { screens } from "@/components/nav"
+import { newThreadIn, newThreadTo, screens } from "@/components/nav"
 import { PlaceMark } from "@/components/repo-mark"
 import {
   ProjectName,
@@ -92,7 +100,7 @@ import {
   StateMark,
   type RowShape,
 } from "@/components/row-fields"
-import { useRowActions } from "@/components/row-menu"
+import { TOUCH_ROWS, useRowActions } from "@/components/row-menu"
 import { useSettings } from "@/components/settings/use-settings"
 import { SidebarFilter } from "@/components/sidebar-filter"
 import {
@@ -106,10 +114,12 @@ import {
   type ThreadPopoverHandle,
 } from "@/components/thread-popover"
 import { WaitingThreads } from "@/components/thread/waiting-threads"
+import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Kbd } from "@/components/ui/kbd"
@@ -119,12 +129,15 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { UnsentRows } from "@/components/unsent-rows"
 import { SearchRow, SidebarTop } from "@/components/window-bar"
 import { GROUP_FLASH_MS, useGroupFlasher } from "@/components/workspace/parts"
 import { quietAnnouncements, useDragEscape } from "@/hooks/use-drag"
-import { reducedMotion } from "@/hooks/use-media-query"
+import { isPhoneNow, reducedMotion } from "@/hooks/use-media-query"
 import { useClockValue } from "@/lib/clock"
+import { showProjectFolder } from "@/lib/editor"
 import { keyAria, keyLabel, keyRow, type KeyId } from "@/lib/keys"
+import { shell } from "@/lib/shell"
 import {
   filterLayout,
   indents,
@@ -329,8 +342,8 @@ export function RowStatus({
 
 /** The commands of the menu of a group header, with their stable ids. */
 const groupMoves = [
-  { id: "group-move-up", label: "Move up", by: -1 },
-  { id: "group-move-down", label: "Move down", by: 1 },
+  { id: "group-move-up", label: "Move up", by: -1, Icon: ArrowUpIcon },
+  { id: "group-move-down", label: "Move down", by: 1, Icon: ArrowDownIcon },
 ] as const
 
 /**
@@ -382,7 +395,7 @@ function GroupFace({
       <ProjectName name={name} />
       <span
         data-slot="group-meta"
-        className="ml-auto flex items-center gap-1 not-pointer-coarse:group-hover/header:invisible not-pointer-coarse:group-has-[[data-slot=group-menu-trigger]:focus-visible]/header:invisible not-pointer-coarse:group-has-[[data-slot=group-menu-trigger][data-popup-open]]/header:invisible"
+        className="ml-auto flex items-center gap-1 not-pointer-coarse:group-hover/header:invisible not-pointer-coarse:group-has-focus-visible/header:invisible not-pointer-coarse:group-has-[[data-slot=group-menu-trigger][data-popup-open]]/header:invisible"
       >
         {folded && mark !== null && <StateMark mark={mark} />}
         {folded && (
@@ -457,6 +470,33 @@ function LiftedHeader({
   )
 }
 
+const headerButton =
+  "inline-flex size-6 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-4"
+
+/**
+ * A touch area of 44px for the menu trigger. It goes to the edge of the list
+ * and over the free room above the header, so it takes 2px of the row under it
+ * at most.
+ */
+const menuTouchArea =
+  "relative pointer-coarse:after:absolute pointer-coarse:after:-top-3.25 pointer-coarse:after:-right-3 pointer-coarse:after:-bottom-1.75 pointer-coarse:after:-left-2"
+
+/**
+ * The thread that names the folder of the project for the door to Finder,
+ * which opens a folder of this Mac only. A thread in the checkout comes
+ * first. For a thread in a worktree, the door opens the main checkout.
+ */
+function folderThreadOf({ threads }: ThreadGroup): string | null {
+  if (shell === undefined) return null
+  const here = threads.filter(
+    ({ source, summary: { place } }) =>
+      source === HOME && place.folder !== undefined,
+  )
+  const thread =
+    here.find(({ summary }) => summary.place.worktree === undefined) ?? here[0]
+  return thread?.summary.id ?? null
+}
+
 function GroupHeader({
   group,
   name,
@@ -466,6 +506,8 @@ function GroupHeader({
   total,
   onToggle,
   onMove,
+  onNewThread,
+  folderThread,
 }: {
   group: ThreadGroup
   name: string
@@ -478,8 +520,14 @@ function GroupHeader({
   onToggle: () => void
   /** Moves the group by one place: -1 up, 1 down. */
   onMove: (by: -1 | 1) => void
+  /** Null: no machine that can start a thread has a known folder of it. */
+  onNewThread: (() => void) | null
+  /** The thread whose folder is the folder of the project, on this Mac. */
+  folderThread: string | null
 }) {
   const label = placeLabel(group.place)
+  const newThread =
+    group.key === "" ? "New thread with no project" : `New thread in ${name}`
   const { setNodeRef, listeners, isDragging, active } = useDraggable({
     id: group.key,
   })
@@ -525,24 +573,72 @@ function GroupHeader({
           if (!next) setPoint(null)
         }}
       >
-        <DropdownMenuTrigger
-          data-slot="group-menu-trigger"
-          render={
-            <button
-              type="button"
-              aria-label={`Actions for ${label}`}
-              className="pointer-events-none absolute top-0.5 right-1 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-none group-hover/header:pointer-events-auto group-hover/header:opacity-100 hover:bg-sidebar-accent hover:text-foreground focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:pointer-events-auto data-popup-open:bg-sidebar-accent data-popup-open:text-foreground data-popup-open:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [&_svg]:size-4"
-            />
-          }
-        >
-          <EllipsisIcon aria-hidden />
-        </DropdownMenuTrigger>
+        {/* The buttons cover the end of a long name, so nothing moves. */}
+        <div className="pointer-events-none absolute top-1 right-1 flex rounded-md bg-sidebar opacity-0 group-hover/header:pointer-events-auto group-hover/header:opacity-100 group-has-focus-visible/header:pointer-events-auto group-has-focus-visible/header:opacity-100 has-data-popup-open:pointer-events-auto has-data-popup-open:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
+          <DropdownMenuTrigger
+            data-slot="group-menu-trigger"
+            render={
+              <button
+                type="button"
+                aria-label={`Actions for ${label}`}
+                className={cn(
+                  headerButton,
+                  "data-popup-open:bg-sidebar-accent data-popup-open:text-foreground",
+                  menuTouchArea,
+                )}
+              />
+            }
+          >
+            <EllipsisIcon aria-hidden />
+          </DropdownMenuTrigger>
+          {onNewThread !== null && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    data-slot="group-new-thread"
+                    data-command="group-new-thread"
+                    aria-label={newThread}
+                    // With no hover, the item of the menu does it.
+                    className={cn(headerButton, "pointer-coarse:hidden")}
+                    onClick={onNewThread}
+                  />
+                }
+              >
+                <PlusIcon aria-hidden />
+              </TooltipTrigger>
+              <TooltipContent>{newThread}</TooltipContent>
+            </Tooltip>
+          )}
+        </div>
         <DropdownMenuContent
           data-slot="group-menu"
           align="end"
           {...(point === null ? {} : { anchor: point, align: "start" })}
-          className="w-auto min-w-40"
+          className={cn("w-auto max-w-72 min-w-52", TOUCH_ROWS)}
         >
+          {onNewThread !== null && (
+            <DropdownMenuItem
+              data-command="group-new-thread"
+              onClick={onNewThread}
+            >
+              <SquarePenIcon aria-hidden />
+              <span className="truncate">{newThread}</span>
+            </DropdownMenuItem>
+          )}
+          {folderThread !== null && (
+            <DropdownMenuItem
+              data-command="group-open-folder"
+              onClick={() => void showProjectFolder(folderThread)}
+            >
+              <FolderOpenIcon aria-hidden />
+              Open folder
+            </DropdownMenuItem>
+          )}
+          {(onNewThread !== null || folderThread !== null) && (
+            <DropdownMenuSeparator />
+          )}
           {groupMoves.map((move) => (
             <DropdownMenuItem
               key={move.id}
@@ -550,6 +646,7 @@ function GroupHeader({
               disabled={index + move.by < 0 || index + move.by >= total}
               onClick={() => onMove(move.by)}
             >
+              <move.Icon aria-hidden />
               {move.label}
             </DropdownMenuItem>
           ))}
@@ -757,6 +854,7 @@ export function ThinSidebar({
 }) {
   const snapshot = useThreadListSnapshot()
   const settings = useSettings()
+  const hasDrafts = useHasUnsentThreads()
   const { folds, toggle } = useFolds(FOLDS_KEY)
   const openChildren = useFolds(OPEN_CHILDREN_KEY, OPEN_CHILDREN_MAX)
   /** The parents whose finished children show. A reload closes them. */
@@ -1153,6 +1251,24 @@ export function ThinSidebar({
     },
     [full, navigate, onNavigate, shrink],
   )
+  const otherMachines = useOtherMachines()
+  const replacedMachines = new Set(
+    otherMachines.flatMap(({ key, replaced }) => (replaced ? [key] : [])),
+  )
+  /** The group with its snoozed and settled threads too. */
+  const wholeOf = (group: ThreadGroup) =>
+    snapshot.groups.find(({ key }) => key === group.key) ?? group
+  const newThreadOf = (group: ThreadGroup) => {
+    const startIn = groupStartOf(wholeOf(group), replacedMachines)
+    if (startIn === null) return null
+    return () => {
+      onRowNavigate()
+      void navigate({
+        to: newThreadTo(isPhoneNow()),
+        state: newThreadIn(startIn),
+      })
+    }
+  }
   const close = React.useCallback(() => shrink?.(), [shrink])
   const rowActions = useRowActions()
   /** The keys that act on the row with the mark. */
@@ -1211,6 +1327,19 @@ export function ThinSidebar({
     listNode.current = node
     if (node !== null) setListTop(node.offsetTop)
   }, [])
+  // The groups over the list come, go and change their height.
+  const aboveRef = React.useCallback((node: HTMLDivElement | null) => {
+    if (node === null) return
+    const observer = new ResizeObserver(() => {
+      if (listNode.current !== null) setListTop(listNode.current.offsetTop)
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+  // "Needs you" takes the groups away, and the observer with them.
+  React.useLayoutEffect(() => {
+    if (listNode.current !== null) setListTop(listNode.current.offsetTop)
+  }, [needsOnly])
   const estimateSize = React.useCallback(
     (index: number) => estimateOf(items[index], shapeOf),
     [items, shapeOf],
@@ -1662,7 +1791,9 @@ export function ThinSidebar({
         className,
       )}
     >
-      <SidebarTop>{banded && <CountLine snapshot={snapshot} />}</SidebarTop>
+      <SidebarTop>
+        {banded && <CountLine threads={threads} snapshot={snapshot} />}
+      </SidebarTop>
       <SearchRow
         onSearch={onSearch}
         onNavigate={onNavigate}
@@ -1694,27 +1825,56 @@ export function ThinSidebar({
           className="relative mt-1 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2 outline-none"
         >
           {!needsOnly && (
-            <WaitingThreads
-              selected={selectedThread}
-              onNavigate={onRowNavigate}
-            />
+            <div
+              ref={aboveRef}
+              className="group/above flex shrink-0 flex-col gap-2 empty:hidden"
+            >
+              <WaitingThreads
+                selected={selectedThread}
+                onNavigate={onRowNavigate}
+              />
+              <LostCommands />
+              <UnsentRows onNavigate={onRowNavigate} />
+            </div>
           )}
-          {!needsOnly && <LostCommands />}
           {!snapshot.loaded ? (
             <SkeletonRows />
           ) : items.length === 0 ? (
-            slots.quiet !== true && (
-              <p
+            slots.quiet !== true &&
+            // The drafts are in the list, so it is not empty.
+            (needsOnly ? (
+              <div
                 data-slot="sidebar-empty"
-                className="px-2.5 py-1 text-xs text-muted-foreground"
+                className="flex flex-col items-center gap-2.5 py-7"
               >
-                {needsOnly
-                  ? "Nothing needs you."
-                  : strip.length > 0
-                    ? "No open threads."
-                    : "No threads yet."}
-              </p>
-            )
+                <p className="text-xs text-muted-foreground">
+                  Nothing needs you
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-command="show-all-threads"
+                  onClick={() => {
+                    // The button goes with the filter, so the list takes the
+                    // focus first.
+                    navRef.current?.focus({ preventScroll: true })
+                    onNeedsOnly(false)
+                    keepProject(null)
+                  }}
+                >
+                  Show all threads
+                </Button>
+              </div>
+            ) : (
+              (strip.length > 0 || !hasDrafts) && (
+                <p
+                  data-slot="sidebar-empty"
+                  className="px-2.5 py-1 text-xs text-muted-foreground"
+                >
+                  {strip.length > 0 ? "No open threads." : "No threads yet."}
+                </p>
+              )
+            ))
           ) : (
             // No margin over the list: with a start over the top of the nav,
             // the first measure of the first row moves the scroll.
@@ -1769,6 +1929,8 @@ export function ThinSidebar({
                         : item.kind === "card" && virtual.index > 1
                           ? "pt-1.5"
                           : "pt-px",
+                      // The touch area of its menu ends over the next row.
+                      item.kind === "group" && "pointer-coarse:z-1",
                       // Counted from the end of the list, so the sections sit
                       // at the end of the free space.
                       low ? "top-full" : "top-0",
@@ -1792,6 +1954,8 @@ export function ThinSidebar({
                           const from = shownKeys.indexOf(item.group.key)
                           moveGroupTo(item.group.key, from + by, false)
                         }}
+                        onNewThread={newThreadOf(item.group)}
+                        folderThread={folderThreadOf(wholeOf(item.group))}
                       />
                     ) : item.kind === "heading" ? (
                       <PartHeading
@@ -1879,7 +2043,7 @@ export function ThinSidebar({
       <MoveStatus sayToRef={sayToRef} />
       <div
         data-slot="sidebar-foot"
-        className="flex shrink-0 flex-col gap-0.5 px-1.5 pt-1 pb-2"
+        className="@container/sidebar-foot flex shrink-0 flex-col gap-0.5 px-1.5 pt-1 pb-2"
       >
         {strip.length > 0 && (
           <div data-slot="sidebar-strip" className="flex items-center">
@@ -1996,7 +2160,10 @@ export function ThinSidebar({
           >
             <Settings2Icon aria-hidden />
           </FootButton>
-          <div className="ml-auto flex min-w-0 items-center">{slots.quota}</div>
+          {/* The room that the icons leave, and at least that of "100% used". */}
+          <div className="flex min-w-19 flex-1 items-center justify-end">
+            {slots.quota}
+          </div>
         </div>
       </div>
     </div>

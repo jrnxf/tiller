@@ -5,34 +5,43 @@
 // on release of a range, on a press of the +, or on a second press of the
 // picked line, as on GitHub. Shift with a click or an arrow key extends the
 // range. Escape closes the popover, then drops the range, and a press
-// outside the rows drops it too. The gutter is one Tab stop: the arrow keys
-// move between lines and sides, and Enter or Space opens the popover. The
-// same rows show unified or split, and both give the anchor of the same
-// `DiffLine` rows, so a note is the same in either view.
+// outside the rows drops it too. In the review the first press opens the
+// popover, as the notes are why the owner is there. The gutter is one Tab
+// stop: the arrow keys move between lines and sides, and Enter or Space opens
+// the popover. The same rows show unified or split, and both give the anchor
+// of the same `DiffLine` rows, so a note is the same in either view.
 import { addDraftNote, diffLineRange } from "@jrnxf/tiller/chat/client"
-import { knownAnchor } from "@jrnxf/tiller/chat/protocol"
-import { PlusIcon } from "lucide-react"
+import { MessageSquareIcon, PlusIcon } from "lucide-react"
 import * as React from "react"
 import { flushSync } from "react-dom"
 
+import { CodeText } from "./code-text"
 import {
   diffAnchorOf,
   isCodeLine,
+  movedRows,
+  nearestRow,
+  noteMarks,
   rowsOfAnchor,
   type CodeLine,
   type DiffPlace,
+  type NoteMark,
 } from "./diff-anchor"
 import { DiffSheet, keepAboveSheet, roomForSheet } from "./diff-sheet"
 import {
   BREAK_HEIGHT,
   CHUNK_FROM,
   CHUNK_ROWS,
+  keepChunks,
   ROW_HEIGHT,
   useDrawnChunks,
+  type Chunks,
+  type ChunkShape,
   type DrawnChunks,
 } from "./diff-window"
 import { NotePopover } from "./note-popover"
 import { useDraftNotes } from "./note-tray"
+import { createOpenNotes, type OpenNotes } from "./open-note"
 import { appDrafts } from "@/api/thread-drafts"
 import { useThreadActions } from "@/components/thread/thread-actions"
 import { useIsPhone } from "@/hooks/use-media-query"
@@ -59,11 +68,32 @@ export type DiffRowsProps = {
   place: DiffPlace | null
   /**
    * After a note is added. With `send`, the message goes too. With no
-   * handler, the composer sends with `send` and takes the focus.
+   * handler, the composer sends with `send` and takes the focus. With one,
+   * the focus goes back to the line.
    */
   afterAdd?: (send: boolean) => void
+  /**
+   * The open field that these rows share with other rows. With none, they have
+   * one of their own.
+   */
+  held?: OpenNotes
+  /**
+   * The path by which the open note names this file: for one step it is the
+   * path from before a rename. Null when that path is another file now. With
+   * none, it is the path of `place`.
+   */
+  noteAt?: string | null
+  /** Why the rows under the open field are old ones, as a sentence. */
+  over?: string | null
+  /** The lines to show. `onTarget` gets their first row, or null with none. */
+  target?: DiffAnchor | null
+  onTarget?: (row: HTMLElement | null) => void
+  /** The sheet of a pick opens at the bottom of a phone. */
+  onSheet?: () => void
   /** A long diff draws its rows in chunks (`diff-window`). */
   windowed?: boolean
+  /** The unified view has one column of numbers, as a phone needs. */
+  oneNumber?: boolean
   /** The scroll box of the rows, for `windowed`. */
   scroller?: HTMLElement | null
 }
@@ -78,6 +108,7 @@ export function DiffRows(props: DiffRowsProps) {
         layout={props.layout}
         gutter={null}
         windowed={props.windowed ?? false}
+        oneNumber={props.oneNumber ?? false}
         scroller={props.scroller ?? null}
       />
     )
@@ -88,7 +119,7 @@ export function DiffRows(props: DiffRowsProps) {
 // The parts of the rows that the gutter of a thread page drives.
 type Gutter = {
   pick: Pick | null
-  marked: ReadonlySet<number>
+  marks: ReadonlyMap<number, NoteMark>
   dragging: boolean
   phone: boolean
   /** The cell with the one Tab stop of the rows, as `<side>:<index>`. */
@@ -143,6 +174,13 @@ function rangeName(
   return `Line ${lines[lo]?.kind === "removed" ? "−" : ""}${anchor.end}`
 }
 
+/** The same name for an anchor with no rows here. */
+function anchorName(on: DiffAnchor): string {
+  const two = on.start !== on.end || (on.startSide ?? on.side) !== on.side
+  if (two) return `Lines ${diffLineRange(on)}`
+  return `Line ${on.side === "old" ? "−" : ""}${on.end}`
+}
+
 /** The next line of a file from `from`, one step in `step`, or `from`. */
 function nextCodeLine(
   lines: readonly DiffLine[],
@@ -176,6 +214,9 @@ function movePick(
   const rest = nextCodeLine(lines, step === 1 ? lo : hi, step)
   return step === 1 ? { a: rest, b: to } : { a: to, b: rest }
 }
+
+/** In the field of a note whose lines the diff does not have now. */
+const GONE = "These lines are not in the diff now. Pick a line for the note."
 
 /** Whether the line at `index` has a gutter cell on `side`. */
 function hasCell(
@@ -269,20 +310,94 @@ function NotedRows({
   layout,
   place,
   afterAdd,
+  held,
+  noteAt = place.file,
+  over = null,
   windowed,
+  oneNumber,
   scroller,
+  target = null,
+  onTarget,
+  onSheet,
   threadId,
 }: DiffRowsProps & { place: DiffPlace; threadId: string }) {
   const actions = useThreadActions()
   const phone = useIsPhone()
-  const [pick, setPick] = React.useState<Pick | null>(null)
+  // The rows are the page of their own, as in the review: a press on a number
+  // opens the field, so the next key writes the comment. In a step a press
+  // picks alone.
+  const writes = afterAdd !== undefined
+  // The open field and its lines. It holds the rows that the owner picked
+  // from: a later diff has the same lines at another place, or not at all.
+  const [own] = React.useState(createOpenNotes)
+  const field = held ?? own
+  const mine = () => {
+    const now = field.read()
+    return now === null || now.parked || now.file !== noteAt ? null : now
+  }
+  const note = React.useSyncExternalStore(field.subscribe, mine)
+  const open = note !== null
+  // A field that is open from the start comes back: it takes no focus, unless
+  // it had the focus in the file that the agent renamed.
+  const [first] = React.useState(note)
+  const range = React.useMemo(
+    () =>
+      note === null
+        ? null
+        : movedRows(
+            note.lines,
+            [Math.min(note.a, note.b), Math.max(note.a, note.b)],
+            lines,
+          ),
+    [note, lines],
+  )
+  const lost = open && range === null
+  // Old rows can have no line of the note, and no new rows come. The note is
+  // then on the lines as the owner picked them.
+  const kept = lost && over !== null ? note.on : null
+  const gone = lost && kept === null
+  // The picked rows while no field is open.
+  const [bare, setBare] = React.useState<Pick | null>(null)
+  // The open field takes the pick. So when the field parks or goes to another
+  // file, no old pick stays here, and no sheet of it covers the waiting note.
+  if (open && bare !== null) setBare(null)
+  const pick = React.useMemo(() => {
+    if (note === null) return bare
+    if (range === null) return null
+    const [from, to] = range
+    return note.a <= note.b ? { a: from, b: to } : { a: to, b: from }
+  }, [note, range, bare])
   // The pointer handlers read the pick of this event, not of the last render.
   const pickRef = React.useRef<Pick | null>(null)
-  const choose = React.useCallback((next: Pick | null) => {
+  React.useLayoutEffect(() => {
+    pickRef.current = pick
+  }, [pick])
+  /** Opens the field on the picked rows, or moves it there with its words. */
+  function openOn(next: Pick | null) {
+    if (next === null) return
+    const on = diffAnchorOf(lines, next.a, next.b, place)
+    if (on === null) return
+    field.set({ file: place.file, lines, ...next, on, parked: false })
+  }
+  function choose(next: Pick | null) {
     pickRef.current = next
-    setPick(next)
-  }, [])
-  const [open, setOpen] = React.useState(false)
+    if (next !== null && mine() !== null) openOn(next)
+    else setBare(next)
+  }
+  /** Closes the field and drops its words. The rows stay picked. */
+  function close() {
+    setBare(pickRef.current)
+    field.set(null)
+  }
+  const comment = React.useRef<HTMLTextAreaElement>(null)
+  React.useLayoutEffect(
+    () => (open ? field.show(() => comment.current) : undefined),
+    [open, field],
+  )
+  /** The line of the note takes the focus from the popover. */
+  const [toLine, setToLine] = React.useState(false)
+  /** The field has words, and they go with the next pick. */
+  const keepsWords = () => writes || field.words().trim() !== ""
   const [dragging, setDragging] = React.useState(false)
   // The cell of the last press or arrow key: it holds the Tab stop.
   const [active, setActive] = React.useState<Cell | null>(null)
@@ -318,12 +433,10 @@ function NotedRows({
   )
   const rows = React.useMemo(() => splitRows(lines), [lines])
 
-  // A new layout draws new cells: a picked range stays, but the popover
-  // closes, as its row is gone.
+  // A new layout draws new cells. A picked range and its field stay.
   const [drawn, setDrawn] = React.useState(layout)
   if (drawn !== layout) {
     setDrawn(layout)
-    setOpen(false)
     setActive(null)
   }
 
@@ -352,19 +465,24 @@ function NotedRows({
   }
 
   const notes = useDraftNotes(threadId)
-  const marked = React.useMemo(() => {
-    const rows = new Set<number>()
-    for (const note of notes) {
-      const on = knownAnchor(note.on)
-      if (on?.kind !== "diff") continue
-      if (on.file !== place.file && on.file !== place.oldFile) continue
-      if (!sameSource(on.source, place.source)) continue
-      const range = rowsOfAnchor(lines, on)
-      if (range === null) continue
-      for (let index = range[0]; index <= range[1]; index++) rows.add(index)
-    }
-    return rows
-  }, [notes, lines, place])
+  const marks = React.useMemo(
+    () => noteMarks(lines, notes, place),
+    [notes, lines, place],
+  )
+
+  // The first row of the lines to show. It draws with this render, also in a
+  // long diff, as a pinned line.
+  const near = note === null || !lost ? -1 : nearestRow(lines, note.on)
+  const targetAt =
+    target === null
+      ? null
+      : target === note?.on
+        ? (range?.[0] ?? near)
+        : (rowsOfAnchor(lines, target)?.[0] ?? -1)
+  React.useLayoutEffect(() => {
+    if (targetAt === null) return
+    onTarget?.(cells.current.get(`lead:${targetAt}`) ?? null)
+  }, [targetAt, onTarget])
 
   // While a range is picked and its popover is closed, Escape anywhere and a
   // press outside the rows drop it. The focus may be in the composer, as a
@@ -372,7 +490,10 @@ function NotedRows({
   const picking = pick !== null
   // On a phone the pick shows in a sheet, and a press in the sheet keeps it.
   const sheet = React.useRef<HTMLDivElement | null>(null)
-  const sheetOpen = phone && pick !== null && !dragging
+  const sheetOpen = phone && (pick !== null || lost) && !dragging
+  React.useEffect(() => {
+    if (sheetOpen) onSheet?.()
+  }, [sheetOpen, onSheet])
   // While the sheet is open, the last rows can rise above it. The room stays
   // as the pick steps, so the rows do not jump.
   React.useEffect(() => {
@@ -390,16 +511,22 @@ function NotedRows({
     }
   }, [sheetOpen])
   // The picked rows stay above the sheet, also after a step of the pick or
-  // a change of the height of the sheet.
+  // a change of the height of the sheet. The owner can scroll away to read:
+  // then only a new pick brings the rows back, and no change of the diff.
+  const asked = note ?? bare
   React.useEffect(() => {
-    if (!sheetOpen || pick === null) return
+    if (!sheetOpen || asked === null) return
+    let picked = asked !== first && !(open && field.came())
     const observer = new ResizeObserver(() => {
+      const pick = pickRef.current
+      if (pick === null) return
       const top = cells.current.get(`lead:${Math.min(pick.a, pick.b)}`)
       const bottom = cells.current.get(`lead:${Math.max(pick.a, pick.b)}`)
       if (top === undefined || bottom === undefined || sheet.current === null) {
         return
       }
-      keepAboveSheet(top, bottom, sheet.current)
+      keepAboveSheet(top, bottom, sheet.current, picked)
+      picked = false
     })
     // The sheet mounts with this render: it is there one frame later. The
     // observer runs once at the start, then at each change of its height.
@@ -410,13 +537,17 @@ function NotedRows({
       cancelAnimationFrame(frame)
       observer.disconnect()
     }
-  }, [sheetOpen, pick])
+  }, [sheetOpen, asked, first, open, field])
   // A tap on a row of a phone: where and when the press started.
   const tap = React.useRef<{ x: number; y: number; at: number } | null>(null)
   React.useEffect(() => {
     if (!picking || open) return
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape" && !event.defaultPrevented) choose(null)
+      if (event.key !== "Escape" || event.defaultPrevented) return
+      // The range goes before the dialog or the review around it closes.
+      event.preventDefault()
+      event.stopPropagation()
+      setBare(null)
     }
     function onPress(event: PointerEvent) {
       const target = event.target
@@ -425,15 +556,17 @@ function NotedRows({
       for (const element of cells.current.values()) {
         if (element.contains(target)) return
       }
-      choose(null)
+      setBare(null)
     }
-    document.addEventListener("keydown", onKey)
+    // The body comes before the document, where the dialogs and the review
+    // listen, and after the parts of the app.
+    document.body.addEventListener("keydown", onKey)
     document.addEventListener("pointerdown", onPress, true)
     return () => {
-      document.removeEventListener("keydown", onKey)
+      document.body.removeEventListener("keydown", onKey)
       document.removeEventListener("pointerdown", onPress, true)
     }
-  }, [picking, open, choose])
+  }, [picking, open])
 
   // The column under the pointer: a drag in a split view crosses from the
   // old file to the new one, as a range from a removed to an added line.
@@ -460,25 +593,35 @@ function NotedRows({
     return pool.at(-1)?.index ?? null
   }
 
+  /** A press there moves the lines of the open field. It closes nothing. */
+  const onGutter = (target: Node) =>
+    [...cells.current].some(
+      ([key, element]) => key.startsWith("button:") && element.contains(target),
+    )
+
   const gutter: Gutter = {
     pick,
-    marked,
+    marks,
     dragging,
     phone,
     tabCell: tab === null ? null : `${tab.side}:${tab.index}`,
-    pinned: [pick?.a, pick?.b, tab?.index].filter(
-      (index) => index !== undefined,
+    pinned: [pick?.a, pick?.b, tab?.index, targetAt, near].filter(
+      (index): index is number => typeof index === "number" && index !== -1,
     ),
     plusSide: active?.side === "l" ? "l" : "r",
     cellRef,
     onPointerDown(event, index, side) {
       if (event.button !== 0) return
       // The field of the phone sheet is open: the pick and its comment stay.
-      if (phone && open) return
+      if (phone && open && !lost) return
       // No text selection: the press picks lines. It stops the focus move
       // too, so the focus goes to the gutter by hand, for Escape.
       event.preventDefault()
-      event.currentTarget.focus({ preventScroll: true, focusVisible: false })
+      // An open field that goes with the press keeps the focus.
+      const goes = open && keepsWords()
+      if (!goes) {
+        event.currentTarget.focus({ preventScroll: true, focusVisible: false })
+      }
       setActive({ side, index })
       const plus =
         event.target instanceof Element &&
@@ -486,15 +629,16 @@ function NotedRows({
       const now = pickRef.current
       if (event.shiftKey && now !== null) {
         choose({ a: now.a, b: index })
-        if (plus || open) setOpen(true)
+        if (plus || open || (writes && !phone)) openOn(pickRef.current)
         return
       }
       const keep = plus && within(now, index) ? now : null
       const again = !plus && now !== null && now.a === index && now.b === index
       drag.current = { plus, side, keep, again }
       if (keep === null) {
+        // Words in an open field go with the press to its new line.
+        if (open && !goes) close()
         choose({ a: index, b: index })
-        setOpen(false)
       }
       setDragging(true)
       event.currentTarget.setPointerCapture(event.pointerId)
@@ -507,8 +651,8 @@ function NotedRows({
       if (now.keep !== null) {
         const end = Math.max(now.keep.a, now.keep.b)
         if (index === now.keep.b || index === end) return
+        if (open && !keepsWords()) close()
         choose({ a: end, b: index })
-        setOpen(false)
         now.keep = null
         return
       }
@@ -527,9 +671,11 @@ function NotedRows({
         !phone &&
         event.type === "pointerup" &&
         current !== null &&
-        (now.plus || now.again || current.a !== current.b)
+        (writes || now.plus || now.again || current.a !== current.b)
       ) {
-        setOpen(true)
+        openOn(current)
+        // A field that came back by itself has no focus until this press.
+        comment.current?.focus({ preventScroll: true })
       }
     },
     onRowPointerDown(event) {
@@ -542,7 +688,7 @@ function NotedRows({
       const start = tap.current
       tap.current = null
       // The field of the sheet is open: a tap on a row keeps the pick.
-      if (start === null || open) return
+      if (start === null || (open && !lost)) return
       // The gutter picks by itself, a move is a scroll, and a long press
       // selects text.
       const target = event.target
@@ -561,15 +707,17 @@ function NotedRows({
       if (event.shiftKey && now !== null) choose({ a: now.a, b: index })
       else if (!within(now, index)) choose({ a: index, b: index })
       setActive({ side, index })
-      setOpen(true)
+      openOn(pickRef.current)
     },
     onKeyDown(event, index, side) {
       const now = pickRef.current
       if (event.key === "Escape" && now !== null) {
         // The range goes before the dialog around it closes.
         event.stopPropagation()
-        if (open) setOpen(false)
-        else choose(null)
+        // The field is not the target of this key: its words wait.
+        if (!open) choose(null)
+        else if (held === undefined) close()
+        else held.park()
         return
       }
       if (event.altKey || event.ctrlKey || event.metaKey) return
@@ -617,55 +765,94 @@ function NotedRows({
   const lo = pick === null ? -1 : Math.min(pick.a, pick.b)
   const hi = pick === null ? -1 : Math.max(pick.a, pick.b)
   const anchor = React.useMemo(
-    () => (pick === null ? null : diffAnchorOf(lines, pick.a, pick.b, place)),
-    [pick, lines, place],
+    () => (pick === null ? kept : diffAnchorOf(lines, pick.a, pick.b, place)),
+    [pick, kept, lines, place],
   )
   const sheetPick = React.useMemo(
     () =>
-      pick === null || anchor === null || hi === -1
-        ? null
-        : {
-            id: `${anchor.file}:${lo}-${hi}`,
-            name: rangeName(lines, lo, hi, anchor),
-            file: anchor.file,
-            quote: quoteOf(lines, lo, hi),
-            can: {
-              up: movePick(lines, pick, -1) !== null,
-              down: movePick(lines, pick, 1) !== null,
-              next: nextCodeLine(lines, hi, 1) !== hi,
+      lost
+        ? {
+            id: "gone",
+            name: kept === null ? "New note" : anchorName(kept),
+            file: place.file,
+            quote: "",
+            can: { up: false, down: false, next: false },
+          }
+        : pick === null || anchor === null || hi === -1
+          ? null
+          : {
+              id: `${anchor.file}:${lo}-${hi}`,
+              name: rangeName(lines, lo, hi, anchor),
+              file: anchor.file,
+              quote: quoteOf(lines, lo, hi),
+              can: {
+                up: movePick(lines, pick, -1) !== null,
+                down: movePick(lines, pick, 1) !== null,
+                next: nextCodeLine(lines, hi, 1) !== hi,
+              },
             },
-          },
-    [pick, anchor, lines, lo, hi],
+    [lost, kept, place, pick, anchor, lines, lo, hi],
   )
   // The popover opens under the last picked row, 4px in from the block.
   // The anchor reads the cell when the popover places itself, after the
-  // cells of the pick exist.
-  const popoverAnchor = React.useCallback(() => {
-    const element = cells.current.get(`lead:${hi}`)
-    if (element === undefined) return null
+  // cells of the pick exist. Another row, layout or diff is another anchor:
+  // the popover places itself again for a new object alone.
+  const under = lost ? near : hi
+  const popoverAnchor = React.useMemo(() => {
+    const row = () => cells.current.get(`lead:${under}`)
     return {
-      contextElement: element,
+      drawn: { layout, lines },
+      get contextElement() {
+        return row()
+      },
       getBoundingClientRect: () => {
-        const box = element.getBoundingClientRect()
-        return new DOMRect(box.x + 3, box.y, box.width - 3, box.height - 2)
+        const box = row()?.getBoundingClientRect() ?? new DOMRect()
+        // A field with no lines asks for a press on a number, so it stands
+        // beside the numbers.
+        const numbers = lost
+          ? ["button:r:", "button:u:", "button:l:"]
+              .map((key) => cells.current.get(`${key}${under}`))
+              .find((cell) => cell !== undefined)
+          : undefined
+        const from = numbers?.getBoundingClientRect().right ?? box.x
+        return new DOMRect(
+          from + 3,
+          box.y,
+          Math.max(box.right - from - 3, 0),
+          box.height - 2,
+        )
       },
     }
-  }, [hi])
+  }, [under, layout, lines, lost])
 
   function add(text: string, send: boolean) {
     if (anchor === null) return
+    // The popover gives the focus back as it closes, to where it was before.
+    // It hears first that it must not.
+    if (afterAdd !== undefined) flushSync(() => setToLine(true))
     // The tray and the composer read the store: flushSync renders them with
     // the note before the form sends, so the note goes with the message.
-    flushSync(() => addDraftNote(appDrafts, threadId, { text, on: anchor }))
-    choose(null)
-    setOpen(false)
+    flushSync(() => {
+      addDraftNote(appDrafts, threadId, { text, on: anchor })
+      field.set(null)
+      setBare(null)
+      setToLine(false)
+    })
     if (afterAdd !== undefined) {
+      // The line of the note takes the focus. The last press can be on another
+      // line now: the agent put lines above it, and a focus there would scroll
+      // the view away.
+      const at = pick?.b ?? -1
+      const has = (one: Side) => sides.includes(one) && hasCell(lines, at, one)
+      const side = active && has(active.side) ? active.side : sides.find(has)
+      const back = side === undefined ? tab : { side, index: at }
+      if (back !== null) focusCell(back)
       afterAdd(send)
       return
     }
-    const field = actions?.field.current
-    if (send) field?.closest("form")?.requestSubmit()
-    field?.focus()
+    const message = actions?.field.current
+    if (send) message?.closest("form")?.requestSubmit()
+    message?.focus()
   }
 
   return (
@@ -675,6 +862,7 @@ function NotedRows({
         layout={layout}
         gutter={gutter}
         windowed={windowed ?? false}
+        oneNumber={oneNumber ?? false}
         scroller={scroller ?? null}
       />
       {/* It stays mounted, so it slides out as it closes. */}
@@ -692,45 +880,63 @@ function NotedRows({
           onNext={() => {
             if (pick !== null) choose({ a: lo, b: nextCodeLine(lines, hi, 1) })
           }}
-          onCompose={setOpen}
-          onClear={() => {
-            choose(null)
-            setOpen(false)
+          words={field.words}
+          onWords={field.say}
+          caret={field.caret}
+          came={field.came}
+          fieldRef={comment}
+          blocked={gone ? GONE : null}
+          over={over}
+          onCompose={(composing, text) => {
+            if (composing) {
+              openOn(pickRef.current)
+              field.say(text)
+            } else close()
           }}
+          // The words that wait can be those of another note, so they stay.
+          onClear={() => setBare(null)}
           onAdd={(text) => add(text, false)}
           sheetRef={sheet}
         />
       )}
-      {!phone && open && anchor !== null && hi !== -1 && (
+      {!phone && note !== null && (
         <NotePopover
           anchor={popoverAnchor}
           header={
             <div className="flex min-w-0 items-baseline gap-2 text-xs">
               <b className="font-semibold whitespace-nowrap">
-                {rangeName(lines, lo, hi, anchor)}
+                {anchor === null
+                  ? "New note"
+                  : lost
+                    ? anchorName(anchor)
+                    : rangeName(lines, lo, hi, anchor)}
               </b>
               <span className="min-w-0 truncate font-mono meta-size text-muted-foreground">
-                {anchor.file}
+                {note.on.file}
               </span>
             </div>
           }
-          copy={quoteOf(lines, lo, hi)}
+          copy={lost ? "" : quoteOf(lines, lo, hi)}
           mode="add"
+          text={field.words()}
+          onText={field.say}
+          blocked={gone ? GONE : null}
+          over={over}
+          caret={() => field.caret(note === first)}
+          positionMethod="fixed"
+          // Under the header of the review, and over its dock. The box of a
+          // diff in the chat is too short for a popover.
+          within={held === undefined ? null : scroller}
+          fieldRef={comment}
+          returnsFocus={!toLine}
           onSubmit={add}
-          onClose={() => setOpen(false)}
+          keepsFor={writes ? onGutter : undefined}
+          onClose={close}
+          {...(held === undefined ? {} : { onAway: held.park })}
         />
       )}
     </>
   )
-}
-
-function sameSource(
-  one: DiffPlace["source"],
-  two: DiffPlace["source"],
-): boolean {
-  if ("seq" in one && "seq" in two) return one.seq === two.seq
-  if ("commit" in one && "commit" in two) return one.commit === two.commit
-  return false
 }
 
 /** The first picked line, with " …" when the range holds more lines. */
@@ -794,6 +1000,9 @@ function breakText(line: DiffLine): React.ReactNode {
 /** A number column of a line: its width, its number, and room for the +. */
 type Column = { width: string; number: number | null; plus: boolean }
 
+/** One element for each row: React draws it once and then skips it. */
+const PLUS = <PlusIcon className="size-3" />
+
 /** A number column with its number, and the + when it has room. */
 function columnSpan(column: Column, plus: React.ReactNode, key: number) {
   return (
@@ -802,7 +1011,7 @@ function columnSpan(column: Column, plus: React.ReactNode, key: number) {
       data-slot="code-block-line-number"
       style={{ "--number-w": column.width } as React.CSSProperties}
       className={cn(
-        "relative flex w-(--number-w) items-center justify-end",
+        "relative flex w-(--number-w) items-start justify-end",
         column.plus && "pr-5.5",
       )}
     >
@@ -818,6 +1027,37 @@ function cellName(line: CodeLine, side: Side): string {
   if (line.kind === "added") return `Line ${line.line ?? ""}, added`
   if (side === "l") return `Old line ${line.oldLine ?? ""}`
   return `Line ${line.line ?? line.oldLine ?? ""}`
+}
+
+/** The notes that start on a line, on the side that a cell shows. */
+function notesAt(gutter: Gutter | null, index: number, side: Side): number {
+  const mark = gutter?.marks.get(index)
+  if (mark === undefined) return 0
+  return (
+    (side === "r" ? 0 : mark.startsLeft) + (side === "l" ? 0 : mark.startsRight)
+  )
+}
+
+/**
+ * The count of the notes that start on a line, at the right end of its row.
+ * It stays in view when a long line scrolls to the side.
+ */
+function NoteBadge({ count }: { count: number }) {
+  if (count === 0) return null
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute inset-0 flex h-lh items-center justify-end px-2 select-none"
+    >
+      <span
+        data-slot="note-badge"
+        className="sticky right-2 flex h-4 items-center gap-1 rounded border border-note-line bg-background px-1 font-sans text-xs leading-none text-note-foreground num"
+      >
+        <MessageSquareIcon className="size-2.5" />
+        {count}
+      </span>
+    </span>
+  )
 }
 
 /** The longest code line of a diff, by its count of characters. */
@@ -856,9 +1096,6 @@ function textAt(lines: readonly DiffLine[], index: number): string {
   return isCodeLine(line) ? line.text : ""
 }
 
-/** A chunk of rows: its height before it draws, and its range of lines. */
-type ChunkShape = { height: number; lo: number; hi: number }
-
 /** The chunks of a long diff: lines in a unified view, rows in a split one. */
 function chunksOf(
   lines: readonly DiffLine[],
@@ -868,21 +1105,28 @@ function chunksOf(
   const count = split ? rows.length : lines.length
   const out: ChunkShape[] = []
   for (let from = 0; from < count; from += CHUNK_ROWS) {
-    const shape = { height: 0, lo: Infinity, hi: -1 }
+    const shape = {
+      height: 0,
+      lo: Infinity,
+      hi: -1,
+      rows: new Array<readonly number[]>(),
+    }
     for (let at = from; at < Math.min(from + CHUNK_ROWS, count); at += 1) {
       const row = rows[at]
-      const indexes = split
+      const cells = split
         ? row === undefined
           ? []
           : "other" in row
             ? [row.other]
-            : [row.left, row.right].filter((index) => index !== -1)
+            : [row.left, row.right]
         : [at]
+      shape.rows.push(cells)
       const isBreak = split
         ? row !== undefined && "other" in row
         : !isCodeLine(lines[at])
       shape.height += isBreak ? BREAK_HEIGHT : ROW_HEIGHT
-      for (const index of indexes) {
+      for (const index of cells) {
+        if (index === -1) continue
         shape.lo = Math.min(shape.lo, index)
         shape.hi = Math.max(shape.hi, index)
       }
@@ -913,15 +1157,19 @@ function chunkSig(
   const tab = gutter.tabCell
   const tabAt = tab === null ? -1 : Number(tab.slice(tab.indexOf(":") + 1))
   if (tabAt >= lo && tabAt <= hi) parts.push(`t${tab}`)
-  for (const index of gutter.marked) {
-    if (index >= lo && index <= hi) parts.push(`m${index}`)
+  for (const [index, mark] of gutter.marks) {
+    if (index < lo || index > hi) continue
+    parts.push(
+      `m${index}${mark.left ? "l" : ""}${mark.right ? "r" : ""}${mark.startsLeft}-${mark.startsRight}`,
+    )
   }
   return parts.join(" ")
 }
 
 type ChunkProps = {
   chunk: number
-  height: number
+  /** The same object while the chunk shows the same lines. */
+  shape: ChunkShape
   split: boolean
   drawn: boolean
   sig: string
@@ -935,12 +1183,12 @@ type ChunkProps = {
  * It draws again only when its props other than `render` change.
  */
 const Chunk = React.memo(
-  function Chunk({ chunk, height, split, drawn, observe, render }: ChunkProps) {
+  function Chunk({ chunk, shape, split, drawn, observe, render }: ChunkProps) {
     return (
       <span
         ref={(element) => observe(chunk, element)}
         data-chunk={chunk}
-        style={{ "--chunk-h": `${height}px` } as React.CSSProperties}
+        style={{ "--chunk-h": `${shape.height}px` } as React.CSSProperties}
         className={cn(
           "-mx-2.5 grid px-2.5 [contain-intrinsic-height:auto_var(--chunk-h)] [content-visibility:auto]",
           split
@@ -954,7 +1202,7 @@ const Chunk = React.memo(
   },
   (a, b) =>
     a.chunk === b.chunk &&
-    a.height === b.height &&
+    a.shape === b.shape &&
     a.split === b.split &&
     a.drawn === b.drawn &&
     a.sig === b.sig &&
@@ -967,15 +1215,28 @@ function RowsView({
   layout,
   gutter,
   windowed,
+  oneNumber,
   scroller,
 }: {
   lines: readonly DiffLine[]
   layout: DiffLayout
   gutter: Gutter | null
   windowed: boolean
+  oneNumber: boolean
   scroller: HTMLElement | null
 }) {
-  const widths = React.useMemo(() => numberWidths(lines), [lines])
+  const unifiedCols = oneNumber
+    ? "grid-cols-[auto_1fr]"
+    : "grid-cols-[auto_auto_1fr]"
+  const { bare, plus: plusWidth } = React.useMemo(
+    () => numberWidths(lines),
+    [lines],
+  )
+  // The same object while the numbers keep their count of digits.
+  const widths = React.useMemo(
+    () => ({ bare, plus: plusWidth }),
+    [bare, plusWidth],
+  )
   const rows = React.useMemo(() => splitRows(lines), [lines])
   const split = layout === "split"
   const rowOf = React.useMemo(
@@ -992,28 +1253,33 @@ function RowsView({
   // The scroll box comes after the first render: the chunks do not wait
   // for it, or the first render draws each row.
   const chunked = windowed && count >= CHUNK_FROM
-  const chunks = React.useMemo(
-    () => (chunked ? chunksOf(lines, rows, split) : []),
+  const made = React.useMemo<Chunks>(
+    () => ({ shapes: chunked ? chunksOf(lines, rows, split) : [], lines }),
     [chunked, lines, rows, split],
   )
-  const forced = chunked
-    ? (gutter?.pinned ?? []).map((index) =>
-        Math.floor(
-          (rowOf === null ? index : (rowOf.get(index) ?? -CHUNK_ROWS)) /
-            CHUNK_ROWS,
-        ),
-      )
-    : []
+  const [kept, setKept] = React.useState({ made, chunks: made })
+  let { chunks } = kept
+  if (kept.made !== made) {
+    chunks = keepChunks(chunks, made)
+    setKept({ made, chunks })
+  }
+  const chunkOf = (index: number) =>
+    Math.floor(
+      (rowOf === null ? index : (rowOf.get(index) ?? -CHUNK_ROWS)) / CHUNK_ROWS,
+    )
+  const forced = chunked ? (gutter?.pinned ?? []).map(chunkOf) : []
   const drawn = useDrawnChunks({
-    chunks: chunks.length,
+    chunks,
+    chunkOf,
     scroller: chunked ? (scroller ?? null) : null,
     forced,
-    reset: chunks,
+    rows: count,
+    reset: layout,
   })
   const plain = gutter === null
   const base = React.useMemo(
-    () => ({ lines, layout, widths, plain }),
-    [lines, layout, widths, plain],
+    () => ({ layout, widths, plain, oneNumber }),
+    [layout, widths, plain, oneNumber],
   )
   const longest = React.useMemo(
     () => (chunked && !split ? longestText(lines) : ""),
@@ -1038,7 +1304,7 @@ function RowsView({
           data-slot="code-block-line-number"
           style={{ "--number-w": column.width } as React.CSSProperties}
           className={cn(
-            "flex w-(--number-w) items-center justify-end text-muted-foreground tabular-nums select-none",
+            "flex w-(--number-w) items-start justify-end text-muted-foreground tabular-nums select-none",
             column.plus && "pr-5.5",
           )}
         >
@@ -1047,6 +1313,7 @@ function RowsView({
       ))
     }
     const on = picked(index)
+    const count = notesAt(gutter, index, side)
     const key = `${side}:${index}`
     const other = side === "l" ? "r" : "l"
     // A line in both files of a split view shows the + of its pick on one
@@ -1061,16 +1328,18 @@ function RowsView({
         data-plus
         aria-hidden
         className={cn(
-          "absolute top-1/2 right-0 z-10 flex size-4.5 -translate-y-1/2 items-center justify-center rounded-sm bg-primary text-primary-foreground shadow-sm ring-1 ring-background hover:scale-110",
-          showPlus ? "opacity-100" : "pointer-events-none opacity-0",
+          "absolute top-px right-0 z-10 size-4.5 items-center justify-center rounded-sm bg-primary text-primary-foreground shadow-sm ring-1 ring-background hover:scale-110",
+          // A hidden + has no box: with `opacity-0`, each row of a long diff
+          // paid for its layout and its layer in a scroll.
+          showPlus ? "flex" : "hidden",
           // The + shows on the row under the pointer and on the focused
           // line, but not while a drag goes.
           !showPlus &&
             !gutter.dragging &&
-            "group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-visible/cell:opacity-100",
+            "group-hover/row:flex group-focus-visible/cell:flex",
         )}
       >
-        <PlusIcon className="size-3" />
+        {PLUS}
       </span>
     )
     return (
@@ -1078,7 +1347,11 @@ function RowsView({
         type="button"
         ref={gutter.cellRef(`button:${key}`)}
         tabIndex={gutter.tabCell === key ? 0 : -1}
-        aria-label={cellName(line, side)}
+        aria-label={
+          count === 0
+            ? cellName(line, side)
+            : `${cellName(line, side)}, ${count} ${count === 1 ? "note" : "notes"}`
+        }
         aria-pressed={on}
         aria-haspopup="dialog"
         onPointerDown={(event) =>
@@ -1090,8 +1363,10 @@ function RowsView({
         onClick={(event) => live.current?.onClick(event, index, side)}
         onKeyDown={(event) => live.current?.onKeyDown(event, index, side)}
         className={cn(
-          "group/cell grid cursor-pointer touch-none rounded-sm tabular-nums outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50",
-          columns.length > 1 && "col-span-2 grid-cols-subgrid",
+          "group/cell flex cursor-pointer touch-none rounded-sm tabular-nums outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50",
+          // Each column has its own width, so a flex row gives the same
+          // place as a subgrid and costs less layout.
+          columns.length > 1 && "col-span-2 gap-x-3",
           on
             ? "font-medium text-note-foreground"
             : "text-muted-foreground hover:text-foreground",
@@ -1113,16 +1388,19 @@ function RowsView({
         <span
           key={index}
           ref={gutter?.cellRef(`lead:${index}`)}
-          className={cn(rowBase, "grid-cols-[auto_auto_1fr]", breakClass)}
+          data-line={index}
+          className={cn(rowBase, unifiedCols, breakClass)}
         >
           <span
             style={{ "--number-w": widths.bare } as React.CSSProperties}
             className="w-(--number-w)"
           />
-          <span
-            style={{ "--number-w": widths.plus } as React.CSSProperties}
-            className="w-(--number-w)"
-          />
+          {!oneNumber && (
+            <span
+              style={{ "--number-w": widths.plus } as React.CSSProperties}
+              className="w-(--number-w)"
+            />
+          )}
           <span className="min-w-0">{breakText(line)}</span>
         </span>
       )
@@ -1143,6 +1421,7 @@ function RowsView({
         data-slot="code-block-line"
         data-variant={line.kind}
         data-side="u"
+        data-line={index}
         onPointerDown={
           gutter === null
             ? undefined
@@ -1156,32 +1435,45 @@ function RowsView({
         className={cn(
           "group/row",
           rowBase,
-          "grid-cols-[auto_auto_1fr]",
+          unifiedCols,
           TONE[line.kind],
-          gutter?.marked.has(index) && "bg-note!",
+          gutter?.marks.has(index) && "bg-note!",
           on &&
             "bg-note! before:absolute before:inset-y-0 before:start-0 before:w-0.5 before:bg-note-line",
           gutter?.dragging && "select-none",
         )}
       >
-        {numbers(index, "u", [
-          {
-            width: widths.bare,
-            number: line.kind === "added" ? null : line.oldLine,
-            plus: false,
-          },
-          {
-            width: widths.plus,
-            number: line.kind === "removed" ? null : line.line,
-            plus: true,
-          },
-        ])}
+        {numbers(
+          index,
+          "u",
+          oneNumber
+            ? [
+                {
+                  width: widths.bare,
+                  number: line.kind === "removed" ? line.oldLine : line.line,
+                  plus: false,
+                },
+              ]
+            : [
+                {
+                  width: widths.bare,
+                  number: line.kind === "added" ? null : line.oldLine,
+                  plus: false,
+                },
+                {
+                  width: widths.plus,
+                  number: line.kind === "removed" ? null : line.line,
+                  plus: true,
+                },
+              ],
+        )}
         <span
           data-slot="code-block-line-content"
           className={cn(textClass, "whitespace-pre")}
         >
-          {line.text}
+          <CodeText text={line.text} />
         </span>
+        <NoteBadge count={notesAt(gutter, index, "u")} />
       </span>
     )
   }
@@ -1212,12 +1504,14 @@ function RowsView({
               }
         }
         data-side={side}
+        data-line={index}
         className={cn(
           "group/row",
           rowBase,
           "grid-cols-[auto_1fr]",
           line.kind !== "same" && TONE[line.kind],
-          (gutter?.marked.has(index) || on) && "bg-note!",
+          (gutter?.marks.get(index)?.[side === "l" ? "left" : "right"] || on) &&
+            "bg-note!",
           gutter?.dragging && "select-none",
         )}
       >
@@ -1241,8 +1535,9 @@ function RowsView({
           data-slot="code-block-line-content"
           className={cn(textClass, "truncate whitespace-pre")}
         >
-          {line.text}
+          <CodeText text={line.text} />
         </span>
+        <NoteBadge count={notesAt(gutter, index, side)} />
       </span>
     )
   }
@@ -1254,6 +1549,7 @@ function RowsView({
         <span
           key={`o${row.other}`}
           ref={gutter?.cellRef(`lead:${row.other}`)}
+          data-line={row.other}
           className={cn(rowBase, "col-span-full", breakClass)}
         >
           {breakText(lines[row.other] ?? { kind: "gap" })}
@@ -1304,7 +1600,9 @@ function RowsView({
 
   function plainUnified(from: number, to: number) {
     const out: React.ReactNode[] = []
-    const pad = `calc(${widths.bare} + ${widths.plus} + 2.125rem)`
+    const pad = oneNumber
+      ? `calc(${widths.bare} + 1.375rem)`
+      : `calc(${widths.bare} + ${widths.plus} + 2.125rem)`
     let at = from
     while (at < to) {
       const line = lines[at]
@@ -1368,28 +1666,31 @@ function RowsView({
             aria-hidden
             className={cn(
               rowBase,
-              "invisible h-0 min-h-0 grid-cols-[auto_auto_1fr] overflow-hidden select-none",
+              "invisible h-0 min-h-0 overflow-hidden select-none",
+              unifiedCols,
             )}
           >
             <span
               style={{ "--number-w": widths.bare } as React.CSSProperties}
               className="w-(--number-w)"
             />
-            <span
-              style={{ "--number-w": widths.plus } as React.CSSProperties}
-              className="w-(--number-w)"
-            />
+            {!oneNumber && (
+              <span
+                style={{ "--number-w": widths.plus } as React.CSSProperties}
+                className="w-(--number-w)"
+              />
+            )}
             <span className={cn(textClass, "whitespace-pre")}>{longest}</span>
           </span>
         )}
-        {chunks.map((chunk, at) => {
+        {chunks.shapes.map((chunk, at) => {
           const from = at * CHUNK_ROWS
           const to = Math.min(from + CHUNK_ROWS, count)
           return (
             <Chunk
               key={at}
               chunk={at}
-              height={chunk.height}
+              shape={chunk}
               split={split}
               drawn={drawn.drawn(at)}
               sig={chunkSig(gutter, chunk.lo, chunk.hi, lo, hi, plusAt)}

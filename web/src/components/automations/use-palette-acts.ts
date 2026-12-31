@@ -98,7 +98,7 @@ export function usePaletteActs(): PaletteActs {
         shown.id = toast.add({
           title:
             kind === "reminder"
-              ? "The push goes out now"
+              ? "The alert goes out now"
               : "The run starts now",
           description: name,
           timeout: 4000,
@@ -158,6 +158,7 @@ export function usePaletteActs(): PaletteActs {
           const shown = toast.add({
             ...pausedWords(paused),
             timeout: UNDO_MS,
+            data: { undo: true },
             ...(paused.done.length > 0 && {
               actionProps: {
                 children: "Undo",

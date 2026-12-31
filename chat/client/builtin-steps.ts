@@ -4,7 +4,7 @@
 // of the tool line. No React and no DOM, so `bun test` covers it.
 import { createTwoFilesPatch } from "diff"
 
-import { STEP_ARGUMENT_KEYS, type Json } from "../protocol"
+import { plainText, STEP_ARGUMENT_KEYS, type Json } from "../protocol"
 import {
   diffView,
   terminalView,
@@ -97,7 +97,8 @@ const withoutLineEnd = (value: string) => value.replace(/\n$/, "")
 export function bashView(step: StreamStep): TerminalView {
   if (step.output === null) return terminalView(step)
   const command = text(step.input?.command) ?? ""
-  let output = step.output
+  const whole = plainText(step.output)
+  let output = whole
   let end: TerminalEnd = { kind: "exit", code: 0 }
 
   if (step.isError) {
@@ -142,7 +143,7 @@ export function bashView(step: StreamStep): TerminalView {
       head: withoutLineEnd(output),
       tail: null,
       cut: null,
-      text: step.output,
+      text: whole,
     }
   }
   const preview = cut[2] ?? ""
@@ -155,7 +156,7 @@ export function bashView(step: StreamStep): TerminalView {
       head: withoutLineEnd(preview),
       tail: null,
       cut: { at: "end", log: cut[1] ?? "", headChars: preview.length },
-      text: step.output,
+      text: whole,
     }
   }
   const head = mark === null ? preview : preview.slice(0, mark.index)
@@ -171,7 +172,7 @@ export function bashView(step: StreamStep): TerminalView {
       headChars: head.length,
       tailChars: tail.length,
     },
-    text: step.output,
+    text: whole,
   }
 }
 

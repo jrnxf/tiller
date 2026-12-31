@@ -202,11 +202,11 @@ The section rule never reads local storage. The last task removes the mover and 
 - **The strip.** Over the foot bar, "1 snoozed" and "38 settled" are text buttons. A press opens that part at the end of the list, and a second press closes it. A part with no thread has no button. The open parts are not kept.
 - **The tree.** Children stay under their parent. The parent shows their count. The setting "Child threads" (4.11) says which children have a row. The device keeps the open parents.
 - **The virtual list.** A heading, a card and a tree are each one item. Settled shows its first 10 rows and one "Show more" item.
-- **Keys.** "Next thread" and "Previous thread" walk the rows in the order on screen. A new key settles the open thread. `S` snoozes it, as today.
-- **Stable ids.** The commands `settle`, `unsettle` and `wake` in `web/src/lib/keys.ts`. The parts `section-snoozed` and `section-settled`.
+- **Keys.** "Next thread" and "Previous thread" walk the rows in the order on screen. ⌘⌥E settles the open thread, and ⌘⌥Z snoozes it. In the full list, `E` and `S` do so for the marked row.
+- **Stable ids.** The commands `settle`, `unsettle` and `wake` of the full list, and `thread-settle`, `thread-unsettle`, `thread-snooze` and `thread-wake` of the open thread, in `web/src/lib/keys.ts`. The parts `section-snoozed` and `section-settled`.
 - **Group order by drag.** Only the projects have one.
 
-**The row menu.** "Settle" replaces "Dismiss". A settled row offers "Un-settle". "Snooze until tomorrow" and "Wake now" stay. "Archive" stays. "Settle" is off while a turn runs, because the next entry would bring the thread back.
+**The row menu.** "Settle" replaces "Dismiss". A settled row offers "Un-settle". "Snooze until" gives four times ([desktop shell](../desktop-shell/spec.md), section 5.17), and "Wake now" stays. "Archive" stays. "Settle" is off while a turn runs, because the next entry would bring the thread back.
 
 **Undo.** The toast of a settle, a snooze and an archive has an "Undo" action for 5s. It sends the reverse command.
 
@@ -317,7 +317,7 @@ T3 has these, and tiller does not need them now:
 - Thread groups that the owner names, and pins that each device shares.
 - Drag to order the active list, and drag to settle a range.
 - Worktree cleanup and scripts on settle.
-- Snooze choices, custom times and "indefinitely". The one choice of today stays.
+- A custom snooze time and "indefinitely".
 - "Never settle this thread" for one thread. An un-settle already holds a thread until its next news.
 - A setting to turn the Working section off.
 - `mod+z` for Undo.
@@ -332,7 +332,7 @@ Each line has a pick. No data from the owner's own use stands behind them: the c
 3. **Does an open pull request block the 7-day rule?** Decided by the owner: no by default, with a setting to keep such a thread. T3 does the same.
 4. **7 days.** Pick: 7, the T3 default, as a setting.
 5. **The row.** Decided by the owner on a live demo: the row builder of 4.11. A third line came later, by the owner on a second demo, with the title in the middle. The threads that need the owner are rows by default, and cards are a choice.
-6. **The settle key.** Pick: `E`. It is free in `web/src/lib/keys.ts`.
+6. **The settle key.** Pick: `E`. It is free in `web/src/lib/keys.ts`. Since 2026-12-30 it is ⌘⌥E on an open thread, because a letter goes to the field there (the owner's pick).
 
 ## 9. Tests
 

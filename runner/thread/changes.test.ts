@@ -25,6 +25,7 @@ import { scheduler } from "node:timers/promises"
 
 import {
   ChangesTimeout,
+  failedRead,
   GitFailed,
   gitSaid,
   makeChangesWatch,
@@ -167,6 +168,7 @@ describe("readChanges", () => {
         ],
         more: 0,
       },
+      offGithub: true,
     })
   })
 
@@ -717,6 +719,7 @@ describe("readChanges", () => {
     const before = await readChanges(folder)
     expect(before?.branch).toEqual({
       base: "main",
+      commits: 1,
       files: [
         { path: "a.txt", added: 1, removed: 0, uncommitted: true },
         { path: "c.txt", added: 1, removed: 0, new: true },
@@ -734,12 +737,14 @@ describe("readChanges", () => {
       uncommitted: { files: [], more: 0 },
       branch: {
         base: "main",
+        commits: 2,
         files: [
           { path: "a.txt", added: 1, removed: 0 },
           { path: "c.txt", added: 1, removed: 0, new: true },
         ],
         more: 0,
       },
+      offGithub: true,
     })
   })
 
@@ -756,6 +761,7 @@ describe("readChanges", () => {
         files: [{ path: "a.txt", added: 0, removed: 1 }],
         more: 0,
       },
+      offGithub: true,
     })
   })
 
@@ -1023,7 +1029,9 @@ describe("readChanges", () => {
 
     // A remote branch counts only the commits that it lacks.
     git(folder, "update-ref", "refs/remotes/origin/feat", "HEAD~1")
-    expect((await readChanges(folder))?.ahead).toBe(1)
+    const pushed = await readChanges(folder)
+    expect(pushed?.ahead).toBe(1)
+    expect(pushed?.branch?.commits).toBe(2)
 
     for (const args of [
       ["switch", "-q", "main"],
@@ -1034,6 +1042,109 @@ describe("readChanges", () => {
       expect(changes?.head).toBeUndefined()
       expect(changes?.ahead).toBeUndefined()
     }
+  })
+
+  // The count stays in the memo of a watch: a key that misses one side
+  // keeps "1 commit ahead" after the next commit, or after a fetch.
+  test("a watch counts again when the branch or its base moves", async () => {
+    const folder = repository()
+    const worktree = join(folder, "linked")
+    git(folder, "worktree", "add", "-q", "-b", "feat", worktree)
+    const memo = newChangesMemo()
+    const read = async (place: string) => {
+      const changes = await readChanges(place, { memo })
+      return [changes?.branch?.commits, changes?.linked]
+    }
+
+    expect(await read(worktree)).toEqual([0, true])
+    git(worktree, "commit", "-q", "--allow-empty", "-m", "one")
+    expect(await read(worktree)).toEqual([1, true])
+    git(folder, "merge", "-q", "--ff-only", "feat")
+    expect(await read(worktree)).toEqual([0, true])
+    expect((await readChanges(folder))?.linked).toBeUndefined()
+  })
+
+  // Bug: the panel said `git switch -c <name>` during a merge or a rebase,
+  // and git refuses that.
+  test("a merge or a rebase that stops on a conflict shows no operation", async () => {
+    const folder = repository()
+    git(folder, "switch", "-q", "-c", "side")
+    writeFileSync(join(folder, "a.txt"), "side\n")
+    git(folder, "commit", "-q", "-am", "side")
+    git(folder, "switch", "-q", "main")
+    writeFileSync(join(folder, "a.txt"), "main\n")
+    git(folder, "commit", "-q", "-am", "main")
+    const operation = async () => (await readChanges(folder))?.operation
+    const stops = (...args: string[]) =>
+      expect(() => git(folder, ...args)).toThrow()
+
+    expect(await operation()).toBeUndefined()
+    for (const [start, name] of [
+      [["merge", "side"], "merge"],
+      [["cherry-pick", "side"], "cherry-pick"],
+      [["rebase", "side"], "rebase"],
+      [["rebase", "--apply", "side"], "rebase"],
+    ] as const) {
+      stops(...start)
+      expect(await operation()).toBe(name)
+      // Bug: the panel said "No branch checked out" during a rebase.
+      const { current, rebasing } = (await readChanges(folder)) ?? {}
+      expect({ current, rebasing }).toEqual(
+        name === "rebase"
+          ? { current: undefined, rebasing: "main" }
+          : { current: "main", rebasing: undefined },
+      )
+      if (name === "rebase") {
+        // Bug: the panel said "Rebasing" with no name for a cut file.
+        const kind = start[1] === "--apply" ? "rebase-apply" : "rebase-merge"
+        const at = join(folder, ".git", kind, "head-name")
+        const whole = readFileSync(at, "utf8")
+        writeFileSync(at, "refs/heads/")
+        const cut = await readChanges(folder)
+        expect(cut?.operation).toBe("rebase")
+        expect(cut?.rebasing).toBeUndefined()
+        writeFileSync(at, whole)
+      }
+      git(folder, name, "--abort")
+      expect(await operation()).toBeUndefined()
+    }
+  })
+
+  // Bug: between two commits of one cherry-pick or revert, the panel offered
+  // Push for half the work.
+  test("a cherry-pick of two commits ends at the commit of the first one", async () => {
+    const folder = repository()
+    const commit = (text: string) => {
+      writeFileSync(join(folder, "a.txt"), `${text}\n`)
+      git(folder, "commit", "-q", "-am", text)
+    }
+    git(folder, "switch", "-q", "-c", "side")
+    for (const text of ["one", "two"]) commit(text)
+    git(folder, "switch", "-q", "main")
+    for (const text of ["three", "four", "five"]) commit(text)
+    const operation = async () => (await readChanges(folder))?.operation
+
+    for (const [name, commits] of [
+      ["cherry-pick", "main..side"],
+      ["revert", "HEAD~3..HEAD~1"],
+    ] as const) {
+      expect(() => git(folder, name, commits)).toThrow()
+      commit(`${name} resolved`)
+      expect(await operation()).toBe(name)
+      git(folder, name, "--quit")
+      expect(await operation()).toBeUndefined()
+    }
+  })
+
+  // Bug: "Create PR" drafted for 8s in a repository that can have none.
+  test("offGithub shows with no origin and with one that is not on github.com", async () => {
+    const folder = repository()
+    const off = async () => (await readChanges(folder))?.offGithub ?? false
+    expect(await off()).toBe(true)
+    git(folder, "remote", "add", "origin", "https://git.example.com/a/b.git")
+    expect(await off()).toBe(true)
+    git(folder, "remote", "set-url", "origin", "git@github.com:a/b.git")
+    expect(await off()).toBe(false)
   })
 
   test("filtered names more than PLACE_FILES_CAP paths", async () => {
@@ -1170,6 +1281,28 @@ test("the cause of a failed read never shows the runner's own home folder", () =
     expect(cause).not.toContain(home)
     expect(cause.startsWith("git diff failed: ")).toBe(true)
   }
+})
+
+// The bug: with the folder of the thread gone, the review said "ENOENT: no
+// such file or directory, posix_spawn '…/bin/git'", as if git were missing.
+test("a folder that is gone and a git that is gone each give their cause", async () => {
+  const start = (program: string, cwd: string): unknown => {
+    try {
+      Bun.spawn([program], { cwd })
+    } catch (error) {
+      return error
+    }
+    return null
+  }
+  const folder = repository()
+  const gone = join(folder, "gone")
+  const error = await readChanges(gone).catch((failed: unknown) => failed)
+  expect(await failedRead(gone, error)).toBe(
+    "The folder of this thread is gone.",
+  )
+  expect(await failedRead(folder, start(join(gone, "git"), folder))).toBe(
+    "The runner cannot start git, because the git program is gone.",
+  )
 })
 
 // The bug: a 40,000-character git line held the runner for 857ms on each
@@ -1412,6 +1545,7 @@ describe("the watch", () => {
     expect(w.watch.current()).toEqual({
       current: "main",
       uncommitted: { files: [], more: 0 },
+      offGithub: true,
     })
     w.watch.leave()
     expect(w.watch.watching).toBe(WATCHERS)
@@ -1901,3 +2035,50 @@ describe("the commands of the place", () => {
     expect(readdirSync(marks)).toEqual(["fetch.sh"])
   })
 })
+
+// The bug: a git that ignores SIGTERM holds the list of a thread, and the
+// request of a review, with no end.
+test("a git that ignores SIGTERM holds a read past its limit and stays", async () => {
+  const folder = repository()
+  const pids = join(folder, "pids")
+  const stuck = join(folder, "stuck-git")
+  // The shell starts no other program, so no child outlives it.
+  writeFileSync(
+    stuck,
+    `#!/bin/sh
+if [ "$1" = --version ]; then echo "git version 2.50.0"; exit 0; fi
+trap '' TERM
+echo $$ >> ${JSON.stringify(pids)}
+while :; do :; done
+`,
+  )
+  chmodSync(stuck, 0o755)
+  const tools = { ...(await import("../system/tools")) }
+  void mock.module("../system/tools", () => ({
+    ...tools,
+    ownerTool: (name: string) =>
+      name === "git" ? stuck : tools.ownerTool(name),
+  }))
+  try {
+    // The limit starts once git runs, so a busy machine changes nothing.
+    const limit = new AbortController()
+    const read = readChanges(folder, { signal: limit.signal })
+    read.catch(() => {})
+    while (!existsSync(pids) || readFileSync(pids, "utf8") === "")
+      await scheduler.wait(5)
+    limit.abort()
+    await expect(read).rejects.toThrow(ChangesTimeout)
+    for (const pid of readFileSync(pids, "utf8").trim().split("\n"))
+      while (alive(Number(pid))) await scheduler.wait(5)
+  } finally {
+    void mock.module("../system/tools", () => tools)
+  }
+})
+
+function alive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}

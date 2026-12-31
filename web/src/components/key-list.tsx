@@ -22,6 +22,7 @@ import { shell } from "@/lib/shell"
 const PLACES: { place: KeyPlace; label: string }[] = [
   { place: "anywhere", label: "Anywhere" },
   { place: "thread", label: "A thread" },
+  { place: "review", label: "The review" },
   { place: "full-list", label: "The full list" },
   { place: "palette", label: "The palette" },
 ]
@@ -52,7 +53,7 @@ export function KeyList({
             Each key of the app, by the place where it works.
           </DialogDescription>
         </DialogHeader>
-        <div className="-mx-1 grid max-h-[min(32rem,70dvh)] gap-4 overflow-y-auto px-1">
+        <div className="-mx-1 grid max-h-[min(32rem,70dvh)] scroll-fade-y gap-4 overflow-y-auto px-1">
           {PLACES.map(({ place, label }) => (
             <section key={place} className="grid gap-1">
               <h3 className="text-xs font-medium text-muted-foreground">

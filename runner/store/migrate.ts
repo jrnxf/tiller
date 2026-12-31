@@ -769,6 +769,71 @@ ALTER TABLE settings ADD COLUMN settle_on_pull_request_end INTEGER NOT NULL DEFA
 ALTER TABLE settings ADD COLUMN keep_open_pull_requests INTEGER NOT NULL DEFAULT 0;
 `
 
+// Version 29: the last plan limits of each provider (more drivers spec 5.8). To
+// go back to version 28: `DROP TABLE plan_limits;` and `PRAGMA user_version =
+// 28;`. IF NOT EXISTS: a test fakes an older store from one of this version.
+const VERSION_29 = `
+CREATE TABLE IF NOT EXISTS plan_limits (
+  provider TEXT PRIMARY KEY,
+  account TEXT,
+  windows TEXT NOT NULL
+) STRICT;
+`
+
+// Version 30: the title that the agent wrote for a thread (thread screens spec
+// 5.2). To go back to version 29: `ALTER TABLE threads DROP COLUMN
+// written_title;` and `PRAGMA user_version = 29;`.
+const VERSION_30 = `
+ALTER TABLE threads ADD COLUMN written_title TEXT;
+`
+
+// Version 31: the work that each thread left in its folder. To go back to
+// version 30: `DROP TABLE thread_work;` and `PRAGMA user_version = 30;`. Then
+// a worktree is read again, and another thread shows under Done.
+const VERSION_31 = `
+CREATE TABLE IF NOT EXISTS thread_work (
+  thread TEXT PRIMARY KEY,
+  facts TEXT NOT NULL
+) STRICT;
+`
+
+// Version 32: the log search has no thinking text (thread protocol 5.22). The
+// step removes the rows of the thinking steps and builds the index again. It
+// drops the trigger of a delete first, because a removal of each row from the
+// index costs more than one build. To go back to version 31: `PRAGMA
+// user_version = 31;` is enough: a search then finds no thinking of before.
+const VERSION_32 = `
+DROP TRIGGER IF EXISTS search_rows_delete;
+DELETE FROM search_rows WHERE id IN (
+  SELECT (search_threads.id << 32) | entries.seq
+  FROM entries
+  JOIN search_threads ON search_threads.thread = entries.thread
+  WHERE json_extract(entries.body, '$.event.type') = 'step.end'
+    AND json_extract(entries.body, '$.event.kind') = 'thinking'
+);
+INSERT INTO search_index (search_index) VALUES ('rebuild');
+CREATE TRIGGER search_rows_delete AFTER DELETE ON search_rows BEGIN
+  INSERT INTO search_index (search_index, rowid, text)
+  VALUES ('delete', old.id, old.text);
+END;
+`
+
+// Version 33: "Paired devices may add folders" (runner spec 5.11), off at
+// first. To go back to version 32: `ALTER TABLE settings DROP COLUMN
+// paired_devices_add_folders;` and `PRAGMA user_version = 32;`.
+const VERSION_33 = `
+ALTER TABLE settings ADD COLUMN paired_devices_add_folders INTEGER NOT NULL DEFAULT 0;
+`
+
+// Version 34: the start and the normal stop of the last run (runner spec
+// 5.5). To go back to version 33: `ALTER TABLE runner DROP COLUMN
+// run_started_at;`, `ALTER TABLE runner DROP COLUMN stopped_at;` and `PRAGMA
+// user_version = 33;`.
+const VERSION_34 = `
+ALTER TABLE runner ADD COLUMN run_started_at INTEGER;
+ALTER TABLE runner ADD COLUMN stopped_at INTEGER;
+`
+
 /** One step: SQL text, or a function that runs in the same transaction. */
 type Step = string | ((orm: BunSQLiteDatabase, now: number) => void)
 
@@ -802,6 +867,12 @@ export const STEPS: readonly Step[][] = [
   [VERSION_26, settleOldThreads],
   [VERSION_27],
   [VERSION_28],
+  [VERSION_29],
+  [VERSION_30],
+  [VERSION_31],
+  [VERSION_32],
+  [VERSION_33],
+  [VERSION_34],
 ]
 
 /** The schema version that this code reads and writes: the last step. */

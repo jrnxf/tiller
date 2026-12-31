@@ -7,6 +7,7 @@
 // ACP v1 has no message into a running prompt, so `steer` rejects and the
 // thread queues the message (`can.send.whileBusy: "queue"`).
 import * as acp from "@agentclientprotocol/sdk"
+import { runnerLineId } from "@jrnxf/tiller/chat/protocol"
 import { spawn, type ChildProcess } from "node:child_process"
 import { existsSync } from "node:fs"
 import { isAbsolute } from "node:path"
@@ -15,7 +16,6 @@ import { Readable, Writable } from "node:stream"
 import { redactedSink, tokenRedactor } from "../../mcp/redact"
 import {
   AskRefused,
-  type ApprovalAsk,
   type ApprovalReply,
   type Driver,
   type DriverChoice,
@@ -33,11 +33,21 @@ import {
 import { cleanChoices } from "../../thread/choices"
 import { servedTools } from "../../tools/tool"
 import { endProcessGroup, killGroup } from "../claude/process"
+import { liveOutputSink } from "../live-output"
 import { scrubSecrets } from "../scrub"
-import { makeAcpMap, noTokens, type MapOut } from "./map"
+import { approvalAsk, offeredAs, shownTitle } from "./asks"
+import {
+  countParts,
+  makeAcpMap,
+  noTokens,
+  onlyTitle,
+  sameCall,
+  saidMore,
+  type MapOut,
+  type SaidCall,
+} from "./map"
 
 import type {
-  ApprovalOption,
   Draft,
   ResultEvent,
   TokenCounts,
@@ -247,6 +257,17 @@ type Proc = {
   stderr: () => string
 }
 
+/** A permission request that waits for the owner. */
+type Asking = {
+  /** The call as the agent describes it now. */
+  now: SaidCall
+  /** Closes the card, which shows the call as it was. */
+  changed: () => void
+  /** Answers the request `cancelled`, as a stop does. */
+  cancel: () => void
+  cancelled: boolean
+}
+
 type Turn = {
   id: string
   options: AcpOptions
@@ -255,8 +276,10 @@ type Turn = {
   proc: Proc | null
   /** True while `session/prompt` waits for its answer. */
   prompting: boolean
-  /** Each answers one permission request that waits, as a stop does. */
-  cancels: Set<() => void>
+  /** The permission requests that wait for the owner. */
+  asking: Set<Asking>
+  /** The lines of the requests that the runner denied, each once. */
+  denied: Set<string>
   stopTimer: unknown
   done: ReturnType<typeof Promise.withResolvers<void>>
 }
@@ -323,32 +346,30 @@ function usageOf(response: unknown): TokenCounts | null {
   }
 }
 
+/** What the agent says that a mode does. `cleanChoices` cleans it. */
+function lineOf({ description }: { description?: string | null }) {
+  return description ? { line: description } : {}
+}
+
 function selectValues(
   option: acp.SessionConfigOption,
   from: Parameters<typeof cleanChoices>[1],
 ): DriverChoice[] {
   if (option.type !== "select") return []
   return cleanChoices(
-    option.options.flatMap((one) =>
-      "group" in one
-        ? one.options.map((choice) => ({
-            value: choice.value,
-            label: choice.name,
-          }))
-        : [{ value: one.value, label: one.name }],
-    ),
+    option.options
+      .flatMap((one) => ("group" in one ? one.options : [one]))
+      .map((one) => ({
+        value: one.value,
+        label: one.name,
+        // Only the list of modes shows what a choice does.
+        ...(from.list === "mode" ? lineOf(one) : {}),
+      })),
     from,
   )
 }
 
 const defaultChoice: DriverChoice = { value: "", label: "Default" }
-
-const approvalKinds = new Set<string>([
-  "allow_once",
-  "allow_always",
-  "reject_once",
-  "reject_always",
-])
 
 /**
  * The option of the agent that an answer of the owner names. Approve takes
@@ -361,9 +382,7 @@ function chosen(
 ): string | null {
   const { answer } = reply
   if (typeof answer === "object") {
-    return options.some((one) => one.optionId === answer.option)
-      ? answer.option
-      : null
+    return offeredAs(answer.option, options)?.optionId ?? null
   }
   const kinds =
     answer === "approve" ? ["allow_once"] : ["reject_once", "reject_always"]
@@ -374,11 +393,64 @@ function chosen(
   return null
 }
 
+/** True when an answer of the owner lets the call run. */
+function allows(
+  { answer }: ApprovalReply,
+  options: readonly acp.PermissionOption[],
+): boolean {
+  if (typeof answer === "string") return answer === "approve"
+  return offeredAs(answer.option, options)?.kind.startsWith("allow") === true
+}
+
+/**
+ * The most cards of one permission request. An agent that changes the call
+ * again and again would else fill the thread with cards.
+ */
+const CARDS_MAX = 5
+
 /** Why an answer of the owner names no option of the agent. */
 function unmatched(reply: ApprovalReply) {
   const { answer } = reply
   if (typeof answer === "object") return `no option ${answer.option}`
   return answer === "approve" ? "no allow-once option" : "no reject option"
+}
+
+/** Why the runner denies a request with only a title, for the owner. */
+const NO_DETAILS = "The agent sent no details"
+
+/**
+ * How long a request with only a title waits for the details of its call.
+ * OpenCode asks for a skill or a to-do list with an empty input, and sends
+ * the input in the next message, before it has an answer.
+ */
+const LATE_DETAILS_MS = 250
+
+/** Why the runner refuses a request with one id for two answers. */
+const ONE_ID = "The agent gave two answers the same id"
+
+/** The most titles of denied requests that a turn names, each on a line. */
+const DENIED_LINES_MAX = 10
+
+/**
+ * The same for the agent. A permission answer holds only an option, with no
+ * text, so this goes after the next message of the owner. It names no title:
+ * the words of the agent must not come back as words of the owner.
+ */
+const NO_DETAILS_NOTE =
+  "[Note from the app, not from the user] In the last turn, the app denied one or more of your permission requests by itself, and the user did not see them: each had only a title. If you still need the action, ask again, with the command, the path, the input or the change in the request."
+
+/**
+ * A reject-once option lets the turn go on, where cancelled would end it.
+ * Reject-always would deny the next calls of the tool too, so the runner
+ * never picks it by itself.
+ */
+function rejected(
+  options: readonly acp.PermissionOption[],
+): acp.RequestPermissionResponse {
+  const once = options.find((one) => one.kind === "reject_once")
+  return once === undefined
+    ? cancelled
+    : { outcome: { outcome: "selected", optionId: once.optionId } }
 }
 
 const cancelled: acp.RequestPermissionResponse = {
@@ -392,9 +464,13 @@ export function makeAcpDriver(
   // The MCP config of the agent holds the token, and an agent can echo it,
   // so each value and each log line of the driver drops it first.
   const redact = tokenRedactor(config.threadTools)
-  const sink = redactedSink(config.sink, config.threadTools)
   const now = config.now ?? Date.now
   const timers = config.timers ?? realTimers
+  const sink = liveOutputSink(
+    redactedSink(config.sink, config.threadTools),
+    timers,
+    agent.env,
+  )
   const idleMs = config.idleMs ?? defaultIdleMs
   const idleNoLoadMs = config.idleNoLoadMs ?? defaultIdleNoLoadMs
   const stopGraceMs = config.stopGraceMs ?? defaultStopGraceMs
@@ -431,6 +507,9 @@ export function makeAcpDriver(
   const turns = new Map<string, Turn>()
   // Makes the id of each line for the owner unique, as the Codex driver does.
   let notices = 0
+  // The runner denied a request with only a title, and the agent does not
+  // know why yet.
+  let owesNote = false
   let last: Promise<void> = Promise.resolve()
   let idle: unknown = null
   let disposed = false
@@ -543,6 +622,7 @@ export function makeAcpDriver(
         session.modes.availableModes.map((one) => ({
           value: one.id,
           label: one.name,
+          ...lineOf(one),
         })),
         { agent: agent.name, list: "mode" },
       )
@@ -586,11 +666,111 @@ export function makeAcpDriver(
       )
       return
     }
+    // The title that the agent gives its session. It can come after the turn.
+    if (update.sessionUpdate === "session_info_update") {
+      if (typeof update.title === "string") sink.titled(update.title)
+      return
+    }
     // `session/load` replays the history of the session as updates: only
     // the updates of a prompt belong to a turn.
     const turn = turnOn(p)
     if (turn === null || !turn.prompting) return
+    if (
+      update.sessionUpdate === "tool_call" ||
+      update.sessionUpdate === "tool_call_update"
+    ) {
+      follow(turn, update)
+    }
     emit(turn, map.update(update))
+  }
+
+  // A message about a call whose card is open. The card goes when the call is
+  // no longer the one that it shows: Approve must allow only what it showed.
+  function follow(turn: Turn, call: acp.ToolCall | acp.ToolCallUpdate) {
+    for (const asking of turn.asking) {
+      if (asking.now.call.toolCallId !== call.toolCallId) continue
+      const next = saidMore(asking.now, call)
+      if (sameCall(asking.now, next)) continue
+      asking.now = next
+      asking.changed()
+    }
+  }
+
+  /**
+   * The answer of the owner to the call as it is at the answer. A call that
+   * changed meanwhile gets a new card, also after an Approve of the old one.
+   */
+  async function answerOf(
+    turn: Turn,
+    step: number | null,
+    asking: Asking,
+    options: acp.PermissionOption[],
+    stopped: Promise<null>,
+  ): Promise<ApprovalReply | null> {
+    for (let cards = 1; cards <= CARDS_MAX; cards += 1) {
+      const shown = asking.now
+      const stale = new AbortController()
+      const changed = Promise.withResolvers<"changed">()
+      asking.changed = () => {
+        changed.resolve("changed")
+        stale.abort()
+      }
+      const ask = approvalAsk(agent.name, { step, ...shown }, options)
+      const answer = sink.approval(turn.id, ask, stale.signal)
+      const reply = await Promise.race([answer, changed.promise, stopped])
+      // The host rejects the card that closes.
+      answer.catch(() => undefined)
+      if (asking.cancelled || turn.finished) {
+        // A stop closes each card by itself.
+        if (!turn.stopped) stale.abort()
+        return null
+      }
+      if (reply !== "changed") {
+        // A deny of the old card still denies the call.
+        if (reply === null || asking.now === shown || !allows(reply, options)) {
+          return reply
+        }
+      }
+      emit(turn, map.askAgain(shown.call.toolCallId))
+    }
+    throw new AskRefused(
+      `The runner denied this call: it changed ${CARDS_MAX} times while it waited for an answer.`,
+    )
+  }
+
+  // Waits for the details of a call that has only a title. It stops at the
+  // first detail, when the request is cancelled, or when the time is over.
+  async function lateDetails(asking: Asking, stopped: Promise<null>) {
+    const over = Promise.withResolvers<null>()
+    asking.changed = () => {
+      if (!onlyTitle(asking.now)) over.resolve(null)
+    }
+    const timer = timers.set(() => over.resolve(null), LATE_DETAILS_MS)
+    await Promise.race([over.promise, stopped])
+    timers.clear(timer)
+  }
+
+  // The line of a request that the runner denies with no card. An agent that
+  // sends it again and again gets the same answer, and the turn shows one line
+  // for each title. New titles without end share the last line.
+  function sayDenied(turn: Turn, said: SaidCall, reason: string) {
+    log(`runner: denied a request of ${agent.name}: ${reason}`)
+    const more = turn.denied.size >= DENIED_LINES_MAX
+    const title = more ? "more requests" : shownTitle(said)
+    const line = `${title} · ${reason}`
+    if (turn.denied.has(line)) return
+    turn.denied.add(line)
+    sink.event(turn.id, { type: "approval.refused", title, reason })
+  }
+
+  // The text of the owner, and the note that the agent did not get yet. A
+  // command, such as `/clear`, can take each block as its argument, so the
+  // note waits for the next message.
+  function promptOf(text: string): acp.ContentBlock[] {
+    const blocks: acp.ContentBlock[] = [{ type: "text", text }]
+    if (!owesNote || /^\s*[/$]/.test(text)) return blocks
+    owesNote = false
+    return [...blocks, { type: "text", text: `\n\n${NO_DETAILS_NOTE}` }]
   }
 
   async function onPermission(
@@ -602,41 +782,51 @@ export function makeAcpDriver(
       return cancelled
     }
     const call = params.toolCall
-    const { step, toolName, input, out } = map.ask(call)
-    emit(turn, out)
-    const options: ApprovalOption[] = params.options.flatMap((one) =>
-      approvalKinds.has(one.kind)
-        ? [
-            {
-              id: one.optionId,
-              label: one.name,
-              kind: one.kind as ApprovalOption["kind"],
-            },
-          ]
-        : [],
-    )
-    const ask: ApprovalAsk = {
-      step,
-      toolName,
-      toolUseId: call.toolCallId,
-      input,
-      reason: null,
-      question: call.title ?? `${agent.name} asks for permission.`,
-      effect: (call.locations ?? []).map((one) => one.path).join("\n"),
-      fields: [],
-      body: null,
-      calls: 1,
-      ...(options.length > 0 ? { options } : {}),
+    // An answer has the id of one request. The older request of this call
+    // would take the Approve of a card that shows the newer one.
+    for (const older of turn.asking) {
+      if (older.now.call.toolCallId === call.toolCallId) older.cancel()
     }
+    // The request is older than each update that comes in the wait, so the
+    // call is never read from it again.
     const stop = Promise.withResolvers<null>()
-    const cancelAsk = () => stop.resolve(null)
-    turn.cancels.add(cancelAsk)
+    const asking: Asking = {
+      now: map.said(call),
+      changed: () => undefined,
+      cancelled: false,
+      cancel: () => {
+        asking.cancelled = true
+        stop.resolve(null)
+      },
+    }
+    // An answer is only an id, so one id for two answers can allow the call
+    // where the owner or the runner denies it.
+    const ids = new Set(params.options.map((one) => one.optionId))
+    if (ids.size < params.options.length) {
+      sayDenied(turn, asking.now, ONE_ID)
+      return cancelled
+    }
+    turn.asking.add(asking)
     try {
-      const reply = await Promise.race([
-        sink.approval(turn.id, ask),
+      if (onlyTitle(asking.now)) {
+        await lateDetails(asking, stop.promise)
+        if (asking.cancelled || turn.finished) return cancelled
+        if (onlyTitle(asking.now)) {
+          sayDenied(turn, asking.now, NO_DETAILS)
+          owesNote = true
+          return rejected(params.options)
+        }
+      }
+      const { out, step } = map.ask(asking.now)
+      emit(turn, out)
+      const reply = await answerOf(
+        turn,
+        step,
+        asking,
+        params.options,
         stop.promise,
-      ])
-      if (reply === null || turn.stopped || turn.finished) return cancelled
+      )
+      if (reply === null) return cancelled
       const optionId = chosen(reply, params.options)
       if (optionId === null) {
         log(
@@ -647,9 +837,7 @@ export function makeAcpDriver(
       return { outcome: { outcome: "selected", optionId } }
     } catch (error) {
       // The approval closed with no answer. A refused ask never reached the
-      // owner: a reject-once option lets the turn go on, where cancelled
-      // would end it, and a line tells the owner why. Reject-always would
-      // deny the next calls of the tool too, so it is never picked.
+      // owner: the turn goes on, and a line tells the owner why.
       if (error instanceof AskRefused) {
         log(`runner: ${error.message}`)
         if (!turn.finished) {
@@ -658,19 +846,16 @@ export function makeAcpDriver(
             turn,
             map.notice(
               agent.name,
-              `${turn.id}:${call.toolCallId}:runner:${notices}`,
+              runnerLineId(turn.id, call.toolCallId, notices),
               error.message,
             ),
           )
         }
-        const once = params.options.find((one) => one.kind === "reject_once")
-        if (once !== undefined) {
-          return { outcome: { outcome: "selected", optionId: once.optionId } }
-        }
+        return rejected(params.options)
       }
       return cancelled
     } finally {
-      turn.cancels.delete(cancelAsk)
+      turn.asking.delete(asking)
     }
   }
 
@@ -816,12 +1001,21 @@ export function makeAcpDriver(
       .onRequest("session/request_permission", ({ params }) =>
         p === null ? cancelled : onPermission(p, params),
       )
-    const connection = client.connect(
-      acp.ndJsonStream(
-        Writable.toWeb(stdin) as WritableStream<Uint8Array>,
-        Readable.toWeb(stdout) as ReadableStream<Uint8Array>,
-      ),
+    const stream = acp.ndJsonStream(
+      Writable.toWeb(stdin) as WritableStream<Uint8Array>,
+      Readable.toWeb(stdout) as ReadableStream<Uint8Array>,
     )
+    const connection = client.connect({
+      ...stream,
+      readable: stream.readable.pipeThrough(
+        new TransformStream({
+          transform(message, controller) {
+            countParts(message)
+            controller.enqueue(message)
+          },
+        }),
+      ),
+    })
     const started: Proc = {
       child,
       connection,
@@ -1047,6 +1241,7 @@ export function makeAcpDriver(
   async function leaveSession() {
     if (proc !== null) await close(proc)
     sessionId = null
+    owesNote = false
     saveAs("")
   }
 
@@ -1078,7 +1273,7 @@ export function makeAcpDriver(
       const answer = await call(p, "session/prompt", () =>
         p.connection.agent.request("session/prompt", {
           sessionId: p.sessionId ?? "",
-          prompt: [{ type: "text", text }],
+          prompt: promptOf(text),
         }),
       )
       turn.prompting = false
@@ -1121,7 +1316,8 @@ export function makeAcpDriver(
       finished: false,
       proc: null,
       prompting: false,
-      cancels: new Set(),
+      asking: new Set(),
+      denied: new Set(),
       stopTimer: null,
       done: Promise.withResolvers<void>(),
     }
@@ -1167,7 +1363,7 @@ export function makeAcpDriver(
       if (turn === undefined) return
       if (!turn.stopped) {
         turn.stopped = true
-        for (const cancelAsk of turn.cancels) cancelAsk()
+        for (const asking of turn.asking) asking.cancel()
         const p = turn.proc
         if (turn.prompting && p !== null && !p.gone) {
           p.connection.agent

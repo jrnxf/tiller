@@ -2,17 +2,23 @@
 // an approval with no answer yet, or a question. The owner label, the cards
 // in the thread and the rows that answer a card in place all read this one
 // view model. Pure: no React, no DOM, no clock.
-import { approvalPartsReadSchema, replayQuestions } from "../protocol"
+import {
+  approvalGrantSchema,
+  approvalPartsReadSchema,
+  replayQuestions,
+} from "../protocol"
 
 import type {
   ApprovalEvent,
   ApprovalField,
+  ApprovalGrant,
   ApprovalOption,
   ApprovalParts,
   ApprovalPullRequest,
   ApprovalUpdateEvent,
   ChangeSummary,
   Entry,
+  JsonObject,
   QuestionItem,
   TextPart,
 } from "../protocol"
@@ -32,9 +38,11 @@ export type OpenApprovalCard = {
   effect: string
   /** The answers of the approval. Absent: Approve and Deny. */
   options?: ApprovalOption[]
+  /** How far the lasting answer reaches, in words of the runner. */
+  grant?: ApprovalGrant
   /**
-   * The fields of the card. A runner approval of a Claude tool has none.
-   * Absent in a card that a source builds by hand.
+   * The fields of the card, such as the command of a Bash call. Absent in a
+   * card that a source builds by hand.
    */
   fields?: ApprovalField[]
   /** The pull request of a `pr.open` card of the host. */
@@ -43,6 +51,18 @@ export type OpenApprovalCard = {
   changes?: ChangeSummary | null
   /** The texts in pieces, with each hidden character apart. */
   parts?: ApprovalParts
+  /** The agent finished a plan, and the card asks to build it. */
+  plan?: PlanAsk
+}
+
+/** What the card of a finished plan shows and offers. */
+export type PlanAsk = {
+  /** The plan, in Markdown. */
+  text: string
+  /** One answer for each mode that can build the plan. The first one leads. */
+  builds: (ApprovalOption & { mode: string })[]
+  /** "Keep planning". */
+  keep: ApprovalOption
 }
 
 /**
@@ -118,6 +138,24 @@ export function partsAt(
 }
 
 /**
+ * The plan of an approval, or null for any other call. A plan is known by its
+ * options, because each allow option names the mode that builds it. It is not
+ * known by the name of the tool, which is of one provider.
+ */
+function planOf(event: ApprovalEvent): PlanAsk | null {
+  const options = event.options ?? []
+  const builds = options.flatMap((option) =>
+    option.kind === "allow_once" && option.mode !== undefined
+      ? [{ ...option, mode: option.mode }]
+      : [],
+  )
+  const keep = options.find((option) => option.kind === "reject_once")
+  if (builds.length === 0 || keep === undefined) return null
+  const text = (event.input as JsonObject | undefined)?.["plan"]
+  return { text: typeof text === "string" ? text.trim() : "", builds, keep }
+}
+
+/**
  * The parts of an entry that the open card reads. A log `Entry` fits, and
  * so does an entry of the thread view (`ThreadEntry`), whose turn is null
  * between two turns.
@@ -145,6 +183,8 @@ export function openCardOf(entries: readonly OpenCardEntry[]): OpenCard | null {
   for (const entry of entries) {
     const { event } = entry
     if (isApprovalEvent(event)) {
+      const plan = planOf(event)
+      const grant = approvalGrantSchema.safeParse(event.grant)
       open.delete(event.id)
       open.set(event.id, {
         kind: "approval",
@@ -155,11 +195,13 @@ export function openCardOf(entries: readonly OpenCardEntry[]): OpenCard | null {
         question: event.question,
         effect: event.effect,
         ...(event.options === undefined ? {} : { options: event.options }),
+        ...(grant.success ? { grant: grant.data } : {}),
         // An older or a runner event can leave these out (rule 7).
         fields: Array.isArray(event.fields) ? event.fields : [],
         pullRequest: event.pullRequest ?? null,
         changes: event.changes ?? null,
         ...partsOf(event.parts),
+        ...(plan === null ? {} : { plan }),
       })
     } else if (isApprovalUpdateEvent(event)) {
       open.delete(event.id)

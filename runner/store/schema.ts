@@ -77,6 +77,11 @@ export const threads = sqliteTable("threads", {
   snoozedUntil: integer("snoozed_until"),
   /** When the owner set the snooze. */
   snoozedAt: integer("snoozed_at"),
+  /**
+   * The title that the agent wrote after the first turn, or null. A name in
+   * the log wins over it.
+   */
+  writtenTitle: text("written_title"),
 })
 
 /** Each entry of each log. */
@@ -151,6 +156,12 @@ export const runner = sqliteTable("runner", {
   id: text("id").notNull(),
   /** When the store made the id, in ms. */
   createdAt: integer("created_at").notNull(),
+  /**
+   * The last run, when it ended with a normal stop: its start and its stop,
+   * in ms. The next start takes both out, so a crash leaves null.
+   */
+  runStartedAt: integer("run_started_at"),
+  stoppedAt: integer("stopped_at"),
 })
 
 /**
@@ -268,6 +279,12 @@ export const settings = sqliteTable("settings", {
   keepOpenPullRequests: integer("keep_open_pull_requests", { mode: "boolean" })
     .notNull()
     .default(false),
+  /** "Paired devices may add folders" (runner spec 5.11). */
+  pairedDevicesAddFolders: integer("paired_devices_add_folders", {
+    mode: "boolean",
+  })
+    .notNull()
+    .default(false),
 })
 
 /**
@@ -281,7 +298,8 @@ export const repositorySettings = sqliteTable("repository_settings", {
 
 /**
  * The repository list of the runner and its trust marks (runner spec 5.11
- * and 5.16). Only the socket changes a mark (runner rule 9).
+ * and 5.16). A paired device can add one with a mark while the owner lets it
+ * (runner rule 9).
  */
 export const repositories = sqliteTable("repositories", {
   id: text("id").primaryKey(),
@@ -378,6 +396,18 @@ export const runnerReceipts = sqliteTable("runner_receipts", {
   digest: text("digest").notNull(),
   /** The receipt, as JSON text. */
   receipt: text("receipt").notNull(),
+})
+
+/**
+ * The last plan limits of each provider (more drivers spec 5.8), so they are
+ * there after a restart.
+ */
+export const planLimits = sqliteTable("plan_limits", {
+  provider: text("provider").primaryKey(),
+  /** A hash of the account of the windows, or null when it is not known. */
+  account: text("account"),
+  /** The windows, each with the time of its reading, as JSON text. */
+  windows: text("windows").notNull(),
 })
 
 /**
@@ -655,6 +685,15 @@ export const automationReceipts = sqliteTable("automation_receipts", {
   /** The automation that the write made or changed. */
   automation: text("automation").notNull(),
   at: time("at").notNull(),
+})
+
+/**
+ * The work that each thread left in its folder, as JSON (`WorkFacts` of
+ * thread-work.ts).
+ */
+export const threadWork = sqliteTable("thread_work", {
+  thread: text("thread").primaryKey(),
+  facts: text("facts").notNull(),
 })
 
 /** The last tick of the clock of the automations. One row. */

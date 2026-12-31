@@ -24,16 +24,18 @@
 // git folders, which are outside the work tree in a linked worktree.
 import {
   type ChangesError,
+  type ChangesView,
   PLACE_FILES_CAP,
   type PlaceChanges,
   type PlaceFile,
 } from "@jrnxf/tiller/chat/protocol"
 import { realpathSync, watch, type FSWatcher } from "node:fs"
-import { lstat, realpath } from "node:fs/promises"
+import { lstat, realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { scheduler } from "node:timers/promises"
 
+import { repositoryOfRemote } from "../github/client"
 import {
   GitError,
   HOOK_LIST,
@@ -45,8 +47,10 @@ import {
   pushedHead,
   safeGit,
 } from "../github/git"
+import { readSmallFile } from "../launchd/starts"
 import { MissingTool, trustedPath } from "../system/tools"
-import { changedFiles, type FileMemo } from "./change-files"
+import { changedFiles, type FileMemo, type Git, LITERAL } from "./change-files"
+import { holdTables, withMoves } from "./renames"
 
 /**
  * The looks again for a `.git` folder that has no `HEAD` yet, one each
@@ -110,7 +114,8 @@ type Base = { ref: string; name: string }
  * What a watch keeps from one read to the next. `refs` holds only while
  * the watchers of the git folders run (`keepRefs`): a change of `HEAD` or
  * a ref clears it. The counts hold while the size and the time of the file
- * stay the same.
+ * stay the same. `commits` counts from one commit to another, so it holds
+ * until one of the two moves.
  */
 export type ChangesMemo = {
   keepRefs: boolean
@@ -122,8 +127,10 @@ export type ChangesMemo = {
     base: Base | null
     current: string | null
     remote: { ref: string; sha: string | null } | null
+    offGithub: boolean
   } | null
   counts: FileMemo
+  commits: { from: string; since: string; count: number } | null
 }
 
 export function newChangesMemo(): ChangesMemo {
@@ -132,6 +139,7 @@ export function newChangesMemo(): ChangesMemo {
     epoch: 0,
     refs: null,
     counts: { rows: new Map() },
+    commits: null,
   }
 }
 
@@ -173,6 +181,11 @@ async function git(
     // `GIT_CONFIG` points the list call of `git config` at another file.
     GIT_CONFIG_PARAMETERS: undefined,
     GIT_CONFIG: undefined,
+    // As `git()` of `github/git.ts`: with the repository of a parent
+    // process, `noFilters` would read the drivers of another config.
+    GIT_DIR: undefined,
+    GIT_COMMON_DIR: undefined,
+    GIT_WORK_TREE: undefined,
     // A program that git runs comes from a trusted folder too.
     PATH: trustedPath(),
     // No read writes the index, including an optional refresh.
@@ -232,6 +245,9 @@ function hookList(
   return listed
 }
 
+/** How long a git has after SIGTERM before SIGKILL, in ms. */
+const KILL_WAIT_MS = 200
+
 /**
  * One git call, with `SAFE_CONFIG` and the environment `env`. With `names`,
  * the stdout goes there, not to `out`. With `bytes`, the stdout is
@@ -268,30 +284,46 @@ async function gitOnce(
     }
     throw error
   }
-  if (names !== undefined) {
-    // The stderr is read at once, so a long one never stops git.
-    const err = new Response(child.stderr).text()
-    for await (const chunk of child.stdout) names.push(chunk)
-    const [code, said] = await Promise.all([child.exited, err])
+  // The signal sends SIGTERM. A git that ignores it, or a child of git that
+  // holds its output, must not hold the read.
+  const late = Promise.withResolvers<never>()
+  const stop = () => {
+    late.reject(new ChangesTimeout())
+    setTimeout(() => child.kill("SIGKILL"), KILL_WAIT_MS)
+  }
+  signal.addEventListener("abort", stop, { once: true })
+  try {
+    return await Promise.race([outputOf(child), late.promise])
+  } finally {
+    signal.removeEventListener("abort", stop)
+  }
+
+  async function outputOf({ stdin, stdout, stderr, exited }: typeof child) {
+    if (names !== undefined) {
+      // The stderr is read at once, so a long one never stops git.
+      const err = new Response(stderr).text()
+      for await (const chunk of stdout) names.push(chunk)
+      const [code, said] = await Promise.all([exited, err])
+      if (signal.aborted) throw new ChangesTimeout()
+      return { code, out: "", err: said }
+    }
+    if (written && stdin !== undefined) {
+      // Git can exit before it reads all of its input. The EPIPE is no crash.
+      void Promise.resolve(stdin.write(input)).catch(() => {})
+      void Promise.resolve(stdin.end()).catch(() => {})
+    }
+    const [out, err, code] = await Promise.all([
+      bytes
+        ? new Response(stdout)
+            .arrayBuffer()
+            .then((data) => Buffer.from(data).toString("latin1"))
+        : new Response(stdout).text(),
+      new Response(stderr).text(),
+      exited,
+    ])
     if (signal.aborted) throw new ChangesTimeout()
-    return { code, out: "", err: said }
+    return { code, out, err }
   }
-  if (written && child.stdin !== undefined) {
-    // Git can exit before it reads all of its input. The EPIPE is no crash.
-    void Promise.resolve(child.stdin.write(input)).catch(() => {})
-    void Promise.resolve(child.stdin.end()).catch(() => {})
-  }
-  const [out, err, code] = await Promise.all([
-    bytes
-      ? new Response(child.stdout)
-          .arrayBuffer()
-          .then((data) => Buffer.from(data).toString("latin1"))
-      : new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ])
-  if (signal.aborted) throw new ChangesTimeout()
-  return { code, out, err }
 }
 
 /** A git command that ended with a code that is not 0, and what git said. */
@@ -486,6 +518,12 @@ function firstLine(error: unknown): string {
 /** The cause when no other text is safe. */
 const FAILED = "The read of the changes failed."
 
+/** The cause when a git program that the runner found before is gone. */
+const NO_GIT = "The runner cannot start git, because the git program is gone."
+
+/** The cause when the folder of the read is gone, whatever git said. */
+const NO_FOLDER = "The folder of this thread is gone."
+
 /** The cause of `readFailure`, which may throw. */
 function causeOf(error: unknown, roots: HiddenRoots): string {
   if (error instanceof ChangesTimeout) return TOO_LONG
@@ -503,6 +541,14 @@ function causeOf(error: unknown, roots: HiddenRoots): string {
       return cut(
         `The runner may not read ${hidePaths(String(error.path).slice(0, MATCH_CAP), roots)}.`,
       )
+    }
+    // The folder of the call is there: `failedRead` looks at it first.
+    if (
+      error.code === "ENOENT" &&
+      "syscall" in error &&
+      error.syscall === "posix_spawn"
+    ) {
+      return NO_GIT
     }
   }
   return said === "" ? FAILED : cut(hidePaths(said, roots))
@@ -528,6 +574,25 @@ export function readFailure(error: unknown, roots?: HiddenRoots): string {
       return FAILED
     }
   }
+}
+
+/**
+ * Why a read of the changes of `folder` failed: `readFailure`, with a
+ * folder that is gone in plain words. A start of git in such a folder gives
+ * the same error as a missing git, so the folder decides. It never throws.
+ */
+export async function failedRead(
+  folder: string,
+  error: unknown,
+): Promise<string> {
+  const gone = await stat(folder).then(
+    () => false,
+    (failed: NodeJS.ErrnoException) => failed.code === "ENOENT",
+  )
+  if (gone) return NO_FOLDER
+  // The folder reads relative, by its path and its real path.
+  const real = await realpath(folder).catch(() => folder)
+  return readFailure(error, runnerRoots([folder, real]))
 }
 
 /** The keys of a filter driver that turn it off. */
@@ -769,6 +834,94 @@ export async function refsOf(
 }
 
 /**
+ * The files of a git folder that say what git is in the middle of, and its
+ * name. The first that is there counts: a rebase that stops on a conflict
+ * can leave a file of a cherry-pick or a merge too.
+ */
+const OPERATIONS = [
+  ["rebase-merge", "rebase"],
+  // `git am`, and not `git rebase --apply`, makes `applying`.
+  ["rebase-apply/applying", "git am"],
+  ["rebase-apply", "rebase"],
+  ["MERGE_HEAD", "merge"],
+  ["CHERRY_PICK_HEAD", "cherry-pick"],
+  ["REVERT_HEAD", "revert"],
+] as const
+
+/** The folder of a cherry-pick or a revert of more than one commit. */
+const SEQUENCER = "sequencer"
+
+/** The most bytes of its list, about 10,000 commits. */
+const TODO_LIMIT = 1024 * 1024
+
+/** Their names in the git folder itself, for its watcher. */
+const OPERATION_FILES: ReadonlySet<string> = new Set([
+  ...OPERATIONS.map(([file]) => file),
+  SEQUENCER,
+])
+
+/**
+ * The operation of the commits that wait in the sequencer, or null. A
+ * `git commit` that resolves a conflict removes `CHERRY_PICK_HEAD`, and the
+ * other commits still wait. The first word of the list says what they are, as
+ * `git status` reads it.
+ */
+function sequenced(gitDir: string): string | null {
+  const todo = readSmallFile(join(gitDir, SEQUENCER, "todo"), TODO_LIMIT) ?? ""
+  const word = /^\s*(\w+)\s/.exec(todo)?.[1]
+  if (word === "pick" || word === "p") return "cherry-pick"
+  return word === "revert" ? "revert" : null
+}
+
+/**
+ * The operation that git is in the middle of in a work tree, such as a merge
+ * with conflicts, or null. Until it ends, `git switch` refuses, and a commit
+ * of the runner would lose the other side of a merge.
+ */
+export async function operationOf(gitDir: string): Promise<string | null> {
+  const found = await Promise.all(
+    OPERATIONS.map(([file]) =>
+      lstat(join(gitDir, file)).then(
+        () => true,
+        () => false,
+      ),
+    ),
+  )
+  return OPERATIONS[found.indexOf(true)]?.[1] ?? sequenced(gitDir)
+}
+
+/** The most bytes of the file with the branch of a rebase. */
+const HEAD_NAME_LIMIT = 4 * 1024
+
+/**
+ * The branch that a rebase moves, such as `feat/x`, or null. `HEAD` is
+ * detached until the rebase ends. A rebase of a detached `HEAD` has none.
+ */
+function rebasedBranch(gitDir: string): string | null {
+  for (const folder of ["rebase-merge", "rebase-apply"]) {
+    const name = readSmallFile(
+      join(gitDir, folder, "head-name"),
+      HEAD_NAME_LIMIT,
+    )?.trim()
+    // A file cut after the prefix has no name either.
+    if (name?.startsWith("refs/heads/") === true && name !== "refs/heads/")
+      return name.slice("refs/heads/".length)
+  }
+  return null
+}
+
+/**
+ * The `origin` remote of a place is missing or not on github.com, so no
+ * push and no pull request of the app can work (`originOf` of git.ts).
+ */
+async function offGithubOf(top: string, signal: AbortSignal) {
+  const found = await git(top, ["config", "--get", "remote.origin.url"], signal)
+  // 1: no such key.
+  if (found.code === 1) return true
+  return repositoryOfRemote(ok(found, "config")) === null
+}
+
+/**
  * A branch that an owner commit may change: a branch is checked out, and
  * it is not the base branch (owner git spec 5.2). A local `main` or
  * `master` always counts as the base.
@@ -832,6 +985,26 @@ function aheadOf(top: string, since: string | null, signal: AbortSignal) {
   )
 }
 
+/** The commits of `from` that `since` lacks. It asks git once for each pair. */
+async function commitsSince(
+  top: string,
+  from: string,
+  since: string,
+  memo: ChangesMemo,
+  signal: AbortSignal,
+): Promise<number> {
+  const kept = memo.commits
+  if (kept?.from === from && kept.since === since) return kept.count
+  const found = await git(
+    top,
+    ["rev-list", "--count", "--end-of-options", from, `^${since}`],
+    signal,
+  )
+  const count = Number(ok(found, "rev-list").trim())
+  memo.commits = { from, since, count }
+  return count
+}
+
 /** Throws on bytes that are not UTF-8. */
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
@@ -887,17 +1060,21 @@ const listOf = (files: PlaceFile[]) => ({
   more: Math.max(0, files.length - PLACE_FILES_CAP),
 })
 
-/** Git supplies object IDs and attributes. All work-tree comparisons run here. */
+/**
+ * Git supplies object IDs and attributes. All work-tree comparisons run here.
+ * A `signal` of the caller ends the read, in the place of `limitMs`.
+ */
 export async function readChanges(
   folder: string,
   {
     limitMs = CHANGES_LIMIT_MS,
     memo,
-  }: { limitMs?: number; memo?: ChangesMemo } = {},
+    signal = AbortSignal.timeout(limitMs),
+  }: { limitMs?: number; memo?: ChangesMemo; signal?: AbortSignal } = {},
 ): Promise<PlaceChanges | null> {
   const held = memo ?? newChangesMemo()
   try {
-    return await readWith(folder, limitMs, held)
+    return await readWith(folder, signal, held)
   } catch (error) {
     if (error instanceof DOMException && error.name === "TimeoutError")
       throw new ChangesTimeout()
@@ -905,23 +1082,16 @@ export async function readChanges(
   }
 }
 
-async function readWith(
-  folder: string,
-  limitMs: number,
-  memo: ChangesMemo,
-): Promise<PlaceChanges | null> {
-  const signal = AbortSignal.timeout(limitMs)
-  const epoch = memo.epoch
-  let known = memo.keepRefs && memo.refs?.folder === folder ? memo.refs : null
-  if (known === null) {
-    const place = await locate(folder, signal)
-    if (place === null) return null
-    const { base, current, remote } = await refsOf(place.top, signal)
-    known = { folder, place, base, current, remote }
-    if (memo.keepRefs && memo.epoch === epoch) memo.refs = known
-  }
-  const { top } = known.place
-  const { base, current } = known
+/**
+ * What the two views compare against: `from`, which is `HEAD` or the tree of
+ * no file in a repository with no commit (`born` false), and the merge-base
+ * with the base branch, or null for no branch view.
+ */
+export async function comparedCommits(
+  top: string,
+  base: Base | null,
+  signal: AbortSignal,
+) {
   const head = await git(
     top,
     ["rev-parse", "-q", "--verify", "HEAD^{commit}"],
@@ -940,41 +1110,91 @@ async function readWith(
     if (found.code > 1) ok(found, "merge-base")
     if (found.code === 0) mergeBase = found.out.trim()
   }
-  const own = head.code === 0 && ownBranch(base, current)
-  const run = async (args: string[], input?: string | Buffer) => {
+  return { from, born: head.code === 0, mergeBase }
+}
+
+/**
+ * The git of a comparison: a path is one char for each byte, and a code that
+ * is not 0 throws.
+ */
+export function bytesGit(
+  top: string,
+  signal: AbortSignal,
+  config: Record<string, string> = {},
+): Git {
+  return async (args, input) => {
     const result = await git(
       top,
       args,
       signal,
       input,
-      { GIT_NO_REPLACE_OBJECTS: "1" },
+      { GIT_NO_REPLACE_OBJECTS: "1", ...config },
       { bytes: true },
     )
     if (args[0] === "config" && result.code === 1) return ""
     return ok(result, args[0] ?? "")
   }
-  const [{ head: uncommitted, branch, filtered }, ahead] = await Promise.all([
-    changedFiles(
-      top,
-      known.place.gitDir,
-      from,
-      mergeBase,
-      run,
-      memo.counts,
-      signal,
-    ),
-    own
-      ? aheadSince(known, mergeBase, signal).then((since) =>
-          aheadOf(top, since, signal),
-        )
-      : null,
-  ])
+}
+
+async function readWith(
+  folder: string,
+  signal: AbortSignal,
+  memo: ChangesMemo,
+): Promise<PlaceChanges | null> {
+  const epoch = memo.epoch
+  let known = memo.keepRefs && memo.refs?.folder === folder ? memo.refs : null
+  if (known === null) {
+    const place = await locate(folder, signal)
+    if (place === null) return null
+    const [{ base, current, remote }, offGithub] = await Promise.all([
+      refsOf(place.top, signal),
+      offGithubOf(place.top, signal),
+    ])
+    known = { folder, place, base, current, remote, offGithub }
+    if (memo.keepRefs && memo.epoch === epoch) memo.refs = known
+  }
+  const { top, gitDir, commonDir } = known.place
+  const { base, current } = known
+  const { from, born, mergeBase } = await comparedCommits(top, base, signal)
+  const own = born && ownBranch(base, current)
+  const run = bytesGit(top, signal)
+  const [{ head: uncommitted, branch, filtered }, ahead, operation, commits] =
+    await Promise.all([
+      changedFiles(
+        top,
+        known.place.gitDir,
+        from,
+        mergeBase,
+        run,
+        memo.counts,
+        signal,
+      ),
+      own
+        ? aheadSince(known, mergeBase, signal).then((since) =>
+            aheadOf(top, since, signal),
+          )
+        : null,
+      operationOf(known.place.gitDir),
+      mergeBase === null ? 0 : commitsSince(top, from, mergeBase, memo, signal),
+    ])
   if (signal.aborted) throw new ChangesTimeout()
-  return {
+  const rebasing =
+    current === null && operation === "rebase" ? rebasedBranch(gitDir) : null
+  const lists = {
     uncommitted: listOf(uncommitted),
+    branch: listOf(branch),
+  }
+  const moves = async (view: ChangesView) => {
+    const { files: rows, more } = lists[view]
+    const shown = { top, gitDir, view, rows, more, from, mergeBase }
+    const gitOf = (until: AbortSignal) => bytesGit(top, until, LITERAL)
+    return { files: await withMoves(shown, gitOf, signal), more }
+  }
+  return {
+    uncommitted: await moves("uncommitted"),
     ...(mergeBase === null || base === null
       ? {}
-      : { branch: { ...listOf(branch), base: base.name } }),
+      : { branch: { ...(await moves("branch")), base: base.name, commits } }),
     ...(current === null
       ? {}
       : { current: current.replace(/^refs\/heads\//, "") }),
@@ -984,6 +1204,11 @@ async function readWith(
     ...(own && ahead !== null
       ? { head: from, ahead: Number(ok(ahead, "rev-list").trim()) }
       : {}),
+    ...(operation === null ? {} : { operation }),
+    ...(rebasing === null ? {} : { rebasing }),
+    ...(born ? {} : { unborn: true as const }),
+    ...(known.offGithub ? { offGithub: true as const } : {}),
+    ...(gitDir === commonDir ? {} : { linked: true as const }),
   }
 }
 
@@ -1067,6 +1292,9 @@ function ignoreError() {
  */
 const openWatches = new Set<() => void>()
 
+/** The files of the shared git folder that the kept refs come from. */
+const SHARED_FILES: ReadonlySet<string> = new Set(["packed-refs", "config"])
+
 /** The watches that closed watchers in this tick, while a notice waits. */
 let closing: Set<() => void> | null = null
 
@@ -1122,6 +1350,8 @@ export function makeChangesWatch(options: {
   let watchers: FSWatcher[] = []
   /** The stops of the push listeners of the watch session (`onPush`). */
   let pushStops: (() => void)[] = []
+  /** Frees the rename tables of the place, when the thread closes. */
+  let freeTables: (() => void) | null = null
   let safety: ReturnType<typeof setTimeout> | null = null
   let safetyMs = timing.safetyMs
   /** A read was asked for, by other than the safety timer, since one began. */
@@ -1164,10 +1394,9 @@ export function makeChangesWatch(options: {
       if (!active() || own !== generation) return
       // Keep the last list, or "reading" until the first successful read,
       // and say why (spec 5.3). `request` sends it with the next read time.
-      // The folder reads relative, by its path and its real path.
-      const real = await realpath(folder).catch(() => folder)
+      const reason = await failedRead(folder, error)
       if (!active() || own !== generation) return
-      failed = readFailure(error, runnerRoots([folder, real]))
+      failed = reason
       // Only news sends a frame, and a failed safety read (a timeout too)
       // doubles the next wait. So a repo that git refuses for good sends a
       // frame at most once a minute, also while an agent writes files. One
@@ -1333,7 +1562,7 @@ export function makeChangesWatch(options: {
     longest ??= setTimeout(() => void settle(top), timing.maxWaitMs)
   }
 
-  /** `HEAD`, a ref or `packed-refs` moved: the kept refs are old. */
+  /** `HEAD`, a ref, `packed-refs` or the config moved: the kept refs are old. */
   function refsMoved(top: string) {
     memo.epoch++
     memo.refs = null
@@ -1439,6 +1668,10 @@ export function makeChangesWatch(options: {
     gitTimer = null
     quiet = null
     const { top, gitDir, commonDir } = place
+    // The new hold first: the tables stay when the place is the same.
+    const free = holdTables(top)
+    freeTables?.()
+    freeTables = free
     let refsWatched = false
     try {
       const tree = watch(top, { recursive: true }, (_event, name) => {
@@ -1450,12 +1683,15 @@ export function makeChangesWatch(options: {
       })
       tree.on("error", ignoreError)
       watchers.push(tree)
-      // `HEAD` and the index of this work tree, and `packed-refs` when the
-      // git folder is the shared one.
+      // `HEAD`, the index and the operation of this work tree, and
+      // `packed-refs` and the config (a new `origin`) when the git folder is
+      // the shared one.
       const data = watch(gitDir, (_event, name) => {
         const file = name === null ? null : String(name)
-        if (file === "index") changedPath(top, null)
-        if (file === null || file === "HEAD" || file === "packed-refs") {
+        // A rebase removes its folder after the last move of `HEAD`.
+        if (file === "index" || (file !== null && OPERATION_FILES.has(file)))
+          changedPath(top, null)
+        if (file === null || file === "HEAD" || SHARED_FILES.has(file)) {
           refsMoved(top)
         }
       })
@@ -1469,7 +1705,7 @@ export function makeChangesWatch(options: {
       )
       if (commonDir !== gitDir) {
         const shared = watch(commonDir, (_event, name) => {
-          if (name === null || String(name) === "packed-refs") refsMoved(top)
+          if (name === null || SHARED_FILES.has(String(name))) refsMoved(top)
         })
         shared.on("error", ignoreError)
         watchers.push(shared)
@@ -1610,6 +1846,8 @@ export function makeChangesWatch(options: {
     stop() {
       stopped = true
       closeWatchers()
+      freeTables?.()
+      freeTables = null
     },
     get watching() {
       return watchers.length

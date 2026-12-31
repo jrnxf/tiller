@@ -1,8 +1,9 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { planLimits } from "../../limits"
 import { codexProvider, probeCodex } from "../../providers/codex"
 import { makeFakeCodex } from "./fake-app-server"
 import { startCodex } from "./rpc"
@@ -86,6 +87,27 @@ test("a probe of a Codex that leaves a process outside its group answers unrespo
   }
 }, 15_000)
 
+// The bug: a Codex that prints with no end keeps the event loop busy, so the
+// time limit of the check never comes and the runner stops.
+test("the probe of a Codex that prints with no end stops it, and a thread has no limit", async () => {
+  const at = folder()
+  const path = join(at, "codex")
+  const lines = `head -c 2000000 /dev/zero | tr '\\0' x | fold -w 60`
+  writeFileSync(path, `#!/bin/sh\n${lines}\nsleep 30\n`, { mode: 0o755 })
+  expect((await probeCodex(path)).fault).toContain("too much")
+
+  writeFileSync(
+    path,
+    `#!/bin/sh\n${lines}\necho; echo '{"id":1,"result":1}'\nsleep 30\n`,
+  )
+  const rpc = startCodex(path, { log: () => undefined })
+  try {
+    expect(await rpc.request("first")).toBe(1)
+  } finally {
+    await rpc.close()
+  }
+})
+
 test("a Codex CLI older than the driver supports shows as ready", async () => {
   const path = makeFakeCodex(folder(), [
     { method: "initialize", result: { userAgent: "codex/0.99.0 (macOS)" } },
@@ -113,6 +135,69 @@ test("a signed-out Codex is named as signed out", async () => {
     ready: false,
     notReady: "signed_out",
   })
+})
+
+// The bug: after a sign-out, or with an API key, Usage kept "this week 70" of
+// the old account, and "Sign in to Codex to see its limits." never showed.
+test("the Codex limits go with the account, and stay when Codex is silent", async () => {
+  const start = [
+    { method: "initialize", result: { userAgent: "codex/0.168.0 (macOS)" } },
+    { method: "initialized" },
+  ]
+  const signedIn = (account: { type: string } | null) => ({
+    method: "account/read",
+    result: { account, requiresOpenaiAuth: true },
+  })
+  const models = {
+    method: "model/list",
+    result: { data: [], nextCursor: null },
+  }
+  const plan = [
+    ...start,
+    signedIn({ type: "chatgpt" }),
+    models,
+    {
+      method: "account/rateLimits/read",
+      result: {
+        rateLimits: {
+          primary: null,
+          secondary: {
+            usedPercent: 70,
+            windowDurationMins: 10_080,
+            resetsAt: Math.floor(Date.now() / 1000) + 86_400,
+          },
+        },
+      },
+    },
+  ]
+  const noLimits = {
+    method: "account/rateLimits/read",
+    error: { code: 1, message: "no plan" },
+  }
+  const usedAfter = async (steps: Parameters<typeof makeFakeCodex>[1]) => {
+    await probeCodex(makeFakeCodex(folder(), steps))
+    return planLimits
+      .list()
+      .filter(({ provider }) => provider === "codex")
+      .flatMap(({ windows }) => windows.map((one) => one.utilization))
+  }
+  try {
+    expect(await usedAfter(plan)).toEqual([0.7])
+    // Codex exits before it names an account.
+    expect(await usedAfter(start)).toEqual([0.7])
+    expect(await usedAfter([...start, signedIn(null)])).toEqual([])
+    expect(await usedAfter(plan)).toEqual([0.7])
+    expect(
+      await usedAfter([
+        ...start,
+        signedIn({ type: "apiKey" }),
+        models,
+        noLimits,
+      ]),
+    ).toEqual([])
+  } finally {
+    planLimits.agent("codex").signedOut()
+  }
 })
 
 test("a turn hangs when Codex asks for an unknown method", async () => {

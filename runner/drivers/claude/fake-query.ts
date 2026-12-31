@@ -31,7 +31,7 @@
 // at the init of a turn of its own stopped it before its model call (the
 // measure of runner issue 15). Without perTaskStopAffordance, an interrupt
 // also kills the background agents and workflows, and the task list
-// changes (the SDK types of 0.3.332). A shell lives on.
+// changes (the SDK types). A shell lives on.
 
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -105,6 +105,8 @@ export type Play = {
   }[]
   /** The tasks that an interrupt while it stands still takes to stop it. */
   stopTasks?: number
+  /** The answer of Claude Code to a question for the output of a task. */
+  taskOutput?: (task: string) => Promise<unknown>
   /** The answer of Claude Code to a stop of one task. At once with none. */
   stopTask?: (task: string) => Promise<void>
   /**
@@ -125,6 +127,8 @@ export type FakeCall = {
   /** Each user message that the driver wrote, in order. */
   prompts: SDKUserMessage[]
   interrupts: number
+  /** An interrupt also emptied the queue of Claude Code. */
+  queueCancelled: boolean
   /** The index of the next message to play. */
   played: number
   /** Each change of the model, the mode or the effort while it ran. */
@@ -194,6 +198,7 @@ export function fakeQuery(plays: Play[]) {
       options,
       prompts: [],
       interrupts: 0,
+      queueCancelled: false,
       played: 0,
       changes: [],
       stoppedTasks: [],
@@ -413,8 +418,9 @@ export function fakeQuery(plays: Play[]) {
     most = Math.max(most, running)
     const iterator = stream()
     return Object.assign(iterator, {
-      interrupt: async () => {
+      interrupt: async (options?: { cancelQueued?: boolean }) => {
         call.interrupts += 1
+        if (options?.cancelQueued === true) call.queueCancelled = true
         interrupted = true
         cancelAsk?.()
         notify()
@@ -424,6 +430,9 @@ export function fakeQuery(plays: Play[]) {
         call.stoppedTasks.push(task)
         await play.stopTask?.(task)
       },
+      ...(play.taskOutput === undefined
+        ? {}
+        : { getTaskOutput: play.taskOutput }),
       setModel: async (model?: string) => {
         await play.onChange?.({ model })
         call.changes.push({ model })

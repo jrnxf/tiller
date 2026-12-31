@@ -1,17 +1,21 @@
 // The search of log text (thread protocol spec 5.22): `GET /v1/search`.
 // The runner searches the text of the owner's messages, of the agent's
-// text, of the questions and of the titles, and gives the best entry of each
-// thread. A source with no such path answers `path_unknown`. The text rule
-// and the snippet live here, so the runner and a fake source agree. The
-// runner store fills its index of older entries with the same rule in SQL
-// (runner/store/migrate.ts): a change here needs the same change there.
+// answers and of the questions, and gives the newest entry of each thread
+// that holds the words. The answer covers the archived threads too, and
+// carries their summaries. A source with no such path answers
+// `path_unknown`. The text rule and the snippet live here, so the runner and
+// a fake source agree. The runner store fills its index of older entries
+// with the same rule in SQL (runner/store/migrate.ts): a change here needs a
+// step there.
 import { z } from "zod"
 
-import { readArchived, type ArchivedFilter } from "./thread"
+import { threadSummarySchema, type ArchivedFilter } from "./thread"
+import { plainLinks } from "./thread-reference"
 
 /**
- * The fewest characters of `q`, counted as code points: a trigram index
- * matches no shorter text.
+ * The fewest characters of a word that the log search takes, counted as code
+ * points: a trigram index matches no shorter text. A shorter `q` finds only
+ * the titles of archived threads.
  */
 export const SEARCH_QUERY_MIN = 3
 /** The most characters of `q`, counted as code points. */
@@ -21,49 +25,117 @@ export const SEARCH_THREADS_MAX = 50
 /** The most characters of a snippet. */
 export const SEARCH_SNIPPET_MAX = 240
 
-/** The query of a search: the words of the owner and the archived filter. */
-export type SearchQuery = { q: string; archived: ArchivedFilter }
+/** The query of a search of the log text. */
+export type SearchQuery = {
+  q: string
+  /** Left out: each thread, archived or not. */
+  archived?: ArchivedFilter
+  /** Finds a thread by its title too, at the entry that set it. */
+  titles?: true
+}
+
+const sizeOf = (text: string) => [...text].length
 
 /**
  * The words of a search as the path takes them, with the white space of each
- * end cut off. Null for words of fewer than 3 or more than 200 characters,
- * or with a control character: SQLite refuses a NUL in a `MATCH` string, and
- * no word of a log needs one.
+ * end cut off, and each accent as one character with its letter, as a
+ * keyboard writes it. Null for words of fewer than `min` or more than 200
+ * characters, or with a control character: SQLite refuses a NUL in a `MATCH`
+ * string, and no word of a log needs one.
  */
-export function searchWords(q: string): string | null {
-  const words = q.trim()
-  const size = [...words].length
-  if (size < SEARCH_QUERY_MIN || size > SEARCH_QUERY_MAX) return null
+export function searchWords(q: string, min = SEARCH_QUERY_MIN): string | null {
+  const words = q.trim().normalize("NFC")
+  const size = sizeOf(words)
+  if (size < min || size > SEARCH_QUERY_MAX) return null
   if (/\p{Cc}/u.test(words)) return null
   return words
 }
 
 /**
- * The query of `GET /v1/search`, or null for a value that the path does not
- * take (400 `query_invalid`): a `q` that is left out or that `searchWords`
- * refuses, or an `archived` that the list does not take.
+ * The query of `GET /v1/search`, or null for a `q` that the path does not take
+ * (400 `query_invalid`): one that is left out, that is empty or too long, or
+ * that holds a control character.
  */
-export function readSearchQuery(params: URLSearchParams): SearchQuery | null {
-  const raw = params.get("q")
-  if (raw === null) return null
-  const q = searchWords(raw)
-  if (q === null) return null
-  const archived = readArchived(params.get("archived"))
-  if (archived === null) return null
-  return { q, archived }
+export function readSearchQuery(params: URLSearchParams): string | null {
+  return searchWords(params.get("q") ?? "", 1)
+}
+
+/**
+ * The words that an entry must hold, each of them, in any order. The index
+ * finds the `long` ones, and the `short` ones only filter what it found. With
+ * no long word, the whole `q` is one text to find ("a b"), or nothing when it
+ * is too short.
+ */
+export function searchTerms(q: string): { long: string[]; short: string[] } {
+  const words = [...new Set(q.split(/\s+/).filter(Boolean))]
+  const long = words.filter((word) => sizeOf(word) >= SEARCH_QUERY_MIN)
+  if (long.length > 0) {
+    const short = words.filter((word) => !long.includes(word))
+    return { long, short }
+  }
+  return { long: sizeOf(q) >= SEARCH_QUERY_MIN ? [q] : [], short: [] }
+}
+
+/** A pattern of any of the texts, each one as plain text, with no case. */
+function patternOf(texts: readonly string[]): RegExp {
+  // The longest first, so "threads" is not cut at "thread".
+  const plain = texts
+    .toSorted((a, b) => b.length - a.length)
+    .map((text) => text.replaceAll(/[\\^$.*+?()[\]{}|/]/g, String.raw`\$&`))
+  return new RegExp(plain.join("|"), "giu")
+}
+
+/**
+ * The text in parts, with each word that the search found marked. The parts
+ * are plain text: a view draws them as text, never as HTML.
+ */
+export function markedParts(
+  text: string,
+  q: string,
+): { text: string; marked: boolean }[] {
+  const { long } = searchTerms(q)
+  if (long.length === 0) return [{ text, marked: false }]
+  const parts: { text: string; marked: boolean }[] = []
+  let from = 0
+  for (const match of text.matchAll(patternOf(long))) {
+    if (match.index > from) {
+      parts.push({ text: text.slice(from, match.index), marked: false })
+    }
+    parts.push({ text: match[0], marked: true })
+    from = match.index + match[0].length
+  }
+  if (from < text.length) parts.push({ text: text.slice(from), marked: false })
+  return parts
+}
+
+/**
+ * Where a line shows what the search found: at the whole `q`, else at its
+ * longest word. Minus 1 when the line holds neither.
+ */
+export function matchIndex(line: string, q: string): number {
+  const at = line.search(patternOf([q]))
+  if (at !== -1) return at
+  const [first] = searchTerms(q).long.toSorted((a, b) => b.length - a.length)
+  return first === undefined ? -1 : line.search(patternOf([first]))
 }
 
 type SearchFields = { type: string; [key: string]: unknown }
 
 /**
- * The text to find of an entry other than the title: the owner's message,
- * the text of a text or thinking step, or the questions. Null for any other
- * entry, and for tool output.
+ * The text to find of an entry other than the title: the owner's message, an
+ * answer of the agent, or its questions. Null for any other entry, for tool
+ * output and for thinking.
  */
 export function searchText(event: SearchFields): string | null {
   let text: unknown = null
-  if (event.type === "user.message") text = event.text
-  if (event.type === "step.end" && event.kind !== "tool") text = event.text
+  if (
+    (event.type === "user.message" || event.type === "steer") &&
+    typeof event.text === "string"
+  ) {
+    // The owner searches the words, not the ids of the links.
+    text = plainLinks(event.text)
+  }
+  if (event.type === "step.end" && event.kind === "text") text = event.text
   if (event.type === "question" && Array.isArray(event.questions)) {
     const items: unknown[] = event.questions
     text = items
@@ -90,19 +162,18 @@ export function titleText(event: SearchFields): string | undefined {
 }
 
 /**
- * Up to 240 characters of the text around the first match of `q`, on one
- * line. A cut end has `…`. The trigram index has no case, so the match has
- * none either. With no match in the text (a case fold that changes the
- * length), the snippet is the start of the text.
+ * Up to 240 characters of the text around the match of `q` (`matchIndex`), on
+ * one line. A cut end has `…`. With no match in the line (the words stand on
+ * two lines, or a case fold that the pattern lacks), the snippet is the start
+ * of the text.
  */
 export function snippetOf(text: string, q: string): string {
   const line = text.replaceAll(/\s+/g, " ").trim()
   if (line.length <= SEARCH_SNIPPET_MAX) return line
-  const words = q.replaceAll(/\s+/g, " ").trim()
-  const at = Math.max(line.toLowerCase().indexOf(words.toLowerCase()), 0)
+  const at = Math.max(matchIndex(line, q), 0)
   // Two characters for the `…` of each end.
   const room = SEARCH_SNIPPET_MAX - 2
-  let start = Math.max(at - Math.floor((room - words.length) / 2), 0)
+  let start = Math.max(at - Math.floor((room - q.length) / 2), 0)
   const end = Math.min(start + room, line.length)
   start = Math.max(end - room, 0)
   return (
@@ -120,20 +191,34 @@ function cutPair(slice: string): string {
   return out
 }
 
-/** The best entry of one thread: its `seq` and the text around the match. */
+/**
+ * The newest entry of one thread that holds the words: its `seq`, its time and
+ * the text around the match.
+ */
 export const searchHitSchema = z.looseObject({
   thread: z.string(),
   seq: z.number().int().nonnegative(),
+  /** The time of the entry, in ms. An older source sends none. */
+  at: z.number().optional(),
   snippet: z.string().max(SEARCH_SNIPPET_MAX),
 })
 export type SearchHit = z.infer<typeof searchHitSchema>
 
 /**
- * The answer of `GET /v1/search`: at most 50 hits, best first, one for each
- * thread. `more` is true when more than 50 threads match.
+ * The hits of a search: at most 50, newest first, one for each thread. `more`
+ * is true when more threads can match.
+ */
+export type SearchHits = { hits: SearchHit[]; more: boolean }
+
+/**
+ * The answer of `GET /v1/search`. The default list of a source leaves out the
+ * archived threads, so `archived` holds the summary of each one that a hit
+ * names, and of at most 50 whose title or place holds the words, newest
+ * first. An older source sends none.
  */
 export const searchAnswerSchema = z.looseObject({
   hits: z.array(searchHitSchema),
   more: z.boolean(),
+  archived: z.array(threadSummarySchema).optional(),
 })
 export type SearchAnswer = z.infer<typeof searchAnswerSchema>

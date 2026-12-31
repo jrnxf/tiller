@@ -6,6 +6,7 @@
 // receipts of a thread and calls them for each command that it takes.
 import { z } from "zod"
 
+import { folderBranchSchema } from "./folder-branch"
 import { checkReplies, type QuestionView } from "./question"
 import {
   commitShaSchema,
@@ -16,6 +17,7 @@ import {
   turnOptionsSchema,
 } from "./schema"
 import { PLACE_FILES_CAP } from "./session"
+import { titleSchema } from "./title"
 
 // A reader keeps the fields it does not know (rule 7), so a store that
 // keeps a parsed command keeps a newer optional field. Each schema of a
@@ -77,6 +79,22 @@ export const threadCreateSchema = z.looseObject({
       base: z.string().min(1).optional(),
     })
     .optional(),
+  /**
+   * What the branch chip showed at the press of Send, next to `worktree`
+   * (spec 5.27). The runner checks it as the last step before it makes the
+   * thread, and refuses with `place_moved`. With none, it checks nothing.
+   */
+  expects: z
+    .looseObject({
+      /** False: the place was the default, and the owner picked none. */
+      picked: z.boolean(),
+      /**
+       * The branch that the chip named: of the checkout, or its short commit
+       * on a detached head, or the default base of a new worktree.
+       */
+      branch: z.string().optional(),
+    })
+    .optional(),
 })
 
 export const messageSendSchema = z.looseObject({
@@ -108,6 +126,17 @@ export const messageSendSchema = z.looseObject({
 export const queueRemoveSchema = z.looseObject({
   ...base,
   type: z.literal("queue.remove"),
+  /** The id of the queued message. */
+  queued: z.string(),
+})
+
+/**
+ * Sends a queued message into the turn that runs, in place of the wait for
+ * its end. Only a thread whose `can.send` says `whileBusy: "steer"` takes it.
+ */
+export const queueSteerSchema = z.looseObject({
+  ...base,
+  type: z.literal("queue.steer"),
   /** The id of the queued message. */
   queued: z.string(),
 })
@@ -170,7 +199,7 @@ export const threadUpdateSchema = z
   .looseObject({
     ...base,
     type: z.literal("thread.update"),
-    title: z.string().trim().min(1).optional(),
+    title: titleSchema.optional(),
     archived: z.boolean().optional(),
   })
   .refine((c) => c.title !== undefined || c.archived !== undefined, {
@@ -344,6 +373,7 @@ export const commandSchema = z.discriminatedUnion("type", [
   threadCreateSchema,
   messageSendSchema,
   queueRemoveSchema,
+  queueSteerSchema,
   turnCancelSchema,
   turnRetrySchema,
   approvalAnswerSchema,
@@ -404,6 +434,8 @@ export const refusalSchema = z.looseObject({
   code: z.string(),
   /** A sentence for the owner. */
   message: z.string(),
+  /** With `place_moved`: the answer of `/v1/folder-branch` now. */
+  branch: folderBranchSchema.nullable().optional(),
 })
 export type Refusal = z.infer<typeof refusalSchema>
 
@@ -453,8 +485,9 @@ export const REFUSAL = {
   /**
    * A trust mark covers the folder of the thread, but the folder fails the
    * trust check, such as a folder that another user can write. The message
-   * names the cause. A new mark would not help, so the Mac shows the text
-   * and asks for no trust (runner issue 43).
+   * names the cause. Or no mark covers it, and none can, as it can hold keys.
+   * A new mark would not help, so the Mac shows the text and asks for no trust
+   * (runner issue 43).
    */
   folderCheckFailed: "folder_check_failed",
   /** The folder of the thread is not a folder on the Mac. */
@@ -488,6 +521,11 @@ export const REFUSAL = {
    * folder again, get it too (runner issue 14): the thread stays as it was.
    */
   worktreeFailed: "worktree_failed",
+  /**
+   * The thread would start in another place than `expects` of its
+   * `thread.create` says. The refusal has the `branch` of the folder now.
+   */
+  placeMoved: "place_moved",
   /**
    * `message.send` or `turn.retry` in a thread whose worktree folder is
    * gone: an archive removed it, or the owner did (runner spec 5.12). A

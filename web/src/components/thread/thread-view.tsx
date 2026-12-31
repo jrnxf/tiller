@@ -8,14 +8,16 @@ import {
   createThreadTurnsCache,
   createThreadItemsCache,
   itemIds,
-  limitResetsOf,
+  limitChangesOf,
   repositoryLabel,
   shortNameIn,
   shownState,
   summaryStatus,
   threadStartOf,
   threadStatus,
+  wasStopped,
   threadTitle,
+  answersRowAbove,
   threadTurns,
   type SavedLog,
   type SavedThreads,
@@ -23,13 +25,18 @@ import {
   threadItems,
   turnKeys,
   withEarly,
+  withEarlySteers,
   type EarlierTurns,
+  type HoldsPlace,
   type LoadHistory,
   type Outgoing,
+  type ThreadEntry,
   type ThreadLog,
   type ThreadStatus,
   type ThreadTurn,
+  titleOf,
 } from "@jrnxf/tiller/chat/client"
+import { matchIndex, plainTitle } from "@jrnxf/tiller/chat/protocol"
 import { useQuery } from "@tanstack/react-query"
 import {
   CircleHelpIcon,
@@ -40,16 +47,22 @@ import {
   WifiOffIcon,
 } from "lucide-react"
 import * as React from "react"
+import { createPortal } from "react-dom"
 
+import { ComposerDockContext, createComposerDock } from "./composer-dock"
 import { ThreadComposerSkeleton } from "./composer-frame"
 import { ThreadViewSwitch, type ThreadViewPick } from "./family-view"
+import { OutputClosedContext } from "./live-output"
 import { MessageRail, useSmoothJump } from "./message-rail"
 import { useSummaries } from "./notice-row"
 import { OpenInEditor } from "./open-in-editor"
+import { useThreadActions } from "./thread-actions"
 import { dropPrimedLog, primedLogOf } from "./thread-composer"
 import {
+  OpenPlaceContext,
   PanelPlaceContext,
   ThreadViewProvider,
+  type OpenPlace,
   usePanelOpen,
 } from "./thread-context"
 import { ThreadEntriesContext, ThreadLogContext } from "./thread-log-context"
@@ -61,6 +74,7 @@ import {
   PhoneSheet,
   PlaceLine,
 } from "./thread-phone"
+import { ThreadTitle } from "./thread-title"
 import { ThreadTurnView } from "./thread-turn"
 import { HOME, isOther } from "@/api/other-machines"
 import { ownMachine } from "@/api/own-machine"
@@ -99,6 +113,7 @@ import {
 import { useIsPhone } from "@/hooks/use-media-query"
 import { useClockValue } from "@/lib/clock"
 import { OpenPathContext, type OpenTarget, useOpenInEditor } from "@/lib/editor"
+import { setThreadChanged } from "@/lib/review-entry"
 import { shell } from "@/lib/shell"
 import { setThreadAtEnd } from "@/lib/thread-at-end"
 import { cn } from "@/lib/utils"
@@ -141,6 +156,12 @@ export type ThreadSlots = {
    * (thread family spec 5.2). The panel at the right stays.
    */
   family?: React.ReactNode
+  /**
+   * The review of the changes, over the whole view (review screen spec
+   * 3.1). The view under it stays mounted and keeps its place, its draft and
+   * its terminal, but it takes no press and no key.
+   */
+  review?: React.ReactNode
 }
 
 /** What a slot reads of the thread: its log, its turns and the end scroll. */
@@ -161,6 +182,8 @@ export type ThreadViewState = {
   viewState: SessionInfo | null
   /** Shows a sent message as a turn until the stream returns it, or drops it. */
   showEarly: (message: Outgoing | null) => void
+  /** Shows sent messages in the turn that runs until the stream returns them. */
+  showSteers: (messages: readonly Outgoing[]) => void
   /**
    * The provider of the thread, from its `thread.start` or else from its
    * summary, or null when the view has neither.
@@ -345,6 +368,8 @@ function StatePill({
       )
     case "done":
       return <Pill data-slot="thread-state">Done</Pill>
+    case "stopped":
+      return <Pill data-slot="thread-state">Stopped</Pill>
     case "failed":
       return <Pill data-slot="thread-state">Failed</Pill>
   }
@@ -401,6 +426,8 @@ function PhoneState({
       )
     case "done":
       return <span data-slot="thread-state">Done</span>
+    case "stopped":
+      return <span data-slot="thread-state">Stopped</span>
     case "failed":
       return <span data-slot="thread-state">Failed</span>
   }
@@ -452,6 +479,7 @@ function ProjectCrumb({
 }
 
 function TopBar({
+  threadId,
   title,
   repository,
   label,
@@ -464,6 +492,8 @@ function TopBar({
   openIn = null,
   views,
 }: {
+  /** The thread that a click on the title renames. The skeleton has none. */
+  threadId?: string | undefined
   title: string
   repository: string | undefined
   label: string | null
@@ -492,7 +522,7 @@ function TopBar({
     >
       <SidebarButton />
       {label !== null && <ProjectCrumb label={label} repository={repository} />}
-      <h1 className="min-w-0 truncate text-sm font-semibold">{title}</h1>
+      <ThreadTitle threadId={threadId} title={title} />
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         {views !== undefined && <ThreadViewSwitch {...views} />}
         {openIn !== null && <OpenInEditor thread={openIn} />}
@@ -698,7 +728,7 @@ function useSummaryHead(threadId: string | undefined): TopBarHead | null {
     (key === HOME ? loadedInfo : null) ??
     null
   return {
-    title: summary.title ?? "New thread",
+    title: titleOf(summary),
     repository: summary.place.repository,
     label: repositoryLabel(summary.place),
     place: placeOf(summary.runner, info, key),
@@ -707,6 +737,7 @@ function useSummaryHead(threadId: string | undefined): TopBarHead | null {
       summaryStatus(
         shownState(summary, snapshot.now),
         snapshot.openCards.get(threadId) ?? null,
+        wasStopped(summary.lastResult),
       ) ?? "unknown",
   }
 }
@@ -721,11 +752,13 @@ function EarlierTurnsSkeleton({
   earlier,
   viewport,
   paused,
+  onRetry,
 }: {
   earlier: EarlierTurns
   viewport: React.RefObject<HTMLDivElement | null>
   /** The view opens at a kept message: no page loads until it shows. */
   paused: boolean
+  onRetry: () => void
 }) {
   const shape = React.useRef<HTMLDivElement>(null)
   const { load, failed } = earlier
@@ -756,7 +789,7 @@ function EarlierTurnsSkeleton({
       {failed ? (
         <div className="flex items-center justify-center gap-2 text-ui text-muted-foreground">
           <span>The earlier turns did not load.</span>
-          <Button variant="ghost" size="sm" onClick={load}>
+          <Button variant="ghost" size="sm" onClick={onRetry}>
             Try again
           </Button>
         </div>
@@ -781,7 +814,7 @@ export function ThreadViewSkeleton({
   slots = {},
 }: {
   threadId?: string
-  slots?: Pick<ThreadSlots, "views" | "family">
+  slots?: Pick<ThreadSlots, "views" | "family" | "review">
 }) {
   const phone = useIsPhone()
   const head = useSummaryHead(threadId)
@@ -794,6 +827,7 @@ export function ThreadViewSkeleton({
       <ThreadComposerSkeleton />
     </>
   )
+  if (slots.review !== undefined) return slots.review
   if (phone) {
     return (
       <div
@@ -936,8 +970,8 @@ function messageEdges(view: HTMLElement, id: string): Edges | null {
 
 /**
  * Opens the view at the kept message, or at the turn of a hit of the log
- * search. A message in a turn before the tail loads the pages until it
- * shows. The jump stops the follow of the end, so a resize or a new line
+ * search. A message in a turn before the tail loads the pages back to it, in
+ * one step. The jump stops the follow of the end, so a resize or a new line
  * does not move the view, and a cut turn line does not take the focus
  * (spec 5.9). It runs before the first paint, after the items are in place.
  *
@@ -947,10 +981,14 @@ function messageEdges(view: HTMLElement, id: string): Edges | null {
  * back to the old place. The skeleton of the earlier turns loads no page
  * until then. A wheel, touch, scrollbar drag or scroll key of the owner
  * before the jump removes this part, so the jump does not come. `onJump`
- * runs at the jump: the view is at the owner's place from then on.
+ * runs at the jump: the view is at the owner's place from then on. Its
+ * `lost` is true when a page did not load, so the view opens at the end.
  */
 function RestoreScroll({
   anchor,
+  holds,
+  part,
+  words,
   earlier,
   itemOf,
   viewport,
@@ -960,13 +998,19 @@ function RestoreScroll({
 }: {
   /** The message to open at, or none yet while its page loads. */
   anchor: string | undefined
+  /** True for the page of earlier turns that holds that message. */
+  holds: HoldsPlace
+  /** The part of that message to show, for a hit of the log search. */
+  part: React.RefObject<HTMLElement | null>
+  /** The words of that search. */
+  words: string | undefined
   earlier: EarlierTurns | null
   /** The item of each turn that the view shows. */
   itemOf: ReadonlyMap<string, string>
   viewport: React.RefObject<HTMLDivElement | null>
-  onJump: () => void
+  onJump: (lost: boolean) => void
   onDone: () => void
-  /** Set to the scroll to the end when the kept message is gone. */
+  /** Set to the scroll that `AfterComposer` does again. */
   scrollRef: React.RefObject<(() => void) | null>
 }) {
   const { scrollToMessage, scrollToEnd } = useConversationScroller()
@@ -974,20 +1018,21 @@ function RestoreScroll({
   const done = React.useRef(false)
   const waited = React.useRef(false)
   const more = earlier !== null && !earlier.failed
+  const lost = !shown && earlier?.failed === true
   const load = earlier?.load
   React.useLayoutEffect(() => {
     if (done.current) return
     // The kept message is in a turn before the tail (thread protocol
-    // 5.14): load the pages until it shows, or until the log starts.
+    // 5.14): load the pages back to it, or to the start of the log.
     if (!shown && more) {
       waited.current = true
-      load?.()
+      load?.(holds)
       return
     }
     // A message that is gone (a log that the runner cut) opens at the end.
     const jump = () => {
       done.current = true
-      onJump()
+      onJump(lost)
       const view = viewport.current
       const top = view?.scrollTop
       if (
@@ -998,6 +1043,15 @@ function RestoreScroll({
         // At the mount of the turns, `AfterComposer` scrolls to the end
         // again after the editor mounts.
         scrollRef.current = () => scrollToEnd()
+      } else if (view !== null && part.current !== null) {
+        const box = part.current
+        showPart(view, box, words)
+        // The editor makes the view lower, so the words near the end of the
+        // conversation stand under it until the scroll comes again.
+        scrollRef.current = () => {
+          scrollToMessage(anchor, { align: "start" })
+          showPart(view, box, words)
+        }
       }
       // No move, so no scroll event: the scroller holds the place already.
       if (view === null || view.scrollTop === top) return onDone()
@@ -1016,8 +1070,12 @@ function RestoreScroll({
     return () => cancelAnimationFrame(frame)
   }, [
     anchor,
+    holds,
+    part,
+    words,
     shown,
     more,
+    lost,
     load,
     scrollToMessage,
     scrollToEnd,
@@ -1032,6 +1090,51 @@ function RestoreScroll({
     },
     [scrollRef],
   )
+  return null
+}
+
+/** The space above a part that the view opens at, as above a turn. */
+const PART_TOP_PX = 24
+
+/**
+ * Scrolls down to a part of the turn at the top of the view. A part that the
+ * view shows whole stays, so the message that it answers shows above it. A
+ * long part opens at its start, or at the words of the search when they stand
+ * under the first screen of it.
+ */
+function showPart(
+  view: HTMLElement,
+  part: HTMLElement,
+  words: string | undefined,
+) {
+  const box = view.getBoundingClientRect()
+  const at = part.getBoundingClientRect()
+  if (at.bottom <= box.bottom) return
+  const start = Math.max(0, at.top - box.top - PART_TOP_PX)
+  const line = words === undefined ? null : lineOf(part, words)
+  const below = line === null ? 0 : line.bottom - start - box.bottom
+  view.scrollTop +=
+    line === null || below + PART_TOP_PX <= 0
+      ? start
+      : line.top - box.top - box.height / 3
+}
+
+/** The box of the first match of the words in a part, or null for no match. */
+function lineOf(part: HTMLElement, words: string): DOMRect | null {
+  let at = matchIndex(part.textContent, words)
+  if (at < 0) return null
+  const texts = document.createTreeWalker(part, NodeFilter.SHOW_TEXT)
+  while (texts.nextNode() !== null) {
+    const { currentNode } = texts
+    const size = currentNode.textContent?.length ?? 0
+    if (at < size) {
+      const range = document.createRange()
+      range.setStart(currentNode, at)
+      range.setEnd(currentNode, at + 1)
+      return range.getBoundingClientRect()
+    }
+    at -= size
+  }
   return null
 }
 
@@ -1056,6 +1159,17 @@ function turnOfSeq(
     entries.find((entry) => entry.seq >= seq && typeof entry.turn === "string")
       ?.turn ?? undefined
   )
+}
+
+/** The draft id of the entry of a `seq` that is a message into a turn. */
+function steerOfSeq(
+  entries: readonly ThreadEntry[],
+  seq: number,
+): string | null {
+  const event = entries.find((entry) => entry.seq === seq)?.event
+  if (event?.type !== "steer") return null
+  const { id } = event as { id?: unknown }
+  return typeof id === "string" ? id : null
 }
 
 /**
@@ -1084,8 +1198,18 @@ function EndInFrame({
  * the turns stay for it too. A view that the owner scrolled up, or that
  * jumped to a message, keeps no room: the card does not move its turns.
  *
- * Only a change of the dock sets the room. The turns then keep a least
- * height, and the room part at their end grows into what they do not fill.
+ * The end of a turn closes its open output, which stands under the reply.
+ * What the output gives back becomes room in the same way, so the reply
+ * stays. A view that the owner scrolled up takes only the room that it needs
+ * to keep its place.
+ *
+ * The room is no part of the thread, so a scroll up ends it: what left the
+ * view at the bottom goes, and a scroll down does not bring it back. It is
+ * under the view, so nothing in the view moves.
+ *
+ * Only a change of the dock or that close adds to the room. The turns then
+ * keep a least height, and the room part at their end grows into what they do
+ * not fill.
  * So a turn that grows takes from the room in the same layout, to the
  * fraction of a pixel, with no scroll: a scroll offset is whole pixels, and
  * a room that a scroll kept moved the turns by up to 1px while a live row
@@ -1096,11 +1220,14 @@ function DockRoom({
   content,
   viewport,
   room,
+  closed,
 }: {
   dock: React.RefObject<HTMLDivElement | null>
   content: React.RefObject<HTMLDivElement | null>
   viewport: React.RefObject<HTMLDivElement | null>
   room: React.RefObject<HTMLDivElement | null>
+  /** The end of a turn closed its open output (`OutputClosedContext`). */
+  closed: React.RefObject<boolean>
 }) {
   const follow = useConversationFollow()
   // Not a layout effect: the dock comes after the turns, so its ref is not
@@ -1113,8 +1240,8 @@ function DockRoom({
     if (box === null || node === null || view === null || part === null) {
       return
     }
-    const atEnd = () =>
-      view.scrollHeight - view.scrollTop - view.clientHeight <= END_SLACK_PX
+    const fromEnd = () => view.scrollHeight - view.scrollTop - view.clientHeight
+    const atEnd = () => fromEnd() <= END_SLACK_PX
     // The room, and the height of the turns with no room.
     const sizes = () => {
       const held = part.hidden ? 0 : part.getBoundingClientRect().height
@@ -1129,13 +1256,38 @@ function DockRoom({
     let viewWidth = view.clientWidth
     let last = sizes()
     let end = atEnd()
+    let left = fromEnd()
     let top = view.scrollTop
+    // Draws a room of a height, or none at 0, under turns of a height.
+    const draw = (turns: number, next: number) => {
+      if (next === 0) {
+        part.hidden = true
+        node.style.minHeight = ""
+        return
+      }
+      part.hidden = false
+      // The room takes back the gap before it, so it adds its own size.
+      const gap = Number.parseFloat(getComputedStyle(node).rowGap) || 0
+      part.style.cssText = `flex: 1 0 0; margin-top: ${-gap}px`
+      node.style.minHeight = `${turns + next}px`
+    }
     const onScroll = () => {
       // The scroll of a view that grew, before the observer sees the
       // growth: the browser cut the place to the new end. The place of the
       // frame before still counts.
       if (view.getBoundingClientRect().height !== viewHeight) return
+      // The same for an output that closed: the browser cut the place to the
+      // end of the shorter turns.
+      if (closed.current) return
+      const under = Math.floor(fromEnd())
+      if (under > 0 && !part.hidden) {
+        const { held, turns } = sizes()
+        const next = Math.max(0, held - under)
+        draw(turns, next)
+        last = { held: next, turns }
+      }
       end = atEnd()
+      left = fromEnd()
       top = view.scrollTop
     }
     // Runs after layout and before paint, at each change of the dock, the
@@ -1148,6 +1300,10 @@ function DockRoom({
       const viewNow = view.getBoundingClientRect().height
       const columnNow = column()
       const grown = viewNow - viewHeight
+      const now = sizes()
+      // What the turns lost to the close of an open output.
+      const gave = closed.current ? Math.max(0, last.turns - now.turns) : 0
+      closed.current = false
       // What the view grew by when the dock changed. Not the change of the
       // dock: a question card takes the place of the composer, so the view
       // grows by the card less the composer that comes back. A composer
@@ -1156,7 +1312,9 @@ function DockRoom({
       // A squeezed dock takes its height from the window too: a dock change
       // in a column of another height is not a change of the card.
       const carded = dockNow !== dockHeight && columnNow === columnHeight
-      const by = carded || (grown < 0 && last.held > 0) ? grown : 0
+      // A composer that shrinks in the frame that an output closes (its
+      // line for a running turn goes) counts too.
+      const by = carded || gave > 0 || (grown < 0 && last.held > 0) ? grown : 0
       // A view of another width wraps the turns again, and the room would
       // grow by each line they lose: it goes.
       const wrapped = view.clientWidth !== viewWidth && last.held > 0
@@ -1164,39 +1322,30 @@ function DockRoom({
       columnHeight = columnNow
       viewHeight = viewNow
       viewWidth = view.clientWidth
-      const now = sizes()
-      if (by !== 0 || wrapped) {
+      if (by !== 0 || wrapped || gave > 0) {
         const follows = follow === null || follow.current === "end"
         // A turn that grew in the same frame, as the line that takes the
         // place of the card, takes from the room.
         const grew = now.turns - last.turns
-        let next = wrapped
-          ? 0
-          : Math.max(
-              0,
-              last.held + (by > 0 && !(was && follows) ? 0 : by) - grew,
-            )
-        const show = () => {
-          if (next === 0) {
-            part.hidden = true
-            node.style.minHeight = ""
-            return
-          }
-          part.hidden = false
-          // The room takes back the gap before it, so it adds its own size.
-          const gap = Number.parseFloat(getComputedStyle(node).rowGap) || 0
-          part.style.cssText = `flex: 1 0 0; margin-top: ${-gap}px`
-          node.style.minHeight = `${now.turns + next}px`
-        }
-        show()
-        if (was && next > 0) {
+        // A view above the end needs only the room that keeps its place.
+        const kept =
+          gave > 0
+            ? by - (was ? 0 : left)
+            : by > 0 && !(was && follows)
+              ? 0
+              : by
+        let next = wrapped ? 0 : Math.max(0, last.held + kept - grew)
+        draw(now.turns, next)
+        if (gave > 0 && !was) {
+          view.scrollTop = top
+        } else if (was && next > 0) {
           // The scroller keeps a view at the end on the whole pixel of the
           // end, so the end takes the place of the frame before: a scroll
           // to an end 0.5px further moved the turns 1px.
           const off = view.scrollHeight - view.clientHeight - top
           if (off !== 0 && next - off > 0) {
             next -= off
-            show()
+            draw(now.turns, next)
           }
           view.scrollTop = top
         } else if (was) {
@@ -1207,6 +1356,7 @@ function DockRoom({
         last = now
       }
       end = atEnd()
+      left = fromEnd()
       top = view.scrollTop
     })
     observer.observe(box)
@@ -1229,7 +1379,37 @@ function DockRoom({
       part.hidden = true
       node.style.minHeight = ""
     }
-  }, [dock, content, viewport, room, follow])
+  }, [dock, content, viewport, room, closed, follow])
+  return null
+}
+
+/**
+ * Keeps the toasts over the composer and the cards of the thread, so none
+ * covers Send or Approve. All of them stand under the view of the turns, and
+ * each change of their height changes the height of that view.
+ */
+function ThreadFoot({
+  viewport,
+}: {
+  viewport: React.RefObject<HTMLDivElement | null>
+}) {
+  React.useEffect(() => {
+    const view = viewport.current
+    if (view === null) return
+    const page = document.documentElement
+    const observer = new ResizeObserver(() => {
+      const { bottom } = view.getBoundingClientRect()
+      page.style.setProperty(
+        "--thread-foot",
+        `${Math.max(0, page.clientHeight - bottom)}px`,
+      )
+    })
+    observer.observe(view)
+    return () => {
+      observer.disconnect()
+      page.style.removeProperty("--thread-foot")
+    }
+  }, [viewport])
   return null
 }
 
@@ -1330,7 +1510,7 @@ function Turns({
    * The turn that a hit of the log search opens at, and its history key.
    * No turn yet while the hit is in a page that has not loaded.
    */
-  jump: { turn: string | undefined; key: string } | undefined
+  jump: { turn: string | undefined; key: string; place: OpenPlace } | undefined
   endScrollRef: React.RefObject<(() => void) | null>
   /** Set to the scroll to the end of a send. */
   sendScrollRef: React.RefObject<(() => () => void) | null>
@@ -1368,15 +1548,27 @@ function Turns({
     threadId === undefined ? undefined : scrollAnchors.get(threadId),
   )
   const viewport = React.useRef<HTMLDivElement>(null)
+  const noPart = React.useRef<HTMLDivElement>(null)
   const content = React.useRef<HTMLDivElement>(null)
   const room = React.useRef<HTMLDivElement>(null)
+  const outputClosed = React.useRef(false)
   // The view opens at a hit of the log search, else at a kept message.
   const opensAt = jump !== undefined || restore !== undefined
+  const hitSeq = jump?.place.seq
+  const holdsPlace = React.useCallback<HoldsPlace>(
+    ({ entries }) =>
+      hitSeq === undefined
+        ? entries.some((entry) => entry.turn === restore)
+        : (entries[0]?.seq ?? 0) <= hitSeq,
+    [hitSeq, restore],
+  )
   // No page of earlier turns loads by itself until the scroller has seen
   // the jump, or until the owner scrolls.
   const [restoring, setRestoring] = React.useState(opensAt)
   // The same, for the scroll listeners: they run between renders.
   const restoringNow = React.useRef(opensAt)
+  // A page did not load, so the view did not open at its place.
+  const lostPlace = React.useRef(false)
   // The view opens at a turn before the tail (thread protocol issue 17): it
   // shows only the skeleton of the turns until the jump, not the tail and
   // the pages that land above it.
@@ -1404,15 +1596,35 @@ function Turns({
   // From the jump on, the scroll events keep the place again: the scroll of
   // the jump itself keeps the turn it opened at, or the end when the kept
   // message is gone. The pause of the pages ends at that scroll event.
-  const jumped = React.useCallback(() => {
-    restoringNow.current = false
-    uncover()
-  }, [uncover])
+  const jumped = React.useCallback(
+    (lost: boolean) => {
+      restoringNow.current = false
+      lostPlace.current = lost
+      uncover()
+    },
+    [uncover],
+  )
+  const stopLoad = earlier?.stop
   const restored = React.useCallback(() => {
     restoringNow.current = false
     uncover()
     setRestoring(false)
-  }, [uncover])
+    // The owner who scrolls or sends does not wait for the kept place.
+    stopLoad?.()
+  }, [uncover, stopLoad])
+  // The retry of a failed page. When the view lost its place to that failure,
+  // it opens at the place again: the same read, the same cover and the jump.
+  const retry = () => {
+    if (!lostPlace.current) {
+      earlier?.load()
+      return
+    }
+    lostPlace.current = false
+    restoringNow.current = true
+    setRestoring(true)
+    setCovered(true)
+    earlier?.load(holdsPlace)
+  }
   // An owner who scrolls before the jump keeps that place: the jump does
   // not come, as in the history restore of Chromium.
   React.useEffect(() => {
@@ -1565,24 +1777,30 @@ function Turns({
                   earlier={earlier}
                   viewport={viewport}
                   paused={restoring || jumping}
+                  onRetry={retry}
                 />
               )
             }
           >
-            {items.map(({ id, turn, child }, index) => (
-              // The message of the owner in the last turn of a child chat
-              // must not change the key: the chat would close.
-              <ConversationItem
-                key={child === null ? (keys.get(id) ?? id) : id}
-                id={id}
-              >
-                <ThreadTurnView
-                  turn={turn}
-                  child={child}
-                  last={index === items.length - 1}
-                />
-              </ConversationItem>
-            ))}
+            <OutputClosedContext value={outputClosed}>
+              <OpenPlaceContext value={jump?.place ?? null}>
+                {items.map(({ id, turn, child }, index) => (
+                  // The message of the owner in the last turn of a child chat
+                  // must not change the key: the chat would close.
+                  <ConversationItem
+                    key={child === null ? (keys.get(id) ?? id) : id}
+                    id={id}
+                  >
+                    <ThreadTurnView
+                      turn={turn}
+                      child={child}
+                      last={index === items.length - 1}
+                      close={answersRowAbove(turn, items[index - 1]?.turn)}
+                    />
+                  </ConversationItem>
+                ))}
+              </OpenPlaceContext>
+            </OutputClosedContext>
           </ConversationContent>
           <MessageRail
             turns={turns}
@@ -1616,6 +1834,9 @@ function Turns({
       {opensAt && restoring && (
         <RestoreScroll
           anchor={itemIdOf(itemOf, jump === undefined ? restore : jump.turn)}
+          holds={holdsPlace}
+          part={jump?.place.part ?? noPart}
+          words={jump?.place.words}
           earlier={earlier}
           itemOf={itemOf}
           viewport={viewport}
@@ -1631,9 +1852,37 @@ function Turns({
         content={content}
         viewport={viewport}
         room={room}
+        closed={outputClosed}
       />
+      <ThreadFoot viewport={viewport} />
     </ConversationProvider>
   )
+}
+
+/**
+ * The focus goes back to the part that had it when the review closes
+ * (review screen spec 3.1): the row or the button that opened it. Gives the
+ * ref for the last part of the view that took the focus. `fallback` takes
+ * it when that part is gone, as a row of the phone sheet is, and after a
+ * cold link to the review. With no fallback, the composer takes it.
+ */
+function useFocusBack(
+  covered: boolean,
+  fallback: React.RefObject<HTMLElement | null>,
+) {
+  const last = React.useRef<HTMLElement | null>(null)
+  const wasCovered = React.useRef(covered)
+  const composer = useThreadActions()?.field
+  React.useLayoutEffect(() => {
+    const opens = wasCovered.current && !covered
+    wasCovered.current = covered
+    if (!opens) return
+    const target = last.current?.checkVisibility()
+      ? last.current
+      : (fallback.current ?? composer?.current)
+    target?.focus({ preventScroll: true })
+  }, [covered, fallback, composer])
+  return last
 }
 
 /**
@@ -1688,7 +1937,7 @@ export function ThreadView({
   info: SourceInfo | null
   slots?: ThreadSlots
   /** The entry to open at, from a hit of the log search, with its history key. */
-  openAt?: { seq: number; key: string }
+  openAt?: { seq: number; words?: string; key: string }
   /** The copy of the thread on this device, to draw until the stream runs. */
   saved?: SavedLog | null
   /** Where the view keeps the log on this device, or null to keep none. */
@@ -1715,23 +1964,32 @@ export function ThreadView({
   // A sent message shows as its turn at once, with "Working", so nothing
   // moves when the stream returns it.
   const [early, showEarly] = React.useState<Outgoing | null>(null)
-  const { log: shownLog, done } = React.useMemo(
-    () => withEarly(log, early),
-    [log, early],
-  )
+  const [steers, setSteers] = React.useState<readonly Outgoing[]>([])
+  const showSteers = React.useCallback((next: readonly Outgoing[]) => {
+    setSteers((all) =>
+      all.length === next.length &&
+      all.every((o, i) => o.command === next[i]?.command)
+        ? all
+        : next,
+    )
+  }, [])
+  const { log: shownLog, done } = React.useMemo(() => {
+    const view = withEarly(log, early)
+    return { ...view, log: withEarlySteers(view.log, steers) }
+  }, [log, early, steers])
   if (done) showEarly(null)
   const viewState = shownLog.state
   const working =
     viewState?.state === "running" || viewState?.state === "waiting"
-  // A limit line goes at its reset time, also in a thread with no turn
+  // A limit line goes at its reset time, and its day changes, also in a thread with no turn
   // that runs (spec 5.3).
-  const limitResets = React.useMemo(
-    () => limitResetsOf(log.entries),
+  const limitChanges = React.useMemo(
+    () => limitChangesOf(log.entries),
     [log.entries],
   )
   // The log can draw: it is whole, or it is the copy of this device.
   const draws = log.live || log.copied
-  const clock = useRunnerNow(working, log.clockOffsetMs, limitResets)
+  const clock = useRunnerNow(working, log.clockOffsetMs, limitChanges)
   // The clock of a turn in the copy stops where the copy stops: no one knows
   // if the turn still runs.
   const now = log.live || inStepAt === null ? clock : Math.min(clock, inStepAt)
@@ -1759,6 +2017,10 @@ export function ThreadView({
   const phone = useIsPhone()
   const [moreOpen, setMoreOpen] = React.useState(false)
   const moreButton = React.useRef<HTMLButtonElement>(null)
+  const reviewing = slots.review !== undefined
+  // The review opens from the sheet too, and covers it.
+  if (reviewing && moreOpen) setMoreOpen(false)
+  const lastFocusRef = useFocusBack(reviewing, moreButton)
   const sendScrollRef = React.useRef<(() => () => void) | null>(null)
   const toEnd = React.useCallback(
     () => sendScrollRef.current?.() ?? (() => {}),
@@ -1773,11 +2035,21 @@ export function ThreadView({
   const start = threadStartOf(log.entries)
   const provider = start?.provider ?? summary?.provider ?? null
   const slotState = React.useMemo(
-    () => ({ log, turns, toEnd, viewState, showEarly, provider, inStepAt }),
-    [log, turns, toEnd, viewState, showEarly, provider, inStepAt],
+    () => ({
+      log,
+      turns,
+      toEnd,
+      viewState,
+      showEarly,
+      showSteers,
+      provider,
+      inStepAt,
+    }),
+    [log, turns, toEnd, viewState, showEarly, showSteers, provider, inStepAt],
   )
   const endScrollRef = React.useRef<(() => void) | null>(null)
   const dock = React.useRef<HTMLDivElement>(null)
+  const [composerDock] = React.useState(createComposerDock)
   // A hit before the first entry of the log is in a page that has not
   // loaded (thread protocol 5.14): the jump has no turn until it does.
   const first = log.entries[0]?.seq
@@ -1790,12 +2062,24 @@ export function ThreadView({
     openAt === undefined || beforeLog
       ? undefined
       : turnOfSeq(log.entries, openAt.seq)
+  const jumpSteer =
+    openAt === undefined ? null : steerOfSeq(log.entries, openAt.seq)
+  const part = React.useRef<HTMLDivElement>(null)
   const jump = React.useMemo(
     () =>
       openAt === undefined || (jumpTurn === undefined && !beforeLog)
         ? undefined
-        : { turn: jumpTurn, key: openAt.key },
-    [openAt, jumpTurn, beforeLog],
+        : {
+            turn: jumpTurn,
+            key: openAt.key,
+            place: {
+              seq: openAt.seq,
+              steer: jumpSteer,
+              words: openAt.words,
+              part,
+            },
+          },
+    [openAt, jumpTurn, jumpSteer, beforeLog],
   )
 
   // A tail holds no `thread.start` until its first page loads, and its
@@ -1804,10 +2088,10 @@ export function ThreadView({
   // takes a title only from a `thread.update`, never from a message.
   const tail = start === null && log.before !== null
   const title = tail
-    ? (summary?.title ??
+    ? (plainTitle(summary?.title) ??
       threadTitle(log.entries.filter((e) => e.event.type !== "user.message")) ??
       "Thread")
-    : (threadTitle(log.entries) ?? (log.live ? "New thread" : ""))
+    : (threadTitle(log.entries, summary) ?? (log.live ? "New thread" : ""))
   const runner = start?.runner ?? summary?.runner
   const threadPlace = start?.place ?? summary?.place
   const place = placeOf(runner, info, machine)
@@ -1838,6 +2122,17 @@ export function ThreadView({
     [openIn, openLast],
   )
 
+  const hasChanges =
+    log.state !== null &&
+    typeof log.state.changes === "object" &&
+    (log.state.changes.uncommitted.files.length > 0 ||
+      Boolean(log.state.changes.branch?.files.length))
+  React.useEffect(() => {
+    if (threadId === undefined) return
+    setThreadChanged(threadId, hasChanges)
+    return () => setThreadChanged(threadId, false)
+  }, [threadId, hasChanges])
+
   if (connection === "not_found") return <ThreadGone />
   if (!log.live && log.entries.length === 0) {
     return slots.down === undefined ? (
@@ -1855,129 +2150,152 @@ export function ThreadView({
   // The follow subscribes again from its cursor after a drop. Until then
   // the turns stay, with a notice in place of the state pill.
   const reconnecting = connection === "connecting"
-  const label = repositoryLabel(threadPlace)
+  // The summary knows the repository of an old thread and the top folder of
+  // its checkout, and the log does not.
+  const named = summary?.place ?? threadPlace
+  const label = repositoryLabel(named)
   const status = log.state === null ? null : threadStatus(shownLog, turns)
 
   return (
     <ViewContexts view={context} entries={log.entries} openPath={openPath}>
       <ThreadViewContext value={slotState}>
         <ThreadLogContext value={log}>
-          <div data-slot="thread-view" className="flex h-full min-h-0 flex-col">
-            {phone ? (
-              <PhoneHeader
-                title={title}
-                line={
-                  <PlaceLine
-                    label={label}
-                    repository={threadPlace?.repository}
-                    rest={
-                      <>
-                        {/* A short place shows whole, as the name gives
+          <ComposerDockContext value={composerDock}>
+            <div
+              data-slot="thread-view"
+              // The review covers the view. It keeps its size, so its scroll
+              // place, its terminal and its composer stay as they are.
+              inert={reviewing}
+              // The composer in the dock of the review sends its focus here
+              // too, and the place to go back to stays.
+              onFocus={(event) => {
+                if (!reviewing) lastFocusRef.current = event.target
+              }}
+              className={cn(
+                "flex h-full min-h-0 flex-col",
+                reviewing && "invisible",
+              )}
+            >
+              {phone ? (
+                <PhoneHeader
+                  title={title}
+                  line={
+                    <PlaceLine
+                      label={label}
+                      repository={named?.repository}
+                      rest={
+                        <>
+                          {/* A short place shows whole, as the name gives
                             way first. A long place truncates. */}
-                        <span className="min-w-0 truncate">
-                          {place ?? "Mac"}
-                        </span>
-                        <PhoneState
-                          status={status}
-                          reconnecting={reconnecting}
-                        />
-                      </>
-                    }
-                  />
-                }
-                action={
-                  slots.panel !== undefined && (
-                    <MoreButton
-                      ref={moreButton}
-                      onClick={() => setMoreOpen(true)}
+                          <span className="min-w-0 truncate">
+                            {place ?? "Mac"}
+                          </span>
+                          <PhoneState
+                            status={status}
+                            reconnecting={reconnecting}
+                          />
+                        </>
+                      }
                     />
-                  )
-                }
-              />
-            ) : (
-              <TopBar
-                title={title}
-                repository={threadPlace?.repository}
-                label={label}
-                place={place}
-                setup={setupOf(summary?.worktree)}
-                status={status}
-                reconnecting={reconnecting}
-                panel={
-                  slots.panel === undefined
-                    ? null
-                    : { open: panelOpen, toggle: togglePanel }
-                }
-                openIn={openIn}
-                views={slots.views}
-              />
-            )}
-            {phone && <PhoneViewSwitch views={slots.views} />}
-            <div className="flex min-h-0 flex-1">
-              <div className="flex min-w-0 flex-1 flex-col">
-                {slots.family ?? (
-                  <>
-                    {draws ? (
-                      <Turns
-                        // A new hit of the log search opens the view again.
-                        key={
-                          openAt === undefined
-                            ? threadId
-                            : `${threadId ?? ""} ${openAt.key}`
-                        }
-                        turns={turns}
-                        threadId={threadId}
-                        earlier={earlier}
-                        endScrollRef={endScrollRef}
-                        sendScrollRef={sendScrollRef}
-                        jump={jump}
-                        dockRef={dock}
-                        runner={{ id: runner ?? null, name: place }}
-                        provider={provider}
+                  }
+                  action={
+                    slots.panel !== undefined && (
+                      <MoreButton
+                        ref={moreButton}
+                        onClick={() => setMoreOpen(true)}
                       />
-                    ) : (
-                      <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
-                        <ThreadTurnsSkeleton />
+                    )
+                  }
+                />
+              ) : (
+                <TopBar
+                  threadId={threadId}
+                  title={title}
+                  repository={named?.repository}
+                  label={label}
+                  place={place}
+                  setup={setupOf(summary?.worktree)}
+                  status={status}
+                  reconnecting={reconnecting}
+                  panel={
+                    slots.panel === undefined
+                      ? null
+                      : { open: panelOpen, toggle: togglePanel }
+                  }
+                  openIn={openIn}
+                  views={slots.views}
+                />
+              )}
+              {phone && <PhoneViewSwitch views={slots.views} />}
+              <div className="flex min-h-0 flex-1">
+                <div className="flex min-w-0 flex-1 flex-col">
+                  {slots.family ?? (
+                    <>
+                      {draws ? (
+                        <Turns
+                          // A new hit of the log search opens the view again.
+                          key={
+                            openAt === undefined
+                              ? threadId
+                              : `${threadId ?? ""} ${openAt.key}`
+                          }
+                          turns={turns}
+                          threadId={threadId}
+                          earlier={earlier}
+                          endScrollRef={endScrollRef}
+                          sendScrollRef={sendScrollRef}
+                          jump={jump}
+                          dockRef={dock}
+                          runner={{ id: runner ?? null, name: place }}
+                          provider={provider}
+                        />
+                      ) : (
+                        <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
+                          <ThreadTurnsSkeleton />
+                        </div>
+                      )}
+                      {/* It shrinks on a short screen, so the composer stays in view. */}
+                      <div ref={dock} className="flex min-h-0 flex-col">
+                        {slots.cards}
                       </div>
-                    )}
-                    {/* It shrinks on a short screen, so the composer stays in view. */}
-                    <div ref={dock} className="flex min-h-0 flex-col">
-                      {slots.cards}
-                    </div>
-                    {slots.planLine}
-                  </>
-                )}
-                {/* The composer stays under the family, out of sight: it holds
-                    the files of the draft and the messages on their way. */}
-                <div hidden={slots.family !== undefined} className="contents">
-                  {slots.composer}
+                      {slots.planLine}
+                    </>
+                  )}
+                  {/* The composer stays under the family, out of sight: it holds
+                    the files of the draft and the messages on their way. It
+                    draws into a box that the review can borrow. */}
+                  <div hidden={slots.family !== undefined} className="contents">
+                    <div ref={composerDock.home} className="contents" />
+                    {createPortal(slots.composer, composerDock.host)}
+                  </div>
+                  {draws && slots.family === undefined && (
+                    <AfterComposer scrollRef={endScrollRef} />
+                  )}
+                  {terminalOn && slots.terminal}
                 </div>
-                {draws && slots.family === undefined && (
-                  <AfterComposer scrollRef={endScrollRef} />
+                {!phone && panelOpen && slots.panel !== undefined && (
+                  <ThreadPanelSide onClose={togglePanel}>
+                    {slots.panel}
+                  </ThreadPanelSide>
                 )}
-                {terminalOn && slots.terminal}
               </div>
-              {!phone && panelOpen && slots.panel !== undefined && (
-                <ThreadPanelSide onClose={togglePanel}>
-                  {slots.panel}
-                </ThreadPanelSide>
+              {phone && slots.panel !== undefined && (
+                <PhoneSheet
+                  open={moreOpen}
+                  onOpenChange={setMoreOpen}
+                  title="Pull requests and details"
+                  hideTitle
+                  slot="phone-more-sheet"
+                  opener={moreButton}
+                >
+                  <PanelPlaceContext value="sheet">
+                    {slots.panel}
+                  </PanelPlaceContext>
+                </PhoneSheet>
               )}
             </div>
-            {phone && slots.panel !== undefined && (
-              <PhoneSheet
-                open={moreOpen}
-                onOpenChange={setMoreOpen}
-                title="Pull requests and details"
-                hideTitle
-                slot="phone-more-sheet"
-                opener={moreButton}
-              >
-                <PanelPlaceContext value="sheet">
-                  {slots.panel}
-                </PanelPlaceContext>
-              </PhoneSheet>
-            )}
-          </div>
+            {slots.review}
+          </ComposerDockContext>
         </ThreadLogContext>
       </ThreadViewContext>
     </ViewContexts>

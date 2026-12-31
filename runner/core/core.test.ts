@@ -42,7 +42,11 @@ import { installCodex } from "../providers/codex"
 import { makeRepositories } from "../repositories/list"
 import { markableTempdir } from "../repositories/markable-temp"
 import { RESTART_SUBTYPE } from "../restart/rule"
-import { dropSectionColumns, dropSettleSettings } from "../store/older-store"
+import {
+  dropLastStop,
+  dropSectionColumns,
+  dropSettleSettings,
+} from "../store/older-store"
 import { openStore, STORE_FILE, type Store } from "../store/store"
 import { CHOICE_ROWS_MAX } from "../thread/choices"
 import { HOST_REFUSAL, makeThreadHost, PAUSED_REASON } from "../thread/host"
@@ -404,7 +408,9 @@ describe("the thread host", () => {
 
     expect(mode?.value).toBe("default")
     expect(mode?.choices).toEqual([...driver(h).modes.modes])
-    expect(mode?.choices).toContainEqual({ value: "default", label: "Ask" })
+    expect(mode?.choices).toContainEqual(
+      expect.objectContaining({ value: "default", label: "Ask" }),
+    )
     expect(model?.value).toBe("")
     expect(model?.choices).toEqual(
       driver(h).models.map(({ value, label }) => ({ value, label })),
@@ -1661,8 +1667,9 @@ describe("the thread host", () => {
     }
     const drivers: FakeDriver[] = []
     const host = makeThreadHost({
+      dataFolder: folder,
       store: failing,
-      repositories: makeRepositories(store),
+      repositories: makeRepositories(store, { data: folder }),
       thread,
       processes: fakeProcesses().table,
       makeDriver({ sink }) {
@@ -1910,6 +1917,31 @@ describe("the runner core", () => {
     const started = driver(h).requests.filter((r) => r.kind === "start")
     expect(started.map((r) => r.message.text)).toEqual(["b"])
     expect(runner.state(h.thread)?.queued.map((q) => q.text)).toEqual(["c"])
+  })
+
+  // Bug: the owner sends a message into a turn, the runner dies before the
+  // agent reads it, and no turn ever gets the message.
+  test("a message sent into a turn is lost, or sent twice, when the runner dies", async () => {
+    const h = harness()
+    h.resumeCutTurn = false
+    h.make = ({ sink }) => {
+      const fake = makeFakeDriver({
+        sink,
+        script: (r) => h.script(r),
+        readsSteers: false,
+      })
+      h.drivers.push(fake)
+      return fake
+    }
+    await cutTurn(h)
+    await h.runner.command(send(h, "b", "steer"))
+    await settle(h)
+
+    for (let i = 0; i < 2; i += 1) {
+      const runner = h.crash()
+      await runner.ready
+      expect(runner.state(h.thread)?.queued.map((q) => q.text)).toEqual(["b"])
+    }
   })
 
   test("a command retried after a restart runs a second time", async () => {
@@ -2725,6 +2757,47 @@ describe("the runner core", () => {
     )
   })
 
+  // Bug: the card of a call that its agent changed stays open, so the owner
+  // approves a call that the card does not show.
+  test("an approval that its driver takes back closes, and an answer is refused", async () => {
+    const h = harness()
+    const sinks: DriverSink[] = []
+    h.make = (input) => {
+      sinks.push(input.sink)
+      const made = makeFakeDriver({
+        sink: input.sink,
+        script: (r) => h.script(r),
+      })
+      h.drivers.push(made)
+      return made
+    }
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    await driver(h).held()
+    const turn = (await entryOf(h, (e) => e.event.type === "user.message")).turn
+    const held = sinks.at(-1)
+    if (turn === undefined || held === undefined) throw new Error("No turn.")
+    const stale = new AbortController()
+    const waiting = held.approval(turn, ask, stale.signal)
+    const asked = await entryOf(h, (e) => e.event.type === "approval")
+    stale.abort()
+    await expect(waiting).rejects.toThrow()
+    const update = await entryOf(h, (e) => e.event.type === "approval.update")
+    expect(update.event).toMatchObject({
+      id: asked.event.id,
+      state: "cancelled",
+    })
+    expect(
+      await runner.command({
+        id: crypto.randomUUID(),
+        thread: h.thread,
+        type: "approval.answer",
+        approval: String(asked.event.id),
+        answer: "approve",
+      } as Command),
+    ).toMatchObject({ state: "refused" })
+  })
+
   // Bug: the log kept only the state of an answer, so "Allow" and "Allow
   // for this session" both read "You approved", and no screen could show
   // the lasting grant after the answer.
@@ -3395,6 +3468,57 @@ describe("the clean stop", () => {
     expect(driver(h).requests.map((r) => r.kind)).toEqual(["resume"])
   })
 
+  // Bug: a normal restart during a long silent command showed the time of the
+  // command before it. And a stop time that stays in the store gives a later
+  // crash a wrong time.
+  test("the end of a cut turn holds the time of a clean stop, and never the time of an old one", async () => {
+    const minute = 60_000
+    const night = 600 * minute
+    const h = harness()
+    let now = 1_000_000
+    h.now = () => now
+    await cutTurn(h)
+    now += 5 * minute
+    const stoppedAt = now
+    await h.runner.stop()
+    now += night
+    await (
+      await h.start()
+    ).ready
+    await driver(h).held()
+
+    // The turn that resumed runs, and then the runner crashes.
+    now += minute
+    const runner = h.crash()
+    now += night
+    await runner.ready
+    const ends = (await storedLog(h)).filter((e) => e.event.type === "result")
+    expect(ends.map((e) => e.event.stoppedAt)).toEqual([stoppedAt, undefined])
+    expect(ends[0]?.at).toBe(stoppedAt + night)
+  })
+
+  test("a runner that cannot keep the time of its stop still stops and starts", async () => {
+    const h = harness()
+    const errors = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      await cutTurn(h)
+      await h.runner.stop()
+      const side = new Database(join(h.folder, STORE_FILE))
+      side.exec(
+        "CREATE TRIGGER refuse BEFORE UPDATE ON runner BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      )
+      side.close()
+      await (
+        await h.start()
+      ).ready
+      await h.runner.stop()
+      expect(errors).toHaveBeenCalledTimes(2)
+    } finally {
+      errors.mockRestore()
+    }
+    expect(driver(h).requests.map((r) => r.kind)).toEqual(["resume", "stop"])
+  })
+
   test("a command in flight during a clean stop commits to a closed store", async () => {
     const h = harness()
     const stops = gate()
@@ -3438,8 +3562,9 @@ describe("the clean stop", () => {
     const stops = gate()
     let stopAsked = false
     const host = makeThreadHost({
+      dataFolder: folder,
       store,
-      repositories: makeRepositories(store),
+      repositories: makeRepositories(store, { data: folder }),
       thread,
       processes: fakeProcesses().table,
       makeDriver({ sink }) {
@@ -4221,6 +4346,10 @@ describe("the summary facts", () => {
     const first = await failedStart()
     expect(first).toHaveLength(1)
     expect(first[0]?.turn).toBeUndefined()
+    // The row of the thread opens the reason.
+    expect(first[0]?.event).toMatchObject({
+      reason: expect.stringMatching(/^The group \d+ still runs\.$/),
+    })
     expect(await failedStart()).toEqual(first)
   })
 
@@ -4234,8 +4363,9 @@ describe("the summary facts", () => {
     const thread = crypto.randomUUID()
     const host = (from: Store) =>
       makeThreadHost({
+        dataFolder: folder,
         store: from,
-        repositories: makeRepositories(store),
+        repositories: makeRepositories(store, { data: folder }),
         thread,
         processes: fakeProcesses().table,
         makeDriver: ({ sink }) => makeFakeDriver({ sink, script: holdTurn }),
@@ -4290,8 +4420,9 @@ describe("the summary facts", () => {
     const thread = crypto.randomUUID()
     const host = (from: Store) =>
       makeThreadHost({
+        dataFolder: folder,
         store: from,
-        repositories: makeRepositories(store),
+        repositories: makeRepositories(store, { data: folder }),
         thread,
         processes: fakeProcesses().table,
         makeDriver: ({ sink }) => makeFakeDriver({ sink, script: holdTurn }),
@@ -4364,6 +4495,7 @@ describe("the summary facts", () => {
     side.exec("DROP TABLE automation_runs")
     dropSectionColumns(side)
     dropSettleSettings(side)
+    dropLastStop(side)
     side.exec("PRAGMA user_version = 7")
     side.close()
 
@@ -4760,4 +4892,79 @@ describe("the sections of a parent and its child", () => {
       later.threads().find((t) => t.id === child)?.settled !== undefined
     await waitFor(settled, "the child settles")
   })
+})
+
+// The bugs: the page names a place that it read some seconds ago, and the
+// thread starts on a branch that a terminal switched to, or beside another
+// thread that started in between. Two agents then write over each other.
+test("a thread starts only in the place that the branch chip showed", async () => {
+  const h = harness()
+  const folder = mkdtempSync(join(markableTempdir(), "runner-core-place-"))
+  folders.push(folder)
+  const git = (...args: string[]) => {
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" }
+    const ran = Bun.spawnSync(["git", ...args], { cwd: folder, env })
+    if (!ran.success) throw new Error(ran.stderr.toString())
+  }
+  git("init", "-q", "-b", "main")
+  const author = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
+  git(...author, "commit", "-q", "--allow-empty", "-m", "start")
+  // Each agent takes a while to start, so the starts overlap.
+  h.wrap = (fake) => ({
+    ...fake,
+    start: async (...args) => {
+      await Bun.sleep(50)
+      return fake.start(...args)
+    },
+  })
+  const runner = await h.start()
+  await runner.repositories.add(folder, true)
+  const start = (picked: boolean, branch: string) => {
+    const at = { thread: crypto.randomUUID() }
+    const command = {
+      ...create(at, "Fix it"),
+      place: { folder },
+      expects: { picked, branch },
+    }
+    return runner.command(command)
+  }
+  const moved = (label: string, branch: object) => ({
+    state: "refused",
+    reason: {
+      code: REFUSAL.placeMoved,
+      message: `The place changed to “${label}”. Send it again to start there.`,
+      branch,
+    },
+  })
+
+  // A terminal switched the branch. A pick of the checkout has a branch too.
+  git("switch", "-q", "-c", "feature")
+  const feature = moved("feature", { current: "feature", working: 0 })
+  expect(await start(false, "main")).toMatchObject(feature)
+  expect(await start(true, "main")).toMatchObject(feature)
+  expect(runner.threads()).toEqual([])
+
+  // Two starts at the same time in a free checkout: one of them starts.
+  const both = await Promise.all([
+    start(false, "feature"),
+    start(false, "feature"),
+  ])
+  const busy = moved("New worktree from main", { working: 1 })
+  expect(both.filter(({ state }) => state === "accepted")).toHaveLength(1)
+  expect(both.find(({ state }) => state === "refused")).toMatchObject(busy)
+  expect(runner.threads()).toHaveLength(1)
+
+  // The owner picked the busy checkout, so the thread starts beside the other.
+  expect(await start(true, "feature")).toMatchObject({ state: "accepted" })
+  expect(runner.threads()).toHaveLength(2)
+
+  // An idle thread that starts its next turn makes the checkout busy too.
+  for (const { id, turn } of runner.threads()) {
+    const cancel = { id: crypto.randomUUID(), thread: id, turn: turn ?? "" }
+    await runner.command({ ...cancel, type: "turn.cancel" })
+  }
+  const [idle] = runner.threads()
+  const next = runner.command(send({ thread: idle?.id ?? "" }, "Go on"))
+  expect(await start(false, "feature")).toMatchObject(busy)
+  expect(await next).toMatchObject({ state: "accepted" })
 })

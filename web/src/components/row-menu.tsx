@@ -6,14 +6,17 @@
 // `rowActions` slot.
 import {
   isSnoozed,
+  snoozeTimes,
   SourceError,
   titleOf,
   type ListThread,
+  type SnoozeId,
 } from "@jrnxf/tiller/chat/client"
 import {
   isSettled,
   isSnoozeHeld,
-  RENAME_MAX,
+  TITLE_MAX,
+  titleLength,
   type ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
 import { useNavigate } from "@tanstack/react-router"
@@ -69,24 +72,23 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/toast"
-import { keyLabel, keyRow } from "@/lib/keys"
+import { useClockValue } from "@/lib/clock"
+import { keyLabel, keyRow, type KeyId } from "@/lib/keys"
 import { shell } from "@/lib/shell"
 import { togglePin, usePins } from "@/lib/sidebar-rows"
-
-/** 09:00 of the next day, in the time of this device (spec 5.17). */
-export function tomorrowAt9(now: number): number {
-  const date = new Date(now)
-  date.setDate(date.getDate() + 1)
-  date.setHours(9, 0, 0, 0)
-  return date.getTime()
-}
+import { cn } from "@/lib/utils"
 
 /** The link of a thread: the app link in the shell, the page in a browser. */
 export function threadLink(thread: string): string {
@@ -118,6 +120,7 @@ function undoToast(title: string, thread: ListThread, undo: () => void) {
     title,
     description: titleOf(thread.summary),
     timeout: 5_000,
+    data: { undo: true },
     actionProps: {
       children: "Undo",
       onClick: () => {
@@ -128,27 +131,45 @@ function undoToast(title: string, thread: ListThread, undo: () => void) {
   })
 }
 
+/** The toast of each snooze. */
+const SNOOZED: Record<SnoozeId, string> = {
+  hour: "Snoozed for 1 hour",
+  evening: "Snoozed until this evening",
+  tomorrow: "Snoozed until tomorrow",
+  "next-week": "Snoozed until next week",
+}
+
 /**
  * Whether a turn runs or waits for the owner. A settle would not hold: the
  * next entry of the turn would bring the thread back.
  */
-function inTurn({ state }: ThreadSummary): boolean {
+export function inTurn({ state }: ThreadSummary): boolean {
   return state === "running" || state === "waiting"
 }
 
 /**
- * The actions of a row, each with its toast. The S key uses
- * `toggleSnoozed`, and the E key uses `toggleSettled`.
+ * The actions of a row, each with its toast. The snooze keys use
+ * `toggleSnoozed`, and the settle keys use `toggleSettled`.
  */
 export function useRowActions() {
   const list = useThreadList()
   return React.useMemo(() => {
     const actions = {
-      async snooze(thread: ListThread) {
+      /** The time counts from the press, not from when the menu opened. */
+      async snooze(thread: ListThread, id: SnoozeId) {
+        const choice = snoozeTimes(Date.now()).find((time) => time.id === id)
+        if (choice === undefined) {
+          toast.add({
+            title: "That time is past",
+            description: "Choose a later time.",
+            timeout: 4_000,
+          })
+          return
+        }
         try {
-          await list.snooze(thread.summary.id, tomorrowAt9(Date.now()))
+          await list.snooze(thread.summary.id, choice.at)
           // The snooze ended a settle, so its undo settles again.
-          undoToast("Snoozed until tomorrow", thread, () => {
+          undoToast(SNOOZED[id], thread, () => {
             void (isSettled(thread.summary)
               ? actions.resettle(thread)
               : actions.wake(thread))
@@ -167,7 +188,7 @@ export function useRowActions() {
       toggleSnoozed(thread: ListThread) {
         return isSnoozeHeld(thread.summary, Date.now())
           ? actions.wake(thread)
-          : actions.snooze(thread)
+          : actions.snooze(thread, "tomorrow")
       },
       async settle(thread: ListThread) {
         try {
@@ -238,16 +259,42 @@ export function useRowActions() {
           failed("delete the thread", error)
         }
       },
-      async rename(thread: ListThread, title: string) {
+      /** False when the runner took no name. The owner sees why. */
+      async rename(thread: ListThread, title: string): Promise<boolean> {
         try {
           await list.rename(thread.summary.id, title)
+          return true
         } catch (error) {
           failed("rename the thread", error)
+          return false
         }
       },
     }
     return actions
   }, [list])
+}
+
+/**
+ * What the keys of Settle and Snooze act on: the marked row of the full list,
+ * or the open thread. A row menu shows only a key that works on its row.
+ */
+export const RowKeysContext = React.createContext<{
+  fullList: boolean
+  openThread: string | undefined
+}>({ fullList: false, openThread: undefined })
+
+const labelOfKey = (id: KeyId) => keyLabel(keyRow(id).chord)
+
+/** The labels of the keys that settle and snooze the thread of a row. */
+function useRowKeys(thread: string): { settle: string; snooze: string } | null {
+  const { fullList, openThread } = React.useContext(RowKeysContext)
+  if (fullList)
+    return { settle: labelOfKey("settle"), snooze: labelOfKey("snooze") }
+  if (thread !== openThread) return null
+  return {
+    settle: labelOfKey("thread-settle"),
+    snooze: labelOfKey("thread-snooze"),
+  }
 }
 
 /** The press of a finger that opens the menu, as long as on Android. */
@@ -261,6 +308,52 @@ function PinItem({ thread }: { thread: string }) {
       {pinned ? <PinOffIcon aria-hidden /> : <PinIcon aria-hidden />}
       {pinned ? "Unpin" : "Pin"}
     </DropdownMenuItem>
+  )
+}
+
+/** On the content of a menu: a finger gets rows of 44px. */
+export const TOUCH_ROWS = "pointer-coarse:**:[[role=menuitem]]:min-h-11"
+
+const MINUTE_MS = 60_000
+
+/**
+ * The times of "Snooze until". It mounts when its menu opens, and the times
+ * follow the clock while it is open. `shortcut` is the key that snoozes this
+ * row until tomorrow.
+ */
+function SnoozeTimes({
+  shortcut,
+  onPick,
+}: {
+  shortcut: string | undefined
+  onPick: (id: SnoozeId) => void
+}) {
+  const minute = useClockValue((now) => Math.floor(now / MINUTE_MS))
+  return (
+    <DropdownMenuGroup>
+      <DropdownMenuLabel>Snooze until</DropdownMenuLabel>
+      {snoozeTimes(minute * MINUTE_MS).map(({ id, label, time }) => (
+        <DropdownMenuItem
+          key={id}
+          data-command={`snooze-${id}`}
+          onClick={() => onPick(id)}
+        >
+          {label}
+          <span className="ml-auto pl-6 text-xs text-muted-foreground num">
+            {time}
+          </span>
+          {shortcut !== undefined && (
+            // Each row holds the room of the key, so the times line up.
+            <DropdownMenuShortcut
+              aria-hidden={id !== "tomorrow"}
+              className={id === "tomorrow" ? "ml-0" : "invisible ml-0"}
+            >
+              {shortcut}
+            </DropdownMenuShortcut>
+          )}
+        </DropdownMenuItem>
+      ))}
+    </DropdownMenuGroup>
   )
 }
 
@@ -470,8 +563,13 @@ function ArmedRowMenu({
     return () => clearTimeout(timer)
   }, [open, settled])
 
-  const settleKey = keyLabel(keyRow("settle").chord)
-  const snoozeKey = keyLabel(keyRow("snooze").chord)
+  const keys = useRowKeys(summary.id)
+  const settleKey = keys && (
+    <DropdownMenuShortcut>{keys.settle}</DropdownMenuShortcut>
+  )
+  const snoozeKey = keys && (
+    <DropdownMenuShortcut>{keys.snooze}</DropdownMenuShortcut>
+  )
   return (
     <>
       <DropdownMenu
@@ -502,7 +600,7 @@ function ArmedRowMenu({
           data-slot="row-menu"
           align="end"
           {...(point === null ? {} : { anchor: point, align: "start" })}
-          className="w-auto min-w-52"
+          className={cn("w-auto min-w-52", TOUCH_ROWS)}
         >
           <DropdownMenuItem
             onClick={() =>
@@ -547,7 +645,7 @@ function ArmedRowMenu({
             <DropdownMenuItem onClick={() => void actions.unsettle(thread)}>
               <Undo2Icon aria-hidden />
               Un-settle
-              <DropdownMenuShortcut>{settleKey}</DropdownMenuShortcut>
+              {settleKey}
             </DropdownMenuItem>
           ) : (
             <DropdownMenuItem
@@ -556,21 +654,31 @@ function ArmedRowMenu({
             >
               <CheckCheckIcon aria-hidden />
               Settle
-              <DropdownMenuShortcut>{settleKey}</DropdownMenuShortcut>
+              {settleKey}
             </DropdownMenuItem>
           )}
           {snoozed ? (
             <DropdownMenuItem onClick={() => void actions.wake(thread)}>
               <AlarmClockOffIcon aria-hidden />
               Wake now
-              <DropdownMenuShortcut>{snoozeKey}</DropdownMenuShortcut>
+              {snoozeKey}
             </DropdownMenuItem>
           ) : (
-            <DropdownMenuItem onClick={() => void actions.snooze(thread)}>
-              <AlarmClockIcon aria-hidden />
-              Snooze until tomorrow
-              <DropdownMenuShortcut>{snoozeKey}</DropdownMenuShortcut>
-            </DropdownMenuItem>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger data-command="snooze-until">
+                <AlarmClockIcon aria-hidden />
+                Snooze until
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent
+                data-slot="snooze-menu"
+                className={cn("min-w-56", TOUCH_ROWS)}
+              >
+                <SnoozeTimes
+                  shortcut={keys?.snooze}
+                  onPick={(id) => void actions.snooze(thread, id)}
+                />
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
           )}
           <DropdownMenuItem
             onClick={() => void actions.archive(thread, !archived)}
@@ -600,8 +708,8 @@ function ArmedRowMenu({
       <RenameDialog
         open={renaming}
         onOpenChange={setRenaming}
-        title={titleOf(summary)}
-        onRename={(title) => void actions.rename(thread, title)}
+        title={storedNameOf(summary)}
+        onRename={(title) => actions.rename(thread, title)}
       />
       <AlertDialog open={deleting} onOpenChange={setDeleting}>
         <AlertDialogContent data-slot="delete-dialog">
@@ -643,51 +751,101 @@ function ArmedRowMenu({
   )
 }
 
-function RenameDialog({
+/** The stored name of a thread, with its marks: the start of a rename. */
+export function storedNameOf(summary: Pick<ThreadSummary, "title">): string {
+  return summary.title?.trim() || "New thread"
+}
+
+/**
+ * The name that a rename field holds. A name that is too long stays whole in
+ * the field: a field that cuts it lost the end of the name with no word.
+ */
+export function readName(text: string): {
+  next: string
+  valid: boolean
+  /** Why the name cannot go. An empty name has no words. */
+  trouble: string | null
+} {
+  const next = text.trim()
+  const length = titleLength(next)
+  const long = length > TITLE_MAX
+  return {
+    next,
+    valid: next !== "" && !long,
+    trouble: long
+      ? `Use ${TITLE_MAX} characters or fewer. This name has ${length}.`
+      : null,
+  }
+}
+
+/**
+ * The dialog of Rename, for the row menu and for the palette. It stays open
+ * until the runner takes the name, so a refused name keeps its words.
+ */
+export function RenameDialog({
   open,
   onOpenChange,
   title,
   onRename,
+  finalFocus,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** The stored title, with its marks. */
   title: string
-  onRename: (title: string) => void
+  /** Gives false when the runner took no name. */
+  onRename: (title: string) => Promise<boolean>
+  /** The element that takes the focus on a close. Left out, the one before. */
+  finalFocus?: () => HTMLElement | boolean
 }) {
-  // The title can be a first line of up to 120 characters (the title rule of
-  // chat/protocol), longer than the host API takes: the field starts with
-  // the part that fits, so Rename never opens off.
-  const start = title.slice(0, RENAME_MAX).trim()
-  const [text, setText] = React.useState(start)
+  const helpId = React.useId()
+  const [text, setText] = React.useState(title)
+  const [sending, setSending] = React.useState(false)
   const [wasOpen, setWasOpen] = React.useState(open)
   if (wasOpen !== open) {
     setWasOpen(open)
-    if (open) setText(start)
+    setSending(false)
+    if (open) setText(title)
   }
-  const next = text.trim()
-  const valid = next !== "" && next.length <= RENAME_MAX
+  const { next, valid, trouble } = readName(text)
+  /** Goes up at each close, so a late answer closes no later dialog. */
+  const turn = React.useRef(0)
+  React.useLayoutEffect(() => {
+    if (!open) turn.current++
+  }, [open])
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent data-slot="rename-dialog">
+      <DialogContent data-slot="rename-dialog" finalFocus={finalFocus}>
         <form
           className="grid gap-4"
           onSubmit={(event) => {
             event.preventDefault()
-            if (!valid) return
-            onOpenChange(false)
-            if (next !== title) onRename(next)
+            if (!valid || sending) return
+            if (next === title) {
+              onOpenChange(false)
+              return
+            }
+            const sent = turn.current
+            setSending(true)
+            void onRename(next).then((renamed) => {
+              if (sent !== turn.current) return
+              if (renamed) onOpenChange(false)
+              else setSending(false)
+            })
           }}
         >
           <DialogHeader>
             <DialogTitle>Rename the thread</DialogTitle>
-            <DialogDescription>
-              The name shows in the list and on the thread page.
+            <DialogDescription id={helpId} aria-live="polite">
+              {trouble ?? "The name shows in the list and on the thread page."}
             </DialogDescription>
           </DialogHeader>
           <Input
             aria-label="Name"
+            aria-invalid={trouble !== null || undefined}
+            aria-describedby={helpId}
+            readOnly={sending}
             value={text}
-            maxLength={RENAME_MAX}
             onChange={(event) => setText(event.target.value)}
             onFocus={(event) => event.target.select()}
           />
@@ -699,7 +857,11 @@ function RenameDialog({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={!valid}>
+            <Button
+              type="submit"
+              focusableWhenDisabled
+              disabled={!valid || sending}
+            >
               Rename
             </Button>
           </DialogFooter>

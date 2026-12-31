@@ -2,14 +2,28 @@
 // (more drivers spec, section 5.5). The shapes come from
 // `codex app-server generate-ts`, Codex CLI 0.167.1. Each answer that the
 // owner did not give is a decline or a cancel, never an accept.
-import { HIDDEN_CHAR, questionItemsSchema } from "@jrnxf/tiller/chat/protocol"
+import { formatDuration } from "@jrnxf/tiller/chat/client/duration"
+import { questionItemsSchema } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
+import { grantLabel, wholeName } from "../grant"
+import {
+  capped,
+  EFFECT_MAX,
+  flat,
+  join,
+  line,
+  lines,
+  partsOf,
+  short,
+  shown as shownTexts,
+  textOf,
+  type ShownTexts,
+} from "../shown"
 import { innerCommand } from "./map"
 
 import type {
   ApprovalOption,
-  ApprovalParts,
   JsonObject,
   QuestionItem,
   QuestionReply,
@@ -47,12 +61,22 @@ export function approvalOptions(session: string | null): ApprovalOption[] {
   ]
 }
 
-// Codex keeps a session grant in its process, and the driver keeps that
-// process 2m after the last turn (driver.ts). The line is a fact of the
-// card, not a line of the effect: the effect box scrolls, and a long
-// command would hide the line below its fold.
-export const SESSION_LINE =
-  "A session grant lasts until the Codex process ends (2m after the last turn, or a runner restart), across turns."
+/** How long the driver keeps the Codex process after the last turn. */
+export const defaultIdleMs = 120_000
+const IDLE = formatDuration(defaultIdleMs / 1000)
+
+/**
+ * When "Always allow" of a command ends. Codex keeps the grant in its
+ * process, and the driver ends that process some time after the last turn. A
+ * new session, a turn with other tools and a stop that hangs end it before
+ * that.
+ */
+export const GRANT_ENDS = `Always allow ends ${IDLE} after the last turn of this thread, or sooner if Codex or the runner restarts.`
+
+// The same end for the other cards. The line is a fact of the card, not a
+// line of the effect: the effect box scrolls, and a long command would hide
+// the line below its fold.
+export const SESSION_LINE = `A session grant lasts until the Codex process ends (${IDLE} after the last turn, or a runner restart), across turns.`
 
 const decisions: Partial<Record<string, Decision>> = {
   accept: "accept",
@@ -129,6 +153,7 @@ const commandApproval = z.looseObject({
   networkApprovalContext: z
     .looseObject({ host: z.string(), protocol: z.string() })
     .nullish(),
+  additionalPermissions: z.unknown().optional(),
   // Not in the 0.167.1 types of this request, but in the auto review of a
   // stdin write: read it if it comes.
   stdin: z.string().nullish(),
@@ -169,171 +194,21 @@ const fileChanges = z.looseObject({
   ),
 })
 
-// Each hidden character (`HIDDEN_CHAR`), found one after another. The app
-// refuses a text piece that still holds one, with the same rule.
-const hidden = new RegExp(HIDDEN_CHAR.source, "gu")
-
-// The mark that opens a text escape, and the brackets that look like it.
-// The text form escapes each one, so in an older app model text cannot
-// pass off its own words as an escape. A newer app draws a hidden
-// character as a chip, which no text can make, so there these stay text.
-// The list cannot hold every lookalike (an ASCII "<" is one): the chip is
-// the fix, and the list only narrows what an older app can be shown.
-const opener =
-  /[\u27E8\u2329\u3008\u276C\u27EA\uFE64\u2039\u29FC\u276E\u2989\u2991\uFF1C\u1438\u02C2\u16B2]/u
-
-/**
- * Model text in pieces: each hidden character apart, as a chip of its
- * code point. With `lines`, a newline and a tab stay text.
- */
-function partsOf(text: string, lines = false): TextPart[] {
-  const parts: TextPart[] = []
-  let from = 0
-  for (const found of text.matchAll(hidden)) {
-    const char = found[0]
-    if (lines && (char === "\n" || char === "\t")) continue
-    if (found.index > from) parts.push(text.slice(from, found.index))
-    parts.push({ hidden: char.codePointAt(0) ?? 0 })
-    from = found.index + char.length
-  }
-  if (from < text.length) parts.push(text.slice(from))
-  return parts
-}
-
-/** The text escape of one code point, such as `⟨U+202E⟩`. */
-function escapeOf(code: number): string {
-  return `⟨U+${code.toString(16).toUpperCase().padStart(4, "0")}⟩`
-}
-
-/** One character of a string piece in the text form. */
-function charText(char: string): string {
-  return opener.test(char) ? escapeOf(char.codePointAt(0) ?? 0) : char
-}
-
-/** One piece in the text form. */
-function pieceText(part: TextPart): string {
-  if (typeof part !== "string") return escapeOf(part.hidden)
-  return opener.test(part) ? Array.from(part, charText).join("") : part
-}
-
-/**
- * The text form of the pieces, for an older app and for a log line: each
- * chip as an escape such as `⟨U+202E⟩`, and each mark that opens an
- * escape as an escape too.
- */
-function textOf(parts: readonly TextPart[]): string {
-  return parts.map(pieceText).join("")
-}
-
-/** True when the text form of the pieces differs from their plain text. */
-function escaped(parts: readonly TextPart[]): boolean {
-  return parts.some((part) => typeof part !== "string" || opener.test(part))
-}
-
-/** The pieces after one another, with the runs of text joined. */
-function join(...items: (string | readonly TextPart[])[]): TextPart[] {
-  const parts: TextPart[] = []
-  for (const part of items.flatMap((item) =>
-    typeof item === "string" ? [item] : item,
-  )) {
-    const last = parts.at(-1)
-    if (typeof part === "string" && typeof last === "string") {
-      parts[parts.length - 1] = last + part
-    } else if (part !== "") parts.push(part)
-  }
-  return parts
-}
-
-const CUT = " (cut)"
-
-/**
- * The pieces, cut so that their text form holds at most `max` characters
- * with a mark. The cut never splits a chip, an escape or a surrogate pair.
- */
-function capped(parts: readonly TextPart[], max: number): TextPart[] {
-  if (textOf(parts).length <= max) return [...parts]
-  const room = max - CUT.length
-  const kept: TextPart[] = []
-  let used = 0
-  for (const part of parts) {
-    if (typeof part !== "string") {
-      const size = escapeOf(part.hidden).length
-      if (used + size > room) break
-      kept.push(part)
-      used += size
-      continue
-    }
-    let text = ""
-    for (const char of part) {
-      const size = charText(char).length
-      if (used + size > room) break
-      text += char
-      used += size
-    }
-    if (text !== "") kept.push(text)
-    if (text !== part) break
-  }
-  return join(kept, CUT)
-}
-
-/** The longest line of an effect, and of a value in a title or a label. */
-export const EFFECT_MAX = 2000
-const SHORT_MAX = 200
-
-const line = (text: string) => capped(partsOf(text, true), EFFECT_MAX)
-// A path, a folder or a host never needs a newline, so it shows one as a
-// chip: a newline there cannot push the next line of the effect away.
-const flat = (text: string) => capped(partsOf(text), EFFECT_MAX)
-const short = (text: string) => capped(partsOf(text), SHORT_MAX)
-
-/** The lines of an effect, with a newline between two. */
-function lines(items: (readonly TextPart[] | null)[]): TextPart[] {
-  return join(
-    ...items
-      .filter((item) => item !== null)
-      .flatMap((item, index) => (index === 0 ? [item] : ["\n", item])),
-  )
-}
-
-/** The texts of a card, in pieces. */
-type ShownTexts = {
-  question: TextPart[]
-  effect: TextPart[]
-  fields: { label: string; value: TextPart[] }[]
+/** The texts of a Codex card, in pieces. */
+type CodexTexts = Omit<ShownTexts, "options"> & {
   /** The label of the session answer, or null when the card has none. */
   session: TextPart[] | null
 }
 
-/**
- * The texts of a card for the event: each text in its text form, and the
- * pieces when a text holds a chip or an escape. An older app reads the
- * text form, and a newer one draws the pieces.
- */
-function shown({ question, effect, fields, session }: ShownTexts) {
+/** The texts of a Codex card for the event, with its answers. */
+function shown({ session, ...texts }: CodexTexts) {
   const options = approvalOptions(session === null ? null : textOf(session))
-  const optionParts = options.map((option) =>
+  const labels = options.map((option) =>
     option.kind === "allow_always" && session !== null
       ? session
       : [option.label],
   )
-  const values = fields.map((field) => field.value)
-  const pieces = [question, effect, ...values, ...optionParts]
-  return {
-    question: textOf(question),
-    effect: textOf(effect),
-    fields: fields.map(({ label, value }) => ({ label, value: textOf(value) })),
-    options,
-    ...(pieces.some(escaped)
-      ? {
-          parts: {
-            question,
-            effect,
-            fields: values,
-            options: optionParts,
-          } satisfies ApprovalParts,
-        }
-      : {}),
-  }
+  return { ...shownTexts({ ...texts, options: labels }), options }
 }
 
 /** The kinds of a command approval that the card shows. */
@@ -344,15 +219,74 @@ export function unknownKindLine(kind: string) {
   return `Codex asked to approve an action of the kind "${textOf(short(kind))}", which this app cannot show. The runner declined it.`
 }
 
+/** The sub-agent that asks, with the name that Codex gives it, if any. */
+export type AskingAgent = { name: string | null }
+
+/** Who asks, as the start of the title of a card. */
+function asker(agent: AskingAgent | null): TextPart[] {
+  if (agent === null) return ["Codex"]
+  return agent.name === null
+    ? ["A Codex sub-agent"]
+    : join("Codex sub-agent `", short(agent.name), "`")
+}
+
+/**
+ * The line for an approval of a sub-agent that gets no card. `hide` takes
+ * the secrets out of a value before the cut, as half of one is no match.
+ */
+export function agentLine(
+  params: unknown,
+  hide: (text: string) => string,
+): string {
+  const command = askedCommand(params)
+  const wish =
+    command === null
+      ? "asked for an approval"
+      : `asked to run \`${textOf(short(hide(command)))}\``
+  return `A Codex sub-agent ${wish}. The runner declined it: it could not show a card for it.`
+}
+
 /** The facts of a card: Codex's reason, apart from the title. */
 function whyField(reason: string | null | undefined) {
   const text = reason?.trim()
   return text ? [{ label: "Why", value: line(text) }] : []
 }
 
-/** The facts of a card that offers a session grant. */
-function sessionFields(reason: string | null | undefined) {
-  return [...whyField(reason), { label: "Session", value: [SESSION_LINE] }]
+/** The facts of a card, with the end of its session grant when it has one. */
+function sessionFields(
+  reason: string | null | undefined,
+  session: TextPart[] | null,
+) {
+  return session === null
+    ? whyField(reason)
+    : [...whyField(reason), { label: "Session", value: [SESSION_LINE] }]
+}
+
+/**
+ * The session answer that names one value, or null when the label cannot
+ * show the whole value as it is.
+ */
+function namesWhole(before: string, value: string, after: string) {
+  const label = join(before, short(value), after)
+  return textOf(label) === `${before}${value}${after}` ? label : null
+}
+
+/**
+ * The session answer of a command. Codex then runs this command in this
+ * folder, and asks for each other one (measured on Codex CLI 0.172.0). A card
+ * of a compound command, or of one that asks for more permissions, has none.
+ */
+function commandSession(command: string | null, more: unknown) {
+  const name = command === null || more ? null : wholeName(command)
+  return name === null ? null : [grantLabel(name)]
+}
+
+/** The command that a command approval asks for, or null. */
+export function askedCommand(params: unknown): string | null {
+  const one = commandApproval.safeParse(params)
+  return one.success && typeof one.data.command === "string"
+    ? innerCommand(one.data.command)
+    : null
 }
 
 /** A request that the card shows, or one that the runner declines. */
@@ -365,17 +299,30 @@ export type Asked =
  * Codex turn that asks. The title says what Codex wants, and Codex's
  * reason is the "Why" field. Each value from the model shows its control
  * characters. A kind that the card cannot show is declined with a line.
- * Null when the request does not fit its shape.
+ * Null when the request does not fit its shape. `own` is the folder of the
+ * thread when a lasting grant of this command holds there (`holdsGrant`), else null. A
+ * command gets the lasting answer only in that folder, by the same text:
+ * Codex keeps the grant for the text of the folder, so a link or a folder
+ * that the agent moves would take it to another repository.
+ *
+ * `agent` is the sub-agent that asks, or null for the main agent. Its card has
+ * no session answer: Codex keeps such a grant for the thread of that sub-agent
+ * only, so the main agent and each other sub-agent ask again (measured on
+ * Codex CLI 0.172.0).
  */
 export function approvalAsk(
   method: string,
   params: unknown,
   lookup: ItemLookup,
+  own: string | null,
+  agent: AskingAgent | null = null,
 ): Asked | null {
+  const who = asker(agent)
   if (method === "item/commandExecution/requestApproval") {
     const one = commandApproval.safeParse(params)
     if (!one.success) return null
     const { turnId, itemId, reason, cwd, networkApprovalContext } = one.data
+    const more = one.data.additionalPermissions
     const kind = one.data.kind ?? "command"
     const command =
       typeof one.data.command === "string"
@@ -384,7 +331,7 @@ export function approvalAsk(
     if (kind === "writeStdin") {
       const sent = one.data.stdin ?? command
       const texts = shown({
-        question: ["Codex wants to send input to a running command."],
+        question: join(who, " wants to send input to a running command."),
         effect: lines([
           cwd ? flat(`In ${cwd}`) : null,
           sent === null
@@ -421,15 +368,31 @@ export function approvalAsk(
       ...(cwd ? { cwd } : {}),
       ...(host === null ? {} : { host }),
     }
+    const lasting =
+      agent !== null
+        ? null
+        : host === null
+          ? commandSession(command, more)
+          : namesWhole(
+              "Allow network access to `",
+              host,
+              "` for the rest of the session",
+            )
+    const grant =
+      host === null && lasting !== null && own !== null && cwd === own
+        ? { ends: GRANT_ENDS }
+        : null
+    const session = host === null && grant === null ? null : lasting
     const texts = shown({
       question:
         command !== null
-          ? join("Codex wants to run `", short(command), "`.")
+          ? join(who, " wants to run `", short(command), "`.")
           : host !== null
-            ? join("Codex wants network access to `", short(host), "`.")
-            : ["Codex wants to run a command."],
+            ? join(who, " wants network access to `", short(host), "`.")
+            : join(who, " wants to run a command."),
       effect: lines([
-        cwd ? flat(`In ${cwd}`) : null,
+        // A grant is only for the folder of the thread, so it needs no line.
+        cwd && grant === null ? flat(`In ${cwd}`) : null,
         command === null ? null : line(`$ ${command}`),
         networkApprovalContext
           ? flat(
@@ -437,15 +400,9 @@ export function approvalAsk(
             )
           : null,
       ]),
-      fields: sessionFields(reason),
-      session:
-        host === null
-          ? ["Allow this command for the rest of the session"]
-          : join(
-              "Allow network access to `",
-              short(host),
-              "` for the rest of the session",
-            ),
+      fields:
+        grant === null ? sessionFields(reason, session) : whyField(reason),
+      session,
     })
     return {
       turnId,
@@ -456,6 +413,7 @@ export function approvalAsk(
         input,
         reason: null,
         ...texts,
+        ...(grant === null ? {} : { grant }),
         body: null,
         calls: 1,
       },
@@ -472,26 +430,33 @@ export function approvalAsk(
       ? parsed.data.changes.map(({ path, kind }) => ({ path, kind: kind.type }))
       : []
     const only = changes.length === 1 ? changes[0] : undefined
+    // With no files on the card, "these files" names nothing.
+    const session =
+      agent !== null
+        ? null
+        : grantRoot
+          ? namesWhole(
+              "Allow writes under `",
+              grantRoot,
+              "` for the rest of the session",
+            )
+          : changes.length === 0
+            ? null
+            : ["Allow changes to these files for the rest of the session"]
     const texts = shown({
       question: only
-        ? join("Codex wants to change `", short(only.path), "`.")
+        ? join(who, " wants to change `", short(only.path), "`.")
         : changes.length > 1
-          ? [`Codex wants to change ${changes.length} files.`]
-          : ["Codex wants to change files."],
+          ? join(who, ` wants to change ${changes.length} files.`)
+          : join(who, " wants to change files."),
       effect: lines([
         ...(changes.length === 0
           ? [["Codex did not name the files."]]
           : changes.map(({ path, kind }) => flat(`${kind} ${path}`))),
         grantRoot ? flat(`Write access to ${grantRoot}`) : null,
       ]),
-      fields: sessionFields(reason),
-      session: grantRoot
-        ? join(
-            "Allow writes under `",
-            short(grantRoot),
-            "` for the rest of the session",
-          )
-        : ["Allow changes to these files for the rest of the session"],
+      fields: sessionFields(reason, session),
+      session,
     })
     return {
       turnId,
@@ -499,7 +464,12 @@ export function approvalAsk(
         step: found.step,
         toolName: only ? "Edit" : "MultiEdit",
         toolUseId: itemId,
-        input: { changes, ...(grantRoot ? { grantRoot } : {}) },
+        // The path is where the step line of the call has it (`map.ts`).
+        input: {
+          ...(only ? { file_path: only.path } : {}),
+          changes,
+          ...(grantRoot ? { grantRoot } : {}),
+        },
         reason: null,
         ...texts,
         body: null,

@@ -1,9 +1,9 @@
 // The palette (desktop shell spec 5.11, issue 08): ⌘K and the search row
-// open it. Groups "Go to", then threads, then the hits of the
-// log search. The thread search runs in the shared core over the
-// summaries the window holds. The log search (thread protocol 5.22) asks
-// each source a moment after the last key press. ↑ and ↓ move, Enter
-// opens, Esc closes.
+// open it. Groups "Go to", then threads, then the messages that hold the
+// words. The thread search runs in the shared core over the summaries the
+// window holds. The log search (thread protocol 5.22) asks each source a
+// moment after the last key press, for the messages and the archived
+// threads. ↑ and ↓ move, Enter opens, Esc closes.
 //
 // The palette also makes, runs and pauses automations (automations spec
 // 5.15). A text that asks for one is read as on the Automations page: one
@@ -12,12 +12,17 @@
 import { Autocomplete as AutocompletePrimitive } from "@base-ui/react/autocomplete"
 import { Dialog } from "@base-ui/react/dialog"
 import { searchWords } from "@jrnxf/tiller/chat/protocol"
-import { keepPreviousData, useQuery } from "@tanstack/react-query"
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 import { useNavigate, useRouter } from "@tanstack/react-router"
 import { BellIcon, BotIcon, PlayIcon } from "lucide-react"
 import * as React from "react"
 
 import { useAutomations } from "@/api/automations"
+import { useOwnMachine } from "@/api/own-machine"
 import { useThreadList, useThreadListSnapshot } from "@/app/thread-list"
 import {
   READING,
@@ -28,6 +33,8 @@ import {
 import { usePaletteActs } from "@/components/automations/use-palette-acts"
 import { newThreadPage, newThreadTo } from "@/components/nav"
 import {
+  groupKey,
+  holdPlace,
   moreLabel,
   paletteGroups,
   type PaletteAction,
@@ -36,10 +43,12 @@ import {
   type PaletteLogSearch,
 } from "@/components/palette-view"
 import { PlaceMark } from "@/components/repo-mark"
+import { Badge } from "@/components/ui/badge"
 import { Command, CommandDialog } from "@/components/ui/command"
 import { Skeleton } from "@/components/ui/skeleton"
 import { isPhoneNow } from "@/hooks/use-media-query"
-import { keyLabel, keyRow } from "@/lib/keys"
+import { keyLabel, keyRow, newThreadKey } from "@/lib/keys"
+import { useNewThreadKey } from "@/lib/new-thread-key"
 import { cn } from "@/lib/utils"
 
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
@@ -59,32 +68,46 @@ const PaletteSentence = React.lazy(() =>
 /**
  * The handlers of the "Go to" items that are not a route. A handler that
  * opens a layer or shows a row returns the element that takes the focus
- * when the palette closes. With none, the focus goes back where it was.
+ * when the palette closes, or false when that layer takes it by itself. With
+ * none, the focus goes back where it was.
  */
 export type PaletteActions = Partial<
-  Record<PaletteAction, () => (() => HTMLElement | null) | void>
+  Record<PaletteAction, (from: HTMLElement | null) => FocusAfter | false | void>
 >
+/** `from` had the focus when the palette opened. */
+type FocusAfter = (from: HTMLElement | null) => HTMLElement | null
 
 /** The wait after the last key press before the log search asks. */
 const LOG_SEARCH_WAIT_MS = 150
 
 /** A skeleton row of the log search, in the shape of a hit row. */
-function HitSkeleton({ text }: { text: React.ReactNode }) {
+function HitSkeleton({
+  title,
+  line,
+}: {
+  title: React.ReactNode
+  line: React.ReactNode
+}) {
   return (
     <div
       data-slot="palette-hit-skeleton"
-      className="flex h-8.5 items-center gap-2.5 px-2.5"
+      className="flex h-13 items-center gap-2.5 px-2.5"
     >
-      <Skeleton shape="mark" className="size-4 shrink-0" />
-      {text}
-      <Skeleton className="ml-auto h-3 w-20 shrink-0" />
+      <Skeleton shape="mark" className="size-3.5 shrink-0" />
+      <div className="flex min-w-0 grow flex-col gap-2">
+        {title}
+        {line}
+      </div>
+      <Skeleton className="h-3 w-5 shrink-0" />
     </div>
   )
 }
 
 /**
  * The log search of a query (thread protocol 5.22): off for words that the
- * path refuses (`searchWords`), or when no source serves the path. It asks
+ * path refuses (`searchWords`), or when no source serves the path. One
+ * letter finds the titles of archived threads. The answer of each source
+ * shows as it comes, so a slow machine does not hold the others. It asks
  * a moment after the last key press. It is pending only until the first
  * answer: after it, the last answer stays while the next one runs, so the
  * list does not empty and fill again on each key press. The answer keeps
@@ -93,7 +116,8 @@ function HitSkeleton({ text }: { text: React.ReactNode }) {
  */
 function useLogSearch(query: string): PaletteLogSearch {
   const list = useThreadList()
-  const q = searchWords(query)
+  const queryClient = useQueryClient()
+  const q = searchWords(query, 1)
   const [asked, setAsked] = React.useState(q)
   React.useEffect(() => {
     const timer = setTimeout(() => setAsked(q), LOG_SEARCH_WAIT_MS)
@@ -101,9 +125,14 @@ function useLogSearch(query: string): PaletteLogSearch {
   }, [q])
   const { data } = useQuery({
     queryKey: ["log-search", asked],
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ signal, queryKey }) => {
       const words = asked ?? ""
-      const search = await list.searchLog(words, signal)
+      // A full answer of a moment ago is better than a part of the new one.
+      const isFirst = queryClient.getQueryData(queryKey) === undefined
+      const search = await list.searchLog(words, signal, (part) => {
+        if (!isFirst || signal.aborted) return
+        queryClient.setQueryData(queryKey, { words, search: part })
+      })
       return search === null ? null : { words, search }
     },
     enabled: q !== null && asked !== null,
@@ -144,9 +173,18 @@ function LogSearchTail({
       </div>
       {group.pending === true && (
         <div aria-hidden>
-          <HitSkeleton text={<Skeleton className="h-3 w-3/5 min-w-0" />} />
-          <HitSkeleton text={<Skeleton className="h-3 w-1/2 min-w-0" />} />
-          <HitSkeleton text={<Skeleton className="h-3 w-2/3 min-w-0" />} />
+          <HitSkeleton
+            title={<Skeleton className="h-3 w-2/5" />}
+            line={<Skeleton className="h-3 w-4/5" />}
+          />
+          <HitSkeleton
+            title={<Skeleton className="h-3 w-1/2" />}
+            line={<Skeleton className="h-3 w-3/5" />}
+          />
+          <HitSkeleton
+            title={<Skeleton className="h-3 w-1/3" />}
+            line={<Skeleton className="h-3 w-3/4" />}
+          />
         </div>
       )}
       {group.refine === true && <MoreRow>Refine your search</MoreRow>}
@@ -166,14 +204,20 @@ function MoreRow({ children }: { children: React.ReactNode }) {
   )
 }
 
+/** Says that a machine did not answer the log search: it can have a match. */
+function SilentMachine({ machine }: { machine: string }) {
+  return <>{useOwnMachine(machine).label} did not answer.</>
+}
+
 function ItemBody({ item }: { item: PaletteItem }) {
+  const newKey = useNewThreadKey()
   let lead: React.ReactNode
-  let hint = item.hint
+  const { hint } = item
+  let key: string | null = null
   if (item.kind === "go") {
     lead = <item.goTo.icon aria-hidden />
-    if (hint === null && item.goTo.key !== undefined) {
-      hint = keyLabel(keyRow(item.goTo.key).chord)
-    }
+    const id = item.goTo.key === newThreadKey ? newKey : item.goTo.key
+    if (id !== undefined && id !== null) key = keyLabel(keyRow(id).chord)
   } else if (item.kind === "thread" || item.kind === "hit") {
     lead = (
       <PlaceMark
@@ -191,12 +235,41 @@ function ItemBody({ item }: { item: PaletteItem }) {
   return (
     <>
       {lead}
-      <span data-slot="palette-label" className="min-w-0 truncate">
-        {item.label}
+      <span className="flex min-w-0 flex-col">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span data-slot="palette-label" className="min-w-0 truncate">
+            {item.label}
+          </span>
+          {"thread" in item && item.thread.summary.archived && (
+            <Badge variant="outline" size="sm">
+              <span className="text-muted-foreground">Archived</span>
+            </Badge>
+          )}
+        </span>
+        {item.kind === "hit" && (
+          <span
+            data-slot="palette-line"
+            className="truncate text-xs text-muted-foreground"
+          >
+            {item.line.map((part, index) =>
+              part.marked ? (
+                <mark
+                  key={index}
+                  className="rounded-xs bg-search-mark text-foreground"
+                >
+                  {part.text}
+                </mark>
+              ) : (
+                part.text
+              ),
+            )}
+          </span>
+        )}
       </span>
-      {hint !== null && (
-        <span className="ml-auto max-w-60 shrink-0 truncate text-xs text-muted-foreground">
-          {hint}
+      {(hint !== null || key !== null) && (
+        <span className="ml-auto flex max-w-60 shrink-0 gap-2.5 text-xs text-muted-foreground">
+          {hint !== null && <span className="truncate">{hint}</span>}
+          {key !== null && <span>{key}</span>}
         </span>
       )}
     </>
@@ -231,8 +304,8 @@ function PaletteBody({
     else sentence.current[key]()
   }
   const [foot, setFoot] = React.useState<SentenceFoot>(READING)
-  // The marked row. A ref: no draw needs it.
-  const marked = React.useRef<PaletteItem | undefined>(undefined)
+  // The marked row, which a late answer must not move.
+  const [marked, setMarked] = React.useState<PaletteItem | undefined>()
   // The palette mounts on each open, so the ages count from then.
   const [now] = React.useState(() => Date.now())
   const logSearch = useLogSearch(query)
@@ -245,7 +318,7 @@ function PaletteBody({
       ),
     [actions],
   )
-  const groups = React.useMemo(
+  const next = React.useMemo(
     () =>
       paletteGroups({
         query,
@@ -268,6 +341,15 @@ function PaletteBody({
       automations,
     ],
   )
+  const [shown, setShown] = React.useState({ query, next, groups: next })
+  if (shown.next !== next) {
+    const groups =
+      shown.query === query
+        ? [...holdPlace(shown.groups, next, marked?.value)]
+        : next
+    setShown({ query, next, groups })
+  }
+  const { groups } = shown
   // Base UI draws no group with no items: the rows of the log search with
   // no hit go below the list.
   const listed = React.useMemo(
@@ -283,6 +365,14 @@ function PaletteBody({
       group.items.length === 0 &&
       (group.pending === true || group.refine === true),
   )
+  // In the place of a sentence it would read as an answer to the sentence.
+  const silent =
+    logSearch.state === "done" && !hasSentence && tail?.pending !== true
+      ? logSearch.search.silent
+      : []
+  const silentRows = silent.map((machine) => (
+    <SilentMachine key={machine} machine={machine} />
+  ))
   return (
     <Command
       items={listed}
@@ -296,7 +386,7 @@ function PaletteBody({
         setQuery(value)
       }}
       onItemHighlighted={(item) => {
-        marked.current = item as PaletteItem | undefined
+        setMarked(item as PaletteItem | undefined)
       }}
     >
       <AutocompletePrimitive.Input
@@ -313,7 +403,7 @@ function PaletteBody({
             return
           }
           const form = event.metaKey || event.ctrlKey
-          if (!form && marked.current?.kind !== "sentence") return
+          if (!form && marked?.kind !== "sentence") return
           event.preventDefault()
           event.preventBaseUIHandler()
           // A held key must not create what nobody read.
@@ -323,7 +413,11 @@ function PaletteBody({
         className="block h-12 w-full shrink-0 border-b bg-transparent px-4 text-sm text-foreground outline-none placeholder:text-muted-foreground"
       />
       <AutocompletePrimitive.Empty className="px-4 text-ui text-muted-foreground not-empty:py-4">
-        {tail === undefined ? "No match." : null}
+        {tail === undefined && logSearch.state !== "pending"
+          ? silent.length > 0
+            ? silentRows.map((row) => <div key={row.key}>{row}</div>)
+            : "No match."
+          : null}
       </AutocompletePrimitive.Empty>
       <AutocompletePrimitive.List
         data-slot="palette-list"
@@ -331,7 +425,7 @@ function PaletteBody({
       >
         {(group: PaletteGroup) => (
           <AutocompletePrimitive.Group
-            key={group.value}
+            key={groupKey(group)}
             items={group.items}
             data-group={group.value}
             aria-label={
@@ -375,7 +469,13 @@ function PaletteBody({
                     data-command={commandOf(item)}
                     disabled={item.kind === "run" && item.off !== null}
                     onClick={() => onPick(item)}
-                    className="flex h-8.5 cursor-default items-center gap-2.5 rounded-(--r) px-2.5 text-ui text-foreground outline-none select-none data-highlighted:bg-muted max-md:h-11 pointer-coarse:h-11 data-disabled:text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0"
+                    className={cn(
+                      "flex cursor-default items-center gap-2.5 rounded-(--r) px-2.5 text-ui text-foreground outline-none select-none data-highlighted:bg-muted data-disabled:text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0",
+                      // A message has two lines.
+                      item.kind === "hit"
+                        ? "h-13"
+                        : "h-8.5 max-md:h-11 pointer-coarse:h-11",
+                    )}
                   >
                     <ItemBody item={item} />
                   </AutocompletePrimitive.Item>
@@ -389,6 +489,13 @@ function PaletteBody({
       </AutocompletePrimitive.List>
       {tail !== undefined && (
         <LogSearchTail group={tail} afterList={listed.length > 0} />
+      )}
+      {silent.length > 0 && (listed.length > 0 || tail !== undefined) && (
+        <div data-slot="palette-silent" className="-mt-1.5 px-1.5 pb-1.5">
+          {silentRows.map((row) => (
+            <MoreRow key={row.key}>{row}</MoreRow>
+          ))}
+        </div>
       )}
       {hasSentence && (
         <SentenceKeys
@@ -425,7 +532,7 @@ export function Palette({
   // action that opens a layer or shows a row names the element instead.
   const from = React.useRef<HTMLElement | null>(null)
   const picked = React.useRef(false)
-  const focusTo = React.useRef<(() => HTMLElement | null) | null>(null)
+  const focusTo = React.useRef<FocusAfter | null>(null)
   React.useLayoutEffect(() => {
     if (open && document.activeElement instanceof HTMLElement) {
       from.current = document.activeElement
@@ -475,10 +582,18 @@ export function Palette({
       picked.current = moves(router.buildLocation(to).pathname)
       void navigate({
         ...to,
-        state: { openAt: { seq: item.seq, key: crypto.randomUUID() } },
+        state: {
+          openAt: {
+            seq: item.seq,
+            words: item.words,
+            key: crypto.randomUUID(),
+          },
+        },
       })
     } else if ("action" in item.goTo) {
-      focusTo.current = actions[item.goTo.action]?.() ?? null
+      const focus = actions[item.goTo.action]?.(from.current)
+      if (focus === false) picked.current = true
+      else focusTo.current = focus ?? null
     } else if (item.goTo.to === newThreadPage.to) {
       // The phone opens the new thread above its home list (issue 09).
       const to = newThreadTo(isPhoneNow())
@@ -491,7 +606,7 @@ export function Palette({
   }
 
   const finalFocus = () => {
-    const named = focusTo.current?.()
+    const named = focusTo.current?.(from.current)
     if (named) return named
     if (picked.current) return false
     return from.current?.isConnected && from.current !== document.body

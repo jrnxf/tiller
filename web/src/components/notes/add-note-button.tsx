@@ -28,6 +28,7 @@ import {
 } from "./text-anchor"
 import { appDrafts } from "@/api/thread-drafts"
 import { useThreadActions } from "@/components/thread/thread-actions"
+import { KEYLESS } from "@/lib/shortcut"
 import { cn } from "@/lib/utils"
 
 // The marks paint with the note color. A highlight takes its style from
@@ -193,7 +194,7 @@ function AddNoteButton({
           className="isolate z-50"
         >
           <Popover.Popup
-            {...{ [NOTE_UI]: "" }}
+            {...{ [NOTE_UI]: "", [KEYLESS]: "" }}
             initialFocus={false}
             finalFocus={false}
             className="rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95"

@@ -5,7 +5,11 @@
 import { readFile, stat } from "node:fs/promises"
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path"
 
-import { REMOTE_BRIDGE_PATH } from "../contract"
+import {
+  DIAGRAM_WORKER_POLICY,
+  isDiagramWorker,
+  REMOTE_BRIDGE_PATH,
+} from "../contract"
 
 /** The scheme and the host of the app origin. */
 export const APP_SCHEME = "app"
@@ -29,6 +33,8 @@ export const CONTENT_SECURITY_POLICY = [
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' blob:",
+  // A video of a message plays from an object URL.
+  "media-src 'self' blob:",
   "connect-src 'self'",
   "object-src 'none'",
   "base-uri 'none'",
@@ -104,10 +110,10 @@ export async function targetOf(
   return extname(path) === "" ? { kind: "index" } : { kind: "missing" }
 }
 
-function headers(type: string): Headers {
+function headers(type: string, policy = CONTENT_SECURITY_POLICY): Headers {
   return new Headers({
     "Content-Type": type,
-    "Content-Security-Policy": CONTENT_SECURITY_POLICY,
+    "Content-Security-Policy": policy,
     "X-Content-Type-Options": "nosniff",
     // The build ships inside the app, so a stale file cannot outlive it.
     "Cache-Control": "no-cache",
@@ -121,9 +127,11 @@ function notFound(): Response {
   })
 }
 
-async function file(path: string): Promise<Response> {
+async function file(root: string, path: string): Promise<Response> {
   const type = TYPES[extname(path).toLowerCase()] ?? "application/octet-stream"
-  return new Response(await readFile(path), { headers: headers(type) })
+  const name = relative(root, path).split(sep).join("/")
+  const policy = isDiagramWorker(name) ? DIAGRAM_WORKER_POLICY : undefined
+  return new Response(await readFile(path), { headers: headers(type, policy) })
 }
 
 /** A decoded path under /remote/. */
@@ -153,9 +161,9 @@ export function appScheme(
     const target = await targetOf(base, url.pathname)
     switch (target.kind) {
       case "file":
-        return file(target.path)
+        return file(base, target.path)
       case "index":
-        return file(join(base, "index.html"))
+        return file(base, join(base, "index.html"))
       case "runner":
         return runner ? runner(request) : notFound()
       case "remote":

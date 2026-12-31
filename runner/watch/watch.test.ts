@@ -16,6 +16,7 @@ import { makeGithubClient, type GithubSignInCheck } from "../github/client"
 import { makeFakeGh, type FakeGh, type FakeGhState } from "../github/fake-gh"
 import { markableTempdir } from "../repositories/markable-temp"
 import { openStore, type Store, type StoredPullRequest } from "../store/store"
+import { checkedPulls, PrRefusal } from "../tools/pr"
 import { prWatch } from "../tools/pr"
 import {
   closedToRead,
@@ -120,11 +121,12 @@ function alive(pid: number) {
 }
 
 /**
- * Polls until the check passes. It fails at 4s, under Bun's 5s test limit,
- * so a failure names what it waited for, and no poll outlives the test.
+ * Polls until the check passes. It fails at 15s, under the 20s test limit of
+ * `bun run test`, so a failure names what it waited for, and no poll outlives
+ * the test. A busy machine (bun preflight) can take more than 4s for a look.
  */
 async function waitFor(check: () => boolean, what: string) {
-  const deadline = Date.now() + 4_000
+  const deadline = Date.now() + 15_000
   while (!check()) {
     if (Date.now() > deadline) throw new Error(`Timed out: ${what}`)
     await Bun.sleep(5)
@@ -170,7 +172,11 @@ function startCore(
       end: async () => {},
     },
     keepAwake: { setTurns() {}, stop() {} },
-    github: makeGithubClient({ gh: gh.path, env: gh.env }),
+    github: makeGithubClient({
+      dataFolder: gh.folder,
+      gh: gh.path,
+      env: gh.env,
+    }),
     watchPace: options.pace ?? PACE,
     ...(options.settleMs === undefined ? {} : { settleMs: options.settleMs }),
   })
@@ -312,7 +318,11 @@ test("a child thread gets the pull request of its parent's branch", async () => 
   ]
   const linked: string[] = []
   const watch = startWatch({
-    github: makeGithubClient({ gh: gh.path, env: gh.env }),
+    github: makeGithubClient({
+      dataFolder: gh.folder,
+      gh: gh.path,
+      env: gh.env,
+    }),
     store,
     threads: () => threads,
     async link(thread) {
@@ -393,7 +403,12 @@ test("a gh call that hangs does not stop the watch of other threads", async () =
   }))
   const watch = startWatch({
     github: {
-      ...makeGithubClient({ gh: gh.path, env: gh.env, limitMs: 1_000 }),
+      ...makeGithubClient({
+        dataFolder: gh.folder,
+        gh: gh.path,
+        env: gh.env,
+        limitMs: 1_000,
+      }),
       // The sign-in is not under test. On a busy machine `gh auth status`
       // can take longer than the short limit, and the watch would then
       // wait a whole sign-in pace as signed out.
@@ -438,7 +453,12 @@ test("a stop ends the gh calls that run", async () => {
   const thread = crypto.randomUUID()
   const watch = startWatch({
     github: {
-      ...makeGithubClient({ gh: gh.path, env: gh.env, limitMs: 60_000 }),
+      ...makeGithubClient({
+        dataFolder: gh.folder,
+        gh: gh.path,
+        env: gh.env,
+        limitMs: 60_000,
+      }),
       signIn: async () => "signed_in",
     },
     store: storeWith([{ id: thread, number: 1 }]),
@@ -481,7 +501,12 @@ test("a stop during a pull request command says that the runner stopped", async 
   const thread = crypto.randomUUID()
   const watch = startWatch({
     github: {
-      ...makeGithubClient({ gh: gh.path, env: gh.env, limitMs: 60_000 }),
+      ...makeGithubClient({
+        dataFolder: gh.folder,
+        gh: gh.path,
+        env: gh.env,
+        limitMs: 60_000,
+      }),
       signIn: async () => "signed_in",
     },
     store: storeWith([{ id: thread, number: 1 }]),
@@ -527,7 +552,7 @@ test("a slow sign-in check keeps the watch on the sign-in it knew", async () => 
   let skew = 0
   const watch = startWatch({
     github: {
-      ...makeGithubClient({ gh: gh.path, env: gh.env }),
+      ...makeGithubClient({ dataFolder: gh.folder, gh: gh.path, env: gh.env }),
       signIn: async () => {
         checks += 1
         return answers.shift() ?? "timeout"
@@ -579,7 +604,7 @@ test("a wake with no network signs the Mac out", async () => {
   const gh = makeFakeGh(tempFolder(), { auth: "signed_in" })
   const watch = startWatch({
     github: {
-      ...makeGithubClient({ gh: gh.path, env: gh.env }),
+      ...makeGithubClient({ dataFolder: gh.folder, gh: gh.path, env: gh.env }),
       signIn: async () => {
         checks += 1
         return answers.shift() ?? "signed_out"
@@ -605,6 +630,86 @@ test("a wake with no network signs the Mac out", async () => {
   skew += PACE.signIn
   await waitFor(() => watch.github() === "signed_out", "the sign-out shows")
   expect(checks).toBe(5)
+})
+
+// Bug: the owner read "Sign in to GitHub" in the panel, signed in, and the
+// panel kept the line for up to 10m.
+test("the panel of an open thread misses a new sign-in until the slow check", async () => {
+  let found: GithubSignInCheck = "signed_out"
+  const gh = makeFakeGh(tempFolder(), { auth: "signed_in" })
+  const watch = startWatch({
+    github: {
+      ...makeGithubClient({ dataFolder: gh.folder, gh: gh.path, env: gh.env }),
+      signIn: async () => found,
+    },
+    store: storeWith([]),
+    threads: () => [
+      {
+        id: crypto.randomUUID(),
+        place: {},
+        archived: false,
+        live: false,
+        turns: 0,
+        shown: true,
+      },
+    ],
+    link: async () => false,
+    async mergeCancelled() {},
+    send: noFix,
+    changed() {},
+    pace: { ...PACE, signInRetry: 20 },
+  })
+  watches.push(watch)
+  await watch.checked
+  expect(watch.github()).toBe("signed_out")
+
+  found = "signed_in"
+  await waitFor(() => watch.github() === "signed_in", "the new sign-in shows")
+})
+
+// Bug: with a `gh` that hangs, a push waited 20s and a second one 39s, and
+// both said "Sign in to GitHub".
+test("two pushes wait for one check of a gh that hangs, and neither says sign in", async () => {
+  const slow = Promise.withResolvers<GithubSignInCheck>()
+  let checks = 0
+  const gh = makeFakeGh(tempFolder(), { auth: "signed_in" })
+  const github = {
+    ...makeGithubClient({ dataFolder: gh.folder, gh: gh.path, env: gh.env }),
+    signIn: async (): Promise<GithubSignInCheck> => {
+      checks += 1
+      return checks === 1 ? "signed_out" : slow.promise
+    },
+  }
+  const watch = startWatch({
+    github,
+    store: storeWith([]),
+    threads: () => [],
+    link: async () => false,
+    async mergeCancelled() {},
+    send: noFix,
+    changed() {},
+    pace: PACE,
+  })
+  watches.push(watch)
+  await watch.checked
+  const pulls = {
+    github,
+    data: "",
+    signIn: () => watch.signInNow(),
+    rows: () => [],
+    link: async () => false,
+    poke() {},
+  }
+
+  const pushes = Promise.allSettled([checkedPulls(pulls), checkedPulls(pulls)])
+  await waitFor(() => checks === 2, "the check of the first push starts")
+  slow.resolve("timeout")
+  const noAnswer = new PrRefusal("GitHub gave no answer. Try again.")
+  expect(await pushes).toEqual([
+    { status: "rejected", reason: noAnswer },
+    { status: "rejected", reason: noAnswer },
+  ])
+  expect(checks).toBe(2)
 })
 
 test("two threads in one folder do not both get the pull request of its branch", async () => {

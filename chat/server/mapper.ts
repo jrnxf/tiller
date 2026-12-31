@@ -16,6 +16,7 @@ import type {
   SDKPartialAssistantMessage,
   SDKRateLimitEvent,
   SDKResultMessage,
+  SDKTaskStartedMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk"
 
@@ -220,9 +221,10 @@ export function createEventMapper(options: {
   const seen = new Set([...tools.keys(), ...savedBackground])
   // The messages of subagents that this mapper mapped, by uuid.
   const subagentMessages = new Set<string>()
-  // The calls with run_in_background. A background Agent call gives its
-  // result at the start, while its subagent still runs. Its subagent ends
-  // at the task_notification of the call.
+  // The background calls: the ones that ask for it (run_in_background), and
+  // each Agent call that Claude Code says it started in the background. A
+  // background Agent call gives its result at the start, while its subagent
+  // still runs. Its subagent ends at the task_notification of the call.
   const background = new Set<string>(savedBackground)
   // The background Agent calls whose subagent has not ended.
   const backgroundAgents = new Set<string>(savedBackground)
@@ -232,6 +234,12 @@ export function createEventMapper(options: {
   // not in it: its `claude` ended, so its subagent is gone until a frame
   // names it again.
   const liveAgents = new Set<string>()
+  // The call that each subagent hangs under, by its task id. A message to a
+  // subagent that ended starts it again: its task then names the call of the
+  // message, but its steps still name the Agent call. In the same turn they
+  // stay under the Agent call. In a later turn they go under the message, as
+  // this mapper has no Agent call.
+  const agentCalls = new Map<string, string>()
   // The Agent call of each call of a subagent, open or ended, so a call of
   // a nested subagent finds the background Agent call above it.
   const parentOf = new Map<string, string>()
@@ -498,10 +506,29 @@ export function createEventMapper(options: {
     }
   }
 
+  // Claude Code can start a subagent in the background with no word of it in
+  // the call: the default of 2.1.353. Only the start of its task says so, and
+  // it comes before the result of the call.
+  function onTaskStarted(message: SDKTaskStartedMessage): void {
+    if (message.task_type !== "local_agent" || message.ambient === true) return
+    const toolUseId = agentCalls.get(message.task_id) ?? message.tool_use_id
+    if (toolUseId === undefined || !seen.has(toolUseId)) return
+    agentCalls.set(message.task_id, toolUseId)
+    if (message.is_backgrounded === true) moveToBackground(toolUseId)
+  }
+
+  function moveToBackground(toolUseId: string): void {
+    background.add(toolUseId)
+    addBackgroundAgent(toolUseId)
+  }
+
   // The end of a background task. For a background Agent call, its subagent
   // ended, so its open calls stop as at the end of a foreground Agent call.
   function onTaskNotification(message: SDKMessage): void {
-    const toolUseId = field(message, "tool_use_id")
+    const task = field(message, "task_id")
+    const toolUseId =
+      (typeof task === "string" ? agentCalls.get(task) : undefined) ??
+      field(message, "tool_use_id")
     if (typeof toolUseId !== "string") return
     const status = field(message, "status")
     endBackgroundAgent(
@@ -728,7 +755,9 @@ export function createEventMapper(options: {
       usage: trusted ? runUsage(result) : noTokens(),
       text: success && result.result !== "" ? result.result : null,
       structuredOutput: success ? toJson(result.structured_output) : null,
-      errors: success ? [] : result.errors,
+      errors: success
+        ? uncheckedActions(result)
+        : diagnosticsLast(result.errors),
     })
   }
 
@@ -778,11 +807,20 @@ export function createEventMapper(options: {
     // and results map to steps with that id (M4 8, E6). Its other frames,
     // as the prompt of the subagent, map to nothing. A frame whose parent is
     // no tool call of this run maps to nothing too, so each step of a
-    // subagent hangs under a step that exists.
+    // subagent hangs under a step that exists. The exception is a subagent of
+    // an earlier turn that a message started again: its steps go under that
+    // message. Its frames carry its task id as `agent_id`, which the types of
+    // the SDK leave out (measured on claude 2.1.353).
     if ("parent_tool_use_id" in message && message.parent_tool_use_id) {
-      if (!seen.has(message.parent_tool_use_id)) return out
+      const agent = field(message, "agent_id")
+      const parent = seen.has(message.parent_tool_use_id)
+        ? message.parent_tool_use_id
+        : typeof agent === "string"
+          ? agentCalls.get(agent)
+          : undefined
+      if (parent === undefined) return out
       if (message.type === "assistant") {
-        onSubagentAssistant(message, message.parent_tool_use_id)
+        onSubagentAssistant(message, parent)
       } else if (message.type === "user") {
         onUser(message)
       }
@@ -799,6 +837,13 @@ export function createEventMapper(options: {
             sessionId: message.session_id,
             resumed,
           })
+        } else if (message.subtype === "task_started") {
+          onTaskStarted(message)
+        } else if (message.subtype === "task_updated") {
+          // A subagent that held its call goes on in the background.
+          const toolUseId = agentCalls.get(message.task_id)
+          if (toolUseId !== undefined && message.patch.is_backgrounded === true)
+            moveToBackground(toolUseId)
         } else if (message.subtype === "task_notification") {
           onTaskNotification(message)
         } else if (message.subtype === "mirror_error") {
@@ -823,6 +868,9 @@ export function createEventMapper(options: {
         break
       case "rate_limit_event":
         onRateLimit(message)
+        break
+      case "conversation_reset":
+        emit({ type: "context.clear" })
         break
     }
     return out
@@ -908,6 +956,46 @@ export const MAX_LIVE_AGENTS = 64
 // older one Task.
 export function isAgentTool(name: string): boolean {
   return name === "Agent" || name === "Task"
+}
+
+const DIAGNOSTIC = "[ede_diagnostic]"
+
+/**
+ * The thread shows the first error as the cause. Claude Code can start the
+ * list with a line for its developers (`[ede_diagnostic] ...`), so that line
+ * goes after the errors that a person can read.
+ */
+function diagnosticsLast(errors: string[]): string[] {
+  return [
+    ...errors.filter((error) => !error.startsWith(DIAGNOSTIC)),
+    ...errors.filter((error) => error.startsWith(DIAGNOSTIC)),
+  ]
+}
+
+/**
+ * The error of a turn that ended well, but in which a call got no safety
+ * check, so Claude Code refused it (`auto_mode_unchecked`, claude 2.1.337 and
+ * later). The `is_error` of its result is true, and its text is the whole
+ * answer. So with no error here, the thread shows the first line of the answer
+ * as the cause. A call that a retry ran is not in the list. A turn that an API
+ * error ended keeps the text of that error. After an outage of the check
+ * (`no_verdict`), a second try can be enough.
+ */
+function uncheckedActions(
+  result: Extract<SDKResultMessage, { subtype: "success" }>,
+): string[] {
+  if (!result.is_error || result.terminal_reason !== "completed") return []
+  const refused = result.permission_denials.filter(
+    (denial) => denial.auto_mode_unchecked !== undefined,
+  )
+  if (refused.length === 0) return []
+  const names = [...new Set(refused.map((denial) => denial.tool_name))]
+  const outage = refused.some(
+    (denial) => denial.auto_mode_unchecked === "no_verdict",
+  )
+  return [
+    `Some actions got no safety check, so they did not run: ${names.join(", ")}. To run them, ${outage ? "try again or " : ""}use another permission mode.`,
+  ]
 }
 
 function noTokens(): TokenCounts {

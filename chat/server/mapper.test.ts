@@ -560,6 +560,18 @@ describe("mirror error", () => {
   })
 })
 
+test("a /clear leaves no trace in the log, so nobody sees why the agent forgot", () => {
+  const mapper = createEventMapper({ now: () => 0 })
+  const reset = {
+    type: "conversation_reset",
+    trigger: "clear",
+    new_conversation_id: "788d2054-c303-4e30-b46b-0b29619c03a1",
+    uuid: "788d2054-c303-4e30-b46b-0b29619c03a1",
+    session_id: "c30dbf73-84b4-475a-aee3-bec0fddee26a",
+  } satisfies SDKMessage
+  expect(mapper.map(reset)).toMatchObject([{ type: "context.clear" }])
+})
+
 describe("steer", () => {
   test("a steer event gets the next seq number, and the numbers go on", () => {
     const mapper = createEventMapper({ now: () => 0 })
@@ -642,6 +654,58 @@ test("the status of an error of the model API is lost", () => {
     status: "error",
     apiErrorStatus: 401,
   })
+})
+
+// Bug: auto mode could not check a call, so Claude Code refused it, and the
+// thread gave the first line of the good answer as the cause of the failure.
+// Bug: after an outage of the check, the text told the user only to leave auto
+// mode, when a second try can be enough.
+test.each([
+  ["no_verdict", /Bash\. To run them, try again or use/],
+  ["no_check_in_session", /Bash\. To run them, use/],
+] as const)("a call refused with %s is named", (reason, line) => {
+  const frames = load("text").map((message) =>
+    message.type === "result" && message.subtype === "success"
+      ? {
+          ...message,
+          is_error: true,
+          permission_denials: [
+            {
+              tool_name: "Bash",
+              tool_use_id: "toolu_1",
+              tool_input: { command: "touch made" },
+              auto_mode_unchecked: reason,
+            },
+          ],
+        }
+      : message,
+  )
+  const mapper = createEventMapper({ now: () => 0 })
+  const result = finalResult(frames.flatMap((m) => mapper.map(m)))
+  expect(result).toMatchObject({
+    status: "error",
+    text: expect.any(String),
+    errors: [expect.stringMatching(line)],
+  })
+})
+
+// Bug: Claude Code stopped a turn after ten refused calls, and the thread
+// showed its internal diagnostic line as the cause.
+test("the cause of a failed turn is not the diagnostic line", () => {
+  const diagnostic = "[ede_diagnostic] result_type=user stop_reason=tool_use"
+  const frames = load("text").map((message) =>
+    message.type === "result" && message.subtype === "success"
+      ? {
+          ...message,
+          subtype: "error_during_execution" as const,
+          is_error: true,
+          errors: [diagnostic, "Too many refused calls."],
+        }
+      : message,
+  )
+  const mapper = createEventMapper({ now: () => 0 })
+  const result = finalResult(frames.flatMap((m) => mapper.map(m)))
+  expect(result.errors).toEqual(["Too many refused calls.", diagnostic])
 })
 
 // Bug: a session that stopped on a failure shows steps after the failure.
@@ -814,6 +878,8 @@ describe("a subagent in the sandbox", () => {
         ...child,
         uuid: `${child.uuid}-${parent}`,
         parent_tool_use_id: parent,
+        // A subagent that this run did not start.
+        agent_id: "agent_not_of_run",
         message: {
           ...child.message,
           content: child.message.content.map((c) =>
@@ -1036,6 +1102,107 @@ describe("a subagent in the sandbox", () => {
     expect(counts(last)).toEqual([0])
     // Bug: a subagent that died with `claude` showed as finished.
     expect(ofType(last, "background.agents")[0]?.end).toBe("stopped")
+  })
+
+  // Bug: Claude Code starts a subagent in the background with no word of it in
+  // the call. The turn ended at once, and the calls of the subagent stopped.
+  test("a subagent counts as background when only its task says so", () => {
+    const frames = load("sandbox-builtins")
+    const start = frames.flatMap((m) =>
+      m.type === "system" &&
+      m.subtype === "task_started" &&
+      m.tool_use_id === agentCall
+        ? [m]
+        : [],
+    )[0]
+    if (start === undefined) throw new Error("no subagent task in fixture")
+    const { task_id } = start
+    const update = {
+      type: "system",
+      subtype: "task_updated",
+      task_id,
+      patch: { is_backgrounded: true },
+    } as SDKMessage
+    const begins: SDKMessage[][] = [
+      [{ ...start, is_backgrounded: true }],
+      // A subagent that held its call goes to the background later.
+      [start, update],
+    ]
+    for (const begin of begins) {
+      const fresh = createEventMapper({ now: () => 0 })
+      const agents = (messages: SDKMessage[]) =>
+        ofType(
+          messages.flatMap((m) => fresh.map(m)),
+          "background.agents",
+        ).map((e) => e.ids)
+      agents(frames.slice(0, frames.indexOf(start)))
+      expect(agents(begin)).toEqual([[agentCall]])
+      expect(fresh.state().backgroundAgents).toEqual([agentCall])
+      const ended = { ...notification(agentCall), task_id } as SDKMessage
+      expect(agents([ended])).toEqual([[]])
+      // A message starts it again: the task names the call of the message,
+      // and the steps still name the Agent call.
+      const message = "toolu_message"
+      const again = { ...start, is_backgrounded: true, tool_use_id: message }
+      expect(agents([again])).toEqual([[agentCall]])
+      const last = { ...notification(message), task_id } as SDKMessage
+      expect(agents([last])).toEqual([[]])
+    }
+  })
+
+  // Bug: a message in a later turn started a subagent again, and none of its
+  // steps showed, as they name the Agent call of the earlier turn.
+  test("a subagent that a later turn starts again has its steps under the message", () => {
+    const frames = load("sandbox-builtins")
+    const task_id = "agent_1"
+    const message = "toolu_message"
+    // The frames of the subagent carry its task id (claude 2.1.353).
+    const child = frames.flatMap((m) =>
+      "parent_tool_use_id" in m && m.parent_tool_use_id === agentCall
+        ? [{ ...m, agent_id: task_id } as SDKMessage]
+        : [],
+    )
+    const call = frames.flatMap((m) =>
+      m.type === "assistant" &&
+      m.message.content.some((c) => c.type === "tool_use" && c.id === agentCall)
+        ? [
+            {
+              ...m,
+              message: {
+                ...m.message,
+                content: [
+                  {
+                    type: "tool_use",
+                    id: message,
+                    name: "SendMessage",
+                    input: { to: task_id, message: "Look again." },
+                  },
+                ],
+              },
+            } as SDKMessage,
+          ]
+        : [],
+    )
+    const again = {
+      type: "system",
+      subtype: "task_started",
+      task_type: "local_agent",
+      task_id,
+      tool_use_id: message,
+      is_backgrounded: true,
+    } as SDKMessage
+    const later = createEventMapper({ now: () => 0 })
+    const steps = starts(
+      [...call, again, ...child].flatMap((m) => later.map(m)),
+    ).flatMap((e) =>
+      e.kind === "tool" && e.toolUseId !== message
+        ? [[e.toolName, e.parentToolUseId]]
+        : [],
+    )
+    expect(steps).toEqual([
+      ["Glob", message],
+      ["Bash", message],
+    ])
   })
 
   // Bug: a background Agent call that failed (a denial or bad input) starts

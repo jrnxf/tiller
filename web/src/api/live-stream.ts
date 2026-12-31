@@ -24,12 +24,12 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 
 /**
  * Follows the stream at `url` until the cleanup runs. `onFrame` gets the name
- * of each frame. Gives the cleanup.
+ * and the data of each frame. Gives the cleanup.
  */
 export function followLive(options: {
   fetch: Fetch
   url: string
-  onFrame: (name: string) => void
+  onFrame: (name: string, data: string) => void
 }): () => void {
   const { fetch, url, onFrame } = options
   const controller = new AbortController()
@@ -48,7 +48,7 @@ export function followLive(options: {
           for await (const message of sseMessages(response.body)) {
             if (signal.aborted) return
             delay = firstRetryMs
-            onFrame(message.event)
+            onFrame(message.event, message.data)
           }
         } else {
           await response.body?.cancel().catch(() => undefined)

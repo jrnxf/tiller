@@ -2,15 +2,26 @@
 // 5.5): the group over the thread list, and the page of one of them. The
 // machine did not make the thread yet, so no log and no summary exist.
 import {
+  folderItem,
   heldMessageOf,
+  NO_FOLDER,
+  pickOfWorktree,
   outboxDelivery,
+  refusalText,
+  repositoryLabel,
   type OutboxAnswer,
   type Outgoing,
+  type UnsentFields,
 } from "@jrnxf/tiller/chat/client"
+import {
+  fileLink,
+  mapFileLinks,
+  plainLinks,
+  plainTitle,
+} from "@jrnxf/tiller/chat/protocol"
 import { Link, useNavigate, useRouter } from "@tanstack/react-router"
 import * as React from "react"
 
-import { newThreadDraft } from "./new-thread-draft"
 import { PendingMessage } from "./thread-composer"
 import {
   outboxAt,
@@ -20,6 +31,7 @@ import {
   type WaitingThread,
 } from "@/api/outbox"
 import { useOwnMachine } from "@/api/own-machine"
+import { unsentStore } from "@/api/unsent-threads"
 import { newThreadTo } from "@/components/nav"
 import { PageHeader } from "@/components/page"
 import { PhoneHeader } from "@/components/thread/thread-phone"
@@ -27,7 +39,55 @@ import { useIsPhone } from "@/hooks/use-media-query"
 import { cn } from "@/lib/utils"
 
 const titleOf = ({ command }: WaitingThread) =>
-  command.message.text.trim().split("\n")[0] || "New thread"
+  plainTitle(plainLinks(command.message.text).trim().split("\n")[0]) ??
+  "New thread"
+
+/**
+ * The words and the picks of a new thread, as a draft. This device gave its
+ * files to the machine, so the draft has their names only, and says so.
+ */
+function draftOf({ machine, command }: WaitingThread): UnsentFields {
+  const { place, message } = command
+  const { folder, repository } = place
+  // The id of an attachment is its hash: two files can have the same one.
+  const files = (message.attachments ?? []).map((file) => ({
+    ...file,
+    key: crypto.randomUUID(),
+  }))
+  return {
+    text: mapFileLinks(message.text, ({ file: id, name }) => {
+      const same = files.filter((file) => file.id === id)
+      const file = same.find((one) => one.name === name) ?? same[0]
+      return file === undefined ? name : fileLink({ file: file.key, name })
+    }),
+    files: files.map(({ key, name, kind, bytes }) => ({
+      key,
+      name,
+      type: kind === "image" ? "image/png" : "",
+      bytes,
+    })),
+    machine,
+    folder:
+      folder === undefined
+        ? NO_FOLDER
+        : repository === undefined
+          ? folderItem(folder)
+          : {
+              folder,
+              repository,
+              label: repositoryLabel(place) ?? repository,
+            },
+    // A default is no pick: the page finds the place again.
+    branch:
+      command.expects?.picked === false
+        ? null
+        : pickOfWorktree(command.worktree),
+    provider: command.provider,
+    model: command.model,
+    effort: command.effort ?? null,
+    mode: command.permissionMode ?? null,
+  }
+}
 
 /** What the heading of the group does not say, or null. */
 const stateOf = ({ row }: WaitingThread) =>
@@ -153,20 +213,14 @@ export function WaitingThreadPage({
     }
   }
 
-  /** The words go back to the new thread page. No thread is left. */
+  /** The words go back to the new thread page, as a draft. No thread is left. */
   const leave = () => {
-    const words = [command.message.text, newThreadDraft.read()]
-    newThreadDraft.write(
-      words.filter((text) => text.trim() !== "").join("\n\n"),
-    )
-    const { folder } = command.place
+    const draft = crypto.randomUUID()
+    unsentStore.write(draft, draftOf(shown))
     void navigate({
       to: newThreadTo(phone),
+      search: { draft },
       replace: true,
-      state:
-        folder === undefined
-          ? {}
-          : { startsIn: { runner: command.runner, folder } },
     })
   }
 
@@ -186,7 +240,7 @@ export function WaitingThreadPage({
   const outgoing: Outgoing = {
     command: message,
     state: refused ? "refused" : "held",
-    reason: row.reason?.message ?? null,
+    reason: refusalText(row.reason?.message ?? null, row),
     code: row.reason?.code ?? null,
   }
   const delivery = refused || gone ? null : outboxDelivery(row, machine)
@@ -207,7 +261,11 @@ export function WaitingThreadPage({
         <div className="mx-auto mt-auto flex w-full max-w-(--chat-width) flex-col gap-4">
           {!refused && place !== undefined && (
             <p className="text-center text-xs text-muted-foreground">
-              The thread starts in {place}.
+              The thread starts in{" "}
+              {command.worktree === undefined
+                ? "the checkout"
+                : "a new worktree"}{" "}
+              of {place}.
             </p>
           )}
           <PendingMessage
@@ -227,10 +285,7 @@ export function WaitingThreadPage({
             }
             onRetry={() => void act(async () => outbox?.retry(row.id))}
             onRemove={() =>
-              void drop(async () => {
-                await outbox?.remove(row.id)
-                return true
-              })
+              void drop(async () => (await outbox?.remove(row.id)) === true)
             }
           />
           {error !== null && (

@@ -187,7 +187,9 @@ export function redactedSink(
       turns.set(turn, streams)
     }
     const key = streamKey(delta)
-    const cut = delta.type === "tool.output" && delta.cut === true
+    const cut =
+      delta.type === "tool.output" &&
+      (delta.cut === true || delta.replace === true)
     let stream = streams.get(key)
     if (stream === undefined) {
       stream = { delta, held: "", taken: 0, sent: 0, scan: scan.start() }
@@ -215,13 +217,14 @@ export function redactedSink(
     const tail = tailOf(text, hold)
     stream.held = tail
     const now = scan.feed(stream.scan, text.slice(0, text.length - tail.length))
-    // A delta with no text to send yet sends nothing, unless it cuts.
-    if (now !== "" || cut) out(turn, stream, now)
-    // No driver sends a cut today, but the protocol allows it.
+    // A delta with no text to send yet sends nothing, unless it replaces
+    // the output or is the last one.
+    if (now !== "" || cut || ("last" in delta && delta.last))
+      out(turn, stream, now)
     // Only the first part of a cut replaces the output. The held tail of it
     // goes out later, and it must add to that part, not replace it.
     if (delta.type === "tool.output" && cut) {
-      const { cut: _cut, ...rest } = delta
+      const { cut: _cut, replace: _replace, ...rest } = delta
       stream.delta = rest
     }
   }
@@ -249,24 +252,27 @@ export function redactedSink(
       turns.delete(turn)
       sink.ended(turn, cleanStored(outcome))
     },
-    approval(turn, request) {
+    approval(turn, request, withdrawn) {
       flush(turn)
-      return sink.approval(turn, cleanStored(request))
+      return sink.approval(turn, cleanStored(request), withdrawn)
     },
     question(turn, request) {
       flush(turn)
       return sink.question(turn, cleanStored(request))
     },
     saved: (data) => sink.saved(clean(data)),
-    begin: (turn, model) => sink.begin(turn, model),
+    begin: (turn, model, origin) => sink.begin(turn, model, origin),
     tasks: (list) => sink.tasks(cleanStored(list)),
     tasksEnded: (ended) => sink.tasksEnded(cleanStored(ended)),
     pending: (list) => sink.pending(list),
+    taskEnded: (ended) => sink.taskEnded(cleanStored(ended)),
     taskStopped: (stopped) => sink.taskStopped(cleanStored(stopped)),
     process: (turn, pid) => sink.process(turn, pid),
     exited: (turn, pid, end) => sink.exited(turn, pid, end),
     mode: (turn, mode) => sink.mode(turn, mode),
     modeChanged: (mode) => sink.modeChanged(mode),
+    modelChanged: (model) => sink.modelChanged(clean(model)),
+    titled: (title) => sink.titled(clean(title)),
     commands: (list) =>
       sink.commands(
         list.map((command) => ({

@@ -1,8 +1,9 @@
 // The repository list of a runner and its trust marks (runner spec 5.11).
 // The paths are on the socket only: `GET` and `POST /v1/repositories`,
 // `PATCH` and `DELETE /v1/repositories/:id`, and the approvals of git shell
-// settings below. No command
-// sets a mark (runner rule 9). Only the schemas live here. Each later field is
+// settings below. The door takes the `POST` too, while the owner lets paired
+// devices add folders. No command sets a mark (runner rule 9). Only the
+// schemas live here. Each later field is
 // optional (rule 7), so an older app reads the answer of a newer runner.
 import { z } from "zod"
 
@@ -45,6 +46,17 @@ export const repositorySchema = z.looseObject({
    * older runner leaves it out.
    */
   setup: repositorySetupSchema.nullable().optional(),
+  /**
+   * The model that the default of a provider runs in this folder, by the id
+   * of the provider: the settings of a folder can name another one. No entry
+   * when the runner does not know it.
+   */
+  defaults: z
+    .record(
+      z.string(),
+      z.looseObject({ model: z.string(), effort: z.string().optional() }),
+    )
+    .optional(),
 })
 export type Repository = z.infer<typeof repositorySchema>
 

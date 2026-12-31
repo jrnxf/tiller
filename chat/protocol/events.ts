@@ -19,7 +19,7 @@
 //   message_delta.
 // - A live cost during a query. Cost arrives with each result.
 
-import type { Note } from "./session"
+import type { MessageFrom, Note } from "./session"
 
 export type Json =
   | null
@@ -62,10 +62,15 @@ export type RunStartEvent = {
   /**
    * Who started the turn, when it was not a message (runner spec 5.13).
    * `task`: Claude Code started it by itself at the end of a task in the
-   * background. A reader treats a value that it does not know as no origin.
+   * background. `approval`: the driver opened it for the card of a sub-agent
+   * that outlived its turn. A reader treats a value that it does not know as
+   * no origin.
    */
   origin?: string
 }
+
+/** The values of `origin` that the runner writes. */
+export type RunOrigin = "task" | "approval"
 
 /**
  * `reused` marks a step that a retry from the failed step copied from the
@@ -120,6 +125,16 @@ export type ToolInputEvent = {
   toolName: string
   toolUseId: string
   input: JsonObject
+}
+
+/**
+ * The agent began a call, which can wait after its input: Claude Code runs the
+ * commands of one message in turn. Only the Claude driver writes it.
+ */
+export type ToolStartEvent = {
+  type: "tool.start"
+  step: number
+  toolUseId: string
 }
 
 export type ToolResultEvent = {
@@ -194,6 +209,11 @@ export type ResultEvent = {
    */
   apiErrorStatus?: number | null
   /**
+   * When the runner stopped, in ms. Only on the `result` of a turn that a
+   * restart cut, and only after a normal stop: a crash stores no time.
+   */
+  stoppedAt?: number
+  /**
    * The running total of the session, as the SDK reports it. Null for a
    * stream from the sandbox (M4 6.11): code there can forge it, so the
    * records of the model proxy give the cost of such a run.
@@ -214,9 +234,9 @@ export type ResultEvent = {
  * The count of the background subagents that run now changed. `claude`
  * 2.1.332 gives the result of the main turn while a background subagent
  * still runs, so the run page keeps its clock running while the count is
- * above 0. A background Agent call adds one, its task_notification takes it
- * away, and the end of the stream sets 0. The count stops at
- * MAX_LIVE_AGENTS. A run from before the event has none.
+ * above 0. The start of a background subagent adds one, its
+ * task_notification takes it away, and the end of the stream sets 0. The count
+ * stops at MAX_LIVE_AGENTS. A run from before the event has none.
  */
 export type BackgroundAgentsEvent = {
   type: "background.agents"
@@ -232,6 +252,14 @@ export type MirrorErrorEvent = {
   type: "mirror_error"
   error: string
   sessionId: string
+}
+
+/**
+ * The agent dropped the conversation (`/clear`): it knows nothing from before
+ * this entry. The log keeps the entries before it.
+ */
+export type ContextClearEvent = {
+  type: "context.clear"
 }
 
 /**
@@ -262,6 +290,8 @@ export type SteerEvent = {
   notes?: Note[]
   /** The time zone of the device that sent it (`Draft`). */
   timeZone?: string
+  /** The device of the owner that sent it, as on a `user.message`. */
+  from?: MessageFrom
   /**
    * The `Attached:` lines of its files in the sandbox. A Send now after a
    * restart sends them again (spec 5.3).
@@ -370,7 +400,17 @@ export type ApprovalState =
   /** The run ended before the owner answered. */
   | "cancelled"
 
-export type ApprovalField = { label: string; value: string }
+export type ApprovalField = {
+  label: string
+  value: string
+  /**
+   * True when the label is a name out of the call, such as a key of an MCP
+   * input, and not a word of the card. The model or a server writes it, so
+   * the app draws it as code: a key `Sandbox` must not look like the
+   * "Sandbox" row of the card.
+   */
+  raw?: boolean
+}
 
 /** The pull request that a card of `pr.open` opens or adds a commit to. */
 export type ApprovalPullRequest = {
@@ -402,18 +442,44 @@ export type ApprovalOption = {
   id: string
   label: string
   kind: ApprovalOptionKind
+  /**
+   * The permission mode that the thread takes with this answer, as a pick of
+   * the owner. The options that build a plan have one.
+   */
+  mode?: string
+}
+
+/**
+ * How far the lasting answer of an approval reaches, in words of the runner.
+ * No text of the agent is in it.
+ */
+export type ApprovalGrant = {
+  /** The sentence that says when the answer ends. */
+  ends: string
+  /**
+   * The folder that the answer holds for, when it is not the folder of the
+   * thread. The path is whole and has no hidden character.
+   */
+  folder?: string
 }
 
 /** The size of the changes of a card. */
 export type ChangeSummary = { files: number; added: number; removed: number }
 
 /**
- * A piece of a text of a card: a run of plain text, or one hidden
- * character (a control, a bidi or a zero-width character) that the app
- * draws as a chip with its code point. Model text is always a string
- * piece, so it cannot make a chip.
+ * A long run of nothing in a text of a card: empty lines, or spaces inside
+ * one line. `count` is the number of lines or of characters.
  */
-export type TextPart = string | { hidden: number }
+export type BlankRun = { blank: "lines" | "spaces"; count: number }
+
+/**
+ * A piece of a text of a card: a run of plain text, one hidden character
+ * (a control, a bidi or a zero-width character) that the app draws as a
+ * chip with its code point, or a long run of nothing that the app draws as
+ * a chip with its size. Model text is always a string piece, so it cannot
+ * make a chip.
+ */
+export type TextPart = string | { hidden: number } | BlankRun
 
 /**
  * The texts of an approval in pieces, for a card that shows hidden
@@ -464,6 +530,8 @@ export type ApprovalEvent = {
    * today (approve and deny) stand.
    */
   options?: ApprovalOption[]
+  /** The reach of the `allow_always` option. Absent when nothing knows it. */
+  grant?: ApprovalGrant
   /**
    * The texts of the card in pieces, with each hidden character apart.
    * Absent in an older event, and when no text holds one.
@@ -486,6 +554,19 @@ export type ApprovalUpdateEvent = {
    * answer by `state`.
    */
   option?: string | null
+}
+
+/**
+ * The runner denied a permission request of the agent by itself, and the
+ * owner saw no card: an ACP agent sent only a title. The runner writes one
+ * for each title in a turn, however often the agent asks.
+ */
+export type ApprovalRefusedEvent = {
+  type: "approval.refused"
+  /** What the agent called the request, on one line. */
+  title: string
+  /** Why, as "The agent sent no details". */
+  reason: string
 }
 
 /**
@@ -589,79 +670,10 @@ export type ModelRefusalEvent = {
 }
 
 /**
- * The spend of a sandbox run so far, from its model proxy (M4 6.11). The
- * service writes it from the host each time a figure changes, so the run
- * page shows it live. The run row holds the cost of the written records.
- */
-export type ModelSpendEvent = {
-  type: "model.spend"
-  /**
-   * The figure of the spend cap: `spentUsd` plus `heldUsd`. A line of an
-   * older log has only this figure.
-   */
-  usd: number
-  /** The cost of the replies that ended. It never goes down. */
-  spentUsd?: number
-  /**
-   * The worst cost of the requests that are open, held against the cap. It
-   * is 0 between two requests.
-   */
-  heldUsd?: number
-}
-
-/**
- * The runner saw the container of the run change state (interactive
- * session spec 5.7). `starting`: an open of the workspace began, at the
- * first stream or at the start after a wait. `running`: `claude` is
- * attached to the container. `stopped`: the run waits, and its container
- * stopped. The runner writes it from the host, never from the stream of
- * `claude`, so code in the sandbox cannot forge it.
- * After the end of the run, `ApiRun.workspace` gives the state.
- */
-export type SandboxEvent = {
-  type: "sandbox"
-  state: SandboxState
-}
-
-export type SandboxState = "starting" | "running" | "stopped"
-
-/**
- * What a process in the sandbox reaches through the egress proxy (M4 6.8).
- * The type lives here, as the protocol imports nothing from outside chat/.
- */
-export type NetworkLevel = "none" | "limited" | "full"
-
-/**
- * A start of the sandbox at another network level than the start before it
- * (M4 6.15): the owner lowered the level of the repository while the run
- * waited. A raise applies only to a new run, so a resume never goes up. The
- * service writes it from the host, as `sandbox`.
- */
-export type SandboxNetworkEvent = {
-  type: "sandbox.network"
-  from: NetworkLevel
-  to: NetworkLevel
-}
-
-/**
- * What a new run says about the run profile of its repository (run profile
- * spec 3.7), at its first start. `none`: the default branch has no profile,
- * so the run gets the platform defaults. `waiting`: the default branch has a
- * profile with no approval, so the run gets the defaults. `changed`: the
- * default branch holds other content than the approved profile, which the
- * run gets. `building`: the start builds the image of the profile (3.6),
- * at any start. The runner writes it from the host, as `sandbox`.
- */
-export type SandboxProfileEvent = {
-  type: "sandbox.profile"
-  notice: "none" | "waiting" | "changed" | "building"
-}
-
-/**
- * The agent showed a file of its sandbox to the owner with chat.show. The
- * service stored the bytes as an attachment, and writes this from the host,
- * as `sandbox`. It keeps the reference, never the bytes. The transcript
- * shows the file at the call `toolUseId`.
+ * The agent showed a file to the owner with chat.show. The runner stored the
+ * bytes as an attachment, and writes this event itself. It keeps the
+ * reference, never the bytes. The transcript shows the file at the call
+ * `toolUseId`.
  */
 export type ChatShowEvent = {
   type: "chat.show"
@@ -669,43 +681,6 @@ export type ChatShowEvent = {
   file: AttachmentRef
   /** The caption of the call, or null for none. */
   caption: string | null
-}
-
-/**
- * How one step of a check ended (run profile spec 3.5). `memory_kill`: the
- * kernel killed a process of the step for memory. `not_run`: an earlier step
- * failed, so this one did not run.
- */
-export type CheckStepState =
-  | "pass"
-  | "fail"
-  | "timeout"
-  | "memory_kill"
-  | "not_run"
-
-/** One step of a check block. */
-export type CheckStepRecord = {
-  name: string
-  state: CheckStepState
-  /** The time of the step in ms. Null for a step that did not run. */
-  durationMs: number | null
-  /** The exit code. Null for a pass, a step that did not run, or a lost one. */
-  exitCode: number | null
-  /** The memory peak of the sandbox at a memory kill, in bytes, or null. */
-  peakBytes: number | null
-}
-
-/**
- * One run of the check of the repository (run profile spec 3.5): from the
- * tool check.run, or from the gate of pr.open. The runner writes it from the
- * host, as `chat.show`. The transcript shows it at the call `toolUseId`.
- */
-export type CheckEvent = {
-  type: "check"
-  toolUseId: string
-  source: "check.run" | "pr.open"
-  passed: boolean
-  steps: CheckStepRecord[]
 }
 
 /**
@@ -730,21 +705,20 @@ export type PlanEvent = {
 /** A line that the runner writes into the stream of a live run. */
 export type ServiceLineEvent =
   | ChatShowEvent
-  | CheckEvent
   | ModelRefusalEvent
-  | ModelSpendEvent
   | RateLimitSampleEvent
-  | SandboxEvent
 
 export type StoredEventBody =
   | RunStartEvent
   | StepStartEvent
   | StepEndEvent
   | ToolInputEvent
+  | ToolStartEvent
   | ToolResultEvent
   | ApprovalRequestEvent
   | ApprovalEvent
   | ApprovalUpdateEvent
+  | ApprovalRefusedEvent
   | QuestionEvent
   | QuestionUpdateEvent
   | StepUsageEvent
@@ -753,6 +727,7 @@ export type StoredEventBody =
   | ResultEvent
   | BackgroundAgentsEvent
   | MirrorErrorEvent
+  | ContextClearEvent
   | SteerEvent
   | SteerReadEvent
   | SteerRemoveEvent
@@ -761,12 +736,7 @@ export type StoredEventBody =
   | NoteEvent
   | RunCancelEvent
   | ModelRefusalEvent
-  | ModelSpendEvent
-  | SandboxEvent
-  | SandboxNetworkEvent
-  | SandboxProfileEvent
   | ChatShowEvent
-  | CheckEvent
   | PlanEvent
 
 /** An event for the event log, with its sequence number in the run. */
@@ -788,9 +758,9 @@ export type ThinkingDeltaEvent = {
 }
 
 /**
- * Output of a tool call while it runs (M4 8, E2). No runner sends it now.
- * The result of the call holds what the model got, so the log needs no
- * copy of it.
+ * Output of a tool call while it runs (M4 8, E2): plain text, at most one
+ * event each 250ms for a call. The result of the call holds what the model
+ * got, so the log needs no copy of it.
  */
 export type ToolOutputEvent = {
   type: "tool.output"
@@ -799,6 +769,16 @@ export type ToolOutputEvent = {
   text: string
   /** The output before this text is gone: this text replaces it. */
   cut?: true
+  /**
+   * This text is the whole output so far, and it replaces the text before
+   * it: a progress bar wrote its line again.
+   */
+  replace?: true
+  /**
+   * The agent sends no more output of this call while it runs, though the
+   * command goes on. The result holds the rest.
+   */
+  last?: true
   stored: false
 }
 

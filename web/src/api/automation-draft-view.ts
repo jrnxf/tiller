@@ -130,11 +130,15 @@ function whoStarts(trigger: AutomationTrigger | undefined): DraftNote[] {
   )
 }
 
+/** The name of a place for the owner, or null for a place with no project. */
+export type PlaceName = (place: ThreadPlace | undefined) => string | null
+
 /** What the words of a guess were read as: the field itself, in words. */
 function reading(
   field: AutomationDraftField,
   fields: AutomationDraftFields,
   said: string | undefined,
+  placeName: PlaceName,
 ): string | null {
   switch (field) {
     case "kind":
@@ -150,7 +154,7 @@ function reading(
         ? null
         : triggerWords(fields.trigger, said)
     case "place":
-      return repositoryLabel(fields.place)
+      return placeName(fields.place)
     case "result":
       return fields.result === undefined ? null : RESULT_WORDS[fields.result]
     case "quiet":
@@ -228,15 +232,29 @@ function createOf(
   return body.success ? body.data : null
 }
 
+/** What the owner must add when no trigger is there. */
+const startGapLine = (event: GitHubEventName | null): string =>
+  event === null
+    ? "Add a time, for example every day at 9:00."
+    : NO_EVENT_REPOSITORY_LINE
+
+/** When and where it starts, or what the owner must add first. */
+export const saidOf = ({
+  summary,
+  event,
+}: Pick<DraftPreview, "summary" | "event">): string =>
+  summary ?? startGapLine(event)
+
 function notesOf(
   draft: AutomationDraft,
   kind: "reminder" | "run",
   defaults: DraftDefaults,
+  placeName: PlaceName,
 ): DraftNote[] {
   const { fields } = draft
   const notes: DraftNote[] = []
   for (const { field, said } of draft.guesses) {
-    const read = reading(field, fields, said)
+    const read = reading(field, fields, said, placeName)
     if (read === null) continue
     notes.push({
       key: `guess-${field}`,
@@ -267,10 +285,7 @@ function notesOf(
     notes.push({
       key: "missing-trigger",
       kind: "missing",
-      text:
-        fields.event === undefined
-          ? "No time or event was read."
-          : NO_EVENT_REPOSITORY_LINE,
+      text: startGapLine(fields.event?.event ?? null),
       field: "trigger",
     })
   }
@@ -278,26 +293,20 @@ function notesOf(
     notes.push({
       key: "missing-prompt",
       kind: "missing",
-      text: "No task was read.",
+      text:
+        kind === "reminder"
+          ? "Add what to remind you of."
+          : "Add what the agent must do.",
       field: "prompt",
     })
   }
   // A run in no repository is allowed, and never in silence.
   if (kind === "run" && fields.place === undefined) {
-    const place = repositoryLabel(defaults.place)
-    // The words of an event name a repository, so one was read there. An event
-    // with none has its own line about it.
-    const read =
-      fields.trigger?.kind === "event" || fields.event !== undefined
-        ? ""
-        : "No repository was read. "
+    const place = placeName(defaults.place)
     notes.push({
       key: "place",
       kind: "place",
-      text:
-        place === null
-          ? `${read}The agent works in no repository.`
-          : `${read}The agent works in ${place}.`,
+      text: place === null ? "Works in no repository." : `Works in ${place}.`,
       field: "place",
     })
   }
@@ -311,7 +320,15 @@ function notesOf(
 export function previewOf(
   read: AutomationDraft,
   defaults: DraftDefaults,
-  { now, limits }: { now: Date; limits: AutomationLimits | null },
+  {
+    now,
+    limits,
+    placeName = repositoryLabel,
+  }: {
+    now: Date
+    limits: AutomationLimits | null
+    placeName?: PlaceName
+  },
 ): DraftPreview {
   const answer = withEventRepository(
     { state: "read", draft: read },
@@ -324,7 +341,7 @@ export function previewOf(
   const refusal =
     trigger === undefined ? null : refusalOf(kind, trigger, limits, now)
   const told = trigger === undefined ? null : describeTrigger(trigger, now)
-  const place = repositoryLabel(fields.place ?? defaults.place)
+  const place = placeName(fields.place ?? defaults.place)
   // An event names a repository itself, so the words say which one is which.
   const source = trigger?.kind === "event" ? trigger.filter.repository : null
   const where =
@@ -349,7 +366,7 @@ export function previewOf(
       trigger?.kind !== "time" || told === null
         ? []
         : told.next.map(({ at }) => ({ at, text: timeText(at, trigger) })),
-    notes: notesOf(draft, kind, defaults),
+    notes: notesOf(draft, kind, defaults, placeName),
     gap:
       trigger === undefined
         ? "trigger"

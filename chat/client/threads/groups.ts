@@ -1,17 +1,23 @@
 // The groups of the list (desktop shell spec 5.7): one group for each
 // repository of the places, so a folder with no repository has a group of
-// its own. The screen names a group with the repository label of the thread
-// screens (its issue 01, item 6) from the `place` of the group.
-import { repositoryLabel } from "../thread-turns"
+// its own. A worktree goes with its main checkout, and a folder inside a
+// checkout with the top of it. The screen names a group with the repository
+// label of the thread screens (its issue 01, item 6) from the `place` of the group.
+import {
+  projectFolder,
+  projectTop,
+  repositoryLabel,
+  type NamedPlace,
+} from "../thread-turns"
 
 import type { ThreadPlace } from "../../protocol"
 import type { ListThread } from "./join"
 
 export type ThreadGroup = {
-  /** The repository, else the folder, else "" for a place with neither. */
+  /** The repository, else the top folder of the project, else "" for a place with neither. */
   key: string
   /** The place of the newest thread of the group, for its label. */
-  place: ThreadPlace
+  place: NamedPlace
   threads: ListThread[]
   count: number
 }
@@ -21,7 +27,7 @@ export type ThreadGroup = {
  * repository label, else "No project" for a thread with no folder and no
  * repository (no-folder threads spec 4.2).
  */
-export function placeLabel(place: ThreadPlace): string {
+export function placeLabel(place: NamedPlace): string {
   return repositoryLabel(place) ?? "No project"
 }
 
@@ -73,7 +79,94 @@ export function shortNameIn(
 
 /** The key of the group of a place: "" for a place with no project. */
 export function placeKey(place: ThreadPlace): string {
-  return place.repository ?? place.folder ?? ""
+  return place.repository ?? projectTop(place) ?? ""
+}
+
+/** The last `count` parts of a path. */
+const tail = (parts: readonly string[], count: number) =>
+  parts.slice(-count).join("/")
+
+/**
+ * The name of each project folder whose last part another project folder has
+ * too, by the key of its group: "one/api" and "two/api". It takes one more
+ * parent folder until the names differ. A folder with a name of its own is not
+ * in it, and a repository has the name of its owner.
+ */
+export function folderNames(
+  places: Iterable<ThreadPlace>,
+): ReadonlyMap<string, string> {
+  const byName = new Map<string, Map<string, string[]>>()
+  for (const place of places) {
+    if ((place.repository?.trim() ?? "") !== "") continue
+    const key = placeKey(place)
+    const parts = key.split(/[\\/]/).filter((part) => part !== "")
+    const name = parts.at(-1)?.toLowerCase()
+    if (name === undefined) continue
+    const same = byName.get(name) ?? new Map<string, string[]>()
+    byName.set(name, same.set(key, parts))
+  }
+  const names = new Map<string, string>()
+  for (const same of byName.values()) {
+    if (same.size < 2) continue
+    for (const [key, parts] of same) {
+      let count = 2
+      while (
+        count < parts.length &&
+        [...same].some(
+          ([other, its]) =>
+            other !== key &&
+            tail(its, count).toLowerCase() === tail(parts, count).toLowerCase(),
+        )
+      ) {
+        count += 1
+      }
+      names.set(key, tail(parts, count))
+    }
+  }
+  return names
+}
+
+/** A place with the name that `folderNames` gives its project, if any. */
+export function namedPlace(
+  place: ThreadPlace,
+  names: ReadonlyMap<string, string>,
+): NamedPlace {
+  const name = names.get(placeKey(place))
+  return name === undefined ? place : { ...place, name }
+}
+
+/** Where "New thread in" of a group starts: a machine, and a folder of it. */
+export type GroupStart = {
+  /** The source of the machine. */
+  source: string
+  /** The main checkout, never a worktree. Left out: no project. */
+  folder?: string
+  repository?: string
+}
+
+/**
+ * The place of a new thread in a group: that of its newest thread that names a
+ * folder. Null: no thread of the project says where its folder is. The threads
+ * of a source in `replaced` do not count: another machine took its address, so
+ * nothing can start there.
+ */
+export function groupStartOf(
+  group: Pick<ThreadGroup, "key" | "threads">,
+  replaced: ReadonlySet<string>,
+): GroupStart | null {
+  for (const { source, summary } of group.threads) {
+    if (replaced.has(source)) continue
+    if (group.key === "") return { source }
+    const { repository } = summary.place
+    const folder = projectFolder(summary.place)
+    if (folder === undefined) continue
+    return {
+      source,
+      folder,
+      ...(repository === undefined ? {} : { repository }),
+    }
+  }
+  return null
 }
 
 /**

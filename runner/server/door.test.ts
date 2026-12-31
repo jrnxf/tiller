@@ -3,6 +3,7 @@
 // the socket, and calls it on 127.0.0.1 as the HTTPS front does.
 import {
   doorSchema,
+  machineNumbersSchema,
   newThreadAnswerSchema,
   PROTOCOL_VERSION,
   pushKeysSchema,
@@ -13,14 +14,16 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 import { afterEach, expect, spyOn, test } from "bun:test"
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { connect } from "node:net"
-import { networkInterfaces, tmpdir } from "node:os"
+import { homedir, networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { SESSION_COOKIE } from "../../shared/access/session"
@@ -263,7 +266,6 @@ test("a phone opens a terminal on my Mac", async () => {
     ["DELETE", `/v1/pairings/${other.id}`],
     ["GET", "/v1/devices/events"],
     ["DELETE", `/v1/devices/${other.id}`],
-    ["POST", "/v1/repositories"],
     ["POST", "/v1/repository-commands"],
     ["GET", "/v1/folder-files?folder=/"],
     ["POST", "/v1/commands"],
@@ -291,46 +293,207 @@ test("a phone opens a terminal on my Mac", async () => {
   })
 })
 
-test("a phone trusts a folder on my Mac, or takes one away", async () => {
+/** Folders that can hold a mark, and what a paired phone can do with them. */
+async function folderSetup() {
   const h = setup()
   await h.on()
   const phone = await h.phone()
-  const headers = {
-    cookie: phone.cookie,
-    origin: ORIGIN,
-    "content-type": "application/json",
-  }
   const temp = realpathSync(mkdtempSync(join(markableTempdir(), "door-repo-")))
   cleanups.push(() => rmSync(temp, { recursive: true, force: true }))
-  const [trusted, wanted] = ["trusted", "wanted"].map((name) => {
-    const folder = join(temp, name)
-    mkdirSync(folder)
-    return folder
-  })
+  const make = (name: string) => {
+    mkdirSync(join(temp, name))
+    return join(temp, name)
+  }
+  const headers = { cookie: phone.cookie, origin: ORIGIN }
+  return {
+    ...h,
+    phone,
+    temp,
+    make,
+    headers,
+    allow: (on: boolean) =>
+      h.socket("PATCH", "/v1/settings", { pairedDevicesAddFolders: on }),
+    add: (folder: string, more: Record<string, string> = {}) =>
+      h.post(
+        "/v1/repositories",
+        { folder, trust: true },
+        { ...headers, ...more },
+      ),
+    list: async () =>
+      repositoryListSchema.parse(
+        await (await h.socket("GET", "/v1/repositories")).json(),
+      ).repositories,
+  }
+}
+
+test("a phone trusts a folder before I let it, or takes one away", async () => {
+  const h = await folderSetup()
+  const [trusted, wanted] = [h.make("trusted"), h.make("wanted")]
   const body = { folder: trusted, trust: true }
   expect((await h.socket("POST", "/v1/repositories", body)).status).toBe(200)
-  const read = async () =>
-    repositoryListSchema.parse(
-      await (await h.socket("GET", "/v1/repositories")).json(),
-    ).repositories
-  const before = await read()
+  const before = await h.list()
+
+  // One answer for each folder and each body, so it tells no name.
+  const texts = new Set<string>()
+  for (const sent of [
+    { folder: wanted, trust: true },
+    { folder: trusted, trust: true },
+    { folder: join(h.temp, "missing"), trust: true },
+    { folder: "/", trust: true },
+    { nothing: 1 },
+  ]) {
+    const answer = await h.post("/v1/repositories", sent, h.headers)
+    expect(answer.status).toBe(403)
+    texts.add(await answer.text())
+  }
+  expect(texts.size).toBe(1)
+  expect([...texts][0]).toContain("folders_off")
+
+  // No path of the door turns the switch on, and none has more of the list.
   // The id is a real one: an unknown id gets 404 on the socket too.
   const row = `/v1/repositories/${before[0]?.id}`
-  const asked: [string, string, unknown?][] = [
+  const closed: [string, string, unknown?][] = [
+    ["PATCH", "/v1/settings", { pairedDevicesAddFolders: true }],
+    ["PATCH", "/v1/door", { pairedDevicesAddFolders: true }],
     ["GET", "/v1/repositories"],
-    ["POST", "/v1/repositories", { folder: wanted, trust: true }],
     ["PATCH", row, { trust: false }],
     ["DELETE", row],
   ]
-  for (const [method, path, sent] of asked) {
-    const answer = await h.call(path, {
-      method,
-      headers,
-      ...(sent === undefined ? {} : { body: JSON.stringify(sent) }),
-    })
-    expect([method, path, answer.status]).toEqual([method, path, 404])
+  for (const on of [false, true]) {
+    await h.allow(on)
+    for (const [method, path, sent] of closed) {
+      const answer = await h.call(path, {
+        method,
+        headers: { ...h.headers, "content-type": "application/json" },
+        ...(sent === undefined ? {} : { body: JSON.stringify(sent) }),
+      })
+      expect([method, path, answer.status]).toEqual([method, path, 404])
+    }
+    const facts = await (
+      await h.call("/v1/new-thread", { headers: h.headers })
+    ).json()
+    expect(facts).toMatchObject({ facts: { addFolders: on } })
   }
-  expect(await read()).toEqual(before)
+  // A patch of the automations is the one patch of settings at the door.
+  await h.allow(false)
+  await h.post(
+    "/v1/automations/settings",
+    { pairedDevicesAddFolders: true },
+    h.headers,
+    "PATCH",
+  )
+  expect((await h.add(wanted)).status).toBe(403)
+  expect(await h.list()).toEqual(before)
+})
+
+test("the refusal of a folder tells a phone more than the path it sent", async () => {
+  const h = await folderSetup()
+  await h.allow(true)
+  const real = h.make("real folder")
+  writeFileSync(join(h.temp, "file"), "")
+  symlinkSync(real, join(h.temp, "link"))
+  const open = h.make("open")
+  chmodSync(open, 0o777)
+  const closed = h.make("closed")
+  chmodSync(closed, 0o000)
+  cleanups.push(() => chmodSync(closed, 0o700))
+  const refused = async (folder: string) => {
+    const answer = await h.add(folder)
+    const { code, message } = (await answer.json()) as Record<string, string>
+    expect([folder, answer.status]).toEqual([folder, 400])
+    return { code, words: message?.replaceAll(folder, "PATH") ?? "" }
+  }
+  const missing = await refused(join(h.temp, "nothing"))
+  expect(missing.code).toBe("folder_missing")
+  expect(await refused(join(h.temp, "file"))).toEqual(missing)
+  expect((await refused(join(h.temp, "link"))).words).not.toContain(real)
+  const check = await refused(open)
+  expect(check.words).not.toContain(h.temp)
+  // Only root reads a folder with no read bit.
+  if (process.getuid?.() !== 0) expect(await refused(closed)).toEqual(missing)
+  for (const folder of ["/", "~", "~/", homedir(), "~other", "real folder"]) {
+    await refused(folder)
+  }
+  // Over the limit of a path, and over the one of the body.
+  for (const size of [4097, 9000]) {
+    expect((await refused("/".padEnd(size, "a"))).words).toContain("too long")
+  }
+  // The keys of the owner, a folder that holds some, and the store.
+  const home = await refused(join(homedir(), ".config"))
+  expect(["folder_private", "folder_missing"]).toContain(home.code ?? "")
+  expect(await h.list()).toEqual([])
+
+  // A space, a slash at the end and a second add of the same folder.
+  for (const folder of [real, `${real}/`, `~${real.slice(homedir().length)}`]) {
+    const answer = await h.add(folder)
+    expect([folder, answer.status]).toEqual([folder, 200])
+  }
+  expect(await h.list()).toMatchObject([{ folder: real, trusted: true }])
+  // A body that takes a mark back is not an add.
+  const back = { folder: real, trust: false }
+  expect((await h.post("/v1/repositories", back, h.headers)).status).toBe(400)
+  expect(await h.list()).toMatchObject([{ folder: real, trusted: true }])
+})
+
+test("a page of another origin adds a folder from my browser", async () => {
+  const h = await folderSetup()
+  await h.allow(true)
+  const folder = h.make("wanted")
+  const HOME = "https://home.example.com"
+  await h.socket("PUT", "/v1/home", { home: HOME })
+  const bearer = h.phone.cookie.slice(h.phone.cookie.indexOf("=") + 1)
+  for (const origin of ["https://evil.example", "null", HOME]) {
+    expect((await h.add(folder, { origin })).status).toBe(403)
+    const own = { origin, authorization: `Bearer ${bearer}` }
+    expect((await h.add(folder, own)).status).toBe(403)
+    const asked = await h.call("/v1/repositories", {
+      method: "OPTIONS",
+      headers: { origin, "access-control-request-method": "POST" },
+    })
+    expect(asked.headers.get("access-control-allow-methods")).toBeNull()
+  }
+  // A form of another site: no JSON type. Then a cookie with no origin.
+  expect((await h.add(folder, { "content-type": "text/plain" })).status).toBe(
+    415,
+  )
+  const nameless = await h.post(
+    "/v1/repositories",
+    { folder, trust: true },
+    { cookie: h.phone.cookie },
+  )
+  expect(nameless.status).toBe(403)
+  const stranger = await h.post(
+    "/v1/repositories",
+    { folder, trust: true },
+    { origin: ORIGIN },
+  )
+  expect(stranger.status).toBe(401)
+  expect(await h.list()).toEqual([])
+})
+
+test("a phone adds a folder after I turned the switch off or removed it", async () => {
+  const h = await folderSetup()
+  const folder = h.make("wanted")
+  const late = (stop: () => Promise<unknown>) => async () => {
+    await h.allow(true)
+    const { body, finish } = halfBody({ folder, trust: true })
+    const answer = h.call("/v1/repositories", {
+      method: "POST",
+      headers: { ...h.headers, "content-type": "application/json" },
+      body,
+      duplex: "half",
+    } as RequestInit & { headers: Record<string, string> })
+    // The door holds the first half now.
+    await Bun.sleep(50)
+    await stop()
+    finish()
+    return (await answer).status
+  }
+  expect(await late(() => h.allow(false))()).toBe(403)
+  expect(
+    await late(() => h.socket("DELETE", `/v1/devices/${h.phone.id}`))(),
+  ).toBe(401)
+  expect(await h.list()).toEqual([])
 })
 
 test("a phone with no session gets data with the page, or gets no page to pair on", async () => {
@@ -414,6 +577,30 @@ test("a phone gets no icon of my repository, or one that runs as a page", async 
   expect((await h.call(`${path}acme/widgets`)).status).toBe(401)
 })
 
+// The door serves only the paths of its list, so a new path is a 404 there.
+test("the phone cannot open a diff", async () => {
+  const h = setup()
+  await h.on()
+  const { cookie } = await h.phone()
+  const folder = mkdtempSync(join(markableTempdir(), "runner-door-repo-"))
+  cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
+  expect(Bun.spawnSync(["git", "-C", folder, "init", "-q"]).exitCode).toBe(0)
+  writeFileSync(join(folder, "notes.md"), "n\n")
+  await h.core.repositories.add(folder, true)
+  const thread = crypto.randomUUID()
+  const made = await h.socket("POST", `/v1/threads/${thread}/commands`, {
+    ...create(thread),
+    place: { folder },
+  })
+  expect(await made.json()).toMatchObject({ state: "accepted" })
+
+  const path = `/v1/threads/${thread}/diff?view=uncommitted&path=notes.md`
+  const answer = await h.call(path, { headers: { cookie } })
+  expect(answer.status).toBe(200)
+  expect(await answer.json()).toMatchObject({ diff: "@@ -0,0 +1 @@\n+n\n" })
+  expect((await h.call(path)).status).toBe(401)
+})
+
 // The bug: a phone gets the command line of an agent, which can hold a key, or
 // the setup steps that only this computer approves.
 test("a phone gets the arguments of an agent or the setup steps with the facts of a new thread", async () => {
@@ -467,6 +654,20 @@ test("a phone gets the arguments of an agent or the setup steps with the facts o
   expect(facts?.repositories).toMatchObject([
     { trusted: true, setup: { steps: [] } },
   ])
+})
+
+// The bug: the numbers of a machine work in the Mac app and answer 404 on a
+// phone, because the door has no line for them.
+test("a phone cannot see how busy my machine is", async () => {
+  const h = setup()
+  await h.on()
+  const { cookie } = await h.phone()
+  const answer = await h.call("/v1/machine", { headers: { cookie } })
+  expect(answer.status).toBe(200)
+  const { runs, disk } = machineNumbersSchema.parse(await answer.json())
+  expect(runs).toBe(0)
+  expect(disk?.total).toBeGreaterThan(disk?.free ?? Infinity)
+  expect((await h.call("/v1/machine")).status).toBe(401)
 })
 
 test("a page on another site sends a message to my agent through my browser", async () => {

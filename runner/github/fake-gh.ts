@@ -83,6 +83,8 @@ export type FakeGhCall = {
 }
 
 export type FakeGh = {
+  /** The folder of the fake `gh`, for the data folder of the client. */
+  folder: string
   /** The path of the fake `gh`. */
   path: string
   /** The environment that points it at its state. */
@@ -103,8 +105,14 @@ export function makeFakeGh(folder: string, state: FakeGhState): FakeGh {
   chmodSync(path, 0o755)
   writeFileSync(callsFile, "")
   const fake: FakeGh = {
+    folder,
     path,
-    env: { FAKE_GH_STATE: stateFile, FAKE_GH_CALLS: callsFile },
+    env: {
+      FAKE_GH_STATE: stateFile,
+      FAKE_GH_CALLS: callsFile,
+      // The client reads no login of the machine that runs the tests.
+      GH_CONFIG_DIR: join(folder, "gh-config"),
+    },
     set(next) {
       writeFileSync(stateFile, JSON.stringify(next))
     },

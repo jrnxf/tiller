@@ -82,7 +82,7 @@ export const automationCreateSchema = z.discriminatedUnion("kind", [
     prompt: reminderText,
     trigger: automationTriggerSchema,
     madeBy: automationMakerSchema,
-    /** The thread that gets the line. With none, the reminder is a push only. */
+    /** The thread that gets the line. With none, the reminder is an alert only. */
     line: z.strictObject({ thread: z.uuid(), runner: id }).optional(),
     /**
      * The runner that reads GitHub for an event trigger with no `line`. With

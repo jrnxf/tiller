@@ -10,10 +10,12 @@ import { byStart } from "./threads/tree"
 
 import type {
   Entry,
+  GithubSignIn,
   PlaceChanges,
   PlaceFile,
   StepStartEvent,
   StepUsageEvent,
+  ThreadPlace,
   ThreadSpent,
   ThreadTask,
 } from "../protocol"
@@ -340,6 +342,8 @@ export type ChangedFile = {
   unsearchable: boolean
   /** With `unsearchable`: the index lacks the file, so a commit removes it. */
   stagedRemoval: boolean
+  /** The deleted file that this new one came from, and the lines between. */
+  moved?: PlaceFile["moved"]
 }
 
 /**
@@ -401,6 +405,7 @@ function fileOf(file: PlaceFile): ChangedFile {
     unreadable: file.unreadable === true,
     unsearchable: file.unsearchable === true,
     stagedRemoval: file.stagedRemoval === true,
+    ...(file.moved === undefined ? {} : { moved: file.moved }),
   }
 }
 
@@ -454,6 +459,59 @@ export function changesPanel(
   }
 }
 
+/**
+ * The branch lines under the Changes head: the name, and one line with its
+ * commits past the base and where the thread works. `name` is null when no
+ * branch is checked out, and `none` is then the line in its place.
+ */
+export type BranchLines = {
+  name: string | null
+  none?: string
+  detail: string
+}
+
+/**
+ * Before the first read, the place of the thread says what it can. Null when
+ * nothing names a branch yet, or the folder has no git.
+ */
+export function branchLines(
+  changes: PlaceChanges | "reading" | undefined | null,
+  place: Pick<ThreadPlace, "branch" | "worktree"> | undefined,
+): BranchLines | null {
+  if (changes === undefined) return null
+  const read = changes === null || changes === "reading" ? null : changes
+  const name = read === null ? place?.branch : read.current
+  if (read === null && name === undefined) return null
+  const where =
+    read?.linked === true || place?.worktree !== undefined
+      ? "in a worktree"
+      : "in the checkout"
+  const past = read === null ? null : commitsWords(read)
+  return {
+    name: name ?? null,
+    ...(name === undefined && {
+      none:
+        read?.rebasing === undefined
+          ? "No branch checked out"
+          : `Rebasing ${read.rebasing}`,
+    }),
+    detail:
+      past === null
+        ? `${where[0]?.toUpperCase()}${where.slice(1)}`
+        : `${past} · ${where}`,
+  }
+}
+
+function commitsWords({ branch, current, unborn }: PlaceChanges) {
+  if (unborn === true) return "No commits yet"
+  if (branch?.commits === undefined) return null
+  // On `main` itself the base is `origin/main`, and its whole name shows.
+  const short = branch.base.replace(/^origin\//, "")
+  const base = short === current ? branch.base : short
+  if (branch.commits === 0) return `No commits ahead of ${base}`
+  return `${branch.commits} ${branch.commits === 1 ? "commit" : "commits"} ahead of ${base}`
+}
+
 export function changesSum(changes: ThreadChanges): {
   added: number
   removed: number
@@ -501,20 +559,27 @@ const STEP_WAITS: Readonly<Record<GitStepId, string>> = {
 export const FILTERED_LINE =
   "A changed file uses a git filter, so commit it from a terminal."
 
+/** Why a place with work to ship has no git step. */
+export type GitBlock = "operation" | "filtered" | "base" | "detached" | "unborn"
+
 /**
  * The git step of the Changes head (owner git spec 5.1 and 5.5).
- * - none: no step. The place has no owner git, is on its base branch or on
- *   a detached `HEAD` (the runner leaves out `head`), has an open pull
- *   request (the "Open PR" link shows), or has nothing to do.
- * - filtered: a changed path has a git filter. The line shows in place of
- *   the step (decision 6.2.2).
+ * - none: no step. The place has no git, has an open pull request (the
+ *   "Open PR" link shows), has nothing to do, or has only a push or a pull
+ *   request left with no `origin` on github.com, or with no sign-in of `gh`.
+ *   The pull request card then says why.
+ * - blocked: there is work to ship, and no button of the app can ship it.
+ *   The line shows in place of the step, and says why and the way out. A
+ *   merge or a rebase is in progress (with or without changed files), a
+ *   changed path has a git filter (decision 6.2.2), the base branch or no
+ *   branch is checked out, or the branch has no commit yet.
  * - step: the next step, with the `head` that its command sends back.
  *   `waits` is the line under the step while a turn runs: the step then
  *   shows at half opacity and does not act.
  */
 export type GitStep =
   | { kind: "none" }
-  | { kind: "filtered"; line: string }
+  | { kind: "blocked"; by: GitBlock; line: string }
   | {
       kind: "step"
       id: GitStepId
@@ -525,29 +590,72 @@ export type GitStep =
 
 const NO_STEP: GitStep = { kind: "none" }
 
+/** The files of a view, with those past its cap. */
+const filesIn = (list: { files: readonly unknown[]; more: number }) =>
+  list.files.length + list.more
+
+/**
+ * The step of a place with no `head`: the runner refuses an owner commit
+ * and push there. With changed files, or commits past the base branch, the
+ * line says why.
+ */
+function headlessStep(changes: PlaceChanges): GitStep {
+  const { uncommitted, branch, current, unborn } = changes
+  const work =
+    filesIn(uncommitted) > 0 || (branch !== undefined && filesIn(branch) > 0)
+  if (!work) return NO_STEP
+  if (unborn === true)
+    return {
+      kind: "blocked",
+      by: "unborn",
+      line: "This branch has no commit yet. Make the first one from a terminal.",
+    }
+  if (current === undefined)
+    return {
+      kind: "blocked",
+      by: "detached",
+      line: "No branch is checked out. Make one for this work with git switch -c <name>.",
+    }
+  return {
+    kind: "blocked",
+    by: "base",
+    line: `Commit and Push are off on ${current}. Make a branch for this work with git switch -c <name>.`,
+  }
+}
+
 /**
  * The next git step of a place. `busy`: the session state is `running` or
  * `waiting`. `openPullRequest`: the thread has an open pull request.
  * `mergedHeads`: the head commits of its merged pull requests. After a
  * squash merge the branch view still lists files, so a head that a merged
- * pull request holds gets no "Create PR".
+ * pull request holds gets no "Create PR". `github`: the sign-in of `gh` on
+ * the machine of the thread. With none, only the commit can work.
  */
 export function gitStep(
   changes: PlaceChanges | "reading" | undefined | null,
   {
     busy,
     openPullRequest,
+    github,
     mergedHeads = [],
   }: {
     busy: boolean
     openPullRequest: boolean
+    github: GithubSignIn | "unknown"
     mergedHeads?: readonly string[]
   },
 ): GitStep {
   if (changes === null || changes === undefined || changes === "reading")
     return NO_STEP
-  const { head, ahead = 0 } = changes
-  if (head === undefined || openPullRequest) return NO_STEP
+  if (openPullRequest) return NO_STEP
+  const { head, ahead = 0, operation } = changes
+  if (operation !== undefined)
+    return {
+      kind: "blocked",
+      by: "operation",
+      line: `A ${operation} is in progress. Finish it from a terminal first.`,
+    }
+  if (head === undefined) return headlessStep(changes)
   const { uncommitted, branch } = changes
   let id: GitStepId
   // Only a row that the commit dialog lists keeps the commit step: a
@@ -557,9 +665,15 @@ export function gitStep(
     uncommitted.more > 0
   ) {
     if ((changes.filtered?.length ?? 0) > 0)
-      return { kind: "filtered", line: FILTERED_LINE }
+      return { kind: "blocked", by: "filtered", line: FILTERED_LINE }
     id = "git-commit"
-  } else if (ahead > 0) id = "git-push"
+  } else if (
+    changes.offGithub === true ||
+    github === "signed_out" ||
+    github === "missing"
+  )
+    return NO_STEP
+  else if (ahead > 0) id = "git-push"
   // With nothing to commit or push, the branch view lists the commits
   // ahead of the base branch.
   else if (

@@ -6,6 +6,7 @@
 // reads the log of the view, so it opens no stream of its own.
 import {
   askToFixCommand,
+  branchLines,
   changesPanel,
   changesSum,
   checkLine,
@@ -25,6 +26,7 @@ import {
   runningTurnStart,
   isQuiet,
   restedAt,
+  restAge,
   shortAge,
   splitPath,
   spentText,
@@ -44,13 +46,16 @@ import {
   type ThreadLog,
   type ThreadRow,
   type ThreadTurn,
-  modelLabelOf,
+  modelIdOf,
+  modelNameIn,
   type TonedPart,
+  titleOf,
 } from "@jrnxf/tiller/chat/client"
 import {
   githubSignInOf,
   TASK_STOP_WAIT_MS,
   taskStoppedEventSchema,
+  type GithubSignIn,
   type ThreadSpent,
 } from "@jrnxf/tiller/chat/protocol"
 import { Link } from "@tanstack/react-router"
@@ -64,21 +69,27 @@ import {
   ExternalLinkIcon,
   GitMergeIcon,
   GitPullRequestIcon,
-  MinusIcon,
-  PlusIcon,
   QuoteIcon,
   TerminalIcon,
   TriangleAlertIcon,
 } from "lucide-react"
 import * as React from "react"
 
-import { ChildMark, childStateWords } from "./child-mark"
+import { ChildMark, childStateOf, childStateWords } from "./child-mark"
 import { CommitDialog, PullRequestDialog } from "./git-dialogs"
+import { PanelBranch } from "./panel-branch"
 import { PanelPlaceContext, useThreadView } from "./thread-context"
 import { HOME } from "@/api/other-machines"
 import { ownMachine, useOwnMachine } from "@/api/own-machine"
 import { useMachineKey } from "@/app/machine"
-import { Counts } from "@/components/review/parts"
+import {
+  COUNTS,
+  Counts,
+  FileCounts,
+  FileMark,
+  QUIET_MARK,
+  QUOTED_MEANS,
+} from "@/components/review/parts"
 import { ChoiceControl } from "@/components/settings-row"
 import {
   filesText,
@@ -99,8 +110,14 @@ import {
 } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { WidthEdge } from "@/components/width-edge"
 import { OpenPathContext } from "@/lib/editor"
+import { type ReviewSearch, useReviewRoute } from "@/lib/review-route"
 import {
   CHAT_MIN,
   clampWidth,
@@ -137,6 +154,17 @@ function Ring({ className }: { className?: string }) {
   )
 }
 
+/**
+ * On a touch screen a button of the Changes head takes taps in a 44px area,
+ * with no change to its look. The rows under the head start after 2px, so the
+ * area grows up, over the gap to the section before.
+ */
+const HEAD_TOUCH_AREA =
+  "relative pointer-coarse:after:absolute pointer-coarse:after:-top-5.5 pointer-coarse:after:right-0 pointer-coarse:after:-bottom-0.5 pointer-coarse:after:w-full pointer-coarse:after:min-w-11"
+
+/** A row that can end the section before: it keeps its own taps. */
+const OVER_TOUCH_AREA = "relative z-1"
+
 function SectionLabel({
   children,
   count,
@@ -162,7 +190,7 @@ function SectionLabel({
 }
 
 /** The GitHub page of a pull request of a repository `owner/name`. */
-function pullRequestUrl(repository: string | undefined, number: number) {
+export function pullRequestUrl(repository: string | undefined, number: number) {
   return repository === undefined
     ? null
     : `https://github.com/${repository}/pull/${number}`
@@ -539,7 +567,7 @@ function PrRow({
       type="button"
       title={pr.title}
       onClick={() => onOpen(pr.number)}
-      className={cn(row, "w-[calc(100%+16px)] hover:bg-muted")}
+      className={cn(row, OVER_TOUCH_AREA, "w-[calc(100%+16px)] hover:bg-muted")}
     >
       {inner}
     </button>
@@ -575,7 +603,8 @@ function PullRequests({
   onCommand: (command: PanelCommand) => void
   canStop: boolean
   pending: boolean
-  why: string
+  /** Null while the first read of the changes runs. */
+  why: string | null
 }) {
   if (panel.count === 0) {
     return (
@@ -584,7 +613,13 @@ function PullRequests({
         className="flex flex-col gap-1 rounded-lg border px-3.25 py-3"
       >
         <p className="text-ui font-medium">No pull request yet</p>
-        <p className="text-xs text-muted-foreground">{why}</p>
+        <p className="text-xs text-muted-foreground">
+          {why ?? (
+            <Skeleton render={<span />} className="box-decoration-clone">
+              <span className="invisible">{shipWhy({ kind: "none" })}</span>
+            </Skeleton>
+          )}
+        </p>
       </section>
     )
   }
@@ -627,7 +662,7 @@ function PullRequests({
                 // oxlint-disable-next-line jsx-a11y/control-has-associated-label -- the trigger passes its text to the button
                 <button
                   type="button"
-                  className="group/merged -mx-2 flex h-[30px] w-[calc(100%+16px)] items-center gap-1.75 rounded-md px-2 text-muted-foreground hover:bg-muted"
+                  className="group/merged relative z-1 -mx-2 flex h-[30px] w-[calc(100%+16px)] items-center gap-1.75 rounded-md px-2 text-muted-foreground hover:bg-muted"
                 />
               }
             >
@@ -647,56 +682,6 @@ function PullRequests({
 }
 
 // --- Changes ------------------------------------------------------------------
-
-/** The counts of the panel: in the meta size and the UI font (round 12). */
-const COUNTS = "shrink-0 gap-1.25 font-sans meta-size"
-
-/**
- * A small mark after the name of a file: "new" or "deleted". In a quoted
- * name row it takes the room of that row: under it, the words become a
- * 24px icon pill with the same words as its name and title, as the
- * "quoted name" mark does.
- */
-function FileMark({
-  tone,
-  word,
-  room,
-}: {
-  tone: "pass" | "fail"
-  word: "new" | "deleted"
-  room?: { text: string; icon: string }
-}) {
-  const color =
-    tone === "pass" ? "bg-pass/12 text-pass" : "bg-fail/12 text-fail"
-  const Icon = word === "new" ? PlusIcon : MinusIcon
-  return (
-    <>
-      <span
-        className={cn(
-          "inline-flex h-4 shrink-0 items-center rounded px-1 meta-size",
-          color,
-          room?.text,
-        )}
-      >
-        {word}
-      </span>
-      {room && (
-        <span
-          role="img"
-          aria-label={word}
-          title={word}
-          className={cn(
-            "hidden h-4 w-6 shrink-0 items-center justify-center rounded",
-            color,
-            room.icon,
-          )}
-        >
-          <Icon aria-hidden className="size-3" />
-        </span>
-      )}
-    </>
-  )
-}
 
 /**
  * The room that a quoted name row needs for its marks in words: the 40px
@@ -748,29 +733,39 @@ function quotedRoom(dot: boolean, file: ChangedFile) {
 /**
  * The "quoted name" mark: the words, or a 24px quote pill when the name
  * box of the row has no room for them (a container query, so the mark is
- * never cut). The mark is a 24px high button: a tap, a hover, or Enter on
- * focus opens its meaning.
+ * never cut). A hover or the focus shows its meaning. A press does what the
+ * rest of the row does.
  */
-function QuotedMark({ room }: { room: { text: string; icon: string } }) {
+function QuotedMark({
+  room,
+  onPress,
+}: {
+  room: { text: string; icon: string }
+  onPress: (event: React.MouseEvent<HTMLButtonElement>) => void
+}) {
+  const means = React.useId()
   return (
-    <Popover>
-      <PopoverTrigger
-        openOnHover
+    <Tooltip>
+      <TooltipTrigger
         delay={300}
         render={
           // The empty title hides the title of the row (the path), so a
-          // hover shows one tooltip: the popover.
+          // hover shows one tooltip.
           <button
             type="button"
+            data-slot="thread-panel-quoted"
             aria-label="quoted name"
+            aria-describedby={means}
             title=""
-            className="group/mark flex h-6 min-w-6 shrink-0 cursor-default items-center justify-center outline-none"
+            onClick={onPress}
+            className="group/mark relative flex h-6 min-w-6 shrink-0 cursor-default items-center justify-center outline-none"
           />
         }
       >
         <span
           className={cn(
-            "h-4 rounded bg-fail/12 px-1 meta-size leading-4 whitespace-nowrap text-fail group-focus-visible/mark:ring-2 group-focus-visible/mark:ring-ring/50",
+            "h-4 rounded px-1 meta-size leading-4 whitespace-nowrap group-focus-visible/mark:ring-2 group-focus-visible/mark:ring-ring/50",
+            QUIET_MARK,
             room.text,
           )}
         >
@@ -779,29 +774,31 @@ function QuotedMark({ room }: { room: { text: string; icon: string } }) {
         <span
           aria-hidden
           className={cn(
-            "hidden h-4 w-6 items-center justify-center rounded bg-fail/12 text-fail group-focus-visible/mark:ring-2 group-focus-visible/mark:ring-ring/50",
+            "hidden h-4 w-6 items-center justify-center rounded group-focus-visible/mark:ring-2 group-focus-visible/mark:ring-ring/50",
+            QUIET_MARK,
             room.icon,
           )}
         >
           <QuoteIcon className="size-3" />
         </span>
-      </PopoverTrigger>
-      <PopoverContent
-        fit
-        side="top"
-        aria-label="Quoted name"
-        className="max-w-[min(18rem,calc(100vw-2rem))]"
-      >
-        <p className="meta-size">
-          The name as git quotes it: it is not valid UTF-8, starts with a quote
-          or holds a control character.
-        </p>
-      </PopoverContent>
-    </Popover>
+      </TooltipTrigger>
+      <span id={means} hidden>
+        {QUOTED_MEANS}
+      </span>
+      <TooltipContent>{QUOTED_MEANS}</TooltipContent>
+    </Tooltip>
   )
 }
 
-function FileRow({ file, view }: { file: ChangedFile; view: ChangesView }) {
+function FileRow({
+  file,
+  view,
+  onReview,
+}: {
+  file: ChangedFile
+  view: ChangesView
+  onReview: (search: ReviewSearch) => void
+}) {
   // A quoted name is one piece: its quotes wrap the folder too.
   const { name, folder } = file.unreadable
     ? { name: file.path, folder: "" }
@@ -814,7 +811,7 @@ function FileRow({ file, view }: { file: ChangedFile; view: ChangesView }) {
   const shut = file.isDeleted || file.unreadable || file.unsearchable
   // "Open in" (desktop shell issue 17): in the shell, for a thread of this
   // Mac. The path is relative to the top of the repository. A click on the
-  // row stays free for the full-screen review.
+  // rest of the row opens the review at the file.
   const openPath = React.useContext(OpenPathContext)
   const dot = open && (
     <span
@@ -832,11 +829,25 @@ function FileRow({ file, view }: { file: ChangedFile; view: ChangesView }) {
       {file.isDeleted && <FileMark tone="fail" word="deleted" room={room} />}
     </>
   )
+  const review = (event: React.MouseEvent<HTMLButtonElement>) => {
+    // Safari gives a pressed button no focus, and the focus comes back here
+    // when the review closes.
+    event.currentTarget.focus()
+    onReview({ changes: view, file: file.path })
+  }
   return (
     <li
       title={open ? `${file.path} · not committed` : file.path}
-      className="group/file -mx-1.5 flex h-7 items-center gap-1.5 rounded-md px-1.5"
+      className="group/file relative -mx-1.5 flex h-7 items-center gap-1.5 rounded-md px-1.5 hover:bg-sidebar-accent/60 pointer-coarse:h-11"
     >
+      {/* Under the two buttons of the row, so no button holds a button. */}
+      <button
+        type="button"
+        data-slot="thread-panel-review-file"
+        aria-label={`Review ${file.path}`}
+        onClick={review}
+        className="absolute inset-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
+      />
       {file.unreadable ? (
         /* A quoted name has no folder. Its name box is a container, so the
            marks show whole or as pills (QUOTED_ROOM). The name is the only
@@ -846,7 +857,7 @@ function FileRow({ file, view }: { file: ChangedFile; view: ChangesView }) {
           <span className="min-w-0 truncate font-mono text-xs">{name}</span>
           {dot}
           <span data-slot="thread-panel-unreadable" className="contents">
-            {room && <QuotedMark room={room} />}
+            {room && <QuotedMark room={room} onPress={review} />}
           </span>
           {marks}
         </span>
@@ -873,31 +884,19 @@ function FileRow({ file, view }: { file: ChangedFile; view: ChangesView }) {
           <span className="ml-1.5 grow basis-7 truncate">{folder}</span>
         </span>
       )}
-      {file.binary || file.uncounted ? (
-        <span
-          data-slot={
-            file.unsearchable ? "thread-panel-unsearchable" : undefined
-          }
-          className="ml-auto shrink-0 meta-size text-muted-foreground"
-        >
-          {file.binary
-            ? "binary"
-            : file.unsearchable
-              ? "folder not readable"
-              : "not counted"}
-        </span>
-      ) : (
-        <Counts
-          added={file.added}
-          removed={file.removed}
-          className={cn(COUNTS, "ml-auto")}
-        />
-      )}
+      {/* It stands with nothing in it too, so the button after it keeps its
+          place at the end of the row. */}
+      <span
+        data-slot={file.unsearchable ? "thread-panel-unsearchable" : undefined}
+        className="ml-auto flex shrink-0 items-center"
+      >
+        <FileCounts says file={file} />
+      </span>
       {openPath !== null &&
         (shut ? (
           <span aria-hidden className="size-6 shrink-0" />
         ) : (
-          <span className="flex shrink-0 opacity-0 group-hover/file:opacity-100 focus-within:opacity-100">
+          <span className="relative flex shrink-0 opacity-0 group-hover/file:opacity-100 focus-within:opacity-100">
             <Button
               variant="ghost"
               size="icon-xs"
@@ -925,9 +924,10 @@ function ViewSwitch({
 }) {
   // Under 12rem (a 195px phone sheet) the switch is wider than the panel,
   // and a tap scrolled the sheet sideways to show the item. There the items
-  // take the desktop text size and a narrower pad.
+  // take the desktop text size and a narrower pad. On a touch screen an item
+  // takes taps in 44px: the room between the branch line and the first file.
   return (
-    <div className="@container mb-1.5 [&_[data-choice]]:@max-[12rem]:px-1 [&_[data-choice]]:@max-[12rem]:text-sm">
+    <div className="@container mb-1.5 [&_[data-choice]]:@max-[12rem]:px-1 [&_[data-choice]]:@max-[12rem]:text-sm [&_[data-choice]]:pointer-coarse:after:absolute [&_[data-choice]]:pointer-coarse:after:inset-x-0 [&_[data-choice]]:pointer-coarse:after:-top-3.25 [&_[data-choice]]:pointer-coarse:after:-bottom-2.25">
       <ChoiceControl
         label="Changes to show"
         value={view}
@@ -950,7 +950,7 @@ function ViewSwitch({
 }
 
 /** The warning mark of a read that failed. */
-function FailedMark() {
+export function FailedMark() {
   return (
     <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-attn" />
   )
@@ -993,7 +993,7 @@ function useLeftMs(at: number, offsetMs: number): number | null {
  * runner reads again at most `safetyMaxMs` (60s) later, so a far time from a
  * clock that jumped shows as 60s.
  */
-function RetryIn({ at, offsetMs }: { at: number; offsetMs: number }) {
+export function RetryIn({ at, offsetMs }: { at: number; offsetMs: number }) {
   const ms = useLeftMs(at, offsetMs)
   if (ms === null) return null
   const seconds = Math.min(60, Math.ceil(ms / 1000))
@@ -1184,7 +1184,10 @@ function PendingChanges({
         </div>
       ) : (
         [0, 1, 2].map((row) => (
-          <div key={row} className="flex h-7 items-center gap-1.5">
+          <div
+            key={row}
+            className="flex h-7 items-center gap-1.5 pointer-coarse:h-11"
+          >
             <Skeleton className="h-3 w-24" />
             <Skeleton className="h-3 w-14" />
             <Skeleton className="ml-auto h-3 w-10" />
@@ -1197,14 +1200,18 @@ function PendingChanges({
 
 function Changes({
   changes,
+  place,
   error,
   offsetMs,
   reviewUrl,
   step,
   stepPending,
   onStep,
+  onReview,
 }: {
   changes: PlaceChanges | "reading" | undefined | null
+  /** Where the thread works, for the branch until the first read. */
+  place: ThreadPlace | undefined
   /** Why the last read failed, or null when it succeeded. */
   error: ChangesError | null
   /** The clock of the runner less the clock of the page, in ms. */
@@ -1215,6 +1222,8 @@ function Changes({
   /** A step command is on its way. */
   stepPending: boolean
   onStep: (id: GitStepId) => void
+  /** Opens the review of the changes. */
+  onReview: (search: ReviewSearch) => void
 }) {
   const [picked, setPicked] = React.useState<ChangesView | null>(null)
   const panel = changesPanel(changes === null ? "reading" : changes, picked)
@@ -1222,7 +1231,8 @@ function Changes({
   const sum = list === null ? null : changesSum(list)
   const hasFiles = list !== null && list.files.length > 0
   const shown = step.kind === "step" ? step : null
-  const line = step.kind === "filtered" ? step.line : (shown?.waits ?? null)
+  const line = step.kind === "blocked" ? step.line : (shown?.waits ?? null)
+  const branch = branchLines(changes, place)
   const section = React.useRef<HTMLElement>(null)
   // Runs while the cause is still in the page, so focus never falls to the
   // body, and no focus trap moves it elsewhere first.
@@ -1265,6 +1275,7 @@ function Changes({
                     if (shown.waits === null && !stepPending) onStep(shown.id)
                   }}
                   className={cn(
+                    HEAD_TOUCH_AREA,
                     "-mr-1.5 inline-flex h-5 items-center rounded px-1.5 font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
                     (shown.waits !== null || stepPending) &&
                       "cursor-default opacity-50 hover:bg-transparent",
@@ -1273,13 +1284,33 @@ function Changes({
                   {shown.label}
                 </button>
               )}
+              {hasFiles && !panel.reading && (
+                <button
+                  type="button"
+                  data-slot="thread-panel-open-review"
+                  title="Review the changes"
+                  onClick={(event) => {
+                    event.currentTarget.focus()
+                    onReview({ changes: panel.view })
+                  }}
+                  className={cn(
+                    HEAD_TOUCH_AREA,
+                    "-mr-1.5 inline-flex h-5 shrink-0 items-center rounded px-1.5 font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                  )}
+                >
+                  Review
+                </button>
+              )}
               {reviewUrl !== null && (
                 <a
                   href={reviewUrl}
                   target="_blank"
                   rel="noreferrer"
                   data-slot="thread-panel-review"
-                  className="-mr-1.5 inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 font-medium whitespace-nowrap text-foreground hover:bg-muted"
+                  className={cn(
+                    HEAD_TOUCH_AREA,
+                    "-mr-1.5 inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 font-medium whitespace-nowrap text-foreground hover:bg-muted",
+                  )}
                 >
                   Open PR
                   <ExternalLinkIcon className="size-3" />
@@ -1291,6 +1322,7 @@ function Changes({
       >
         Changes
       </SectionLabel>
+      {branch !== null && <PanelBranch {...branch} />}
       {line !== null && (
         <p
           data-slot="thread-panel-git-line"
@@ -1343,6 +1375,7 @@ function Changes({
                   key={`${file.unreadable ? "u:" : "p:"}${file.path}`}
                   file={file}
                   view={panel.view}
+                  onReview={onReview}
                 />
               ))}
             </ul>
@@ -1371,8 +1404,9 @@ function GitChanges({
   threadId,
   session,
   openPullRequest,
+  github,
   mergedHeads,
-  branch,
+  threadPlace,
   offsetMs,
   reviewUrl,
 }: {
@@ -1380,8 +1414,11 @@ function GitChanges({
   threadId: string
   session: ThreadLog["state"]
   openPullRequest: boolean
+  /** The sign-in of `gh` on the machine of the thread. */
+  github: GithubSignIn | "unknown"
   mergedHeads: readonly string[]
-  branch: string | null
+  /** Where the thread works, as its start or its summary says. */
+  threadPlace: ThreadPlace | undefined
   /** The clock of the runner less the clock of the page, in ms. */
   offsetMs: number
   reviewUrl: string | null
@@ -1389,12 +1426,18 @@ function GitChanges({
   // null until the first session frame, undefined for a non-git folder.
   const changes = session === null ? null : session.changes
   const busy = session?.state === "running" || session?.state === "waiting"
-  const found = gitStep(changes, { busy, openPullRequest, mergedHeads })
+  const found = gitStep(changes, {
+    busy,
+    openPullRequest,
+    github,
+    mergedHeads,
+  })
   const foundAt = found.kind === "step" ? `${found.id} ${found.head}` : null
   // The step that went: it stays off until the next changes frame moves the
   // step or the head, so a second press sends nothing stale.
   const [sentAt, setSentAt] = React.useState<string | null>(null)
   const holding = sentAt !== null && sentAt === foundAt
+  const { open: onReview } = useReviewRoute(threadId)
   const [dialog, setDialog] = React.useState<"commit" | "pr" | null>(null)
   const [pushing, setPushing] = React.useState(false)
   const [failure, setFailure] = React.useState<string | null>(null)
@@ -1451,12 +1494,14 @@ function GitChanges({
     <>
       <Changes
         changes={changes}
+        place={threadPlace}
         error={session?.changesError ?? null}
         offsetMs={offsetMs}
         reviewUrl={reviewUrl}
         step={found}
         stepPending={pushing || holding}
         onStep={onStep}
+        onReview={onReview}
       />
       {failure !== null && (
         <p role="alert" className="-mt-3 text-xs wrap-anywhere text-fail">
@@ -1483,7 +1528,7 @@ function GitChanges({
             thread={threadId}
             head={place.head}
             base={place.branch?.base ?? null}
-            branch={place.current ?? branch}
+            branch={place.current ?? threadPlace?.branch ?? null}
             draft={session?.gitDraft}
             waits={waits}
             send={send}
@@ -1505,7 +1550,8 @@ function childAge(child: ThreadRow, now: number): string {
   if (isQuiet(child)) return "Quiet"
   const works = child.state === "running" || child.state === "waiting"
   const at = (works ? child.stateSince : undefined) ?? restedAt(child)
-  return at === null ? "" : shortAge(now - at)
+  if (at === null) return ""
+  return works ? shortAge(now - at) : restAge(now - at)
 }
 
 /**
@@ -1517,12 +1563,15 @@ function childAge(child: ThreadRow, now: number): string {
 function ChildThreads({
   threads,
   model,
+  models,
   now,
   onStop,
   stopping,
 }: {
   threads: readonly ThreadRow[]
   model: string | null
+  /** The models of the agent of this thread, with their names. */
+  models: ModelChoices
   now: number
   onStop: (child: ThreadRow, turn: string) => void
   /** The id of the child whose stop is on its way, or null. */
@@ -1534,6 +1583,7 @@ function ChildThreads({
       <SectionLabel count={threads.length}>Child threads</SectionLabel>
       {threads.map((child) => {
         const turn = childStopTurn(child)
+        const state = childStateOf(child)
         return (
           <div
             key={child.id}
@@ -1547,13 +1597,11 @@ function ChildThreads({
               className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             >
               <span className="inline-flex w-4 shrink-0 justify-center">
-                <ChildMark state={child.state} />
+                <ChildMark state={state} />
               </span>
               <span className="min-w-0 flex-1 truncate">
-                {child.title ?? "New thread"}
-                <span className="sr-only">
-                  , {childStateWords[child.state]}
-                </span>
+                {titleOf(child)}
+                <span className="sr-only">, {childStateWords[state]}</span>
               </span>
               <span
                 className={cn(
@@ -1564,7 +1612,12 @@ function ChildThreads({
               >
                 {child.model !== model && (
                   <span className="rounded bg-muted px-1 text-muted-foreground">
-                    {modelLabelOf(child.model)}
+                    {/* The default of a child can differ: its own folder
+                        and its own agent decide it. */}
+                    {modelNameIn(
+                      child.model === "" ? NO_MODELS : models,
+                      child.model,
+                    )}
                   </span>
                 )}
                 {childAge(child, now)}
@@ -1575,7 +1628,7 @@ function ChildThreads({
                 variant="ghost"
                 size="xs"
                 className="mr-0.5 shrink-0"
-                aria-label={`Stop ${child.title ?? "New thread"}`}
+                aria-label={`Stop ${titleOf(child)}`}
                 disabled={stopping !== null}
                 onClick={() => onStop(child, turn)}
               >
@@ -1814,20 +1867,25 @@ function Detail({
   )
 }
 
+type ModelChoices = readonly { value: string; label: string }[]
+
+const NO_MODELS: ModelChoices = []
+
 function Details({
   log,
   spentOfSummary,
   place,
-  branch,
   model,
+  models,
   folder,
 }: {
   log: ThreadLog
   /** The `spent` of the summary of the thread, when its source gives one. */
   spentOfSummary: ThreadSpent | undefined
   place: string
-  branch: string | undefined
   model: string | null
+  /** The models of the agent, with the names that the composer shows. */
+  models: ModelChoices
   /** The "Show folder" of a thread with no folder, or null. */
   folder: React.ReactNode
 }) {
@@ -1837,8 +1895,9 @@ function Details({
     [spentOfSummary, log.entries, tail],
   )
   const context = React.useMemo(
-    () => contextUse(log.entries, model),
-    [log.entries, model],
+    () =>
+      contextUse(log.entries, model === null ? null : modelIdOf(models, model)),
+    [log.entries, model, models],
   )
   return (
     <section
@@ -1849,12 +1908,9 @@ function Details({
       <SectionLabel>Details</SectionLabel>
       <dl>
         <Detail label="Runs on">{place}</Detail>
-        {branch !== undefined && (
-          <Detail label="Branch" className="font-mono meta-size font-normal">
-            {branch}
-          </Detail>
+        {model !== null && (
+          <Detail label="Model">{modelNameIn(models, model)}</Detail>
         )}
-        {model !== null && <Detail label="Model">{modelLabelOf(model)}</Detail>}
         {/* A tail (thread protocol 5.13) holds only the last turns. With
             no `spent` in the summary, the row waits for the page that
             reaches `seq` 1. */}
@@ -1946,17 +2002,21 @@ function FolderDetail({
 // --- The panel ----------------------------------------------------------------
 
 /**
- * Why a thread has no pull request yet: the GitHub sign-in of the runner
- * first (tools for threads spec 5.9), then its open card and its state.
+ * Why a thread has no pull request yet: a repository that can never have
+ * one, then the GitHub sign-in of the runner (tools for threads spec 5.9),
+ * then its open card and its state.
  */
 function noPullRequestWhy(
   log: ThreadLog,
   turns: readonly ThreadTurn[],
   info: SourceInfo | null,
-  hasGitStep: boolean,
+  github: GithubSignIn | "unknown",
+  step: GitStep,
   machineKey: string,
-) {
-  const github = info === null ? "unknown" : githubSignInOf(info)
+): string | null {
+  const changes = log.state?.changes
+  if (typeof changes === "object" && changes.offGithub === true)
+    return "Pull requests need an origin remote on github.com, such as git@github.com:owner/name.git."
   const machine = ownMachine(info?.name, machineKey).inline
   if (github === "signed_out")
     return `Sign in to GitHub with gh auth login on ${machine}.`
@@ -1969,12 +2029,39 @@ function noPullRequestWhy(
     case "waiting":
       return "Waits for you in the thread."
     case "working":
-      return "It opens one when the work is done."
+      return "The agent opens one when the work is done."
     default:
-      // The owner's git step of the Changes head leads to one.
-      return hasGitStep
-        ? "Commit, push and open one under Changes."
-        : "Nothing to ship."
+      // Before the first read, nobody knows what is left to ship.
+      if (log.state === null || changes === "reading")
+        return log.state?.changesError === undefined
+          ? null
+          : "Could not read the changes."
+      return shipWhy(step)
+  }
+}
+
+/** The way from the owner's git step of the Changes head to a pull request. */
+function shipWhy(step: GitStep): string {
+  if (step.kind === "none") return "Nothing to ship."
+  if (step.kind === "step") {
+    switch (step.id) {
+      case "git-commit":
+        return "Commit, push and open one under Changes."
+      case "git-push":
+        return "Push and open one under Changes."
+      case "pr-create":
+        return "Open one under Changes."
+    }
+  }
+  switch (step.by) {
+    case "operation":
+      return "Finish the work in progress from a terminal first."
+    case "filtered":
+      return "Commit from a terminal, then push and open one under Changes."
+    case "unborn":
+      return "This branch has no commit yet."
+    default:
+      return "Make a branch for the work first."
   }
 }
 
@@ -2030,6 +2117,7 @@ export function ThreadPanelSide({
         side="right"
         width={width}
         min={PANEL.min}
+        maxAt={() => PANEL.max}
         measure={() => box.current?.offsetWidth ?? width}
         onDrag={(next) => {
           const row = box.current?.parentElement?.clientWidth ?? 0
@@ -2349,6 +2437,7 @@ export function ThreadPanel({
     typeof optionModel?.value === "string"
       ? optionModel.value
       : (start?.model ?? summary?.model ?? null)
+  const models = optionModel?.choices ?? NO_MODELS
   const runner = start?.runner ?? summary?.runner
   const place =
     runner !== undefined && info !== null && runner === info.id
@@ -2360,6 +2449,18 @@ export function ThreadPanel({
     reviewPr === null
       ? null
       : pullRequestUrl(reviewPr.pr.repository ?? repository, reviewPr.pr.number)
+
+  const github = info === null ? "unknown" : githubSignInOf(info)
+  // A thread in no repository has nothing to ship. Before the first frame,
+  // a place with no folder is one already, so nothing shows and then goes.
+  const threadPlace = start?.place ?? summary?.place
+  const noGit =
+    threadPlace !== undefined &&
+    threadPlace.repository === undefined &&
+    (log.state === null
+      ? threadPlace.folder === undefined
+      : log.state.changes === undefined)
+  const showsGit = !noGit || panel.count > 0
 
   return (
     <aside
@@ -2376,45 +2477,53 @@ export function ThreadPanel({
           "-mx-4 -mt-1 w-auto overflow-visible border-l-0 bg-transparent pb-0 text-sm",
       )}
     >
-      <PullRequests
-        panel={panel}
-        onPick={setPicked}
-        repository={repository}
-        now={now}
-        onCommand={send}
-        canStop={turn !== null && log.state?.can.cancel === true}
-        pending={pending}
-        why={noPullRequestWhy(
-          log,
-          turns,
-          info,
-          gitStep(log.state?.changes, {
-            busy: false,
-            openPullRequest: panel.items.length > 0,
-            mergedHeads,
-          }).kind === "step",
-          machineKey,
-        )}
-      />
+      {showsGit && (
+        <PullRequests
+          panel={panel}
+          onPick={setPicked}
+          repository={repository}
+          now={now}
+          onCommand={send}
+          canStop={turn !== null && log.state?.can.cancel === true}
+          pending={pending}
+          why={noPullRequestWhy(
+            log,
+            turns,
+            info,
+            github,
+            gitStep(log.state?.changes, {
+              busy: false,
+              openPullRequest: panel.items.length > 0,
+              github,
+              mergedHeads,
+            }),
+            machineKey,
+          )}
+        />
+      )}
       {failure !== null && (
         <p role="alert" className="-mt-3 text-xs wrap-anywhere text-fail">
           {failure}
         </p>
       )}
-      <GitChanges
-        key={threadId}
-        client={client}
-        threadId={threadId}
-        session={log.state}
-        openPullRequest={panel.items.length > 0}
-        mergedHeads={mergedHeads}
-        branch={start?.place.branch ?? summary?.place.branch ?? null}
-        offsetMs={log.clockOffsetMs}
-        reviewUrl={reviewUrl}
-      />
+      {showsGit && (
+        <GitChanges
+          key={threadId}
+          client={client}
+          threadId={threadId}
+          session={log.state}
+          openPullRequest={panel.items.length > 0}
+          github={github}
+          mergedHeads={mergedHeads}
+          threadPlace={threadPlace}
+          offsetMs={log.clockOffsetMs}
+          reviewUrl={reviewUrl}
+        />
+      )}
       <ChildThreads
         threads={children}
         model={model}
+        models={models}
         now={now}
         onStop={stopChild}
         stopping={stopping}
@@ -2446,8 +2555,8 @@ export function ThreadPanel({
         log={log}
         spentOfSummary={summary?.spent}
         place={place}
-        branch={start?.place.branch ?? summary?.place.branch}
         model={model}
+        models={models}
         folder={
           <FolderDetail
             client={client}

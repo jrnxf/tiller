@@ -9,6 +9,7 @@ import {
   type ChildChatMessage,
   type ThreadRow,
 } from "@jrnxf/tiller/chat/client"
+import { plainTitle } from "@jrnxf/tiller/chat/protocol"
 import { Link } from "@tanstack/react-router"
 import { ArrowUpRightIcon, ChevronDownIcon, GitForkIcon } from "lucide-react"
 import * as React from "react"
@@ -41,7 +42,7 @@ export function ChildChatCard({
   const [open, setOpen] = React.useState(false)
   const last = chat.messages.at(-1)
   if (last === undefined) return null
-  const title = summary?.title ?? chat.title ?? "A child thread"
+  const title = plainTitle(summary?.title ?? chat.title) ?? "A child thread"
   // Only the newest chat of a child says that it works: an older card holds
   // what was said then.
   const live =
@@ -49,7 +50,8 @@ export function ChildChatCard({
     (summary?.state === "running" || summary?.state === "waiting")
   const failed =
     !live &&
-    chat.messages.findLast((message) => message.by === "child")?.failed === true
+    chat.messages.findLast((message) => message.by === "child")?.end ===
+      "failed"
   return (
     <Collapsible
       data-slot="child-chat"
@@ -106,7 +108,7 @@ export function ChildChatCard({
                 open && "opacity-0",
               )}
             >
-              <Preview message={last} />
+              <Preview message={last} live={live} />
             </span>
             <span
               aria-hidden={!open}
@@ -156,13 +158,29 @@ export function ChildChatCard({
   )
 }
 
-/** The last message on one line, with no Markdown marks. */
-function Preview({ message }: { message: ChildChatMessage }) {
+/** The word before a message that ended a turn with no success. */
+function endWordOf({ end }: ChildChatMessage): string | null {
+  if (end === "failed") return "Failed"
+  return end === "stopped" ? "Stopped" : null
+}
+
+/**
+ * The last message on one line, with no Markdown marks. A child that runs
+ * again shows no end word: "Stopped." beside its live dot said both.
+ */
+function Preview({
+  message,
+  live,
+}: {
+  message: ChildChatMessage
+  live: boolean
+}) {
   const text = React.useMemo(() => plainText(message.text), [message.text])
+  const endWord = live ? null : endWordOf(message)
   return (
     <>
-      {message.failed && (
-        <span className="font-medium text-foreground">Failed. </span>
+      {endWord !== null && (
+        <span className="font-medium text-foreground">{endWord}. </span>
       )}
       {message.by === "parent" && "Parent: "}
       {text}
@@ -236,6 +254,7 @@ function Bubble({
   arrives: boolean
 }) {
   const child = message.by === "child"
+  const endWord = endWordOf(message)
   return (
     <div
       role="listitem"
@@ -255,10 +274,10 @@ function Bubble({
       )}
     >
       <span className="sr-only">{speakers[message.by]}: </span>
-      {message.failed && <span className="font-medium">Failed. </span>}
+      {endWord !== null && <span className="font-medium">{endWord}. </span>}
       <MarkdownText
         text={message.text}
-        className="[&_ol]:my-2 [&_p]:my-2 [&_pre]:my-2 [&_ul]:my-2"
+        className="[&_figure]:my-2 [&_ol]:my-2 [&_p]:my-2 [&_pre]:my-2 [&_ul]:my-2"
       />
     </div>
   )

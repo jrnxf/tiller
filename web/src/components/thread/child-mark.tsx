@@ -1,12 +1,11 @@
+import { wasStopped, type ThreadRow } from "@jrnxf/tiller/chat/client"
 // The live state mark of a child thread (tools for threads spec 5.6 and
 // 5.7), from the summary of the child. The child rows of the panel, the
 // child card and the wait line of a turn share it, so one state looks the
 // same in each place.
-import { CheckIcon, CircleXIcon, MinusIcon } from "lucide-react"
+import { CheckIcon, CircleStopIcon, CircleXIcon, MinusIcon } from "lucide-react"
 
 import { cn } from "@/lib/utils"
-
-import type { ThreadRow } from "@jrnxf/tiller/chat/client"
 
 /** The dashed ring of a thing that runs, as the state pill draws it. */
 function Ring({ className }: { className?: string }) {
@@ -21,17 +20,32 @@ function Ring({ className }: { className?: string }) {
   )
 }
 
+/** The state of a child as its marks and words say it. */
+export type ChildState = ThreadRow["state"] | "stopped"
+
+/** The owner stopped its last turn: it rests, and it is no success. */
+export function childStateOf(child: ThreadRow): ChildState {
+  return child.state === "idle" && wasStopped(child.lastResult)
+    ? "stopped"
+    : child.state
+}
+
 /**
- * The mark of a child: live, waits on the owner, failed or done. A child
+ * The mark of a child: live, waits on the owner, failed, stopped or done. A child
  * that the list does not hold yet (`null`) gets the live ring: its start
  * call just made it.
  */
-export function ChildMark({ state }: { state: ThreadRow["state"] | null }) {
+export function ChildMark({ state }: { state: ChildState | null }) {
   if (state === null || state === "running")
     return <Ring className="text-live" />
   if (state === "waiting") return <Ring className="text-attn" />
   if (state === "failed") {
     return <CircleXIcon aria-hidden className="size-3.5 text-fail" />
+  }
+  if (state === "stopped") {
+    return (
+      <CircleStopIcon aria-hidden className="size-3.5 text-muted-foreground" />
+    )
   }
   // An ended thread is not a success: a neutral mark, not the green check.
   if (state === "ended") {
@@ -41,10 +55,11 @@ export function ChildMark({ state }: { state: ThreadRow["state"] | null }) {
 }
 
 /** The words of the state of a child, for a screen reader. */
-export const childStateWords: Record<ThreadRow["state"], string> = {
+export const childStateWords: Record<ChildState, string> = {
   running: "runs",
   waiting: "waits on you",
   failed: "failed",
+  stopped: "stopped",
   idle: "done",
   ended: "ended",
 }

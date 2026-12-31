@@ -45,6 +45,10 @@ function setup() {
     folder,
     access: openAccess({ rows: store.access }),
     handle: () => Promise.resolve(new Response()),
+    folders: {
+      on: () => false,
+      add: () => Promise.resolve({ refused: "stopped" }),
+    },
     push: () => new Response(),
     ca: [mine.cert],
   })

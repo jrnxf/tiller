@@ -196,6 +196,37 @@ test("a stop of the turn ends its subagent as stopped", () => {
   expect(subagents?.list[0]).toMatchObject({ endedAt: 2_000, end: "stopped" })
 })
 
+// Bug: the runner writes the end of a cut turn at its next start, so the
+// Timeline showed 10h of work for a subagent that a stop cut after 3s.
+test("a subagent of a cut turn ends when the runner stopped, not when it started again", () => {
+  const night = 36_000_000
+  const endOf = (stop: { stoppedAt?: number }) => {
+    const log = turnOf([
+      agentStart(1, "a"),
+      agentInput(1, "a"),
+      { ...agentStart(2, "nested"), parentToolUseId: "a" } as Entry["event"],
+      { type: "steer.drop", id: "s1" },
+      {
+        type: "result",
+        status: "error",
+        subtype: "runner_restart_resume",
+        terminalReason: "runner_restart",
+        ...stop,
+      },
+    ]).map((entry, index) => (index < 3 ? entry : { ...entry, at: night }))
+    const { subagents, lastResult } = summaryFactsOf(log)
+    // The bar of the thread ends with its turn.
+    expect(lastResult).toMatchObject({
+      at: night,
+      cutAt: subagents?.list[0]?.endedAt,
+    })
+    return subagents?.list[0]
+  }
+  // After a crash the last work counts, here an entry of the subagent.
+  expect(endOf({})).toMatchObject({ endedAt: 3_000, end: "stopped" })
+  expect(endOf({ stoppedAt: 7_000 })).toMatchObject({ endedAt: 7_000 })
+})
+
 // Bug: a long thread makes each message of the list grow with no limit.
 test("the list holds the newest subagents, and the total counts each one", () => {
   const { subagents } = summaryFactsOf(
@@ -208,4 +239,41 @@ test("the list holds the newest subagents, and the total counts each one", () =>
   expect(subagents?.total).toBe(SUBAGENTS_MAX + 1)
   expect(subagents?.list).toHaveLength(SUBAGENTS_MAX)
   expect(subagents?.list[0]?.id).toBe("call-1")
+})
+
+// Bug: Claude wrote two commands in one message and ran the first one. The
+// row of the list named the second one, which only waited.
+test("the row names the command that runs, not the one that waits", () => {
+  const input = (step: number, command: string): Entry["event"] => ({
+    type: "tool.input",
+    step,
+    toolName: "Bash",
+    toolUseId: `call-${step}`,
+    input: { command },
+  })
+  const start = (step: number): Entry["event"] => ({
+    type: "tool.start",
+    step,
+    toolUseId: `call-${step}`,
+  })
+  const result = (step: number): Entry["event"] => ({
+    type: "tool.result",
+    step,
+    toolUseId: `call-${step}`,
+    isError: false,
+    output: "",
+  })
+  const named = (events: Entry["event"][]) => {
+    const { latestEvent } = summaryFactsOf(turnOf(events))
+    return latestEvent?.kind === "tool" ? latestEvent.arg : null
+  }
+  const both = [input(1, "make shop"), start(1), input(2, "make links")]
+  expect(named(both)).toBe("make shop")
+  expect(named([...both, result(1), start(2)])).toBe("make links")
+  // Both run, and the newer one ends first.
+  expect(named([...both, start(2), result(2)])).toBe("make shop")
+  // An agent with no `tool.start` names each call at its input.
+  expect(named([input(1, "make shop"), input(2, "make links")])).toBe(
+    "make links",
+  )
 })

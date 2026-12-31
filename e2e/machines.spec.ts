@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test"
 
 import { startDoorRunner, textStep, type DoorRunner } from "./support/door"
+import { savedIds } from "./support/saved"
 
 let home: DoorRunner
 let other: DoorRunner
@@ -60,6 +61,9 @@ test("each message reaches its own machine, and a removed one forgets this devic
   await expect(state).toHaveText("Done")
   await send(page, "For the home")
   await expect.poll(() => arrived(home, here)).toHaveLength(2)
+  // The page can write to a thread of a machine that is off only when it has
+  // the copy of that thread. It reads the copy some time after the add.
+  await expect.poll(() => savedIds(page, "threads")).toContain(there)
 
   await other.request("PATCH", "/v1/door", { on: false })
   await page.goto(`${home.url}/threads/${there}`)

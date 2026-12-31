@@ -129,19 +129,25 @@ test("a note near its limit looks half full", () => {
   expect(noteSize("é".repeat(2048))).toBe("4 KB of 4 KB")
 })
 
-test("the next times of one day all name the day, and those of three days none", () => {
+// The bug: three times at midnight showed only their days, beside a rule that
+// says "every 24 hours" and never the hour.
+test("the next times say the clock time unless the words of the rule do", () => {
+  const chips = (times: number[], rule: string) =>
+    nextChips(times, ZONE, NOW, rule).map(({ text }) => text)
   const hours = ["12", "14", "16"].map((hour) => at(`2026-12-25T${hour}:00:00`))
-  expect(nextChips(hours, ZONE, NOW).map(({ text }) => text)).toEqual([
+  expect(chips(hours, "On the hour, every 2 hours")).toEqual([
     "Today, 12:00 PM",
     "2:00 PM",
     "4:00 PM",
   ])
-  const days = ["26", "27", "28"].map((day) => at(`2026-12-${day}T09:00:00`))
-  expect(nextChips(days, ZONE, NOW).map(({ text }) => text)).toEqual([
-    "Tomorrow, 9:00 AM",
-    "Sun, Dec 27",
-    "Mon, Dec 28",
+  const days = ["26", "27"].map((day) => at(`2026-12-${day}T00:00:00`))
+  expect(chips(days, "At 12:00 AM")).toEqual(["Tomorrow", "Sun, Dec 27"])
+  expect(chips(days, "On the hour, every 24 hours")).toEqual([
+    "Tomorrow, 12:00 AM",
+    "Sun, Dec 27, 12:00 AM",
   ])
+  const nights = ["26", "27"].map((day) => at(`2026-12-${day}T02:30:00`))
+  expect(chips(nights, "At 12:30 AM")[0]).toBe("Tomorrow, 2:30 AM")
 })
 
 test("Run now waits for its row, also when it joins an older one", () => {

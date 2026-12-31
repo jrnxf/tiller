@@ -34,6 +34,7 @@ import {
 } from "@/components/row-fields"
 import { ShownText } from "@/components/shown-text"
 import { Button } from "@/components/ui/button"
+import { OPEN_ROW } from "@/lib/shortcut"
 import { defaultSets, togglePin, type RowLayout } from "@/lib/sidebar-rows"
 import { cn } from "@/lib/utils"
 
@@ -279,6 +280,7 @@ export const ThinRow = React.memo(function ThinRow({
         data-holds={holds || undefined}
         data-muted={muted || undefined}
         aria-current={selected ? "page" : undefined}
+        {...{ [OPEN_ROW]: selected || undefined }}
         title={muted ? "The last state the runner gave" : undefined}
         className={cn(
           "col-span-full row-start-1 grid min-w-0 grid-cols-subgrid rounded-md text-xs text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-muted:opacity-70",
@@ -607,6 +609,7 @@ export const NeedCard = React.memo(function NeedCard({
       onClick={onNavigate}
       data-slot="need-card-link"
       aria-current={selected ? "page" : undefined}
+      {...{ [OPEN_ROW]: selected || undefined }}
       // The link covers the card. The buttons sit over it.
       className="min-w-0 flex-1 truncate rounded-sm text-sm font-medium text-sidebar-title-new outline-none before:absolute before:inset-0 before:rounded-lg focus-visible:before:ring-3 focus-visible:before:ring-ring/50"
     >
@@ -655,7 +658,7 @@ type CardActionProps = {
   onOpen: () => void
 }
 
-/** The answers of an approval or a question, and Open. */
+/** The actions of a card, with Open at the end. */
 function CardActions({ thread, owner, onOpen }: CardActionProps) {
   const commands = useRowCommands(thread, owner, onOpen)
   return (

@@ -100,6 +100,7 @@
   --color-background: var(--background);
   /* State tokens: pass (green), live (blue, running), attention (yellow), link, selected row. */
   --color-pass: var(--pass);
+  --color-pass-soft: var(--pass-soft);
   --color-pass-fill: var(--pass-fill);
   --color-live: var(--live);
   --color-live-dot: var(--live-dot);
@@ -110,6 +111,7 @@
   --color-tool: var(--tool);
   --color-track: var(--track);
   --color-attn-soft: var(--attn-soft);
+  --color-search-mark: var(--search-mark);
   --color-link: var(--link);
   --color-selected: var(--selected);
   --color-merged: var(--merged);
@@ -120,6 +122,7 @@
   --color-page: var(--page);
   --color-soft-foreground: var(--soft-fg);
   --color-fail: var(--fail);
+  --color-fail-soft: var(--fail-soft);
   --color-fg7: var(--fg7);
   --color-fg10: var(--fg10);
   --color-seg-on: var(--seg-on);
@@ -258,8 +261,16 @@
   --attn: oklch(0.52 0.11 80);
   --attn-dot: oklch(0.78 0.16 88);
   --attn-soft: oklch(0.85 0.15 92 / 0.22);
-  --pass: oklch(0.56 0.12 155);
-  --fail: oklch(0.55 0.21 27);
+  /* Behind the words that a search found, in both themes. */
+  --search-mark: oklch(0.85 0.15 92 / 0.4);
+  /* Text in both keeps a contrast of 4.5 on each surface, also on the open
+     row of a sidebar. A mark has its own solid fill, so a row under it does
+     not change the contrast. The fill follows the text and the page of each
+     theme. */
+  --pass: oklch(0.5 0.12 155);
+  --pass-soft: color-mix(in oklab, var(--pass) 12%, var(--bg));
+  --fail: oklch(0.49 0.2 27);
+  --fail-soft: color-mix(in oklab, var(--fail) 12%, var(--bg));
   /* The foreground at 7% and 10%: quiet fills and rules. */
   --fg7: oklch(0.145 0 0 / 0.07);
   --fg10: oklch(0.145 0 0 / 0.1);
@@ -442,6 +453,12 @@
     font-feature-settings: "ss01", "cv11";
     overflow-x: hidden;
   }
+  /* The boxes of the shell scroll, and the page does not. A popover whose
+     anchor scrolled far away would make the page as tall. The sign-in page
+     and the "No machine" page have no shell, and they scroll. */
+  body:has(> #root > [data-slot="shell"]) {
+    overflow: hidden;
+  }
   ::selection {
     background: color-mix(in oklch, var(--foreground) 16%, transparent);
   }
@@ -449,6 +466,22 @@
 
 @utility num {
   font-variant-numeric: tabular-nums;
+}
+
+/* The start of a path in a monospace line, before the 8 characters at its end
+   that stay (GrantFolder). It takes a whole number of characters: a part of
+   one after the dots reads as a space. */
+@utility path-start {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: calc(round(down, 100% - 8ch, 1ch) + 0.1ch);
+}
+
+/* Behind an image with no background in the full view, which is dark in both
+   themes: middle greys, so dark lines and white lines both show. */
+@utility bg-checker {
+  background: repeating-conic-gradient(#9e9e9e 0% 25%, #adadad 0% 50%) 0 0 /
+    16px 16px;
 }
 
 /* The colored tag of an agent (app shape issue 08). The element sets
@@ -1049,6 +1082,83 @@
   [data-slot="main"]
   header:has([data-slot="hidden-sidebar-bar"]) {
   padding-left: 88px;
+}
+
+/* The last file of the review fills the view with the end under it (6rem),
+   so its header can reach the top as each other one can. */
+[data-slot="review-files"] {
+  container-type: size;
+}
+[data-slot="review-file"][data-last] {
+  min-height: calc(100cqh - 6rem);
+}
+
+/* The motion of the review (review screen spec 3.10). `data-slides` is on
+   only after a press of the pointer: a key moves nothing. Each one is a
+   transition, so a second press turns it back from where it is. */
+[data-slot="review"][data-slides] [data-slot="review-rail"] {
+  transition:
+    translate 200ms var(--ease-out-strong),
+    opacity 200ms var(--ease-out-strong);
+}
+/* The home bar of a phone. The open composer keeps its own room for it. */
+[data-slot="review-dock-row"][data-narrow] {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+[data-slot="review-bar"] {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+[data-slot="review-dock"][data-slides] [data-slot="review-dock-composer"] {
+  transition:
+    translate 180ms var(--ease-out-strong),
+    opacity 180ms var(--ease-out-strong);
+  @starting-style {
+    translate: 0 8px;
+    opacity: 0;
+  }
+}
+[data-slot="review-file"][data-slides] [data-slot="review-fold"] {
+  transition: grid-template-rows 200ms var(--ease-out-strong);
+}
+[data-slot="review-file"][data-slides] [data-slot="review-chevron"] {
+  transition: rotate 200ms var(--ease-out-strong);
+}
+[data-slot="review-file"]:not([data-pressed]) [data-slot="review-tick"] {
+  transition: none;
+}
+[data-slot="review-file"][data-pressed]
+  [data-slot="review-tick"]
+  [data-slot="checkbox-indicator"] {
+  transition:
+    opacity 150ms var(--ease-out-strong),
+    scale 150ms var(--ease-out-strong);
+}
+[data-slot="review-tick"]
+  [data-slot="checkbox-indicator"]:is(
+    [data-starting-style],
+    [data-ending-style]
+  ) {
+  opacity: 0;
+  scale: 0.95;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="review-tick"]
+    [data-slot="checkbox-indicator"]:is(
+      [data-starting-style],
+      [data-ending-style]
+    ) {
+    scale: none;
+  }
+  [data-slot="review"][data-slides] [data-slot="review-rail"] {
+    transition: opacity 200ms var(--ease-out-strong);
+  }
+  [data-slot="review-dock"][data-slides] [data-slot="review-dock-composer"] {
+    transition: opacity 180ms var(--ease-out-strong);
+  }
+  [data-slot="review-file"][data-slides]
+    :is([data-slot="review-fold"], [data-slot="review-chevron"]) {
+    transition: none;
+  }
 }
 
 /* The full list (desktop shell spec 5.8 and 5.9, issue 06). The sidebar of

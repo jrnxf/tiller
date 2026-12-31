@@ -5,6 +5,7 @@
 import {
   limitHolds,
   needsYouCaseOf,
+  plainTitle,
   pullRequestStatus,
   summaryFactsOf,
   summaryTurnFailed,
@@ -18,9 +19,12 @@ import {
   type SessionState,
   type SummaryCardAnswer,
   type TextPart,
+  type ThreadGitWork,
 } from "../protocol"
 import { formatDuration } from "./duration"
-import { openCardOf, partsAt, type OpenCard } from "./open-card"
+import { finishOf } from "./finish"
+import { resetLabel } from "./local-time"
+import { openCardOf, type OpenCard } from "./open-card"
 
 // --- The pull request view model --------------------------------------------
 // The shape is on the wire now: the summary of a thread carries it
@@ -41,7 +45,10 @@ export { limitHolds, pullRequestStatus }
 export type { CardAnswer, LastResult, LimitStop }
 
 /** What `ownerOf` reads of the last result: no turn and no time. */
-export type OwnerResult = Pick<LastResult, "status" | "subtype" | "cancelled">
+export type OwnerResult = Pick<
+  LastResult,
+  "status" | "subtype" | "cancelled" | "cause"
+>
 
 /**
  * What `ownerOf` reads. Each field but the state is optional: a row with no
@@ -61,6 +68,8 @@ export type OwnerInput = {
   lastCardAnswer?: SummaryCardAnswer | null
   /** The pull requests of the thread. A closed or merged one is left out. */
   pullRequests?: readonly PullRequestView[]
+  /** What the thread left in its folder. Absent: nobody knows. */
+  gitWork?: ThreadGitWork
   /**
    * The time now, in ms, for the time of a running check and the end of a
    * limit. Absent: no time, and a limit holds.
@@ -90,15 +99,11 @@ export type OwnerCase =
   | "failed-check"
   | "ready"
   | "ci"
+  | "landed"
   | "done"
 
 /** A command of the thread that an action sends, with no id and no thread. */
 export type OwnerCommand =
-  | {
-      type: "approval.answer"
-      approval: string
-      answer: "approve" | "deny" | { option: string }
-    }
   | {
       type: "question.answer"
       question: string
@@ -116,9 +121,6 @@ export type OwnerCommand =
  */
 export type OwnerAction = {
   kind:
-    | "approve"
-    | "deny"
-    | "option"
     | "answer"
     | "open"
     | "retry"
@@ -126,12 +128,6 @@ export type OwnerAction = {
     | "merge"
     | "merge-when-green"
   label: string
-  /**
-   * The label in pieces, with each hidden character apart, for a place
-   * that draws it as a chip. Absent: the label as it is. A place that shows
-   * plain text only (a notification, an accessible name) reads `label`.
-   */
-  labelParts?: readonly TextPart[]
   primary: boolean
   command: OwnerCommand | null
   /** The pull request that the action names, for the merge and fix actions. */
@@ -151,6 +147,7 @@ export type OwnerLabel = {
     | "Ready for you"
     | "Waiting for CI"
     | "Done"
+    | "Landed"
   /** One line of text. */
   text: string
   /**
@@ -207,33 +204,16 @@ export function limitWindowName(window: string | null): string | null {
   return window
 }
 
-/**
- * "18:00", the time of a limit reset: 24 hours, in `timeZone`, else in the
- * local zone. The owner label and the limit line of a turn share it.
- */
-export function resetClockTime(unixSeconds: number, timeZone?: string): string {
-  const format = (zone: string | undefined): string =>
-    new Intl.DateTimeFormat("en-GB", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-      ...(zone === undefined ? {} : { timeZone: zone }),
-    }).format(new Date(unixSeconds * 1000))
-  try {
-    return format(timeZone)
-  } catch {
-    // An unknown zone throws a RangeError: fall back to the local zone.
-    return format(undefined)
-  }
-}
-
-function limitText(limit: LimitStop, timeZone: string | undefined): string {
+function limitText(
+  limit: LimitStop,
+  { now, timeZone }: Pick<OwnerInput, "now" | "timeZone">,
+): string {
   const name = limitWindowName(limit.window)
   const head = name === null ? "Usage" : name === "weekly" ? "Weekly" : name
+  const at = limit.resetsAt === null ? null : limit.resetsAt * 1000
+  // With no time now, the day is not known, so the text has the hour alone.
   const reset =
-    limit.resetsAt === null
-      ? ""
-      : ` · resets ${resetClockTime(limit.resetsAt, timeZone)}`
+    at === null ? "" : ` · resets ${resetLabel(at, now ?? at, timeZone)}`
   return `${head} limit${reset}`
 }
 
@@ -245,6 +225,13 @@ const OPEN: OwnerAction = {
   primary: false,
   command: null,
 }
+
+/**
+ * The one action of an approval. A list never shows the whole command, so no
+ * list approves or denies: the button leads to the card in the thread. A
+ * thread that waits has the same button before its card is here.
+ */
+const OPEN_CARD: OwnerAction = { ...OPEN, primary: true }
 
 const RETRY: OwnerAction = {
   kind: "retry",
@@ -305,7 +292,7 @@ function cardActions(card: OpenCard): OwnerAction[] {
     const one = card.questions.length <= 1
     return card.choices.map((choice, index) => ({
       kind: "answer",
-      label: choice,
+      label: plainTitle(choice) ?? choice,
       primary: index === 0,
       command: one
         ? {
@@ -317,43 +304,7 @@ function cardActions(card: OpenCard): OwnerAction[] {
       choice,
     }))
   }
-  const { options } = card
-  if (options === undefined) {
-    return [
-      {
-        kind: "approve",
-        label: "Approve",
-        primary: true,
-        command: {
-          type: "approval.answer",
-          approval: card.id,
-          answer: "approve",
-        },
-      },
-      {
-        kind: "deny",
-        label: "Deny",
-        primary: false,
-        command: { type: "approval.answer", approval: card.id, answer: "deny" },
-      },
-    ]
-  }
-  // The first `allow_once` option is primary (spec 5.4).
-  const primary = options.find((option) => option.kind === "allow_once")
-  return options.map((option, index) => {
-    const labelParts = partsAt(card.parts?.options, index, options.length)
-    return {
-      kind: "option",
-      label: option.label,
-      ...(labelParts === undefined ? {} : { labelParts }),
-      primary: option === primary,
-      command: {
-        type: "approval.answer",
-        approval: card.id,
-        answer: { option: option.id },
-      },
-    }
-  })
+  return [OPEN_CARD]
 }
 
 /** A row of the table that gives `you` and "Needs you". */
@@ -366,6 +317,17 @@ function needsYou(
 }
 
 // --- The function -----------------------------------------------------------
+
+/**
+ * The owner stopped the last turn, by its `result`. "Send now" cuts a turn
+ * too, but its message starts the next one, so it is no stop (protocol spec
+ * 5.19).
+ */
+export function wasStopped(
+  result: Pick<LastResult, "cancelled" | "cause"> | null | undefined,
+): boolean {
+  return result?.cancelled === true && result.cause !== "send_now"
+}
 
 /** The summary part of the input, as the "needs you" mark reads it. */
 function summaryPartOf(input: OwnerInput) {
@@ -418,7 +380,11 @@ export function ownerOf(input: OwnerInput): OwnerLabel {
     return textParts === undefined ? label : { ...label, textParts }
   }
   if (state === "waiting" && card?.kind === "question") {
-    return needsYou(card.question, cardActions(card), "question")
+    return needsYou(
+      plainTitle(card.question) ?? "",
+      cardActions(card),
+      "question",
+    )
   }
   const need = needsYouCaseOf(summaryPartOf(input), {
     seenSeq: input.seenSeq ?? 0,
@@ -426,7 +392,7 @@ export function ownerOf(input: OwnerInput): OwnerLabel {
   })
   switch (need) {
     case "waiting":
-      return needsYou("Waits for you", [OPEN], "waiting")
+      return needsYou("Waits for you", [OPEN_CARD], "waiting")
     case "cut-turn":
       return needsYou(
         cutTurnLine(result?.subtype ?? "") ?? "",
@@ -435,7 +401,7 @@ export function ownerOf(input: OwnerInput): OwnerLabel {
       )
     case "limit":
       return needsYou(
-        input.limit == null ? "" : limitText(input.limit, input.timeZone),
+        input.limit == null ? "" : limitText(input.limit, input),
         [OPEN],
         "limit",
       )
@@ -531,12 +497,22 @@ export function ownerOf(input: OwnerInput): OwnerLabel {
       case: "ci",
     }
   }
+  const finish = finishOf(input)
+  if (!finish.landed && state === "idle" && wasStopped(result)) {
+    return {
+      who: "none",
+      label: "Stopped",
+      text: finish.text,
+      actions: [],
+      case: "stopped",
+    }
+  }
   return {
     who: "none",
-    label: "Done",
-    text: "Nothing left to do",
+    label: finish.landed ? "Landed" : "Done",
+    text: finish.text,
     actions: [],
-    case: "done",
+    case: finish.landed ? "landed" : "done",
   }
 }
 

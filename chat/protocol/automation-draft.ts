@@ -26,8 +26,7 @@ export const NO_SUCH_EVENT_LINE =
   "tiller can start on a new pull request, a new issue, a label or a failed check."
 
 /** What the owner reads for an event with no repository. */
-export const NO_EVENT_REPOSITORY_LINE =
-  "No repository was read. Write it as owner/name."
+export const NO_EVENT_REPOSITORY_LINE = "Add the repository, as owner/name."
 
 /** The body of `POST /v1/automations/draft`. */
 export const automationDraftRequestSchema = z.strictObject({

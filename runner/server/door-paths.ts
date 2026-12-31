@@ -2,8 +2,9 @@
 // spec 5.3). The door answers 404 to each path that no line of `DOOR_PATHS`
 // names, so a new path of the socket stays closed until a task adds its line
 // here. The terminals, the pairings, the removal of another device, the settings
-// of the runner, the door itself, the home, the push key and the repository list
-// have no line on purpose.
+// of the runner, the door itself, the home and the push key have no line on
+// purpose. The repository list has one: a device adds a folder while the owner
+// lets it, and nothing else (runner rule 9).
 import { DOOR_CHECK_PATH } from "./door-check"
 
 import type { Command } from "@jrnxf/tiller/chat/protocol"
@@ -25,6 +26,8 @@ export type DoorPath = {
    * - command: as absent, for a command of `DOOR_COMMANDS`.
    * - automation-settings: as absent, for a patch that names no `modes`.
    * - upload: the handler reads the raw bytes, under the upload bounds.
+   * - folder: a new folder with a mark (`door-folder.ts`), never for the page
+   *   of the home.
    * - versions, redeem, check, device, leave, machines, push: the door answers
    *   itself.
    */
@@ -33,6 +36,7 @@ export type DoorPath = {
     | "command"
     | "automation-settings"
     | "upload"
+    | "folder"
     | "versions"
     | "redeem"
     | "check"
@@ -51,15 +55,29 @@ export const DOOR_PATHS: readonly DoorPath[] = [
   // The providers too. `/v1/providers` names the arguments of an ACP agent,
   // and those can hold a key.
   { method: "GET", path: "/v1/new-thread" },
+  // The names of the branches of a trusted folder, and nothing of their files.
+  { method: "GET", path: "/v1/folder-branch" },
+  // Only while "Paired devices may add folders" is on. The list, a change and a
+  // removal stay on the socket.
+  {
+    method: "POST",
+    path: "/v1/repositories",
+    serve: "folder",
+    maxBody: 8 * KIB,
+  },
   // By the name of the repository. No answer names a folder.
   { method: "GET", path: "/v1/repository-icon" },
   { method: "GET", path: "/v1/limits" },
+  // Numbers only: no path, no user and no process.
+  { method: "GET", path: "/v1/machine" },
   { method: "GET", path: "/v1/search" },
   { method: "GET", path: "/v1/threads" },
   { method: "GET", path: "/v1/threads/events", serve: "stream" },
   { method: "GET", path: "/v1/threads/:id/events", serve: "stream" },
   { method: "GET", path: "/v1/threads/:id/history" },
   { method: "GET", path: "/v1/threads/:id/files" },
+  // Only a file of the list of changes, which the events already name.
+  { method: "GET", path: "/v1/threads/:id/diff" },
   // The path of the folder and the count of its files, and none of them.
   { method: "GET", path: "/v1/threads/:id/home" },
   { method: "PUT", path: "/v1/threads/:id/seen", maxBody: KIB },
@@ -134,6 +152,7 @@ export const DOOR_COMMANDS: ReadonlySet<string> = new Set<Command["type"]>([
   "thread.create",
   "message.send",
   "queue.remove",
+  "queue.steer",
   "approval.answer",
   "question.answer",
   "turn.cancel",

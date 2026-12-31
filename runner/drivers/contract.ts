@@ -37,6 +37,7 @@ import type {
   Driver,
   QuestionAnswer,
   QuestionAsk,
+  TaskEnded,
   TaskStopped,
   TasksEnded,
   TurnOutcome,
@@ -123,6 +124,8 @@ export type SinkCall =
   | { kind: "process"; turn: string; pid: number }
   | { kind: "mode"; turn: string; mode: string }
   | { kind: "modeChanged"; mode: string }
+  | { kind: "modelChanged"; model: string }
+  | { kind: "titled"; title: string }
   | { kind: "commands"; list: readonly SlashCommand[] }
   | {
       kind: "exited"
@@ -130,10 +133,11 @@ export type SinkCall =
       pid: number
       end: { at: number; gone: boolean }
     }
-  | { kind: "begin"; turn: string }
+  | { kind: "begin"; turn: string; origin?: string }
   | { kind: "tasks"; list: readonly ThreadTask[] }
   | { kind: "tasksEnded"; ended: TasksEnded }
   | { kind: "pending"; list: readonly string[] }
+  | { kind: "taskEnded"; ended: TaskEnded }
   | { kind: "taskStopped"; stopped: TaskStopped }
 
 /**
@@ -143,8 +147,10 @@ export type SinkCall =
  * never settles, as an owner who does not answer.
  */
 export function recordingSink(
-  answer: (request: ApprovalAsk) => Promise<ApprovalReply> = () =>
-    Promise.resolve({ answer: "approve" }),
+  answer: (
+    request: ApprovalAsk,
+    withdrawn?: AbortSignal,
+  ) => Promise<ApprovalReply> = () => Promise.resolve({ answer: "approve" }),
   reply: (request: QuestionAsk) => Promise<QuestionAnswer> = () =>
     Promise.resolve("skip"),
   begin: (turn: string) => Promise<boolean> = () => Promise.resolve(true),
@@ -160,11 +166,11 @@ export function recordingSink(
       for (const resolve of waiters.get(turn) ?? []) resolve(outcome)
       waiters.delete(turn)
     },
-    approval(turn, request): Promise<ApprovalReply> {
+    approval(turn, request, withdrawn): Promise<ApprovalReply> {
       calls.push({ kind: "approval", turn, request })
       for (const resolve of askWaiters) resolve()
       askWaiters = []
-      return answer(request)
+      return answer(request, withdrawn)
     },
     question(turn, request): Promise<QuestionAnswer> {
       calls.push({ kind: "question", turn, request })
@@ -175,16 +181,19 @@ export function recordingSink(
     saved: (data) => calls.push({ kind: "saved", data }),
     process: (turn, pid) => calls.push({ kind: "process", turn, pid }),
     exited: (turn, pid, end) => calls.push({ kind: "exited", turn, pid, end }),
-    begin(turn) {
-      calls.push({ kind: "begin", turn })
+    begin(turn, _model, origin) {
+      calls.push({ kind: "begin", turn, origin })
       return begin(turn)
     },
     tasks: (list) => calls.push({ kind: "tasks", list }),
     tasksEnded: (ended) => calls.push({ kind: "tasksEnded", ended }),
     pending: (list) => calls.push({ kind: "pending", list }),
+    taskEnded: (ended) => calls.push({ kind: "taskEnded", ended }),
     taskStopped: (stopped) => calls.push({ kind: "taskStopped", stopped }),
     mode: (turn, mode) => calls.push({ kind: "mode", turn, mode }),
     modeChanged: (mode) => calls.push({ kind: "modeChanged", mode }),
+    modelChanged: (model) => calls.push({ kind: "modelChanged", model }),
+    titled: (title) => calls.push({ kind: "titled", title }),
     commands: (list) => calls.push({ kind: "commands", list }),
   }
   return {
@@ -408,6 +417,13 @@ export function driverContract(
 
         expect(outcome.result.status).toBe("success")
         expect(record.endsOf("turn-1")).toHaveLength(1)
+        // The agent read it: the queue must not send it again.
+        expect(outcome.unread).toBeUndefined()
+        expect(record.calls).toContainEqual({
+          kind: "event",
+          turn: "turn-1",
+          event: { type: "steer.read", id: "d2" },
+        })
       },
     )
 

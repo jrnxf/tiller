@@ -1,18 +1,14 @@
 // The phone layout of the thread screens (thread screens spec 5.12, issue
 // 10): the header with back, the title and the line under it, and the two
-// sheets of the phone. The plus sheet holds the attachment, the mode and the
-// model. The more sheet holds the thread panel. The parts inside are the
+// sheets of the phone. Each pick of the field opens its list in a sheet. The
+// more sheet holds the thread panel. The parts inside are the
 // same parts as on the desktop (rule 7).
 import { Toggle } from "@base-ui/react/toggle"
 import { ToggleGroup } from "@base-ui/react/toggle-group"
-import {
-  CheckIcon,
-  ChevronLeftIcon,
-  EllipsisIcon,
-  PaperclipIcon,
-} from "lucide-react"
+import { CheckIcon, ChevronLeftIcon, EllipsisIcon } from "lucide-react"
 import * as React from "react"
 
+import { ChoiceText, choiceLabels, hasLines } from "./pick-choice"
 import { useBack } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
 import { Button } from "@/components/ui/button"
@@ -23,6 +19,7 @@ import {
   DrawerDescription,
   DrawerTitle,
 } from "@/components/ui/drawer"
+import { InputGroupButton } from "@/components/ui/input-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
@@ -30,7 +27,7 @@ import { cn } from "@/lib/utils"
 import type { PickView } from "@jrnxf/tiller/chat/client"
 
 /** Back: the screen before, or the home list of the phone (issue 09). */
-function BackButton() {
+function BackButton({ onBack }: { onBack?: () => void }) {
   const back = useBack()
   return (
     <Button
@@ -38,8 +35,8 @@ function BackButton() {
       size="icon-lg"
       aria-label="Back"
       data-slot="phone-back"
-      className="-ml-1 justify-self-start [&_svg:not([class*='size-'])]:size-6"
-      onClick={back}
+      className="-ml-2 size-11 justify-self-start [&_svg:not([class*='size-'])]:size-6"
+      onClick={onBack ?? back}
     >
       <ChevronLeftIcon strokeWidth={2.25} />
     </Button>
@@ -54,19 +51,22 @@ export function PhoneHeader({
   title,
   line,
   action,
+  onBack,
 }: {
   title: React.ReactNode
   /** The line under the title. */
   line?: React.ReactNode
   /** The button on the right, as the more menu. */
   action?: React.ReactNode
+  /** Where back goes. With none, to the screen before. */
+  onBack?: () => void
 }) {
   return (
     <header
       data-slot="phone-header"
       className="grid h-12 shrink-0 grid-cols-[44px_minmax(0,1fr)_44px] items-center px-2"
     >
-      <BackButton />
+      <BackButton onBack={onBack} />
       <div className="@container/phone-title flex min-w-0 flex-col items-center text-center">
         {/* oxlint-disable-next-line shadcn/no-arbitrary-values -- 15px, the title of the round 12 phone header, between two steps of the scale */}
         <h1 className="w-full truncate text-[15px]/[19px] font-semibold">
@@ -118,7 +118,8 @@ export function MoreButton({
       aria-label="Pull requests and details"
       aria-haspopup="dialog"
       data-slot="phone-more"
-      className="-mr-1 [&_svg:not([class*='size-'])]:size-5.5"
+      // 36px, and 44px for a finger, up to the edge of the screen.
+      className="relative -mr-1 pointer-coarse:after:absolute pointer-coarse:after:-inset-1.25 [&_svg:not([class*='size-'])]:size-5.5"
       onClick={onClick}
     >
       <EllipsisIcon />
@@ -220,7 +221,7 @@ export function PhoneSheet({
   )
 }
 
-/** The label of a group of the plus sheet. */
+/** The label of one of two groups of a sheet. */
 function GroupLabel({ children }: { children: React.ReactNode }) {
   return (
     <h3 className="mt-1 px-1 text-xs font-medium text-muted-foreground">
@@ -247,18 +248,24 @@ const ROW =
 function PickGroup({
   pick,
   label,
+  showLabel,
   onPick,
 }: {
   pick: PickView
   label: string
+  /** False when the title of the sheet says it. */
+  showLabel: boolean
+  /** A tap on a row, also on the row of the value. */
   onPick: (value: string) => void
 }) {
   const shown = pick.waiting ?? pick.value
+  const id = React.useId()
   return (
     <section className="flex flex-col gap-1.5">
-      <GroupLabel>{label}</GroupLabel>
+      {showLabel && <GroupLabel>{label}</GroupLabel>}
       <ToggleGroup
-        value={[shown]}
+        // A toggle takes "" (the default model) as no value.
+        value={[`pick:${shown}`]}
         orientation="vertical"
         aria-label={label}
         data-slot={`phone-pick-${pick.option}`}
@@ -269,17 +276,17 @@ function PickGroup({
           return (
             <Toggle
               key={choice.value}
-              value={choice.value}
-              className={ROW}
-              onClick={() => {
-                // A pick on its way can be taken back: the current value goes
-                // again, so the last pick wins.
-                if (choice.value !== pick.value || pick.waiting !== null) {
-                  onPick(choice.value)
-                }
-              }}
+              value={`pick:${choice.value}`}
+              className={cn(
+                ROW,
+                hasLines(pick.choices) && "h-auto min-h-14 py-2",
+              )}
+              {...choiceLabels(`${id}-${choice.value}`, choice)}
+              onClick={() => onPick(choice.value)}
             >
-              <span className="min-w-0 flex-1 truncate">{choice.label}</span>
+              <span className="flex min-w-0 flex-1">
+                <ChoiceText id={`${id}-${choice.value}`} choice={choice} />
+              </span>
               {on &&
                 (pick.waiting === null ? (
                   <CheckIcon aria-hidden className="size-4.5" />
@@ -294,103 +301,82 @@ function PickGroup({
   )
 }
 
-/** Whether the plus sheet has a row: with none, the plus button hides. */
-export function plusSheetHasRows(parts: {
-  mode: PickView | null
-  model: PickView | null
-  addFiles: ((files: File[]) => void) | null
-}): boolean {
-  return parts.mode !== null || parts.model !== null || parts.addFiles !== null
-}
-
 /**
- * The sheet of the plus button: the attachment row when the thread takes
- * files, then the mode and the model. A pick closes the sheet.
+ * A pick in the foot of the phone field: a chip with its value, and a tap
+ * opens its one list in a sheet. A tap on a row closes the sheet.
  */
-export function PlusSheet({
-  open,
-  onOpenChange,
-  provider = null,
-  mode,
-  model,
+export function PhonePick({
+  pick,
+  label,
+  icon,
   onPick,
-  addFiles,
-  opener,
 }: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  /** The plus button, which takes the focus back. */
-  opener: React.RefObject<HTMLElement | null>
-  provider?: PickView | null
-  mode: PickView | null
-  model: PickView | null
-  onPick: (option: string, value: string) => void
-  /** Takes picked files. Null: the thread takes no files (`can.attachments`). */
-  addFiles: ((files: File[]) => void) | null
+  pick: PickView
+  label: string
+  icon?: React.ReactNode
+  onPick: (value: string, option: string) => void
 }) {
-  const input = React.useRef<HTMLInputElement>(null)
-  const pick = (option: string) => (value: string) => {
-    onPick(option, value)
-    onOpenChange(false)
-  }
+  const [open, setOpen] = React.useState(false)
+  const chip = React.useRef<HTMLButtonElement>(null)
+  const { effort } = pick
+  const group = (item: PickView, name: string, shows: boolean) => (
+    <PickGroup
+      pick={item}
+      label={name}
+      showLabel={shows}
+      onPick={(value) => {
+        // A pick on its way can be taken back: the current value goes again,
+        // so the last pick wins.
+        if (value !== item.value || item.waiting !== null) {
+          onPick(value, item.option)
+        }
+        setOpen(false)
+      }}
+    />
+  )
   return (
-    <PhoneSheet
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Add to the message"
-      description="The files, the mode and the model of the thread."
-      slot="phone-plus-sheet"
-      opener={opener}
-    >
-      {addFiles !== null && (
-        <div className={GROUP}>
-          <input
-            ref={input}
-            type="file"
-            multiple
-            hidden
-            onChange={(event) => {
-              addFiles(Array.from(event.target.files ?? []))
-              event.target.value = ""
-              onOpenChange(false)
-            }}
-          />
-          <button
-            type="button"
-            data-slot="phone-attach"
-            className={ROW}
-            onClick={() => input.current?.click()}
-          >
-            <PaperclipIcon
-              aria-hidden
-              className="size-4.5 text-muted-foreground"
-            />
-            Add files
-          </button>
-        </div>
-      )}
-      {provider !== null && (
-        <PickGroup
-          pick={provider}
-          label="Provider"
-          onPick={pick(provider.option)}
-        />
-      )}
-      {mode !== null && (
-        <PickGroup pick={mode} label="Mode" onPick={pick(mode.option)} />
-      )}
-      {model !== null && (
-        <div className={model.effort ? "grid grid-cols-2 gap-2" : undefined}>
-          <PickGroup pick={model} label="Model" onPick={pick(model.option)} />
-          {model.effort && (
-            <PickGroup
-              pick={model.effort}
-              label="Effort"
-              onPick={pick(model.effort.option)}
-            />
-          )}
-        </div>
-      )}
-    </PhoneSheet>
+    <>
+      <InputGroupButton
+        ref={chip}
+        size="pick"
+        aria-label={`${label}: ${pick.label}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        data-slot={`composer-pick-${pick.option}`}
+        // The name of the agent keeps its place up to 96px, and the mode and
+        // the model share the rest. The touch area is 44px tall and 1px wider on
+        // each side. Its corners are square, so a tap on a round corner reaches
+        // no other button.
+        className={cn(
+          "relative min-w-0 px-1.25 pointer-coarse:after:absolute pointer-coarse:after:-inset-x-0.5 pointer-coarse:after:-inset-y-2.25",
+          pick.option === "provider" ? "max-w-24" : "shrink",
+        )}
+        onClick={() => setOpen(true)}
+      >
+        {icon}
+        <span className="truncate">{pick.label}</span>
+        {(pick.waiting !== null || (effort?.waiting ?? null) !== null) && (
+          <Spinner className="size-3" />
+        )}
+      </InputGroupButton>
+      <PhoneSheet
+        open={open}
+        onOpenChange={setOpen}
+        title={label}
+        // The labels of the two groups say it.
+        hideTitle={effort !== undefined}
+        slot={`phone-${pick.option}-sheet`}
+        opener={chip}
+      >
+        {effort === undefined ? (
+          group(pick, label, false)
+        ) : (
+          <div className="grid grid-cols-2 gap-2">
+            {group(pick, label, true)}
+            {group(effort, "Effort", true)}
+          </div>
+        )}
+      </PhoneSheet>
+    </>
   )
 }

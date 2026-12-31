@@ -4,14 +4,21 @@
 // key anywhere else. The main process cannot import this file, so the shell
 // sends it the menu keys (`menuKeys`, through `setMenuKeys`).
 
+import { shell } from "./shell"
+
 import type { MenuCommand, MenuKeys } from "../../../desktop/contract"
 
-const isMac =
+export const isMac =
   typeof navigator !== "undefined" &&
   /mac|iphone|ipad/i.test(navigator.platform)
 
 /** Where a key works. The key list groups the rows by it. */
-export type KeyPlace = "anywhere" | "thread" | "full-list" | "palette"
+export type KeyPlace =
+  | "anywhere"
+  | "thread"
+  | "review"
+  | "full-list"
+  | "palette"
 
 /**
  * A key: `mod` is ⌘ on a Mac and Ctrl elsewhere. A key with no modifier is
@@ -60,11 +67,12 @@ export const keyTable = [
     menu: "new-thread",
   },
   // A browser keeps ⌘N for a new window, so the browser app keeps the N of
-  // the app shape spec too. The shell binds ⌘N only.
+  // the app shape spec too. The shell binds ⌘N only. In the chat of a thread
+  // a letter goes to the field, so N types there.
   {
     id: "new-thread-key",
     chord: { key: "n" },
-    action: "New thread",
+    action: "New thread, outside the chat of a thread",
     places: ["anywhere"],
     browserOnly: true,
   },
@@ -158,39 +166,147 @@ export const keyTable = [
     places: ["anywhere"],
   },
   // Only a thread with child threads has more than one view (thread family
-  // spec 5.7).
+  // spec 5.7). In the chat a letter goes to the field, so V types there.
   {
     id: "thread-view-next",
     chord: { key: "v" },
-    action: "Next view of the thread",
+    action: "Next view of the thread, from Tree or Timeline",
     places: ["thread"],
+  },
+  // The review of the changes (review screen spec 3.8). Claude Code desktop
+  // has this chord for its diff pane. The shell binds it and Escape, and the
+  // review binds the others.
+  {
+    id: "review",
+    chord: { key: "d", mod: true, shift: true },
+    action: "Open or close the review of the changes",
+    places: ["thread", "review"],
+  },
+  {
+    id: "review-next-file",
+    chord: { key: "j" },
+    action: "Next open file",
+    places: ["review"],
+  },
+  {
+    id: "review-previous-file",
+    chord: { key: "k" },
+    action: "Previous open file",
+    places: ["review"],
+  },
+  {
+    id: "review-viewed",
+    chord: { key: "v" },
+    action: "Mark the file as viewed, or take the mark off",
+    places: ["review"],
+  },
+  {
+    id: "review-fold",
+    chord: { key: "x" },
+    action: "Fold or open the file",
+    places: ["review"],
+  },
+  {
+    id: "review-filter",
+    chord: { key: "t" },
+    action: "Filter the files",
+    places: ["review"],
+  },
+  {
+    id: "review-rail",
+    chord: { key: "f" },
+    action: "Show or hide the files",
+    places: ["review"],
+  },
+  // The field of a thread binds it while a turn runs that takes a message:
+  // there, Enter sends the message into the turn.
+  {
+    id: "queue-message",
+    chord: { key: "enter", mod: true },
+    action: "Queue the message for the next turn",
+    places: ["thread"],
+  },
+  // The field of a thread binds it. An open layer takes its Esc first.
+  {
+    id: "stop-turn",
+    chord: { key: "escape" },
+    action: "Stop the turn, from the field",
+    places: ["thread"],
+  },
+  // The approval card binds them while the field is empty
+  // (`thread/approval-keys`). With a draft, ⌘↵ queues it and ⌘⌫ edits it.
+  {
+    id: "approve",
+    chord: { key: "enter", mod: true },
+    action: "Approve once, with an empty field",
+    places: ["thread"],
+  },
+  {
+    id: "deny",
+    chord: { key: "backspace", mod: true },
+    action: "Deny, with an empty field",
+    places: ["thread"],
+  },
+  // Linear, Notion and Gmail take back the act of an Undo toast with ⌘Z.
+  // `Toaster` binds it while such a toast shows.
+  {
+    id: "undo-toast",
+    chord: { key: "z", mod: true },
+    action: "Undo, while a toast offers it",
+    places: ["anywhere"],
+  },
+  // A letter in an open thread goes to its field, so the open thread has
+  // chords. The shell binds them. ⌘⌥S is Automations.
+  {
+    id: "thread-settle",
+    chord: { key: "e", mod: true, alt: true },
+    action: "Settle the thread",
+    places: ["thread", "review"],
+  },
+  {
+    id: "thread-unsettle",
+    chord: { key: "e", mod: true, alt: true },
+    action: "Un-settle a settled thread",
+    places: ["thread", "review"],
+  },
+  {
+    id: "thread-snooze",
+    chord: { key: "z", mod: true, alt: true },
+    action: "Snooze until tomorrow",
+    places: ["thread", "review"],
+  },
+  {
+    id: "thread-wake",
+    chord: { key: "z", mod: true, alt: true },
+    action: "Wake a snoozed thread",
+    places: ["thread", "review"],
   },
   // The full list (desktop shell issue 06): `useFullListKeys` binds them.
   {
     id: "snooze",
     chord: { key: "s" },
     action: "Snooze until tomorrow",
-    places: ["thread", "full-list"],
+    places: ["full-list"],
   },
   // One key for both ways: S wakes a snoozed thread.
   {
     id: "wake",
     chord: { key: "s" },
     action: "Wake a snoozed thread",
-    places: ["thread", "full-list"],
+    places: ["full-list"],
   },
   // One key for both ways: E settles a thread, and takes a settled one back.
   {
     id: "settle",
     chord: { key: "e" },
     action: "Settle the thread",
-    places: ["thread", "full-list"],
+    places: ["full-list"],
   },
   {
     id: "unsettle",
     chord: { key: "e" },
     action: "Un-settle a settled thread",
-    places: ["thread", "full-list"],
+    places: ["full-list"],
   },
   // "Open in" of the thread view (desktop shell issue 17): the split button
   // binds it. A browser has no way to start an editor.
@@ -200,6 +316,12 @@ export const keyTable = [
     action: "Open the folder in the editor",
     places: ["thread"],
     shellOnly: true,
+  },
+  {
+    id: "review-send",
+    chord: { key: "enter", mod: true },
+    action: "Send the notes of the review",
+    places: ["thread"],
   },
   // The terminal drawer of a thread of this Mac (thread screens issue 17).
   // VS Code, Cursor and Zed use ⌃` on a Mac too. The browser has no drawer.
@@ -268,6 +390,9 @@ export function keyRow(id: KeyId): KeyRow {
   return row
 }
 
+/** The key of New thread here: a browser keeps ⌘N for its own window. */
+export const newThreadKey: KeyId = shell ? "new-thread" : "new-thread-key"
+
 const NAMES: Record<string, string> = {
   ",": ",",
   "[": "[",
@@ -276,6 +401,7 @@ const NAMES: Record<string, string> = {
   arrowup: "↑",
   arrowdown: "↓",
   enter: "↵",
+  backspace: "⌫",
   escape: "Esc",
 }
 

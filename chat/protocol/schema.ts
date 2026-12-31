@@ -14,21 +14,21 @@ import { ANCHOR_KINDS } from "./session"
 import type {
   ApprovalEvent,
   ApprovalField,
+  ApprovalGrant,
   ApprovalOption,
   ApprovalOptionKind,
   ApprovalParts,
   ApprovalPullRequest,
   ApprovalRequestEvent,
   ApprovalState,
+  ApprovalRefusedEvent,
   ApprovalUpdateEvent,
   AttachmentRef,
   BackgroundAgentsEvent,
   ChangeSummary,
   ChatShowEvent,
-  CheckEvent,
-  CheckStepRecord,
-  CheckStepState,
   CommandDeltaEvent,
+  ContextClearEvent,
   CostEvent,
   Cut,
   DeltaEvent,
@@ -36,8 +36,6 @@ import type {
   JsonObject,
   MirrorErrorEvent,
   ModelRefusalEvent,
-  ModelSpendEvent,
-  NetworkLevel,
   NoteEvent,
   PlanEvent,
   QuestionEvent,
@@ -49,10 +47,6 @@ import type {
   ResultEvent,
   RunCancelEvent,
   RunStartEvent,
-  SandboxEvent,
-  SandboxNetworkEvent,
-  SandboxProfileEvent,
-  SandboxState,
   SteerDropEvent,
   SteerEvent,
   SteerNowEvent,
@@ -69,6 +63,7 @@ import type {
   ThinkingDeltaEvent,
   TokenCounts,
   ToolInputEvent,
+  ToolStartEvent,
   ToolOutputEvent,
   ToolResultEvent,
 } from "./events"
@@ -87,6 +82,8 @@ import type {
   OtherFrom,
   PageAnchor,
   ChangesError,
+  ChangesView,
+  FileDiff,
   PlaceChanges,
   PlaceFile,
   PlaceFileList,
@@ -243,6 +240,7 @@ export const approvalStateSchema = z.enum([
 export const approvalFieldSchema = z.looseObject({
   label: z.string(),
   value: z.string(),
+  raw: z.boolean().optional(),
 })
 
 export const approvalPullRequestSchema = z.looseObject({
@@ -265,32 +263,18 @@ export const approvalOptionSchema = z.looseObject({
   id: z.string(),
   label: z.string(),
   kind: approvalOptionKindSchema,
+  mode: z.string().optional(),
+})
+
+export const approvalGrantSchema = z.looseObject({
+  ends: z.string(),
+  folder: z.string().optional(),
 })
 
 export const changeSummarySchema = z.looseObject({
   files: z.number(),
   added: z.number(),
   removed: z.number(),
-})
-
-export const sandboxStateSchema = z.enum(["starting", "running", "stopped"])
-
-export const networkLevelSchema = z.enum(["none", "limited", "full"])
-
-export const checkStepStateSchema = z.enum([
-  "pass",
-  "fail",
-  "timeout",
-  "memory_kill",
-  "not_run",
-])
-
-export const checkStepRecordSchema = z.looseObject({
-  name: z.string(),
-  state: checkStepStateSchema,
-  durationMs: z.number().nullable(),
-  exitCode: z.number().nullable(),
-  peakBytes: z.number().nullable(),
 })
 
 // --- Stored events (events.ts) ----------------------------------------------
@@ -342,6 +326,12 @@ export const toolInputEventSchema = z.looseObject({
   toolName: z.string(),
   toolUseId: z.string(),
   input: jsonObjectSchema,
+})
+
+export const toolStartEventSchema = z.looseObject({
+  type: z.literal("tool.start"),
+  step: z.number(),
+  toolUseId: z.string(),
 })
 
 export const toolResultEventSchema = z.looseObject({
@@ -401,6 +391,7 @@ export const resultEventSchema = z.looseObject({
   stopReason: z.string().nullable(),
   terminalReason: z.string().nullable(),
   apiErrorStatus: z.number().nullable().optional(),
+  stoppedAt: z.number().optional(),
   totalCostUsd: z.number().nullable(),
   costIsEstimate: z.literal(true),
   usage: tokenCountsSchema,
@@ -422,6 +413,10 @@ export const mirrorErrorEventSchema = z.looseObject({
   sessionId: z.string(),
 })
 
+export const contextClearEventSchema = z.looseObject({
+  type: z.literal("context.clear"),
+})
+
 export const steerEventSchema = z.looseObject({
   type: z.literal("steer"),
   id: z.string(),
@@ -429,6 +424,7 @@ export const steerEventSchema = z.looseObject({
   attachments: z.array(attachmentRefSchema).optional(),
   notes: z.array(noteSchema).optional(),
   timeZone: deviceTimeZone,
+  from: z.lazy(() => messageFromSchema).optional(),
   lines: z.array(z.string()).optional(),
 })
 
@@ -470,6 +466,8 @@ export const noteEventSchema = z.looseObject({
  */
 export const restartFailedEventSchema = z.looseObject({
   type: z.literal("restart.failed"),
+  /** The first line of the error of the check. Old entries have none. */
+  reason: z.string().optional(),
 })
 export type RestartFailedEvent = z.infer<typeof restartFailedEventSchema>
 
@@ -483,6 +481,10 @@ export const runCancelEventSchema = z.looseObject({
 export const textPartSchema = z.union([
   z.string(),
   z.looseObject({ hidden: z.number().int().min(0).max(0x10ffff) }),
+  z.looseObject({
+    blank: z.enum(["lines", "spaces"]),
+    count: z.number().int().min(1),
+  }),
 ])
 
 const textPartsSchema = z.array(textPartSchema)
@@ -523,6 +525,7 @@ export const approvalEventSchema = z.looseObject({
   calls: z.number(),
   state: z.literal("pending"),
   options: z.array(approvalOptionSchema).optional(),
+  grant: approvalGrantSchema.optional(),
   parts: approvalPartsSchema.optional(),
 })
 
@@ -532,6 +535,12 @@ export const approvalUpdateEventSchema = z.looseObject({
   state: approvalStateSchema.exclude(["pending"]),
   note: z.string().nullable(),
   option: z.string().nullable().optional(),
+})
+
+export const approvalRefusedEventSchema = z.looseObject({
+  type: z.literal("approval.refused"),
+  title: z.string(),
+  reason: z.string(),
 })
 
 // Version 2 also accepts questions with no choices (more drivers, 5.12).
@@ -659,42 +668,11 @@ export const modelRefusalEventSchema = z.looseObject({
   message: z.string(),
 })
 
-export const modelSpendEventSchema = z.looseObject({
-  type: z.literal("model.spend"),
-  usd: z.number(),
-  spentUsd: z.number().optional(),
-  heldUsd: z.number().optional(),
-})
-
-export const sandboxEventSchema = z.looseObject({
-  type: z.literal("sandbox"),
-  state: sandboxStateSchema,
-})
-
-export const sandboxNetworkEventSchema = z.looseObject({
-  type: z.literal("sandbox.network"),
-  from: networkLevelSchema,
-  to: networkLevelSchema,
-})
-
-export const sandboxProfileEventSchema = z.looseObject({
-  type: z.literal("sandbox.profile"),
-  notice: z.enum(["none", "waiting", "changed", "building"]),
-})
-
 export const chatShowEventSchema = z.looseObject({
   type: z.literal("chat.show"),
   toolUseId: z.string(),
   file: attachmentRefSchema,
   caption: z.string().nullable(),
-})
-
-export const checkEventSchema = z.looseObject({
-  type: z.literal("check"),
-  toolUseId: z.string(),
-  source: z.enum(["check.run", "pr.open"]),
-  passed: z.boolean(),
-  steps: z.array(checkStepRecordSchema),
 })
 
 /** The schema of each stored event, by its type. */
@@ -703,10 +681,12 @@ export const storedEventSchemas = {
   "step.start": stepStartEventSchema,
   "step.end": stepEndEventSchema,
   "tool.input": toolInputEventSchema,
+  "tool.start": toolStartEventSchema,
   "tool.result": toolResultEventSchema,
   "approval.request": approvalRequestEventSchema,
   approval: approvalEventSchema,
   "approval.update": approvalUpdateEventSchema,
+  "approval.refused": approvalRefusedEventSchema,
   question: questionEventSchema,
   "question.update": questionUpdateEventSchema,
   "step.usage": stepUsageEventSchema,
@@ -715,6 +695,7 @@ export const storedEventSchemas = {
   result: resultEventSchema,
   "background.agents": backgroundAgentsEventSchema,
   mirror_error: mirrorErrorEventSchema,
+  "context.clear": contextClearEventSchema,
   steer: steerEventSchema,
   "steer.read": steerReadEventSchema,
   "steer.remove": steerRemoveEventSchema,
@@ -723,12 +704,7 @@ export const storedEventSchemas = {
   note: noteEventSchema,
   "run.cancel": runCancelEventSchema,
   "model.refusal": modelRefusalEventSchema,
-  "model.spend": modelSpendEventSchema,
-  sandbox: sandboxEventSchema,
-  "sandbox.network": sandboxNetworkEventSchema,
-  "sandbox.profile": sandboxProfileEventSchema,
   "chat.show": chatShowEventSchema,
-  check: checkEventSchema,
   plan: planEventSchema,
 } satisfies {
   [K in StoredEventBody["type"]]: z.ZodType<
@@ -741,10 +717,12 @@ export const storedEventBodySchema = z.union([
   stepStartEventSchema,
   stepEndEventSchema,
   toolInputEventSchema,
+  toolStartEventSchema,
   toolResultEventSchema,
   approvalRequestEventSchema,
   approvalEventSchema,
   approvalUpdateEventSchema,
+  approvalRefusedEventSchema,
   questionEventSchema,
   questionUpdateEventSchema,
   stepUsageEventSchema,
@@ -753,6 +731,7 @@ export const storedEventBodySchema = z.union([
   resultEventSchema,
   backgroundAgentsEventSchema,
   mirrorErrorEventSchema,
+  contextClearEventSchema,
   steerEventSchema,
   steerReadEventSchema,
   steerRemoveEventSchema,
@@ -761,12 +740,7 @@ export const storedEventBodySchema = z.union([
   noteEventSchema,
   runCancelEventSchema,
   modelRefusalEventSchema,
-  modelSpendEventSchema,
-  sandboxEventSchema,
-  sandboxNetworkEventSchema,
-  sandboxProfileEventSchema,
   chatShowEventSchema,
-  checkEventSchema,
   planEventSchema,
 ])
 
@@ -792,6 +766,8 @@ export const toolOutputEventSchema = z.looseObject({
   toolUseId: z.string(),
   text: z.string(),
   cut: z.literal(true).optional(),
+  replace: z.literal(true).optional(),
+  last: z.literal(true).optional(),
   stored: z.literal(false),
 })
 
@@ -849,7 +825,13 @@ export const sessionOptionSchema = z.looseObject({
   id: z.string(),
   label: z.string(),
   value: z.string(),
-  choices: z.array(z.looseObject({ value: z.string(), label: z.string() })),
+  choices: z.array(
+    z.looseObject({
+      value: z.string(),
+      label: z.string(),
+      line: z.string().optional().catch(undefined),
+    }),
+  ),
 })
 
 export const draftSchema = z.looseObject({
@@ -969,6 +951,13 @@ export const placeFileSchema = z.looseObject({
   unreadable: z.literal(true).optional(),
   unsearchable: z.literal(true).optional(),
   stagedRemoval: z.literal(true).optional(),
+  moved: z
+    .looseObject({
+      from: z.string(),
+      added: z.number().int().nonnegative(),
+      removed: z.number().int().nonnegative(),
+    })
+    .optional(),
 })
 
 export const placeFileListSchema = z.looseObject({
@@ -979,17 +968,40 @@ export const placeFileListSchema = z.looseObject({
 export const placeChangesSchema = z.looseObject({
   uncommitted: placeFileListSchema,
   branch: z
-    .looseObject({ ...placeFileListSchema.shape, base: z.string() })
+    .looseObject({
+      ...placeFileListSchema.shape,
+      base: z.string(),
+      commits: z.number().int().nonnegative().optional(),
+    })
     .optional(),
   ahead: z.number().int().nonnegative().optional(),
   filtered: z.array(z.string()).optional(),
   head: commitShaSchema.optional(),
   current: z.string().optional(),
+  operation: z.string().optional(),
+  rebasing: z.string().optional(),
+  unborn: z.literal(true).optional(),
+  offGithub: z.literal(true).optional(),
+  linked: z.literal(true).optional(),
 })
 
 export const changesErrorSchema = z.looseObject({
   reason: z.string(),
   retryAt: z.number(),
+})
+
+export const changesViewSchema = z.enum(["uncommitted", "branch"])
+
+/** The answer of `GET /v1/threads/:thread/diff` (thread protocol 5.32). */
+export const fileDiffSchema = z.looseObject({
+  path: z.string(),
+  from: z.string().optional(),
+  state: z.enum(["text", "binary", "too_large", "unreadable"]),
+  diff: z.string().optional(),
+  key: z.string(),
+  commit: commitShaSchema,
+  head: commitShaSchema,
+  cut: z.boolean(),
 })
 
 export const slashCommandSchema = z.looseObject({
@@ -1053,6 +1065,12 @@ export const threadPlaceSchema = z.looseObject({
    * that the branch started from.
    */
   worktree: z.looseObject({ main: z.string(), base: z.string() }).optional(),
+  /**
+   * The top folder of the git checkout that holds `folder`, when `folder` is
+   * below it. The runner writes it in the summary only: it names the project,
+   * and no thread starts there.
+   */
+  checkout: z.string().optional(),
 })
 export type ThreadPlace = z.infer<typeof threadPlaceSchema>
 
@@ -1124,6 +1142,38 @@ export const prMergeCancelledEventSchema = z.looseObject({
 })
 export type PrMergeCancelledEvent = z.infer<typeof prMergeCancelledEventSchema>
 
+/** What an entry keeps of the end of a task in the background. */
+const taskEndFacts = {
+  /** The command of a shell, when the log of the agent named it. */
+  command: z.string().nullable().optional(),
+  durationMs: z.number().nullable().optional(),
+  /** The end of the output, or the last words of an agent. */
+  output: z.string().nullable().optional(),
+  /** The start of the output is not in `output`. */
+  outputCut: z.boolean().optional(),
+}
+
+/**
+ * A task in the background ended by itself. The thread host writes it with
+ * no turn, before the turn that the agent starts for it, so the owner sees
+ * which task ended and how. A stop of the owner has its own `task.stopped`,
+ * and tasks that a new process ended have one `tasks.ended`.
+ */
+export const taskEndedEventSchema = z.looseObject({
+  type: z.literal("task.ended"),
+  /** The id of the task, from `tasks` of the summary. */
+  task: z.string(),
+  /** `shell` or `agent`. A reader shows another value as a task with no kind. */
+  kind: z.string(),
+  status: z.string().pipe(z.enum(["completed", "failed"]).catch("completed")),
+  /** The description of the task, as the list gave it. */
+  description: z.string(),
+  /** Null for an agent, and when the notice of the agent gave none. */
+  exitCode: z.number().nullable(),
+  ...taskEndFacts,
+})
+export type TaskEndedEvent = z.infer<typeof taskEndedEventSchema>
+
 /**
  * The owner stopped a task in the background with `task.stop` (runner spec
  * 5.13). The thread host writes it when the stop took effect, with no turn.
@@ -1136,6 +1186,7 @@ export const taskStoppedEventSchema = z.looseObject({
   task: z.string(),
   /** The description of the task, as the list gave it. */
   description: z.string(),
+  ...taskEndFacts,
 })
 export type TaskStoppedEvent = z.infer<typeof taskStoppedEventSchema>
 
@@ -1311,6 +1362,7 @@ export type ThreadEvent =
   | PrLinkEvent
   | PrMergeCancelledEvent
   | RestartFailedEvent
+  | TaskEndedEvent
   | TaskStoppedEvent
   | TasksEndedEvent
   | ReminderEvent
@@ -1347,6 +1399,7 @@ const knownEventSchemas = new Map<string, z.ZodType>([
   ["pr.link", prLinkEventSchema],
   ["pr.merge.cancelled", prMergeCancelledEventSchema],
   ["restart.failed", restartFailedEventSchema],
+  ["task.ended", taskEndedEventSchema],
   ["task.stopped", taskStoppedEventSchema],
   ["tasks.ended", tasksEndedEventSchema],
   ["reminder", reminderEventSchema],
@@ -1418,16 +1471,14 @@ export type SchemaProofs = [
   Expect<Proof<ApprovalField, typeof approvalFieldSchema>>,
   Expect<Proof<ApprovalOptionKind, typeof approvalOptionKindSchema>>,
   Expect<Proof<ApprovalOption, typeof approvalOptionSchema>>,
+  Expect<Proof<ApprovalGrant, typeof approvalGrantSchema>>,
   Expect<Proof<ApprovalPullRequest, typeof approvalPullRequestSchema>>,
   Expect<Proof<ChangeSummary, typeof changeSummarySchema>>,
-  Expect<Proof<SandboxState, typeof sandboxStateSchema>>,
-  Expect<Proof<NetworkLevel, typeof networkLevelSchema>>,
-  Expect<Proof<CheckStepState, typeof checkStepStateSchema>>,
-  Expect<Proof<CheckStepRecord, typeof checkStepRecordSchema>>,
   Expect<Proof<RunStartEvent, typeof runStartEventSchema>>,
   Expect<Proof<StepStartEvent, typeof stepStartEventSchema>>,
   Expect<Proof<StepEndEvent, typeof stepEndEventSchema>>,
   Expect<Proof<ToolInputEvent, typeof toolInputEventSchema>>,
+  Expect<Proof<ToolStartEvent, typeof toolStartEventSchema>>,
   Expect<Proof<ToolResultEvent, typeof toolResultEventSchema>>,
   Expect<Proof<ApprovalRequestEvent, typeof approvalRequestEventSchema>>,
   Expect<Proof<StepUsageEvent, typeof stepUsageEventSchema>>,
@@ -1438,6 +1489,7 @@ export type SchemaProofs = [
   Expect<Proof<BackgroundAgentsEvent, typeof backgroundAgentsEventSchema>>,
   Expect<Proof<MirrorErrorEvent, typeof mirrorErrorEventSchema>>,
   Expect<Proof<SteerEvent, typeof steerEventSchema>>,
+  Expect<Proof<ContextClearEvent, typeof contextClearEventSchema>>,
   Expect<Proof<SteerReadEvent, typeof steerReadEventSchema>>,
   Expect<Proof<SteerRemoveEvent, typeof steerRemoveEventSchema>>,
   Expect<Proof<SteerDropEvent, typeof steerDropEventSchema>>,
@@ -1448,18 +1500,14 @@ export type SchemaProofs = [
   Expect<Proof<ApprovalParts, typeof approvalPartsSchema>>,
   Expect<Proof<ApprovalEvent, typeof approvalEventSchema>>,
   Expect<Proof<ApprovalUpdateEvent, typeof approvalUpdateEventSchema>>,
+  Expect<Proof<ApprovalRefusedEvent, typeof approvalRefusedEventSchema>>,
   Expect<Proof<QuestionOption, typeof questionOptionSchema>>,
   Expect<Proof<QuestionItem, typeof questionItemSchema>>,
   Expect<Proof<QuestionReply, typeof questionReplySchema>>,
   Expect<Proof<QuestionEvent, typeof questionEventSchema>>,
   Expect<Proof<QuestionUpdateEvent, typeof questionUpdateEventSchema>>,
   Expect<Proof<ModelRefusalEvent, typeof modelRefusalEventSchema>>,
-  Expect<Proof<ModelSpendEvent, typeof modelSpendEventSchema>>,
-  Expect<Proof<SandboxEvent, typeof sandboxEventSchema>>,
-  Expect<Proof<SandboxNetworkEvent, typeof sandboxNetworkEventSchema>>,
-  Expect<Proof<SandboxProfileEvent, typeof sandboxProfileEventSchema>>,
   Expect<Proof<ChatShowEvent, typeof chatShowEventSchema>>,
-  Expect<Proof<CheckEvent, typeof checkEventSchema>>,
   Expect<Proof<StoredEventBody, typeof storedEventBodySchema>>,
   Expect<Proof<TextDeltaEvent, typeof textDeltaEventSchema>>,
   Expect<Proof<ThinkingDeltaEvent, typeof thinkingDeltaEventSchema>>,
@@ -1489,6 +1537,8 @@ export type SchemaProofs = [
   Expect<Proof<PlaceFileList, typeof placeFileListSchema>>,
   Expect<Proof<PlaceChanges, typeof placeChangesSchema>>,
   Expect<Proof<ChangesError, typeof changesErrorSchema>>,
+  Expect<Proof<ChangesView, typeof changesViewSchema>>,
+  Expect<Proof<FileDiff, typeof fileDiffSchema>>,
   Expect<Proof<SessionInfo, typeof sessionInfoSchema>>,
   Expect<Proof<GitDraft, typeof gitDraftSchema>>,
   Expect<Proof<SlashCommand, typeof slashCommandSchema>>,

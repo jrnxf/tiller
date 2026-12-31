@@ -95,3 +95,22 @@ test("a settled thread and its child show in Settled", () => {
     settled: [settled.id, child.id],
   })
 })
+
+// Bug: a settled and a snoozed child of an open thread stood among the open
+// rows of the phone, while "open" on the Mac did not count them.
+test("a child that is over shows as an open row under its open parent", () => {
+  const parent = gapSummary({ seq: 12, seenSeq: 12 })
+  const child = { seq: 12, seenSeq: 12, parent: parent.id }
+  const open = gapSummary(child)
+  const settled = gapSummary({ ...child, settled: { seq: 12, at: NOW } })
+  const snoozed = gapSummary({
+    ...child,
+    snooze: { until: NOW + HOUR, at: NOW },
+  })
+  const later = gapSummary({ snooze: { until: NOW + 2 * HOUR, at: NOW } })
+  expect(groupsOf([parent, open, settled, later, snoozed])).toEqual({
+    active: [parent.id, open.id],
+    snoozed: [snoozed.id, later.id],
+    settled: [settled.id],
+  })
+})

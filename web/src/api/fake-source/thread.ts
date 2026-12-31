@@ -24,6 +24,7 @@ import {
   sendHow,
   tailOf,
   type Command,
+  type Draft,
   type Entry,
   type Receipt,
   type RunCancelCause,
@@ -180,6 +181,23 @@ function approvalOptions(thread: FakeThread): Map<string, string[]> {
   return map
 }
 
+/** The option that an answer of an approval chose. */
+function answerOption(
+  thread: FakeThread,
+  approval: string,
+  answer: "approve" | "deny" | { option: string },
+) {
+  if (typeof answer === "string") return undefined
+  const event = thread.entries.find(
+    (entry) =>
+      entry.event.type === "approval" &&
+      (entry.event as { id?: unknown }).id === approval,
+  )?.event as
+    | { options?: { id: string; kind: string; mode?: string }[] }
+    | undefined
+  return event?.options?.find((o) => o.id === answer.option)
+}
+
 /** The rule of the runner: only "approve" or a known allow option allows. */
 function answerDenies(
   thread: FakeThread,
@@ -188,13 +206,8 @@ function answerDenies(
 ): boolean {
   if (answer === "approve") return false
   if (answer === "deny") return true
-  const event = thread.entries.find(
-    (entry) =>
-      entry.event.type === "approval" &&
-      (entry.event as { id?: unknown }).id === approval,
-  )?.event as { options?: { id: string; kind: string }[] } | undefined
-  const kind = event?.options?.find((o) => o.id === answer.option)?.kind
-  return kind?.startsWith("allow") !== true
+  const option = answerOption(thread, approval, answer)
+  return option?.kind.startsWith("allow") !== true
 }
 
 function accepted(command: Command, seq?: number): Receipt {
@@ -240,8 +253,72 @@ function startTurn(
     state: "running",
     can: { ...thread.state.can, cancel: true },
   })
-  playReply(store, thread, turn, text, () => drain(store, thread))
+  playReply(store, thread, turn, text, () => {
+    // Only the reads of steers can still wait.
+    stopReply(thread)
+    giveBackSteers(store, thread, turn)
+    drain(store, thread)
+  })
   return entry
+}
+
+/** How long the fake agent takes to read a message in its turn. */
+const STEER_READ_MS = 1_500
+
+/**
+ * A message into the turn that runs. The agent reads it a moment later. As
+ * on the runner, a turn that ends first gives it back to the queue.
+ */
+function steer(
+  store: FakeStore,
+  thread: FakeThread,
+  turn: string,
+  draft: Pick<Draft, "id" | "text" | "attachments" | "notes">,
+): Entry {
+  const { id, text, attachments, notes } = draft
+  const entry = store.append(
+    thread.id,
+    {
+      type: "steer",
+      id,
+      text,
+      ...(attachments === undefined ? {} : { attachments }),
+      ...(notes === undefined ? {} : { notes }),
+    },
+    { turn },
+  )
+  const timer = setTimeout(() => {
+    thread.timers.delete(timer)
+    store.append(thread.id, { type: "steer.read", id }, { turn })
+  }, STEER_READ_MS)
+  thread.timers.add(timer)
+  return entry
+}
+
+/** Puts the steers that the turn never read first in the queue. */
+function giveBackSteers(store: FakeStore, thread: FakeThread, turn: string) {
+  const over = new Set<unknown>()
+  const steers: Draft[] = []
+  for (const { event, turn: of } of thread.entries) {
+    if (of !== turn) continue
+    if (event.type === "steer") steers.push(event as unknown as Draft)
+    if (event.type === "steer.read" || event.type === "steer.drop") {
+      over.add((event as { id?: unknown }).id)
+    }
+  }
+  const unread = steers.filter((one) => !over.has(one.id))
+  if (unread.length === 0) return
+  for (const { id } of unread) {
+    store.append(thread.id, { type: "steer.drop", id }, { turn })
+  }
+  const back = unread.map(({ id, text, attachments, notes }) => ({
+    id: crypto.randomUUID(),
+    draftId: id,
+    text,
+    ...(attachments === undefined ? {} : { attachments }),
+    ...(notes === undefined ? {} : { notes }),
+  }))
+  store.setState(thread.id, { queued: [...back, ...thread.state.queued] })
 }
 
 /** Ends the turn: the next queued message starts, else the thread is idle. */
@@ -298,6 +375,7 @@ function cancelTurn(
         )
       }
     }
+    giveBackSteers(store, thread, turn)
     return store.append(thread.id, resultEvent("error"), { turn })
   }
 }
@@ -322,6 +400,12 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
   if (decision !== null && decision.kind !== "new") return decision.receipt
   switch (command.type) {
     case "message.send": {
+      // As the runner: a message of the owner takes the thread out of the
+      // archive.
+      const summary = store.summaries().find((row) => row.id === thread.id)
+      if (summary?.archived === true) {
+        store.append(thread.id, { type: "thread.update", archived: false })
+      }
       const how = sendHow(command.how, turn !== null)
       const files = command.draft.attachments
       // As `runner/queue/queue.ts`: the notes go with the draft.
@@ -353,6 +437,9 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
         const entry = startTurn(store, thread, command.draft.text, extra)
         end()
         return accepted(command, entry.seq)
+      }
+      if (how === "steer") {
+        return accepted(command, steer(store, thread, turn, command.draft).seq)
       }
       store.setState(thread.id, {
         queued: [
@@ -390,8 +477,37 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
         },
         { turn: turn ?? undefined },
       )
-      store.setState(thread.id, { state: "running" })
+      // The build of a plan sets the mode of the thread, as in the host.
+      const mode = answerOption(thread, command.approval, command.answer)?.mode
+      if (mode !== undefined) {
+        store.append(thread.id, { type: "thread.update", permissionMode: mode })
+      }
+      store.setState(thread.id, {
+        state: "running",
+        ...(mode === undefined
+          ? {}
+          : {
+              options: thread.state.options.map((o) =>
+                o.id === "permissionMode" ? { ...o, value: mode } : o,
+              ),
+            }),
+      })
       return accepted(command, entry.seq)
+    }
+    case "queue.steer": {
+      const queued = thread.state.queued.find((q) => q.id === command.queued)
+      if (queued === undefined || turn === null) {
+        return refused(
+          command,
+          REFUSAL.queuedUnknown,
+          "The queued message has started a turn, or was removed.",
+        )
+      }
+      store.setState(thread.id, {
+        queued: thread.state.queued.filter((q) => q !== queued),
+      })
+      const draft = { ...queued, id: queued.draftId ?? queued.id }
+      return accepted(command, steer(store, thread, turn, draft).seq)
     }
     case "queue.remove": {
       const queued = thread.state.queued
@@ -554,6 +670,10 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
           type: "task.stopped",
           task: task.id,
           description: task.description,
+          ...(task.kind === "shell"
+            ? { command: task.description, output: null }
+            : {}),
+          durationMs: Date.now() - task.startedAt,
         })
       }, TASK_STOP_MS)
       return accepted(command)

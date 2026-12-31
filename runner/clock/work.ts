@@ -16,8 +16,8 @@ import type { Store } from "../store/store"
  * - reminder: a reminder is due. `thread` is null when no thread gets its
  *   line. This one comes again until a listener took it (`Clock.onNews`), so
  *   the sender notes it by its `run`. `over` is true from 24h after the
- *   reminder fired: it is too old to send, and the listener only says whether
- *   a device got it.
+ *   reminder fired, and once it fired again: nobody sends it, and the listener
+ *   only says whether somebody saw it.
  * - reads_stopped: no GitHub event starts these automations until the owner
  *   signs in, or can read the repository (event triggers spec 5.11).
  */

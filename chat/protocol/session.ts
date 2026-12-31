@@ -61,7 +61,17 @@ export type SessionOption = {
   id: string
   label: string
   value: string
-  choices: { value: string; label: string }[]
+  /**
+   * `line`: what the choice does, in one short sentence. Unset from a runner
+   * before this field, and for a choice that needs none.
+   */
+  choices: { value: string; label: string; line?: string | undefined }[]
+}
+
+/** The name of an effort: "High". Only `xhigh` needs a name of its own. */
+export function effortName(effort: string): string {
+  if (effort === "xhigh") return "Extra high"
+  return `${effort.charAt(0).toUpperCase()}${effort.slice(1)}`
 }
 
 /**
@@ -76,7 +86,10 @@ export function effortOption(
   const levels = model?.efforts
   if (!levels?.length) return undefined
   const fallback = levels.find((level) => level === model?.defaultEffort) ?? ""
-  const choices = levels.map((value) => ({ value, label: value }))
+  const choices = levels.map((value) => ({
+    value,
+    label: effortName(value),
+  }))
   if (!fallback) choices.unshift({ value: "", label: "Default" })
   return {
     id: "effort",
@@ -591,6 +604,13 @@ export type PlaceFile = {
    * `git commit` does. An owner commit can take it.
    */
   stagedRemoval?: true
+  /**
+   * With `new`: the deleted row of this list that the file came from, and
+   * the lines of the diff between the two. The deleted row stays in the list,
+   * and `added` still counts the whole new file. The mark can be absent from
+   * a list for a moved file: then the diff of the file tells of it.
+   */
+  moved?: { from: string; added: number; removed: number }
 }
 
 /**
@@ -605,7 +625,8 @@ export type PlaceFileList = { files: PlaceFile[]; more: number }
  * optional field, and an old reader ignores it.
  * - uncommitted: the work tree against `HEAD`, with untracked files.
  * - branch: the work tree against the merge-base of `HEAD` with the base
- *   branch, so a commit does not empty it. `base` names that branch. Left
+ *   branch, so a commit does not empty it. `base` names that branch, and
+ *   `commits` counts the commits since that merge-base, pushed or not. Left
  *   out when the place has no base branch: the two views would be the same.
  * - ahead: the commits that wait for a push: those of the current branch
  *   that its remote branch does not have, or, with no remote branch, those
@@ -616,17 +637,36 @@ export type PlaceFileList = { files: PlaceFile[]; more: number }
  *   paths.
  * - head: the full id of `HEAD`. Each git command of the owner sends it back.
  * - current: the short name of the current branch, such as `feat/zones`.
+ *   Left out on a detached `HEAD`.
+ * - operation: what git is in the middle of, in the words of the owner:
+ *   `merge`, `rebase`, `cherry-pick`, `revert` or `git am`. Git refuses to
+ *   switch the branch until it ends, and the runner refuses a commit.
+ * - rebasing: the short name of the branch that a rebase moves, such as
+ *   `feat/zones`. `HEAD` is detached until the rebase ends, so there is no
+ *   `current` then.
+ * - unborn: the current branch has no commit yet, as in a new repository or
+ *   after `git switch --orphan`.
+ * - offGithub: the `origin` remote is missing or not on github.com, so the
+ *   runner refuses each push and pull request. A runner from before this
+ *   field leaves it out, and the app then offers both steps.
+ * - linked: the place is a linked git worktree, not the main checkout.
  *
  * The runner leaves `ahead` and `head` out on the base branch, on a detached
- * `HEAD`, and when it has no owner git. Then the app shows no git step.
+ * `HEAD`, before the first commit, and when it has no owner git. Then the
+ * app shows no git step.
  */
 export type PlaceChanges = {
   uncommitted: PlaceFileList
-  branch?: PlaceFileList & { base: string }
+  branch?: PlaceFileList & { base: string; commits?: number }
   ahead?: number
   filtered?: string[]
   head?: string
   current?: string
+  operation?: string
+  rebasing?: string
+  unborn?: true
+  offGithub?: true
+  linked?: true
 }
 
 /**
@@ -640,6 +680,39 @@ export type PlaceChanges = {
  *   epoch. A change of the work tree can read sooner.
  */
 export type ChangesError = { reason: string; retryAt: number }
+
+/** The two views of `PlaceChanges`. */
+export type ChangesView = "uncommitted" | "branch"
+
+/**
+ * The diff of one changed file (`GET /v1/threads/:thread/diff`, thread
+ * protocol spec 5.32).
+ * - path: the path as asked, as the list of the view names it.
+ * - from: the path of the deleted file that this new file was, when the
+ *   runner pairs the two. The diff is then against that file. The list still
+ *   holds both.
+ * - state: `text` has a `diff`. `binary`, `too_large` and `unreadable` have
+ *   none.
+ * - diff: the hunks of a unified diff, with 3 lines of context. It starts at
+ *   the first `@@` line: there is no `diff --git`, `---` or `+++` line. Empty
+ *   when no line changed, such as a new mode or a new empty file.
+ * - key: changes when the content of the diff changes.
+ * - commit: the commit that the view compares against. `HEAD`, or the
+ *   merge-base for `branch`.
+ * - head: `HEAD` at the read. In a repository with no commit, both are the id
+ *   of the empty tree.
+ * - cut: `diff` holds only the start.
+ */
+export type FileDiff = {
+  path: string
+  from?: string
+  state: "text" | "binary" | "too_large" | "unreadable"
+  diff?: string
+  key: string
+  commit: string
+  head: string
+  cut: boolean
+}
 
 /** The most files of one view of `PlaceChanges`. */
 export const PLACE_FILES_CAP = 200
@@ -743,6 +816,8 @@ export type OpenToolOutput = {
   text: string
   /** True when the start of the output is gone. */
   cut: boolean
+  /** True when no more output comes while the call runs. */
+  last?: true
 }
 
 /** What is open now: the partial block, and the output of each running call. */
@@ -802,6 +877,10 @@ export type SessionFrame<E extends { type: string } = SessionEvent> =
       text: string
       /** The host skipped output: the text replaces what the page has. */
       cut?: true
+      /** The text is the whole output so far: it replaces what the page has. */
+      replace?: true
+      /** No more output comes while the call runs. */
+      last?: true
       segment?: string
     }
   | {

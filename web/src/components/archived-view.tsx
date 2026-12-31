@@ -6,7 +6,6 @@
 // view follows `archived=only` of each source while it is open (thread
 // protocol 5.21).
 import {
-  modelLabelOf,
   providerLabelOf,
   titleOf,
   type ListThread,
@@ -15,6 +14,7 @@ import { Link } from "@tanstack/react-router"
 import { ArrowLeftIcon } from "lucide-react"
 import * as React from "react"
 
+import { useThreadModel } from "@/api/thread-model"
 import { useThreadList, useThreadListSnapshot } from "@/app/thread-list"
 import { AgentMark } from "@/components/agent-mark"
 import { PlaceLabel } from "@/components/place-chip"
@@ -26,7 +26,8 @@ import {
   useRunnerViews,
 } from "@/components/runner-state"
 import { Skeleton } from "@/components/ui/skeleton"
-import { CornerSpace } from "@/components/window-bar"
+import { SidebarTop } from "@/components/window-bar"
+import { OPEN_ROW } from "@/lib/shortcut"
 import { cn } from "@/lib/utils"
 
 function ArchivedRow({
@@ -39,6 +40,7 @@ function ArchivedRow({
   onNavigate?: () => void
 }) {
   const { summary } = thread
+  const model = useThreadModel(thread)
   return (
     <div data-slot="thread-row" className="group/row relative grid">
       <Link
@@ -49,6 +51,7 @@ function ArchivedRow({
         data-thread={summary.id}
         data-selected={selected || undefined}
         aria-current={selected ? "page" : undefined}
+        {...{ [OPEN_ROW]: selected || undefined }}
         className="col-start-1 row-start-1 flex min-w-0 flex-col gap-1 rounded-md px-2 py-2 outline-none hover:bg-sidebar-accent/60 focus-visible:ring-3 focus-visible:ring-ring/50 data-selected:bg-sidebar-accent"
       >
         <span className="flex h-5 min-w-0 items-center">
@@ -60,7 +63,7 @@ function ArchivedRow({
           <PlaceLabel thread={thread} />
           <AgentMark
             provider={summary.provider}
-            title={`${providerLabelOf(summary.provider)} · ${modelLabelOf(summary.model)}`}
+            title={`${providerLabelOf(summary.provider)} · ${model}`}
             className="ml-auto"
           />
         </span>
@@ -132,11 +135,13 @@ export function ArchivedView({
         className,
       )}
     >
+      <SidebarTop />
+      {/* Its own row, as Search has in the thread list: next to the window
+          corner, the shell leaves too little room for the words. */}
       <div
-        data-slot="sidebar-top"
-        className="flex h-13 shrink-0 items-center gap-1.5 pr-3 pl-4"
+        data-slot="archived-head"
+        className="mt-1.5 flex h-8 shrink-0 items-center gap-1.5 pr-4 pl-3"
       >
-        <CornerSpace />
         <button
           ref={back}
           type="button"

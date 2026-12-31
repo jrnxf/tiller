@@ -8,15 +8,17 @@ import {
   modeName,
   modelLabelOf,
   providerLabelOf,
-  repositoryLabel,
+  shortAge,
   type AutomationReceipt,
 } from "@jrnxf/tiller/chat/client"
 import {
   automationTriggerSchema,
+  effortName,
   zoneWords,
   type Automation,
   type AutomationFields,
   type AutomationTrigger,
+  type ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
 
 const MINUTE = 60_000
@@ -149,10 +151,10 @@ function shortDay(at: number, now: number, timeZone: string): string {
     : dateOf(at, now, timeZone, false)
 }
 
-/** "in 1h". From one day on, it counts the days of the calendar. */
+/** "in 9s", "in 1h". From one day on, it counts the days of the calendar. */
 function untilWords(at: number, now: number, timeZone: string): string {
   const ms = at - now
-  if (ms < HOUR) return `in ${Math.max(1, Math.floor(ms / MINUTE))}m`
+  if (ms < HOUR) return `in ${ageWords(ms)}`
   if (ms < DAY) return `in ${Math.floor(ms / HOUR)}h`
   return `in ${daysBetween(now, at, timeZone)}d`
 }
@@ -215,13 +217,11 @@ export function nextTimes(
   }
 }
 
-/** The age of a wait or of a run, in its largest unit: "18m", "2h", "3d". */
-export function ageWords(ms: number): string {
-  const minutes = Math.max(1, Math.floor(ms / MINUTE))
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.floor(minutes / 60)
-  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
-}
+/**
+ * The age of a wait or of a run, in its largest unit: "9s", "18m", "2h", "3d".
+ * It is never "0s". A view with one reads `useNearClock`, so the seconds move.
+ */
+export const ageWords = (ms: number): string => shortAge(Math.max(1000, ms))
 
 /** The run that waits on the owner now, or null. */
 export function waitOf(
@@ -245,6 +245,7 @@ export type ReceiptNames = {
   thread: string | undefined
   /** The name of a runner, for the owner: "This Mac". */
   runner: (id: string) => string
+  place: (place: ThreadPlace | null) => string | null
 }
 
 export type Fact = {
@@ -343,13 +344,14 @@ const FACTS: readonly FactRow[] = [
   {
     key: "place",
     label: "Place",
-    read: ({ place }) => repositoryLabel(place ?? undefined) ?? "No repository",
+    read: ({ place }, names) => names.place(place) ?? "No repository",
   },
   { key: "model", label: "Model", read: modelWords },
   {
     key: "effort",
     label: "Effort",
-    read: ({ effort }) => effort ?? "The default of the model",
+    read: ({ effort }) =>
+      effort === null ? "The default of the model" : effortName(effort),
   },
   {
     key: "quiet",

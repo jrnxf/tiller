@@ -265,15 +265,23 @@ export type ShellApi = {
 
   // Issue 12.
   /**
-   * Shows an alert (spec section 5.18). A click opens the thread, or the
-   * section of the settings dialog.
+   * Shows an alert (spec section 5.18). A click opens the thread, the page of
+   * the automation, or the section of the settings dialog. False: the system
+   * did not show it. An alert with a `run` shows once: a window that reloads
+   * asks for it again.
    */
   notify(
-    alert: { title: string; line: string } & (
+    alert: { title: string; line: string; run?: string } & (
       | { thread: string }
+      | { automation: string }
       | { settings: string }
     ),
-  ): Promise<void>
+  ): Promise<boolean>
+  /**
+   * The owner used this Mac in the last 2 minutes, and its screen is not
+   * locked. A window can have the focus while nobody is there.
+   */
+  isOwnerHere(): Promise<boolean>
   /** Sets the Dock badge to the count, with no badge at 0. */
   setNeedsYou(needsYou: NeedsYou): Promise<void>
   /** The main process asks the window to open a path. */
@@ -342,6 +350,12 @@ export type ShellApi = {
    * threads spec 4.3). The main process takes the path from the runner.
    */
   showThreadHome(thread: string): Promise<OpenInEditorResult>
+  /**
+   * Shows the folder of the project of a thread in Finder: the main checkout
+   * for a thread in a worktree, else the folder of the thread. The main
+   * process takes the path from the runner.
+   */
+  showProjectFolder(thread: string): Promise<OpenInEditorResult>
 
   // Issue 19: a machine over SSH (spec 5.26).
   /** The machines that the app added over SSH. */
@@ -423,6 +437,22 @@ export const REMOTE_BRIDGE_PATH = "/remote"
  * its frame from it.
  */
 export const AGENT_FRAME_SANDBOX = "allow-scripts"
+
+/**
+ * Whether a name in the web build is the worker that draws a Mermaid diagram
+ * (web/src/components/diagram/diagram-worker.ts).
+ */
+export function isDiagramWorker(name: string): boolean {
+  return /^assets\/diagram-worker-[\w-]+\.js$/.test(name)
+}
+
+/**
+ * The policy of that worker (reply media spec, section 3.1). A worker takes
+ * its policy from the answer that carries its script, not from the page. So
+ * the shell and the door of the runner give this one file a policy of its
+ * own: no network, no other script, no `eval` and no worker inside it.
+ */
+export const DIAGRAM_WORKER_POLICY = "default-src 'none'"
 
 /**
  * The message that the preload sends as the page subscribes to `onGo`. The

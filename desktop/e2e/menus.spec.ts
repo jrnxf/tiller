@@ -12,6 +12,7 @@ import {
   expect,
   test,
   type ElectronApplication,
+  type Locator,
   type Page,
 } from "@playwright/test"
 
@@ -42,6 +43,10 @@ function thread(name: string, more: Partial<ThreadSummary>): ThreadSummary {
 const idle = thread("idle", { state: "idle" })
 const waits = thread("waits", { state: "waiting" })
 
+/** Whether a press on an element drags the window. */
+const region = (element: Element) =>
+  getComputedStyle(element).getPropertyValue("-webkit-app-region")
+
 /** The commands that reached the runner, as `type archived`. */
 function commands(): string[] {
   return runner.requests
@@ -70,6 +75,19 @@ async function pick(title: string, item: string): Promise<void> {
   const menu = page.getByRole("menu", { name: label })
   await menu.getByRole("menuitem", { name: item }).click()
   await expect(menu).toBeHidden()
+}
+
+/**
+ * Waits until the menu is at rest. The hidden window draws about one frame
+ * each second, so its opening animation can stay on the first frame, 17px
+ * above the last place of an item, and Playwright takes that as stable. After
+ * a press there the menu moves away from under the pointer, and the end of the
+ * hover shuts the submenu that the press opened.
+ */
+async function atRest(menu: Locator): Promise<void> {
+  await menu.evaluate(async (popup) => {
+    await Promise.all(popup.getAnimations().map((run) => run.finished))
+  })
 }
 
 test.beforeAll(async () => {
@@ -141,7 +159,11 @@ test("each menu item shows the key of the key list, and a click does its action"
 test("Snooze sends one thread.snooze, and the thread leaves the Needs you count", async () => {
   const count = page.locator('[data-slot="needs-you-row"]')
   await expect(count).toContainText("1")
-  await pick("Thread waits", "Snooze until tomorrow")
+  const label = "Actions for Thread waits"
+  await page.getByRole("button", { name: label }).click()
+  await atRest(page.getByRole("menu", { name: label }))
+  await page.locator('[data-command="snooze-until"]').click()
+  await page.locator('[data-command="snooze-tomorrow"]').click()
   await expect(count).not.toContainText("1")
   await expect.poll(commands).toEqual(["thread.snooze"])
 })
@@ -171,6 +193,72 @@ test("Archive, then Unarchive in the Archived view, sends two thread.update", as
   await expect(
     page.locator('[data-slot="thin-row"]', { hasText: "Thread idle" }),
   ).toBeVisible()
+})
+
+// Value score: 75. A letter in an open thread settled or snoozed it, or got
+// lost. The menu bar owns undo and paste, so only the shell shows that a
+// chord undoes no text and that a paste reaches the field.
+test("in an open thread, letters go to the field, and the chords snooze and settle", async () => {
+  const before = commands().length
+  const sent = () => commands().slice(before)
+  await page
+    .locator('[data-slot="thin-row"]', { hasText: "Thread idle" })
+    .click()
+  const field = page.getByRole("textbox", { name: "Message" })
+  await expect(field).toBeVisible()
+  await field.evaluate((element) => element.ownerDocument.body.focus())
+  await page.keyboard.type("se")
+  await expect(field).toBeFocused()
+  await expect(field).toHaveText("se")
+  await field.blur()
+  await app.evaluate(({ clipboard }) => clipboard.writeText(" pasted"))
+  await page.keyboard.press("ControlOrMeta+v")
+  await expect(field).toHaveText("se pasted")
+  expect(sent()).toEqual([])
+
+  await page.keyboard.press("ControlOrMeta+Alt+z")
+  await expect.poll(sent).toEqual(["thread.snooze"])
+  await page.keyboard.press("ControlOrMeta+Alt+e")
+  await expect.poll(sent).toEqual(["thread.snooze", "thread.settle"])
+  await expect(field).toHaveText("se pasted")
+  await field.clear()
+  runner.write(idle)
+})
+
+// Value score: 70. The header is the drag area of the window, so a title that
+// is not cut out of it takes no click. A rename that ends as another thread
+// opens must not name that thread.
+test("a click on the title edits it, and the name goes to the thread of the click", async () => {
+  // It wakes, so the list has a next thread.
+  runner.write(waits)
+  await expect(
+    page.locator('[data-slot="thin-row"]', { hasText: "Thread waits" }),
+  ).toBeVisible()
+  const before = commands().length
+  const title = page.locator('[data-slot="thread-title"]')
+  const field = page.getByRole("textbox", { name: "Name of the thread" })
+  expect(await title.evaluate(region)).toBe("no-drag")
+  await title.click()
+  await expect(field).toBeFocused()
+  expect(await field.evaluate(region)).toBe("no-drag")
+  await page.keyboard.type("Not this")
+  await page.keyboard.press("Escape")
+  await expect(title).toHaveText("Thread idle")
+  expect(commands().slice(before)).toEqual([])
+
+  await title.click()
+  await page.keyboard.type("New name")
+  await page.keyboard.press("ControlOrMeta+Shift+]")
+  await expect(title).toHaveText("Thread waits")
+  await expect
+    .poll(async () => commands().slice(before))
+    .toEqual(["thread.update"])
+  const request = runner.requests.findLast((one) =>
+    one.path.endsWith("/commands"),
+  )
+  expect(request?.path).toContain(idle.id)
+  expect(request?.body).toContain('"title":"New name"')
+  runner.write(idle)
 })
 
 test("Settle sends one thread.settle, and the row leaves the active list", async () => {

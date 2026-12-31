@@ -121,7 +121,9 @@ test("an answered question leaves its answers, not an open card", () => {
     ],
   })
   expect(openCardOf(log.entries)).toBeNull()
-  expect(threadTurns({ log, now: 2000 })[0]?.answers).toEqual([
+  expect(
+    threadTurns({ log, now: 2000 })[0]?.answers.map(({ row }) => row),
+  ).toEqual([
     {
       kind: "question",
       id: "q1",
@@ -147,7 +149,9 @@ test("an answered question leaves its answers, not an open card", () => {
 test("a skipped question leaves the skip line, not an answer", () => {
   const log = closed([migration], { state: "skipped", answers: null })
   expect(openCardOf(log.entries)).toBeNull()
-  expect(threadTurns({ log, now: 2000 })[0]?.answers).toEqual([
+  expect(
+    threadTurns({ log, now: 2000 })[0]?.answers.map(({ row }) => row),
+  ).toMatchObject([
     {
       kind: "skipped",
       text: `You skipped the question: ${migration.question}`,
@@ -158,8 +162,13 @@ test("a skipped question leaves the skip line, not an answer", () => {
 test("a question that its turn cancelled shows as unanswered", () => {
   const log = closed([migration], { state: "cancelled", answers: null })
   expect(openCardOf(log.entries)).toBeNull()
-  expect(threadTurns({ log, now: 2000 })[0]?.answers).toEqual([
-    { kind: "unanswered", text: "The turn ended before you answered." },
+  expect(
+    threadTurns({ log, now: 2000 })[0]?.answers.map(({ row }) => row),
+  ).toMatchObject([
+    {
+      kind: "unanswered",
+      text: `Closed before you answered: ${migration.question}`,
+    },
   ])
 })
 

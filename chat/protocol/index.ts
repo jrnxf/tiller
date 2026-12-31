@@ -4,11 +4,14 @@
 // and where an app finds the runner of a machine. Plain types, a few pure
 // functions, and the run-time schemas. The only import from outside `chat/`
 // is `zod`, a peer dependency, for the schemas.
+export * from "./call-class"
 export * from "./child-notice"
 export * from "./commands"
 export * from "./copy"
+export * from "./cut-time"
 export * from "./events"
 export * from "./failed-turn"
+export * from "./folder-branch"
 export * from "./plan-mode"
 export * from "./question"
 export * from "./runner"
@@ -34,8 +37,18 @@ export * from "./history"
 // More drivers, issue 08.
 export * from "./limits"
 
+// The output of a command, live and final.
+export * from "./terminal-text"
+
+// Desktop shell issue 24: the numbers of a machine.
+export * from "./machine"
+
 // Sign-in, issue 03.
 export * from "./access"
+
+// The alert of a reminder in an open app.
+export * from "./reminder-alerts"
+
 // The repository list and the trust mark (runner issue 12).
 export * from "./repositories"
 

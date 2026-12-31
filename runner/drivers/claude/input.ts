@@ -35,6 +35,18 @@ export function isReadBack(
   )
 }
 
+/**
+ * The user message that this frame says Claude Code took, or undefined. A
+ * `/clear` clears before its own read-back, so the reset frame is the first
+ * that names it (measured on claude 2.1.332).
+ */
+export function readMessageOf(message: SDKMessage): string | undefined {
+  if (isReadBack(message)) return message.uuid
+  return message.type === "conversation_reset"
+    ? message.user_message_uuid
+    : undefined
+}
+
 export type Input<T> = {
   push(item: T): boolean
   close(): void
@@ -170,6 +182,7 @@ export async function userContent(
     throw new Error("The files of the message have no copies.")
   }
   const images: ImageBlock[] = []
+  const names: string[] = []
   const lines: string[] = []
   let imageBytes = 0
   for (const file of files) {
@@ -184,10 +197,17 @@ export async function userContent(
       if (bytes !== null && bytes.byteLength === file.bytes) {
         imageBytes += bytes.byteLength
         images.push(imageBlock(file.mediaType, bytes))
+        names.push(file.name)
         continue
       }
     }
     lines.push(attachedLine(file))
   }
-  return messageContent(message.text, { images, lines })
+  // An image block has no name. With two or more, the text can name one of
+  // them ("image 2.png"), so a line says which block it is.
+  const named =
+    names.length < 2
+      ? []
+      : names.map((name, index) => `Image ${index + 1}: ${quotedLine(name)}`)
+  return messageContent(message.text, { images, lines: [...named, ...lines] })
 }

@@ -6,6 +6,7 @@
 import {
   AUTOMATIONS_VERSION_HEADER,
   automationDraftRequestSchema,
+  changesViewSchema,
   COMMANDS_HEADER,
   COMMANDS_ON_CHANGE,
   commandsOnChange,
@@ -45,9 +46,14 @@ import { AttachmentRefused, type RefusedCode } from "../attachments/store"
 import { HostStopped, SettingsInvalid, type Runner } from "../core/core"
 import { threadHomeAnswer } from "../drivers/claude/thread-home"
 import { openFileLists } from "../files/file-list"
+import { GitError } from "../github/git"
 import { SOCKET_FILE } from "../launchd/paths"
 import { readLimits } from "../limits/read"
-import { providers } from "../providers"
+import {
+  providers,
+  providersForSettings,
+  type ClaudeChecks,
+} from "../providers"
 import { pushPath } from "../push/paths"
 import { startPush, type PushOptions } from "../push/push"
 import { ICON_FRESH_MS, openRepositoryIcons } from "../repositories/icons"
@@ -55,10 +61,13 @@ import {
   CommandBlocked,
   CommandChanged,
   FolderMissing,
+  FolderPrivate,
   FolderTooWide,
   SetupChanged,
 } from "../repositories/list"
 import { openTerminals, type Terminals } from "../terminal/terminals"
+import { readFileDiff } from "../thread/file-diff"
+import { readFolderBranch } from "../worktrees/folder-branch"
 import { accessPaths } from "./access-paths"
 import { automationPaths } from "./automation-paths"
 import { doorSettingsPath, openDoor } from "./door"
@@ -83,6 +92,8 @@ export const MAX_SOCKET_PATH_BYTES = 103
 export type ServerOptions = {
   /** Whether a Claude thread with no folder can start. None: it can. */
   sandbox?: Pick<SandboxCheck, "reason"> | null
+  /** The checks of Claude Code for Settings. None: a fake runner. */
+  claude?: ClaudeChecks | null
   /** The data folder of the runner. The core opened its store there first. */
   folder: string
   core: Runner
@@ -94,7 +105,9 @@ export type ServerOptions = {
    */
   terminals?: Terminals
   /** The send, the clock and the waits of the push, for a test. */
-  push?: Partial<Pick<PushOptions, "send" | "now" | "lookMs" | "retryMs">>
+  push?: Partial<
+    Pick<PushOptions, "send" | "now" | "lookMs" | "claimMs" | "retryMs">
+  >
   /** The folder of the web build, for a test of the door. */
   web?: string
 }
@@ -341,12 +354,30 @@ function cursorOf(request: Request, url: URL): string | null {
 const INFO_WAIT_MS = 3_000
 
 const THREAD_PATH =
-  /^\/v1\/threads\/([^/]+)\/(events|commands|history|files|home)$/
+  /^\/v1\/threads\/([^/]+)\/(events|commands|history|files|diff|home)$/
 const REPOSITORY_PATH = /^\/v1\/repositories\/([^/]+)$/
 const COMMAND_PATH = /^\/v1\/repository-commands\/([^/]+)$/
 
+/** The answer to a folder that the list refuses, or null for another error. */
+function folderProblem(error: unknown): Response | null {
+  if (error instanceof FolderMissing) {
+    return problem(400, "folder_missing", error.message)
+  }
+  if (error instanceof FolderPrivate) {
+    return problem(400, "folder_private", error.message)
+  }
+  if (error instanceof FolderTooWide) {
+    return problem(400, "folder_too_wide", error.message)
+  }
+  return null
+}
+
 function repositoryMissing(): Response {
   return problem(404, "repository_unknown", "The list holds no such folder.")
+}
+
+function changeMissing(): Response {
+  return problem(404, "file_unknown", "This file has no change in this view.")
 }
 
 /** The JSON of a body, or undefined when it is not JSON. */
@@ -632,23 +663,35 @@ export function startServer(options: ServerOptions): RunnerServer {
 
   /**
    * What the composer of the new thread page needs of a folder before a
-   * thread runs in it (thread protocol 5.27): the files of the @ list and
-   * the slash commands. On the socket only. A folder that the owner does not
-   * trust gives none, as no thread can run there.
+   * thread runs in it (thread protocol 5.27): the files of the @ list, the
+   * slash commands and the branch. The door serves the branch only. A folder
+   * that the owner does not trust gives none, as no thread can run there.
    */
   async function folderPaths(
     request: Request,
     url: URL,
   ): Promise<Response | null> {
     const files = url.pathname === "/v1/folder-files"
-    if (!files && url.pathname !== "/v1/folder-commands") return null
+    const branch = url.pathname === "/v1/folder-branch"
+    if (!files && !branch && url.pathname !== "/v1/folder-commands") return null
     if (request.method !== "GET") return null
     const asked = url.searchParams.get("folder")
-    if (asked === "" || (files && asked === null)) {
+    if (asked === "" || ((files || branch) && asked === null)) {
       return problem(400, "query_invalid", "folder must not be empty.")
     }
     const trust = asked === null ? null : core.repositories.trusted(asked)
     const folder = trust?.kind === "trusted" ? trust.folder : null
+    if (branch) {
+      if (folder === null) return Response.json({ branch: null })
+      try {
+        return Response.json({
+          branch: await readFolderBranch(folder, core.threads()),
+        })
+      } catch (error) {
+        if (!(error instanceof GitError)) throw error
+        return problem(503, "branch_failed", error.message)
+      }
+    }
     if (files) {
       const found = await fileLists.findIn(folder, url.searchParams.get("q"))
       if (found.kind !== "list") {
@@ -669,6 +712,41 @@ export function startServer(options: ServerOptions): RunnerServer {
         ? []
         : core.slashCommands(provider, folder ?? undefined)
     return Response.json({ commands })
+  }
+
+  /** The diff of one changed file of a thread (thread protocol 5.32). */
+  async function fileDiff(
+    request: Request,
+    url: URL,
+    thread: string,
+  ): Promise<Response> {
+    const summary = core.thread(thread)
+    if (summary === null) {
+      return problem(404, "thread_unknown", "This runner holds no such thread.")
+    }
+    const view = changesViewSchema.safeParse(url.searchParams.get("view"))
+    if (!view.success) {
+      return problem(400, "query_invalid", "view is uncommitted or branch.")
+    }
+    const path = url.searchParams.get("path")
+    if (path === null || path === "") {
+      return problem(400, "query_invalid", "path must not be empty.")
+    }
+    const place = summary.place.folder
+    if (place === undefined || place === "") return changeMissing()
+    const live = core.state(thread)?.changes
+    const found = await readFileDiff(
+      place,
+      view.data,
+      path,
+      typeof live === "object" ? live : null,
+      { signal: request.signal },
+    )
+    if (found.kind === "gone") return changeMissing()
+    if (found.kind === "failed") {
+      return problem(503, "diff_failed", found.reason)
+    }
+    return Response.json(found.diff)
   }
 
   /** The own folder of a thread (no-folder threads spec 4.3). */
@@ -708,7 +786,8 @@ export function startServer(options: ServerOptions): RunnerServer {
   }
 
   // The repository list and the trust marks (runner spec 5.11), on the
-  // socket only. Only these paths set a mark (rule 9): no command does.
+  // socket only. The door adds a folder by a way of its own, while the owner
+  // lets it (`door-folder.ts`). No command sets a mark (rule 9).
   async function repositoryPaths(
     request: Request,
     url: URL,
@@ -733,13 +812,9 @@ export function startServer(options: ServerOptions): RunnerServer {
           await core.repositories.add(parsed.data.folder, parsed.data.trust),
         )
       } catch (error) {
-        if (error instanceof FolderMissing) {
-          return problem(400, "folder_missing", error.message)
-        }
-        if (error instanceof FolderTooWide) {
-          return problem(400, "folder_too_wide", error.message)
-        }
-        throw error
+        const refusal = folderProblem(error)
+        if (refusal === null) throw error
+        return refusal
       }
     }
     const match = REPOSITORY_PATH.exec(url.pathname)
@@ -775,13 +850,9 @@ export function startServer(options: ServerOptions): RunnerServer {
         if (error instanceof SetupChanged) {
           return problem(409, "setup_changed", error.message)
         }
-        if (error instanceof FolderMissing) {
-          return problem(400, "folder_missing", error.message)
-        }
-        if (error instanceof FolderTooWide) {
-          return problem(400, "folder_too_wide", error.message)
-        }
-        throw error
+        const refusal = folderProblem(error)
+        if (refusal === null) throw error
+        return refusal
       }
     }
     if (method === "DELETE") {
@@ -912,6 +983,15 @@ export function startServer(options: ServerOptions): RunnerServer {
       return problem(400, `version_${version.update}`, version.message)
     }
     if (url.pathname === "/v1/providers" && method === "GET") {
+      if (url.searchParams.get("status") === "1") {
+        return Response.json({
+          providers: providersForSettings(
+            core.acpAgents,
+            options.sandbox?.reason() ?? null,
+            options.claude ?? null,
+          ),
+        })
+      }
       return Response.json({
         providers: await providers(
           core.acpAgents,
@@ -926,6 +1006,7 @@ export function startServer(options: ServerOptions): RunnerServer {
         newThreadAnswer(
           await providers(core.acpAgents, options.sandbox?.reason() ?? null),
           core.repositories.list(),
+          core.settings().pairedDevicesAddFolders,
         ),
       )
     }
@@ -952,6 +1033,10 @@ export function startServer(options: ServerOptions): RunnerServer {
     }
     if (url.pathname === "/v1/limits" && method === "GET") {
       return Response.json({ limits: await readLimits() })
+    }
+    // The load, the memory and the disk (thread protocol spec 5.31).
+    if (url.pathname === "/v1/machine" && method === "GET") {
+      return Response.json(await core.machine())
     }
     // The settings of the runner (tools for threads spec 5.11).
     if (url.pathname === "/v1/settings" && method === "GET") {
@@ -999,15 +1084,15 @@ export function startServer(options: ServerOptions): RunnerServer {
     }
     if (url.pathname === "/v1/search" && method === "GET") {
       // The search of log text (thread protocol 5.22).
-      const query = readSearchQuery(url.searchParams)
-      if (query === null) {
+      const q = readSearchQuery(url.searchParams)
+      if (q === null) {
         return problem(
           400,
           "query_invalid",
-          "q must have 3 to 200 characters and no control character, and archived must be exclude or only.",
+          "q must have 1 to 200 characters and no control character.",
         )
       }
-      return Response.json(core.search(query))
+      return Response.json(core.searchAll(q))
     }
     if (url.pathname === "/v1/repository-icon" && method === "GET") {
       return repositoryIcon(url)
@@ -1029,6 +1114,9 @@ export function startServer(options: ServerOptions): RunnerServer {
       url,
     )
     if (access !== null) return access
+    // The reminders for the open Mac app, on the socket only.
+    const alerts = await push.windows(request, url)
+    if (alerts !== null) return alerts
     // The settings of the door (no server spec 5.1), on the socket only.
     const doorAnswer = await doorSettingsPath(door, request, url)
     if (doorAnswer !== null) return doorAnswer
@@ -1058,6 +1146,9 @@ export function startServer(options: ServerOptions): RunnerServer {
       }
       if (match[2] === "files" && method === "GET") {
         return files(url, thread)
+      }
+      if (match[2] === "diff" && method === "GET") {
+        return fileDiff(request, url, thread)
       }
       if (match[2] === "home" && method === "GET") {
         return home(thread)
@@ -1099,6 +1190,10 @@ export function startServer(options: ServerOptions): RunnerServer {
     access: core.access,
     handle,
     push: (asked) => pushPath(push, asked),
+    folders: {
+      on: () => core.settings().pairedDevicesAddFolders,
+      add: core.repositories.addForDevice,
+    },
     web: options.web,
   })
   // Before the core has its threads and the clock its first news, so none of

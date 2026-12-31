@@ -1,16 +1,29 @@
-import { NO_FOLDER } from "@jrnxf/tiller/chat/client"
-// The two chips under the field of the new thread page (thread screens spec
+import {
+  branchChipLabel,
+  CHECKOUT,
+  checkoutLine,
+  NEW_WORKTREE,
+  NO_FOLDER,
+  worktreeLine,
+} from "@jrnxf/tiller/chat/client"
+// The three chips under the field of the new thread page (thread screens spec
 // 5.13): the repository, a menu with "No project" first (no-folder threads
-// spec 4.1), the folders with a search, and "Choose a folder" last, and the
-// place, where the thread runs.
+// spec 4.1), the folders with a search that puts them before "No project",
+// and "Choose a folder" last, the place, where the thread runs, and the branch, with a new worktree.
 import {
   ChevronDownIcon,
+  FolderGit2Icon,
   FolderOpenIcon,
+  GitBranchIcon,
+  GitBranchPlusIcon,
+  InfoIcon,
   LaptopIcon,
   SquareDashedIcon,
 } from "lucide-react"
 import * as React from "react"
 
+import { usePlaceName } from "@/app/thread-list"
+import { ADD_ON_MAC, ADD_ON_MAC_WHY } from "@/components/machine-folders"
 import { RepoMark } from "@/components/repo-mark"
 import {
   Combobox,
@@ -21,23 +34,32 @@ import {
   ComboboxPrimitive,
   ComboboxSearch,
   ComboboxTrigger,
+  HIGHLIGHT_ON_OPEN,
 } from "@/components/ui/combobox"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { InputGroupButton } from "@/components/ui/input-group"
+import { usePickFocus } from "@/lib/pick-focus"
 
-import type { RepositoryItem } from "@jrnxf/tiller/chat/client"
+import type {
+  BranchPick,
+  BranchRef,
+  RepositoryItem,
+} from "@jrnxf/tiller/chat/client"
+import type { FolderBranch } from "@jrnxf/tiller/chat/protocol"
 
 /** The chevron of a chip, as the picks of the composer draw it. */
 function Chevron() {
-  return <ChevronDownIcon aria-hidden className="size-3 opacity-60" />
+  return <ChevronDownIcon aria-hidden className="size-3 shrink-0 opacity-60" />
 }
 
 /** An item of the menu: "No project", a folder, or "Choose a folder". */
@@ -59,22 +81,74 @@ export function NoFolderMark() {
   return <SquareDashedIcon aria-hidden className="size-4 shrink-0" />
 }
 
-const CHOOSE: MenuItem = { folder: "", label: "Choose a folder", choose: true }
+const CHOOSE: MenuItem = { folder: "", label: "Choose a folder…", choose: true }
 
 const CHOOSE_GROUP: MenuGroup = { value: "choose", items: [CHOOSE] }
 
 /**
- * The search matches the label and the folder. "No project" and "Choose a
- * folder" stay.
+ * The search matches the label and the folder of each row. "No project" and
+ * "Choose a folder" are no exception: Enter takes the first row, so a row
+ * that the owner did not type for must not stay above the match.
  */
-function matches(item: MenuItem, query: string): boolean {
-  if (item.choose === true || item.none === true) return true
+export function matches(item: MenuItem, query: string): boolean {
   const text = query.trim().toLowerCase()
   return (
     text === "" ||
     item.label.toLowerCase().includes(text) ||
     item.folder.toLowerCase().includes(text)
   )
+}
+
+/**
+ * How well the name of a folder fits the search: 0 for the same name, 1 for a
+ * name that starts with the text, 2 for a name that holds it, and 3 for a
+ * match in the path alone. A repository has its label and its last part as
+ * names.
+ */
+function rankOf(item: RepositoryItem, text: string): number {
+  const label = item.label.toLowerCase()
+  const names = [label, label.slice(label.lastIndexOf("/") + 1)]
+  if (names.includes(text)) return 0
+  if (names.some((name) => name.startsWith(text))) return 1
+  return label.includes(text) ? 2 : 3
+}
+
+/**
+ * "No project", the folders, then "Choose a folder", each in a group of its
+ * own: a listbox holds options and groups only, so no separator. The first
+ * row is on when the list opens and while the owner types. So "No project" is
+ * not the first while it is off, and not while the search has text: Enter
+ * then takes the folder whose name fits the text best. Folders that fit the
+ * same keep their order, the newest first.
+ */
+export function menuGroups(
+  items: readonly RepositoryItem[],
+  {
+    query,
+    noFolder,
+    choose,
+  }: {
+    query: string
+    /** "No project" can start. */
+    noFolder: boolean
+    /** The page can add a folder, or says where to add one. */
+    choose: boolean
+  },
+): MenuGroup[] {
+  const text = query.trim().toLowerCase()
+  const folders: MenuGroup = {
+    value: "folders",
+    items:
+      text === ""
+        ? [...items]
+        : items.toSorted((a, b) => rankOf(a, text) - rankOf(b, text)),
+  }
+  return [
+    ...(noFolder && text === ""
+      ? [NONE_GROUP, folders]
+      : [folders, NONE_GROUP]),
+    ...(choose ? [CHOOSE_GROUP] : []),
+  ]
 }
 
 /** The parts of a folder path, with a home folder as `~`. */
@@ -132,46 +206,79 @@ export function clashHints(
 export function RepositoryChip({
   items,
   value,
+  open,
+  onOpenChange,
+  field,
   onPick,
   onChoose,
+  chooseOff = false,
   noFolderOff,
+  trigger,
 }: {
   items: readonly RepositoryItem[]
   value: RepositoryItem | null
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** The text field, which gets the focus after a pick. */
+  field: React.RefObject<HTMLElement | null>
   onPick: (item: RepositoryItem) => void
-  /** Opens the folder dialog. Null: the window has no dialog. */
+  /** Opens the folder dialog, or the form. Null: the page has neither. */
   onChoose: (() => void) | null
+  /** The runner takes no folder from a browser, so the row says where to add one. */
+  chooseOff?: boolean
   /** Why "No project" is off, or null: it is on. */
   noFolderOff: string | null
+  /** The chip, which gets the focus back from the form. */
+  trigger?: React.Ref<HTMLButtonElement>
 }) {
-  // "No project", the folders, then "Choose a folder", each in a group of
-  // its own: a listbox holds options and groups only, so no separator.
-  const groups = React.useMemo<MenuGroup[]>(
-    () => [
-      NONE_GROUP,
-      { value: "folders", items: [...items] },
-      ...(onChoose === null ? [] : [CHOOSE_GROUP]),
-    ],
-    [items, onChoose],
+  const [query, setQuery] = React.useState("")
+  const noFolder = noFolderOff === null
+  const choose = onChoose !== null || chooseOff
+  const groups = React.useMemo(
+    () => menuGroups(items, { query, noFolder, choose }),
+    [items, query, noFolder, choose],
   )
   const hints = React.useMemo(() => clashHints(items), [items])
+  const placeName = usePlaceName(items)
+  const label =
+    value === null
+      ? "Pick a folder"
+      : value.none === true
+        ? value.label
+        : (placeName(value) ?? value.label)
+  const focus = usePickFocus(field)
   return (
     <Combobox<MenuItem>
       items={groups}
       value={value}
+      open={open}
+      onOpenChange={(next, details) => {
+        // Base UI closes the list on Enter with no match. Here Enter does
+        // nothing, so the owner can correct the search.
+        const { event, reason } = details
+        const missed =
+          reason === "none" &&
+          event instanceof KeyboardEvent &&
+          event.key === "Enter"
+        if (!next && missed) details.cancel()
+        else onOpenChange(next)
+      }}
       onValueChange={(item) => {
         if (item === null) return
+        focus.picked()
         if (item.choose === true) onChoose?.()
         else onPick(item)
       }}
+      onInputValueChange={setQuery}
       filter={matches}
       itemToStringLabel={(item) => item.label}
       isItemEqualToValue={(a, b) =>
         a.folder === b.folder && a.choose === b.choose && a.none === b.none
       }
-      autoHighlight
+      autoHighlight={HIGHLIGHT_ON_OPEN}
     >
       <ComboboxTrigger
+        ref={trigger}
         data-slot="new-thread-repository"
         title="Change the repository"
         render={
@@ -187,15 +294,17 @@ export function RepositoryChip({
         ) : value.none === true ? (
           <SquareDashedIcon aria-hidden />
         ) : (
-          <RepoMark label={value.label} repository={value.repository} />
+          <RepoMark label={label} repository={value.repository} />
         )}
-        <span className="truncate">{value?.label ?? "Pick a folder"}</span>
+        <span className="truncate">{label}</span>
         <Chevron />
       </ComboboxTrigger>
       <ComboboxPopup
         side="bottom"
         align="start"
         sideOffset={8}
+        ref={focus.menu}
+        finalFocus={focus.finalFocus}
         className="w-80"
       >
         <ComboboxSearch
@@ -231,6 +340,24 @@ export function RepositoryChip({
                         </span>
                       </span>
                     </ComboboxItem>
+                  ) : item.choose === true && chooseOff ? (
+                    <ComboboxItem
+                      key="choose"
+                      value={item}
+                      data-slot="new-thread-choose-off"
+                      disabled
+                      className="items-start"
+                    >
+                      <span className="flex h-5 items-center text-muted-foreground">
+                        <InfoIcon aria-hidden className="size-4" />
+                      </span>
+                      <span className="flex min-w-0 flex-col">
+                        <span>{ADD_ON_MAC}</span>
+                        <span className="text-xs text-muted-foreground">
+                          {ADD_ON_MAC_WHY}
+                        </span>
+                      </span>
+                    </ComboboxItem>
                   ) : item.choose === true ? (
                     <ComboboxItem
                       key="choose"
@@ -241,7 +368,7 @@ export function RepositoryChip({
                         aria-hidden
                         className="size-4 text-muted-foreground"
                       />
-                      Choose a folder
+                      Choose a folder…
                     </ComboboxItem>
                   ) : (
                     <ComboboxItem
@@ -291,12 +418,16 @@ export const THIS_MAC: PlaceChoice = {
 export function PlaceChip({
   value,
   choices,
+  field,
   onPick,
 }: {
   value: string | null
   choices: readonly PlaceChoice[]
+  /** The text field, which gets the focus after a pick. */
+  field: React.RefObject<HTMLElement | null>
   onPick: (value: string) => void
 }) {
+  const focus = usePickFocus(field)
   const place = choices.find((choice) => choice.value === value)
   if (place === undefined) return null
   return (
@@ -315,7 +446,13 @@ export function PlaceChip({
         <span className="truncate">{place.label}</span>
         <Chevron />
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="bottom" align="start" className="w-48">
+      <DropdownMenuContent
+        side="bottom"
+        align="start"
+        ref={focus.menu}
+        finalFocus={focus.finalFocus}
+        className="w-48"
+      >
         <DropdownMenuGroup>
           <DropdownMenuLabel>Runs on</DropdownMenuLabel>
           <DropdownMenuRadioGroup
@@ -327,6 +464,7 @@ export function PlaceChip({
                 key={choice.value}
                 value={choice.value}
                 closeOnClick
+                onClick={focus.picked}
               >
                 {choice.icon}
                 <span className="truncate">{choice.label}</span>
@@ -341,3 +479,202 @@ export function PlaceChip({
     </DropdownMenu>
   )
 }
+
+/** An item of the branch chip: its icon, its name and a small line. */
+function BranchRow({
+  icon,
+  name,
+  line,
+}: {
+  icon: React.ReactNode
+  name: string
+  line: string | null
+}) {
+  return (
+    <>
+      <span className="flex h-5 items-center text-muted-foreground">
+        {icon}
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span>{name}</span>
+        {line !== null && (
+          <span className="text-xs wrap-anywhere text-muted-foreground">
+            {line}
+          </span>
+        )}
+      </span>
+    </>
+  )
+}
+
+/**
+ * The branch chip: the branch of the checkout, or a new worktree. `branch` is
+ * null while the machine does not say, and the chip then shows the pick alone.
+ */
+export function BranchChip({
+  branch,
+  pick,
+  trigger,
+  field,
+  onOpenChange,
+  onPick,
+}: {
+  branch: FolderBranch | null
+  pick: BranchPick
+  /** The look of the chip. */
+  trigger: Pick<
+    React.ComponentProps<typeof DropdownMenuTrigger>,
+    "className" | "render"
+  >
+  /** The text field, which gets the focus after a pick. */
+  field: React.RefObject<HTMLElement | null>
+  /** The menu, or the list of branches, opened or closed. */
+  onOpenChange: (open: boolean) => void
+  onPick: (pick: BranchPick) => void
+}) {
+  const [open, setOpen] = React.useState<"menu" | "branches" | null>(null)
+  const show = (next: typeof open) => {
+    setOpen(next)
+    onOpenChange(next !== null)
+  }
+  const focus = usePickFocus(field)
+  const listFocus = usePickFocus(field)
+  const chip = React.useRef<HTMLButtonElement>(null)
+  const toBranches = React.useRef(false)
+  const noWorktree = branch?.noWorktree !== undefined
+  const label = branchChipLabel(branch, pick)
+  return (
+    <>
+      <DropdownMenu
+        open={open === "menu"}
+        onOpenChange={(next) => {
+          if (next) show("menu")
+          // The item that opens the branches closed this menu.
+          else if (!toBranches.current) show(null)
+        }}
+      >
+        <DropdownMenuTrigger
+          ref={chip}
+          title={label}
+          data-slot="new-thread-branch"
+          {...trigger}
+        >
+          <GitBranchIcon aria-hidden />
+          <span className="truncate">{label}</span>
+          <Chevron />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          side="bottom"
+          align="start"
+          ref={focus.menu}
+          finalFocus={(closeType) => {
+            if (!toBranches.current) return focus.finalFocus(closeType)
+            toBranches.current = false
+            return false
+          }}
+          className="w-82.5 max-w-(--available-width)"
+        >
+          <DropdownMenuRadioGroup
+            aria-label="Works in"
+            value={pick.worktree ? "worktree" : "checkout"}
+            onValueChange={(next: string) =>
+              onPick(next === "worktree" ? NEW_WORKTREE : CHECKOUT)
+            }
+          >
+            <DropdownMenuRadioItem
+              value="worktree"
+              disabled={noWorktree}
+              closeOnClick
+              onClick={focus.picked}
+              className="items-start"
+            >
+              <BranchRow
+                icon={<GitBranchPlusIcon aria-hidden />}
+                name="New worktree"
+                line={worktreeLine(branch, pick)}
+              />
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem
+              value="checkout"
+              closeOnClick
+              onClick={focus.picked}
+              className="items-start"
+            >
+              <BranchRow
+                icon={<FolderGit2Icon aria-hidden />}
+                name="This checkout"
+                line={checkoutLine(branch)}
+              />
+            </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+          {branch !== null && !noWorktree && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                data-slot="new-thread-other-branch"
+                onClick={() => {
+                  toBranches.current = true
+                  show("branches")
+                }}
+              >
+                <GitBranchIcon aria-hidden className="text-muted-foreground" />
+                Start from another branch…
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Combobox<BranchRef>
+        items={branch?.branches ?? NO_BRANCHES}
+        value={pick.worktree ? (pick.from ?? null) : null}
+        open={open === "branches"}
+        onOpenChange={(next) => show(next ? "branches" : null)}
+        onValueChange={(from) => {
+          if (from === null) return
+          listFocus.picked()
+          // The machine fetches the default branch when the pick names none.
+          onPick(
+            from.ref === `refs/heads/${branch?.base ?? ""}`
+              ? NEW_WORKTREE
+              : { worktree: true, from: { name: from.name, ref: from.ref } },
+          )
+        }}
+        itemToStringLabel={({ name }) => name}
+        isItemEqualToValue={(a, b) => a.ref === b.ref}
+        autoHighlight={HIGHLIGHT_ON_OPEN}
+      >
+        <ComboboxPopup
+          ref={listFocus.menu}
+          anchor={chip}
+          side="bottom"
+          align="start"
+          sideOffset={8}
+          finalFocus={(closeType) => {
+            const to = listFocus.finalFocus(closeType)
+            return to === true ? chip.current : to
+          }}
+          className="w-82.5"
+        >
+          <ComboboxSearch
+            placeholder="Search branches"
+            aria-label="Search branches"
+          />
+          <ComboboxEmpty>No branch has this name.</ComboboxEmpty>
+          <ComboboxList>
+            {(item: BranchRef) => (
+              <ComboboxItem key={item.ref} value={item} title={item.name}>
+                <GitBranchIcon
+                  aria-hidden
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
+                <span className="truncate">{item.name}</span>
+              </ComboboxItem>
+            )}
+          </ComboboxList>
+        </ComboboxPopup>
+      </Combobox>
+    </>
+  )
+}
+
+const NO_BRANCHES: BranchRef[] = []

@@ -34,12 +34,19 @@ const TEXT_ITEMS: ReadonlySet<string> = new Set([
 export function makeCodexAsk(options: {
   /** The path of the Codex CLI, or null when it is not installed. */
   path: () => string | null
+  /**
+   * The model of the question. With none, Codex takes its default. When it
+   * gives null, the account has no such model, and nobody answers.
+   */
+  model?: () => string | null
   log?: (line: string) => void
 }): Ask {
   return async ({ prompt, schema, signal }) => {
     signal.throwIfAborted()
     const path = options.path()
     if (path === null) throw new NoReader(installCodex)
+    const model = options.model?.()
+    if (model === null) throw new NoReader("Codex has no small model.")
     const cwd = await mkdtemp(join(tmpdir(), "tiller-codex-ask-"))
     const answer = Promise.withResolvers<string>()
     // The start can fail first, and then nobody waits for the answer.
@@ -86,7 +93,7 @@ export function makeCodexAsk(options: {
       signal.addEventListener("abort", stop, { once: true })
       void live.exited.then(() => answer.reject(new Error("Codex exited.")))
       if (live.pid === undefined) throw new Error("Codex CLI did not start.")
-      const refused = await checkCodex(live, { experimentalApi: true })
+      const { refused } = await checkCodex(live, { experimentalApi: true })
       if (refused !== null) throw new NoReader(refused.reason)
       // Only an isolated thread has no tool, no MCP server and none of the
       // owner's instructions. Codex takes it with these fields and no config.
@@ -94,6 +101,7 @@ export function makeCodexAsk(options: {
         "thread/start",
         {
           cwd,
+          ...(model === undefined ? {} : { model }),
           ephemeral: true,
           isolatedDynamicTools: true,
           environments: [],

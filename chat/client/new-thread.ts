@@ -2,8 +2,10 @@
 // the items of the repository chip, the picks before a thread exists,
 // and the `thread.create` that Send makes. Pure, so `bun test` covers it.
 import { effortOption } from "../protocol"
+import { worktreeOf, type BranchPick } from "./branch-chip"
 import { withEffort } from "./composer"
-import { repositoryLabel } from "./thread-turns"
+import { modelNameIn, modelRows } from "./providers"
+import { projectFolder, repositoryLabel } from "./thread-turns"
 import { deviceZone } from "./time-zone"
 import { needsTrust } from "./trust"
 
@@ -40,8 +42,8 @@ export const NO_FOLDER: RepositoryItem = {
 }
 
 /**
- * The items of the repository chip: each `folder` of the places of the
- * summaries, once, then each folder of the runner's list that no summary
+ * The items of the repository chip: the project folder of each summary,
+ * once, then each folder of the runner's list that no summary
  * names (thread screens issue 12). The folder of the thread with the newest
  * last entry comes first, as the owner used it last. A thread with no
  * folder gives no item, and a row whose folder is gone gives none.
@@ -52,7 +54,7 @@ export function repositoryItems(
 ): RepositoryItem[] {
   const newest = new Map<string, ThreadSummary>()
   for (const summary of summaries) {
-    const folder = summary.place.folder?.trim()
+    const folder = projectFolder(summary.place)?.trim()
     if (folder === undefined || folder === "") continue
     const seen = newest.get(folder)
     if (seen === undefined || (summary.lastAt ?? 0) > (seen.lastAt ?? 0)) {
@@ -73,7 +75,11 @@ export function repositoryItems(
   return items
 }
 
-function itemOf(folder: string, repository: string | undefined) {
+/** The item of a folder, with the repository that it is a checkout of. */
+export function itemOf(
+  folder: string,
+  repository: string | undefined,
+): RepositoryItem {
   const name = repository?.trim()
   const place =
     name === undefined || name === ""
@@ -117,16 +123,18 @@ export type SendStep = "trust" | "setup" | "start"
 /**
  * The first step of a Send. A folder that the owner does not trust gets the
  * trust step, then a setup script that the owner has not approved gets the
- * setup step. "No project" has neither: the thread starts in an empty folder.
+ * setup step when the thread gets a new worktree: no other thread runs the
+ * script. "No project" has neither: the thread starts in an empty folder.
  */
 export function sendStep(
   item: RepositoryItem,
   trusted: readonly string[],
   setup: { setup: RepositorySetup } | null,
+  pick: BranchPick,
 ): SendStep {
   if (item.none === true) return "start"
   if (needsTrust(item.folder, trusted)) return "trust"
-  if (setup !== null && !setup.setup.approved) return "setup"
+  if (pick.worktree && setup !== null && !setup.setup.approved) return "setup"
   return "start"
 }
 
@@ -169,8 +177,8 @@ export function newThreadModelPick(
     {
       option: "model",
       value,
-      label: current?.label ?? value,
-      choices: provider.models,
+      label: modelNameIn(provider.models, value),
+      choices: modelRows(provider.models, value),
       waiting: null,
     },
     effortOption(current, effort),
@@ -181,6 +189,10 @@ export type NewThreadDraft = {
   /** The id of the runner that will own the thread. */
   runner: string
   place: ThreadPlace
+  /** The checkout, or a new worktree. */
+  pick: BranchPick
+  /** What the branch chip showed (`expectsOf`). Absent: it did not show. */
+  expects?: ThreadCreate["expects"]
   provider: ProviderInfo
   model: string
   effort?: string
@@ -211,12 +223,15 @@ export function createCommand(
 ): ThreadCreate {
   const { provider, attachments = [] } = draft
   const mode = modeOf(draft)
+  const worktree = worktreeOf(draft.pick)
   return {
     type: "thread.create",
     id: makeId(),
     thread: makeId(),
     runner: draft.runner,
     place: draft.place,
+    ...(worktree === undefined ? {} : { worktree }),
+    ...(draft.expects === undefined ? {} : { expects: draft.expects }),
     provider: provider.id,
     model: draft.model,
     ...(draft.effort ? { effort: draft.effort } : {}),
@@ -230,14 +245,20 @@ export function createCommand(
   }
 }
 
-/** True when a kept `thread.create` holds the same draft. */
+/**
+ * True when a kept `thread.create` holds the same draft. `expects` is no part
+ * of it: a command id with another body is refused.
+ */
 function sameDraft(kept: ThreadCreate, draft: NewThreadDraft): boolean {
   const { provider, attachments = [] } = draft
   const files = kept.message.attachments ?? []
+  const worktree = worktreeOf(draft.pick)
   return (
     kept.runner === draft.runner &&
     kept.place.folder === draft.place.folder &&
     kept.place.repository === draft.place.repository &&
+    (kept.worktree === undefined) === (worktree === undefined) &&
+    kept.worktree?.base === worktree?.base &&
     kept.provider === provider.id &&
     kept.model === draft.model &&
     kept.effort === draft.effort &&

@@ -14,6 +14,7 @@ import { acpAgentsModule } from "./acp-agents"
 import { attachmentsModule, seedFile } from "./attachments"
 import { automationDraftModule } from "./automation-draft"
 import { automationsModule } from "./automations"
+import { diffModule } from "./diff"
 import { filesModule, threadHomeModule } from "./files"
 import { automationRuns } from "./fixtures/automation-runs"
 import { cards } from "./fixtures/cards"
@@ -36,6 +37,8 @@ import {
 import { questions } from "./fixtures/questions"
 import { receiptThreads } from "./fixtures/receipts"
 import { reminderThreads } from "./fixtures/reminders"
+import { review } from "./fixtures/review"
+import { shownImages } from "./fixtures/shown-images"
 import { splitTimer } from "./fixtures/split-timer"
 import { stops } from "./fixtures/stops"
 import { taskThreads } from "./fixtures/tasks"
@@ -71,6 +74,8 @@ const modules: FakeModule[] = [
   searchModule,
   // The files of the @ list (thread screens issue 18).
   filesModule,
+  // The diff of a changed file (review screen issue 01).
+  diffModule,
   // The own folder of a thread with no folder (no-folder threads issue 03).
   threadHomeModule,
   // The plan limits of the runner (more drivers issue 10).
@@ -120,12 +125,16 @@ export const fixtures: FakeFixture[] = [
   // The owner's git buttons (owner git issue 05).
   ownerGit,
   ownerGitZone,
+  // Each state of the review (review screen issue 01).
+  review,
   // The background tasks of the agent (thread screens issue 13).
   ...taskThreads,
   ...reminderThreads,
   // The threads that automations started (automations issue 16).
   ...automationRuns,
   ...receiptThreads,
+  // The images that the agent shows (spec of the images in replies).
+  shownImages,
   // A parent with many children (thread family issue 03).
   ...family,
 ]
@@ -176,7 +185,7 @@ export function loadFixture(
   }
   if (fixture.gaps !== undefined) store.setGaps(fixture.id, fixture.gaps(now))
   for (const file of fixture.files ?? []) {
-    seedFile(file.id, file.name, file.text)
+    seedFile(file.id, file.name, file.text, file.type)
   }
 }
 

@@ -20,8 +20,11 @@ import {
   ICON_MAX_BYTES,
   iconTypeOf,
   receiptSchema,
+  folderBranchAnswerSchema,
+  type FolderBranch,
   folderCommandsAnswerSchema,
   fileAnswerSchema,
+  fileDiffSchema,
   SessionGoneError,
   automationDraftAnswerSchema,
   sourceInfoSchema,
@@ -37,11 +40,15 @@ import {
   COMMANDS_HEADER,
   COMMANDS_ON_CHANGE,
   type Cursor,
+  type ChangesView,
   type FileAnswer,
+  type FileDiff,
   type GitCommand,
   type GitCommandApproval,
   type GitCommandList,
   type HistoryPage,
+  machineNumbersSchema,
+  type MachineNumbers,
   type PlanLimits,
   type ProviderInfo,
   type Repository,
@@ -81,6 +88,11 @@ export type ProtocolClient = {
    * when the source has no such path.
    */
   limits(): Promise<PlanLimits[]>
+  /**
+   * How busy the machine of the source is now (`GET /v1/machine`, thread
+   * protocol 5.31). Null: the runner is too old to say.
+   */
+  machine(signal?: AbortSignal): Promise<MachineNumbers | null>
   /**
    * The repository list of the runner, with its trust marks
    * (`GET /v1/repositories`). Null for a source with no list: an older
@@ -154,6 +166,7 @@ export type ProtocolClient = {
     thread: string,
     before: Cursor,
     signal?: AbortSignal,
+    turns?: number,
   ): Promise<HistoryPage>
   /**
    * Reads a sentence into a draft of an automation (`POST
@@ -170,6 +183,17 @@ export type ProtocolClient = {
    * no such path gives no files.
    */
   files(thread: string, q: string, signal?: AbortSignal): Promise<FileAnswer>
+  /**
+   * The diff of one changed file (`GET /v1/threads/:thread/diff`, thread
+   * protocol 5.32). `path` is a path of the list of the view. `"gone"`: the
+   * file left the view. Null: a source with no such path, or no such thread.
+   */
+  fileDiff(
+    thread: string,
+    view: ChangesView,
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<FileDiff | "gone" | null>
   /**
    * The same list for a folder that has no thread yet, for the new thread
    * page (`GET /v1/folder-files`, thread protocol 5.27).
@@ -189,6 +213,15 @@ export type ProtocolClient = {
     folder: string | null,
     signal?: AbortSignal,
   ): Promise<SlashCommand[]>
+  /**
+   * The branch of a folder with no thread yet (`GET /v1/folder-branch`,
+   * thread protocol 5.27). Null: a folder with no git or no trust, or a
+   * source with no such path.
+   */
+  folderBranch(
+    folder: string,
+    signal?: AbortSignal,
+  ): Promise<FolderBranch | null>
   /**
    * The own folder of a thread with no folder, with its count of files
    * (`GET /v1/threads/:thread/home`, no-folder threads spec 4.3). Null for a
@@ -379,6 +412,18 @@ export function makeProtocolClient(
     },
     providers: () => readProviders(request),
     limits: () => readLimits(request),
+    async machine(signal) {
+      const response = await request(
+        "/v1/machine",
+        signal === undefined ? {} : { signal },
+      )
+      if (response.status === 404) {
+        await response.body?.cancel()
+        return null
+      }
+      if (!response.ok) throw await failure(response)
+      return machineNumbersSchema.parse(await response.json())
+    },
     repositories: () => readRepositories(request),
     addRepository: (folder, trust) => addRepository(request, folder, trust),
     removeRepository: (id) => removeRepository(request, id),
@@ -439,9 +484,11 @@ export function makeProtocolClient(
       )
       return uploadAnswerSchema.parse(body).attachment
     },
-    async history(thread, before, signal) {
+    async history(thread, before, signal, turns) {
+      const query = new URLSearchParams({ before })
+      if (turns !== undefined) query.set("turns", String(turns))
       const page = await json(
-        `/v1/threads/${encodeURIComponent(thread)}/history?before=${encodeURIComponent(before)}`,
+        `/v1/threads/${encodeURIComponent(thread)}/history?${query}`,
         signal === undefined ? {} : { signal },
       )
       return historyPageSchema.parse(page)
@@ -451,6 +498,19 @@ export function makeProtocolClient(
         `/v1/threads/${encodeURIComponent(thread)}/files?q=${encodeURIComponent(q)}`,
         signal,
       ),
+    async fileDiff(thread, view, path, signal) {
+      const query = new URLSearchParams({ view, path })
+      const response = await request(
+        `/v1/threads/${encodeURIComponent(thread)}/diff?${query.toString()}`,
+        signal === undefined ? {} : { signal },
+      )
+      if (!response.ok) {
+        const error = await failure(response)
+        if (error.status !== 404) throw error
+        return error.code === "file_unknown" ? "gone" : null
+      }
+      return fileDiffSchema.parse(await response.json())
+    },
     folderFiles: (folder, q, signal) =>
       fileList(
         `/v1/folder-files?${new URLSearchParams({ folder, q }).toString()}`,
@@ -468,6 +528,15 @@ export function makeProtocolClient(
       if (response.status === 404) return []
       if (!response.ok) throw await failure(response)
       return folderCommandsAnswerSchema.parse(await response.json()).commands
+    },
+    async folderBranch(folder, signal) {
+      const response = await request(
+        `/v1/folder-branch?${new URLSearchParams({ folder }).toString()}`,
+        signal === undefined ? {} : { signal },
+      )
+      if (response.status === 404) return null
+      if (!response.ok) throw await failure(response)
+      return folderBranchAnswerSchema.parse(await response.json()).branch
     },
     async threadHome(thread, signal) {
       const response = await request(

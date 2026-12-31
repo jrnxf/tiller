@@ -14,6 +14,7 @@ import {
   type OpenQuestionCard,
   type QuestionDraft,
 } from "@jrnxf/tiller/chat/client"
+import { plainTitle } from "@jrnxf/tiller/chat/protocol"
 import {
   CheckIcon,
   CircleHelpIcon,
@@ -35,8 +36,8 @@ export type QuestionAnswer = "skip" | { answers: QuestionReply[] }
 
 /** A header of the agent is 12 characters or fewer, but no one checks it. */
 function tabLabel(header: string, index: number): string {
-  const text = header.trim()
-  if (text === "") return `Question ${index + 1}`
+  const text = plainTitle(header)
+  if (text === null) return `Question ${index + 1}`
   return text.length > 14 ? `${text.slice(0, 13)}…` : text
 }
 
@@ -163,11 +164,11 @@ function OptionRow({
       )}
       <span className="flex min-w-0 flex-col">
         <span className="text-sm leading-normal font-medium wrap-break-word text-foreground">
-          {label}
+          {plainTitle(label)}
         </span>
         {description.trim() !== "" && (
           <span className="text-ui leading-normal wrap-break-word text-muted-foreground">
-            {description}
+            {plainTitle(description)}
           </span>
         )}
       </span>
@@ -249,7 +250,11 @@ function QuestionBody({
   onEnter: () => void
 }) {
   return (
-    <div role="group" aria-label={item.question} className="contents">
+    <div
+      role="group"
+      aria-label={plainTitle(item.question) ?? undefined}
+      className="contents"
+    >
       {item.options.map((option, index) => (
         <OptionRow
           key={option.label}
@@ -436,6 +441,9 @@ export function QuestionCardView({
   const keys = React.useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing) return
     if (event.metaKey || event.ctrlKey || event.altKey) return
+    // The review covers the thread: the card is out of sight, and a key of
+    // the review must not answer or skip the question.
+    if (cardRef.current?.closest("[inert]")) return
     const target = event.target
     const own = target === inputRef.current
     if (!own && isTextTarget(target)) return
@@ -558,7 +566,7 @@ export function QuestionCardView({
                 id={titleId}
                 className="text-sm font-semibold wrap-break-word text-foreground"
               >
-                {title}
+                {plainTitle(title)}
                 {item?.multiSelect === true && (
                   <span className="font-normal text-muted-foreground">
                     {" "}
@@ -569,7 +577,7 @@ export function QuestionCardView({
             </span>
             <span
               // oxlint-disable-next-line shadcn/no-arbitrary-values -- the mock of the question card sets this size, between two steps of the scale
-              className="flex max-w-full min-w-0 flex-wrap items-center gap-1 self-start pt-1 text-[11.5px] text-muted-foreground"
+              className="flex max-w-full min-w-0 flex-wrap items-center gap-1 self-start pt-1 text-[11.5px] text-muted-foreground max-md:hidden pointer-coarse:hidden"
             >
               {many && (
                 <>
@@ -647,7 +655,7 @@ export function QuestionCardView({
                       className="flex w-full flex-col rounded-lg border px-3 py-2 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
                     >
                       <span className="text-xs text-muted-foreground">
-                        {q.question}
+                        {plainTitle(q.question)}
                       </span>
                       <span
                         className={cn(
@@ -657,7 +665,7 @@ export function QuestionCardView({
                             : "font-medium text-foreground",
                         )}
                       >
-                        {draftText(drafts[index] ?? EMPTY_DRAFT) ??
+                        {plainTitle(draftText(drafts[index] ?? EMPTY_DRAFT)) ??
                           "No answer yet"}
                       </span>
                     </button>
@@ -725,7 +733,7 @@ export function QuestionCardView({
           data-slot="question-skip"
           disabled={busy}
           onClick={skip}
-          className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
+          className="relative ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3"
         >
           {pending === "skip" && (
             <Spinner aria-label="Sending" className="size-3" />
@@ -751,7 +759,7 @@ export function AnsweredQuestionCard({ card }: { card: AnsweredQuestion }) {
     <section
       data-slot="question-answered"
       data-question-id={card.id}
-      aria-label={card.title}
+      aria-label={plainTitle(card.title) ?? undefined}
       className="overflow-hidden rounded-xl border bg-card"
     >
       <header className="flex items-center gap-2.5 px-3.5 pt-3 pb-0.5 text-ui font-medium text-soft-foreground">
@@ -762,20 +770,20 @@ export function AnsweredQuestionCard({ card }: { card: AnsweredQuestion }) {
         >
           <CheckIcon className="size-3.5" />
         </span>
-        {card.title}
+        {plainTitle(card.title)}
       </header>
       <div className="flex flex-col gap-2.5 px-3.5 pt-2.5 pb-3">
         {card.rows.map((row, index) => (
           <div key={index} className="flex flex-col gap-0.5">
             <p className="mb-0.5 text-ui wrap-break-word text-soft-foreground">
-              {row.question}
+              {plainTitle(row.question)}
             </p>
             {row.skipped ? (
               // A reply that skips this one question: no tick, in the muted
               // color, so it does not read as an answer.
               <p className="flex items-center gap-2 text-sm wrap-break-word text-muted-foreground">
                 <MinusIcon aria-hidden className="size-3.5 shrink-0" />
-                <span className="min-w-0">{row.answer}</span>
+                <span className="min-w-0">{plainTitle(row.answer)}</span>
               </p>
             ) : (
               <p className="flex items-center gap-2 text-sm font-medium wrap-break-word text-foreground">
@@ -783,7 +791,7 @@ export function AnsweredQuestionCard({ card }: { card: AnsweredQuestion }) {
                   aria-hidden
                   className="size-3.5 shrink-0 text-pass"
                 />
-                <span className="min-w-0">{row.answer}</span>
+                <span className="min-w-0">{plainTitle(row.answer)}</span>
               </p>
             )}
             {row.detail !== null && (
@@ -795,7 +803,7 @@ export function AnsweredQuestionCard({ card }: { card: AnsweredQuestion }) {
                   aria-hidden
                   className="size-[13px] shrink-0"
                 />
-                <span className="min-w-0">{row.detail}</span>
+                <span className="min-w-0">{plainTitle(row.detail)}</span>
               </p>
             )}
           </div>

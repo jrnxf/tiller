@@ -14,7 +14,7 @@ import {
   ClockIcon,
   RotateCwIcon,
   SendIcon,
-  XCircleIcon,
+  XIcon,
   type LucideIcon,
 } from "lucide-react"
 import * as React from "react"
@@ -80,8 +80,9 @@ function RetryButton({ retry }: { retry: Retry }) {
       size="xs"
       variant="outline"
       // 1px into the gap above and below, so the line has the 22px of the
-      // live row that it replaces.
-      className="-my-px ml-1 shrink-0"
+      // live row that it replaces. On a touch screen it takes taps in 44px:
+      // up to the work line above, and the rest below.
+      className="relative -my-px ml-1 shrink-0 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-top-1.5 pointer-coarse:after:-bottom-4"
       disabled={retry.retrying}
       onClick={retry.run}
     >
@@ -165,10 +166,7 @@ export function FailedTurnLine({ line }: { line: FailedLine }) {
   return (
     <div data-slot="thread-failed-line">
       <p role="status" className="flex items-center gap-1.5 text-xs">
-        <XCircleIcon
-          aria-hidden
-          className="size-3.5 shrink-0 text-destructive"
-        />
+        <XIcon aria-hidden className="size-3.5 shrink-0 text-destructive" />
         <span className="min-w-0 wrap-break-word text-destructive">
           {line.text}
         </span>

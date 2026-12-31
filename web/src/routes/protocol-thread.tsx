@@ -2,6 +2,7 @@
 // `/threads/$threadId`, serves each thread. The route opens this page when a
 // thread source holds the id.
 import { familyChildrenOf } from "@jrnxf/tiller/chat/client"
+import { plainTitle } from "@jrnxf/tiller/chat/protocol"
 import { useQuery } from "@tanstack/react-query"
 import { useNavigate, useRouterState } from "@tanstack/react-router"
 import * as React from "react"
@@ -22,7 +23,9 @@ import {
   RunnerDownNotice,
   useRunnerView,
 } from "@/components/runner-state"
+import { ArchivedLine } from "@/components/thread/archived-line"
 import { FamilySkeleton, FamilyView } from "@/components/thread/family-view"
+import { FileViewerProvider } from "@/components/thread/file-viewer"
 import { SavedLine } from "@/components/thread/saved-line"
 import { TerminalDrawer } from "@/components/thread/terminal-drawer"
 import { ThreadActionsProvider } from "@/components/thread/thread-actions"
@@ -31,8 +34,10 @@ import { ThreadComposer } from "@/components/thread/thread-composer"
 import { ThreadPanel } from "@/components/thread/thread-panel"
 import { ThreadPlanLine } from "@/components/thread/thread-plan-line"
 import { ThreadView, ThreadViewSkeleton } from "@/components/thread/thread-view"
+import { useReviewRoute } from "@/lib/review-route"
 import { atDoor } from "@/lib/shell"
 import { useThreadView } from "@/lib/thread-views"
+import { ReviewPage, ReviewPending } from "@/routes/review"
 
 import type { SavedLog, ThreadRow } from "@jrnxf/tiller/chat/client"
 
@@ -77,9 +82,11 @@ export function ProtocolThreadPage({
   // The info of the source of the thread: the runner of this Mac names the
   // place ("This Mac").
   const info = own?.info ?? (atHome ? infoAtLoad : null) ?? null
-  // The default list leaves archived threads out (protocol 5.21). An
-  // archived thread that the list does not hold follows the archived list
-  // while it is open, so its panel has its own summary.
+  // The default list leaves archived threads out (protocol 5.21). A thread
+  // that a list of the source does not hold follows the archived list while
+  // it is open, so its page has its own summary. The list of this device can
+  // still hold a thread that was archived since, so the loader finds it there
+  // and reads no archived list: the list of the source decides.
   const list = useThreadList()
   const { data: archivedAtLoad } = useQuery({
     ...protocolArchivedThreadsQuery,
@@ -88,14 +95,15 @@ export function ProtocolThreadPage({
   const inList = snapshot.all.some((thread) => thread.summary.id === threadId)
   const followsArchived =
     !inList &&
-    (found?.archived === true ||
+    ((own?.loaded === true && own.saved !== true) ||
+      found?.archived === true ||
       Boolean(archivedAtLoad?.some((one) => one.id === threadId)))
   React.useEffect(
     () => (followsArchived ? list.followArchived() : undefined),
     [list, followsArchived],
   )
   const listLoaded = own?.loaded === true
-  const summaries = React.useMemo(() => {
+  const listedSummaries = React.useMemo(() => {
     // The reads of the loader are about the home.
     const atLoad: readonly ThreadRow[] =
       listLoaded || !atHome
@@ -121,6 +129,21 @@ export function ProtocolThreadPage({
     snapshot.all,
     snapshot.archived,
   ])
+  // The thread leaves one list before the other one comes. Its last summary
+  // stands in between, so the title does not change.
+  const listedSummary = listedSummaries.find(({ id }) => id === threadId)
+  const [lastSummary, setLastSummary] = React.useState(listedSummary)
+  if (listedSummary !== undefined && listedSummary !== lastSummary) {
+    setLastSummary(listedSummary)
+  }
+  const summary = listedSummary ?? lastSummary
+  const summaries = React.useMemo(
+    () =>
+      listedSummary === undefined && lastSummary !== undefined
+        ? [...listedSummaries, lastSummary]
+        : listedSummaries,
+    [listedSummaries, listedSummary, lastSummary],
+  )
   const runnerView = useRunnerView(machine)
   // At the door, the machine can be off for hours. A thread with no copy on
   // this device then says so, not a skeleton that never ends.
@@ -135,16 +158,22 @@ export function ProtocolThreadPage({
   // The pages before the tail of the view (thread protocol 5.14), and the
   // summary that gives the title and the place until the first page loads.
   const history = React.useCallback(
-    (before: string, signal: AbortSignal) =>
-      client.history(threadId, before, signal),
+    (before: string, signal: AbortSignal, turns?: number) =>
+      client.history(threadId, before, signal, turns),
     [client, threadId],
   )
-  const summary = summaries.find((thread) => thread.id === threadId)
+  const pending = summary?.pending
+  const archived = summary?.archived === true
+  const archivedAt = summary?.archivedAt
   const slots = React.useMemo(
     () => ({
       cards: (
         <>
           {atDoor && <SavedLine />}
+          {/* In the dock, so the conversation keeps its place when it goes. */}
+          {archived && (
+            <ArchivedLine threadId={threadId} archivedAt={archivedAt} />
+          )}
           <ThreadCards client={client} threadId={threadId} />
         </>
       ),
@@ -154,11 +183,7 @@ export function ProtocolThreadPage({
       // A key on the composer would also repeat the key of the turns that
       // sit beside it in the thread view.
       composer: (
-        <ThreadComposer
-          client={client}
-          threadId={threadId}
-          pending={summary?.pending}
-        />
+        <ThreadComposer client={client} threadId={threadId} pending={pending} />
       ),
       panel: (
         <ThreadPanel
@@ -173,14 +198,17 @@ export function ProtocolThreadPage({
         ? { terminal: <TerminalDrawer client={client} threadId={threadId} /> }
         : {}),
     }),
-    [client, threadId, summaries, summary?.pending],
+    [client, threadId, summaries, pending, archived, archivedAt],
   )
   // A thread with child threads has the views of its family (thread family
   // spec 5.2). Until the list comes, no one knows if it has one.
   const { view, show } = useThreadView(threadId)
   const hasChildren = familyChildrenOf(summaries, threadId).length > 0
   const listed = listLoaded || (atHome && threadsAtLoad !== undefined)
-  const noFamily = view !== "chat" && !hasChildren && listed
+  const { review } = useReviewRoute(threadId)
+  // The view under the review waits for its close: a step to the chat would
+  // leave the review.
+  const noFamily = view !== "chat" && !hasChildren && listed && review === null
   React.useEffect(() => {
     if (noFamily) show("chat", { replace: true })
   }, [noFamily, show])
@@ -221,6 +249,18 @@ export function ProtocolThreadPage({
         }
       : {}),
     ...(family === undefined ? {} : { family }),
+    ...(review === null
+      ? {}
+      : {
+          review: (
+            <ReviewPage
+              client={client}
+              machine={machine}
+              threadId={threadId}
+              summary={summary}
+            />
+          ),
+        }),
   }
   // A hit of the log search opens the thread at its entry.
   const openAt = useRouterState({ select: (s) => s.location.state.openAt })
@@ -230,23 +270,25 @@ export function ProtocolThreadPage({
         client={client}
         threadId={threadId}
         folder={summary?.place.folder}
-        title={summary?.title}
+        title={plainTitle(summary?.title) ?? undefined}
       >
-        {/* The send of the new thread page plays its last part here. */}
-        <div className="relative h-full min-h-0">
-          <ThreadView
-            source={source}
-            history={history}
-            summary={summary}
-            info={info}
-            threadId={threadId}
-            slots={shownSlots}
-            openAt={openAt}
-            saved={saved}
-            keepIn={savedThreadsAt(machine)}
-          />
-          <SendArrival threadId={threadId} />
-        </div>
+        <FileViewerProvider>
+          {/* The send of the new thread page plays its last part here. */}
+          <div className="relative h-full min-h-0">
+            <ThreadView
+              source={source}
+              history={history}
+              summary={summary}
+              info={info}
+              threadId={threadId}
+              slots={shownSlots}
+              openAt={openAt}
+              saved={saved}
+              keepIn={savedThreadsAt(machine)}
+            />
+            <SendArrival threadId={threadId} />
+          </div>
+        </FileViewerProvider>
       </ThreadActionsProvider>
     </MachineProvider>
   )
@@ -272,6 +314,7 @@ export function ThreadPending({ threadId }: { threadId: string }) {
     enabled: false,
   })
   const { view, show } = useThreadView(threadId)
+  const { review } = useReviewRoute(threadId)
   const known = [
     ...[...snapshot.all, ...snapshot.archived].map((thread) => thread.summary),
     ...(threads ?? []),
@@ -286,8 +329,16 @@ export function ThreadPending({ threadId }: { threadId: string }) {
             : { family: <FamilySkeleton view={view} /> }),
         }
       : {}
-  return known.some((summary) => summary.id === threadId) ? (
-    <ThreadViewSkeleton threadId={threadId} slots={slots} />
+  const found = known.find((summary) => summary.id === threadId)
+  return found !== undefined ? (
+    <ThreadViewSkeleton
+      threadId={threadId}
+      slots={
+        review === null
+          ? slots
+          : { review: <ReviewPending threadId={threadId} summary={found} /> }
+      }
+    />
   ) : (
     <div aria-busy className="h-full" />
   )

@@ -108,7 +108,7 @@
         },
         "light": {
           "subtle": "oklch(0.985 0 0)",
-          "pass": "oklch(0.56 0.12 155)",
+          "pass": "oklch(0.5 0.12 155)",
           "pass-fill": "oklch(0.63 0.15 155)",
           "live": "oklch(0.5 0.15 255)",
           "live-dot": "oklch(0.6 0.17 255)",

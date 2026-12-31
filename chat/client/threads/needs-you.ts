@@ -5,6 +5,7 @@
 // gathers its input from the summary, the open card and the local marks.
 import { isSettled, isSnoozeHeld } from "../../protocol"
 import { countsAsNeedsYou, ownerOf, type OwnerInput } from "../owner-label"
+import { sectionsOf, threadsOfTree } from "./sections"
 
 import type { OpenCard } from "../open-card"
 import type { ThreadRow } from "./gaps"
@@ -51,6 +52,7 @@ export function ownerInputOf(
     ...(summary.pullRequests === undefined
       ? {}
       : { pullRequests: summary.pullRequests }),
+    ...(summary.gitWork === undefined ? {} : { gitWork: summary.gitWork }),
     ...(more.now === undefined ? {} : { now: more.now }),
   }
 }
@@ -58,6 +60,11 @@ export function ownerInputOf(
 /** Whether a thread is snoozed now, from its summary. */
 export function isSnoozed(thread: ListThread, now: number): boolean {
   return isSnoozeHeld(thread.summary, now)
+}
+
+/** Whether a thread itself is snoozed now or settled, so it is not open. */
+export function isOver(thread: ListThread, now: number): boolean {
+  return isSnoozed(thread, now) || isSettled(thread.summary)
 }
 
 /** The ids of the threads that need you, from the visible threads. */
@@ -75,28 +82,46 @@ export function needsYouSet(
         now: context.now,
       }),
     )
-    const held = isSnoozed(thread, context.now) || isSettled(summary)
-    if (countsAsNeedsYou(owner, held)) ids.add(summary.id)
+    if (countsAsNeedsYou(owner, isOver(thread, context.now)))
+      ids.add(summary.id)
   }
   return ids
 }
 
 /**
+ * The open threads: the ones that the list shows above its "Snoozed" and
+ * "Settled" sections, each with its child threads. A snoozed or a settled
+ * child is not open under an open parent either. An archived thread is not in
+ * `visible`.
+ */
+export function openThreadsOf(
+  visible: readonly ListThread[],
+  context: { needsYou: ReadonlySet<string>; now: number },
+): ListThread[] {
+  const { active, working } = sectionsOf(visible, context)
+  return [...active, ...working]
+    .flatMap(threadsOfTree)
+    .filter((thread) => !isOver(thread, context.now))
+}
+
+/**
  * The counts of the count line of the full list (spec 5.8): open, need you
- * and working. "New" waits on the seen mark in the summary (spec 5.24).
- * `needYou` is the one count of spec 5.10: the threads that need you.
+ * and working, of the threads that the list shows. "New" waits on the seen
+ * mark in the summary (spec 5.24). `needYou` of all the threads is the one
+ * count of spec 5.10. `working` counts the open threads only, as `open` does.
  */
 export type ThreadCounts = { open: number; needYou: number; working: number }
 
 export function countsOf(
   visible: readonly ListThread[],
-  needsYou: ReadonlySet<string>,
+  context: { needsYou: ReadonlySet<string>; now: number },
 ): ThreadCounts {
+  const { needsYou } = context
+  const open = openThreadsOf(visible, context)
   return {
-    open: visible.length,
-    needYou: needsYou.size,
-    working: visible.filter((thread) => thread.summary.state === "running")
-      .length,
+    open: open.length,
+    needYou: visible.filter((thread) => needsYou.has(thread.summary.id)).length,
+    working: open.filter((thread) => thread.summary.state === "running").length,
   }
 }
 

@@ -21,7 +21,7 @@ const access = {
 
 /**
  * The modes of Claude. `dontAsk` runs only what is pre-approved ("deny if not
- * pre-approved", sdk.d.ts of 0.3.332), so it is narrower than `default`. The
+ * pre-approved", sdk.d.ts), so it is narrower than `default`. The
  * owner picked this order.
  */
 export const claudeModeRanks = {
@@ -37,6 +37,26 @@ export const codexModeRanks = {
   "read-only": access.readOnly,
   auto: access.sandboxed,
   "full-access": access.full,
+} as const
+
+/**
+ * The names of the modes of Claude, in the order of the pick: the mode
+ * selector of Claude desktop names five of them. No source names `dontAsk`.
+ */
+export const claudeModeNames = {
+  default: "Ask",
+  acceptEdits: "Accept edits",
+  plan: "Plan",
+  auto: "Auto",
+  dontAsk: "Don't ask",
+  bypassPermissions: "Bypass permissions",
+} as const
+
+/** The names of the modes of Codex, in the order of the pick. */
+export const codexModeNames = {
+  "read-only": "Read only",
+  auto: "Auto",
+  "full-access": "Full access",
 } as const
 
 type ProviderModes = {

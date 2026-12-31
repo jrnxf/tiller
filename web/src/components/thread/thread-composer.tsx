@@ -18,6 +18,7 @@ import {
   CannotWait,
   NoAnswer,
   outboxDelivery,
+  refusalText,
   outboxRowOf,
   MESSAGE_FILE,
   modelPick,
@@ -33,19 +34,27 @@ import {
   sendCommand,
   sendHowOf,
   sendPlace,
+  steerQueuedCommand,
   uniqueNotes,
   withOutbox,
   type Delivery,
   type Outgoing,
   type Outbox,
   type OutboxRow,
-  type PickView,
+  type QueueEdit,
   type ThreadLog,
 } from "@jrnxf/tiller/chat/client"
-import { REFUSAL, type Draft } from "@jrnxf/tiller/chat/protocol"
-import { ChevronDownIcon, ShieldIcon } from "lucide-react"
+import {
+  filesOutOfText,
+  plainFiles,
+  REFUSAL,
+  type Draft,
+} from "@jrnxf/tiller/chat/protocol"
+import { useQueryClient } from "@tanstack/react-query"
+import { ShieldIcon } from "lucide-react"
 import * as React from "react"
 
+import { type SendEnd, useComposerDock, useIsLent } from "./composer-dock"
 import {
   COMPOSER_COLUMN,
   DESKTOP_BOX,
@@ -53,23 +62,38 @@ import {
   PHONE_COMPOSER,
 } from "./composer-frame"
 import {
-  DraftFileRow,
+  DraftFileTiles,
+  draftViewFile,
   LargeDraftError,
   PlanLimitLine,
+  stateOf,
+  storedText,
   useDraftFiles,
+  type DraftFile,
 } from "./draft-files"
+import { fileBytes, keepSentFile } from "./file-bytes"
+import { useFileViewer } from "./file-viewer"
 import { QueueSender } from "./notice-row"
-import { useThreadActions } from "./thread-actions"
-import { ThreadEditor } from "./thread-editor"
+import { Pick } from "./pick"
+import { useStopKey } from "./stop-key"
+import {
+  useReportFieldEmpty,
+  useServeEdit,
+  useThreadActions,
+  type EditMessage,
+} from "./thread-actions"
+import { ThreadEditor, type EditorHandle } from "./thread-editor"
 import { DeliveryLine, type DeliveryAction } from "./thread-lines"
-import { PlusSheet, plusSheetHasRows } from "./thread-phone"
+import { PhonePick } from "./thread-phone"
 import { ThreadMessage } from "./thread-reference"
 import { useThreadView } from "./thread-view"
-import { usePlanLimits } from "@/api/limits"
+import { useTypeToField } from "./type-to-field"
+import { isMedia } from "@/api/attachments"
+import { usePlanLimitsRead } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
 import { outboxAt, useOutbox } from "@/api/outbox"
 import { useOwnMachine } from "@/api/own-machine"
-import { appDrafts } from "@/api/thread-drafts"
+import { appDrafts, appQueueEdits } from "@/api/thread-drafts"
 import { useMachineKey } from "@/app/machine"
 import {
   ComposerShell,
@@ -87,24 +111,38 @@ import {
 import { NoteTray, useDraftNotes } from "@/components/notes/note-tray"
 import { isAway, useRunnerView } from "@/components/runner-state"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import { InputGroupButton } from "@/components/ui/input-group"
-import { Spinner } from "@/components/ui/spinner"
+import { Kbd } from "@/components/ui/kbd"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { useIsPhone } from "@/hooks/use-media-query"
-import { useMinute } from "@/hooks/use-minute"
+import { keyAria, keyLabel, keyRow, type KeyChord } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 
-import type { Command, SendHow } from "@jrnxf/tiller/chat/protocol"
+import type {
+  AttachmentRef,
+  Command,
+  Note,
+  SendHow,
+} from "@jrnxf/tiller/chat/protocol"
 
 import type { ProtocolClient } from "@/api/protocol-client"
+
+/** A message as the field held it. */
+type SentDraft = { text: string; files: readonly DraftFile[] }
+
+const EDIT_WAITS =
+  "The machine did not answer. Your queued message comes back to the field when it does."
+
+/** The words, the files and the notes of a message that the machine has. */
+type SentWords = {
+  text: string
+  attachments?: readonly AttachmentRef[] | undefined
+  notes?: readonly Note[] | undefined
+}
 
 /**
  * The first message of a thread that the new thread page started, by thread
@@ -173,32 +211,33 @@ export function ThreadComposer({
   pending?: readonly string[]
 }) {
   const machineKey = useMachineKey()
-  const { log, turns, toEnd, provider, viewState, showEarly } = useThreadView()
+  const { log, turns, toEnd, provider, viewState, showEarly, showSteers } =
+    useThreadView()
   const state = log.state
   const controls = composerControls(viewState)
   const turn = cancelTurnOf(turns)
   // A plan limit of the provider of the thread that is close or reached
   // (more drivers spec 5.8), as one line under the field.
-  const limits = usePlanLimits()
-  const now = useMinute()
+  const { limits, now } = usePlanLimitsRead()
   const limit =
     provider === null || limits === undefined
       ? null
       : limitLine(limits, provider, now)
-  // The phone moves the mode and the model to the sheet of the plus button
-  // (spec 5.12).
+  // On the phone each pick opens its list in a sheet (spec 5.12).
   const phone = useIsPhone()
   // An option change that waits for a new process (issue 13, item 7): the
   // live query and its tasks run on until the next message.
   const waits = pendingLine(pending)
-  const [plusOpen, setPlusOpen] = React.useState(false)
-  const plusButton = React.useRef<HTMLButtonElement>(null)
 
   // The draft stays when the owner leaves the thread and comes back (spec
   // 5.6), and when the phone drops the page (decision 0013).
   const [text, setTextState] = React.useState(
     () => appDrafts.read(threadId).text,
   )
+  // The text of the field at once, before its render.
+  const inField = React.useRef(text)
+  // The text that this tab stored last. Another tab can have its own there.
+  const stored = React.useRef(text)
   // A draft over the entry limit, with "Send as a file" when its words can
   // go as a file (protocol issue 15). A new word in the field takes it away.
   const [large, setLarge] = React.useState<{
@@ -213,9 +252,11 @@ export function ThreadComposer({
   React.useEffect(() => () => filingNow.current?.abort(), [])
   const setText = React.useCallback(
     (next: string) => {
+      inField.current = next
       setTextState(next)
       setLarge(null)
-      appDrafts.write(threadId, { text: next })
+      stored.current = storedText(next)
+      appDrafts.write(threadId, { text: stored.current })
     },
     [threadId],
   )
@@ -226,13 +267,14 @@ export function ThreadComposer({
   // The field of the thread page, so a cut turn that waits can focus it.
   const ownField = React.useRef<HTMLDivElement>(null)
   const field = useThreadActions()?.field ?? ownField
+  // The note dock of the review shows this composer while the review is open.
+  const dock = useComposerDock()
+  const docked = useIsLent(dock)
 
   // A question of the agent takes the place of the composer while it waits
   // (spec 5.4). When it closes, the field comes back with the focus.
-  const question = React.useMemo(
-    () => openCardOf(log.entries)?.kind === "question",
-    [log.entries],
-  )
+  const openCard = React.useMemo(() => openCardOf(log.entries), [log.entries])
+  const question = openCard?.kind === "question"
   const hadQuestion = React.useRef(question)
   React.useEffect(() => {
     if (hadQuestion.current && !question) field.current?.focus()
@@ -286,17 +328,20 @@ export function ThreadComposer({
   const shown = withKept.filter(
     (o) => !landed.includes(o) && !outgoingLanded(o, log.entries, state),
   )
-  // A message shows in its final place from the send: as the next turn, or
-  // in the queue. One that failed, or that waits for a machine that is
+  // A message shows in its final place from the send: as the next turn, in
+  // the turn that runs, or in the queue. One that failed, or that waits for a machine that is
   // away, shows over the composer with its line and its actions.
   const placed = shown.filter(
     (o) => o.place !== undefined && o.state !== "refused" && o.state !== "held",
   )
   const early = placed.findLast((o) => o.place === "turn") ?? null
   const joining = placed.filter((o) => o.place === "queue")
+  const earlySteers = placed.filter((o) => o.place === "steer")
   const pendingMessages = shown.filter(
-    (o) => o !== early && !joining.includes(o),
+    (o) => o !== early && !joining.includes(o) && !earlySteers.includes(o),
   )
+  // Before the paint too. The view keeps its list while the steers stay.
+  React.useLayoutEffect(() => showSteers(earlySteers))
   // The last message that showed as a turn. The view drops it by itself once
   // the stream returned it and its state.
   const lastEarly = React.useRef<Outgoing | null>(null)
@@ -367,12 +412,45 @@ export function ThreadComposer({
     })
   }, [stopId, client, threadId])
   const [removing, setRemoving] = React.useState<string | null>(null)
+  const [steering, setSteering] = React.useState<string | null>(null)
+  const [editing, setEditing] = React.useState<string | null>(null)
+  const queries = useQueryClient()
   const draftFiles = useDraftFiles({
     client,
     limits: controls.attachments,
     onError: setError,
+    readSent: async (ref, bytes) => {
+      if (!bytes) return (await client.attachmentFile(ref.id, false)).blob
+      const { id: key, name, kind, bytes: size } = ref
+      return queries.fetchQuery(
+        fileBytes(client, threadId, {
+          key,
+          name,
+          kind,
+          bytes: size,
+          local: null,
+        }),
+      )
+    },
   })
-  const { files, refs, uploading } = draftFiles
+  const { files, refs, hold } = draftFiles
+  const editor = React.useRef<EditorHandle>(null)
+  const focusEditor = React.useCallback(() => editor.current?.focus(), [])
+  // In the dock of the review, the letters are the keys of the review.
+  useTypeToField(field, focusEditor, !docked)
+  const view = useFileViewer()
+  const addFiles = (picked: File[]) =>
+    editor.current?.insertFiles(draftFiles.add(picked))
+  // The words and the files of each message on its way, by draft id: a
+  // message that comes back to the field brings them. The words of a message
+  // that went as a file are nowhere else.
+  const sentDrafts = React.useRef(new Map<string, SentDraft>())
+  React.useEffect(() => {
+    for (const id of sentDrafts.current.keys()) {
+      if (!outgoing.some((o) => o.command.draft.id === id))
+        sentDrafts.current.delete(id)
+    }
+  }, [outgoing])
   // The draft now, for "Send as a file": the upload takes time, and an
   // edit in that time must not go lost.
   const draftNow = React.useRef({ text, files, notes })
@@ -408,8 +486,14 @@ export function ThreadComposer({
     return answer === "held" || answer === null ? null : answer.reason
   }
 
-  /** `again`: the outbox has the message, and sends it once more. */
-  async function dispatch(sentMessage: Outgoing, again?: OutboxRow) {
+  /**
+   * `again`: the outbox has the message, and sends it once more. It gives how
+   * the send ended, once the receipt is here.
+   */
+  async function dispatch(
+    sentMessage: Outgoing,
+    again?: OutboxRow,
+  ): Promise<SendEnd> {
     const message = {
       ...sentMessage,
       // A message for a machine that is away waits over the composer.
@@ -434,7 +518,7 @@ export function ThreadComposer({
     ) {
       putBack(message)
       setError(reason.reason)
-      return
+      return "refused"
     }
     // The stream can return the message before its receipt. Then it left
     // the list already, and an accepted receipt must not bring it back.
@@ -456,10 +540,15 @@ export function ThreadComposer({
                 ],
       ),
     )
+    if (reason === "held") return "held"
+    if (reason !== null) return "refused"
+    return message.place === "queue" ? "queued" : "taken"
   }
 
   // A draft with notes and no text can send (notes spec 5.7).
   const empty = text.trim() === "" && files.length === 0 && notes.length === 0
+  // A space is text here: ⌘⌫ edits it.
+  useReportFieldEmpty(empty && text === "")
 
   /**
    * Puts each file whose last put is old again, then calls `go`. Gives
@@ -498,10 +587,16 @@ export function ThreadComposer({
   }
 
   function submit(how: SendHow) {
-    if (empty || uploading || filingNow.current !== null) return
+    // The question hides the composer: the owner does not see what would go.
+    if (question) return
+    if (empty || hold !== null || filingNow.current !== null) return
     if (controls.off || off) return
     if (putAgainFirst(how, submit)) return
-    const draft = draftOf({ text, attachments: refs, notes })
+    const draft = draftOf({
+      text: draftFiles.message(text),
+      attachments: refs,
+      notes,
+    })
     // The entry limit, before the send: the runner refuses the same drafts.
     // The draft stays.
     const over = largeDraft(draft, controls.attachments)
@@ -528,13 +623,17 @@ export function ThreadComposer({
    */
   async function sendAsFile(how: SendHow) {
     if (filingNow.current !== null || controls.off || off) return
-    if (uploading) {
-      setError("Wait for the files to upload.")
+    if (hold !== null) {
+      setError(hold)
       return
     }
     if (putAgainFirst(how, (next) => void sendAsFile(next))) return
     const before = { text, files, notes }
-    const draft = draftOf({ text, attachments: refs, notes })
+    const draft = draftOf({
+      text: draftFiles.message(text),
+      attachments: refs,
+      notes,
+    })
     // The draft can have changed since the line came: its files, its notes.
     const over = largeDraft(draft, controls.attachments)
     if (over === null || !over.asFile) {
@@ -546,7 +645,9 @@ export function ThreadComposer({
     filingNow.current = upload
     setFiling(true)
     try {
-      const words = new File([draft.text], MESSAGE_FILE, { type: "text/plain" })
+      const words = new File([plainFiles(draft.text)], MESSAGE_FILE, {
+        type: "text/plain",
+      })
       const ref = await client.upload(words, MESSAGE_FILE, upload.signal)
       // The owner left the thread: nothing goes, and the draft stays.
       if (upload.signal.aborted) return
@@ -582,12 +683,29 @@ export function ThreadComposer({
 
   /** The draft leaves the field and goes. */
   function send(draft: Draft, how: SendHow) {
+    inField.current = ""
     setTextState("")
     setLarge(null)
-    appDrafts.write(threadId, { text: "", notes: [] })
+    // Only what goes leaves the store: the text of another tab can be a
+    // message that left the queue, and it is nowhere else.
+    const now = appDrafts.read(threadId)
+    const gone = new Set(draft.notes?.map(({ id }) => id))
+    appDrafts.write(threadId, {
+      ...(now.text === stored.current && { text: "" }),
+      notes: now.notes.filter(({ id }) => !gone.has(id)),
+    })
+    stored.current = ""
+    for (const { ref, file } of files) {
+      if (ref !== null && file !== null)
+        keepSentFile(queries, threadId, ref.id, file)
+    }
+    sentDrafts.current.set(draft.id, {
+      text: draftFiles.message(text),
+      files,
+    })
     draftFiles.clear()
     setError(null)
-    void dispatch({
+    const end = dispatch({
       command: sendCommand(threadId, draft, how),
       state: "sending",
       reason: null,
@@ -595,36 +713,215 @@ export function ThreadComposer({
     // Comparable chats show a sent message at its end, also after a scroll up.
     toEnd()
     field.current?.focus()
+    // Last, as the dock folds and takes the focus with it.
+    dock?.sent(end)
   }
 
   /** The message leaves, and its text comes back to the field. */
-  function putBack(message: Outgoing) {
+  function putBack(
+    message: Outgoing,
+    sent = sentDrafts.current.get(message.command.draft.id),
+  ) {
     const { draft } = message.command
     setOutgoing((all) => all.filter((o) => o.command.draft.id !== draft.id))
-    // A take back calls this after an await, so the draft is read from the
-    // store, not from the render. The text comes back to the field, unless
-    // the owner wrote there since. The notes come back before the notes of
-    // the tray, so none is lost.
+    intoField({
+      // A message that waited has its words nowhere else.
+      over: outbox !== null,
+      back: () =>
+        draftFiles.restore(sent?.files ?? [], sent?.text ?? draft.text),
+      notes: draft.notes,
+    })
+  }
+
+  /**
+   * Puts the words and the notes of a message in the field. `over`: also
+   * when the owner wrote there since. Then the draft stays, after the words.
+   */
+  function intoField({
+    over,
+    back: words,
+    notes: backNotes = [],
+  }: {
+    over: boolean
+    back: () => string
+    notes: readonly Note[] | undefined
+  }) {
+    // Some callers come after an await, so nothing here is of the render. The
+    // notes come back before the notes of the tray, so none is lost.
     const now = appDrafts.read(threadId)
-    if (now.text.trim() === "") setText(draft.text)
-    // A message that waited has its words nowhere else.
-    else if (outbox !== null) setText(`${draft.text}\n\n${now.text}`)
-    if (draft.notes !== undefined && draft.notes.length > 0) {
+    // The field has the words: a full storage keeps an old draft and does not
+    // say so, and another tab writes the same one. Only a composer that is
+    // gone has no field.
+    const kept = open.current.signal.aborted ? now.text : inField.current
+    const blank = kept.trim() === ""
+    if (blank || storedText(kept).trim() === "" || over) {
+      const back = words()
+      setText(
+        [back, blank ? "" : kept].filter((part) => part !== "").join("\n\n"),
+      )
+    }
+    if (backNotes.length > 0) {
       appDrafts.write(threadId, {
-        notes: uniqueNotes([...draft.notes, ...now.notes]),
+        notes: uniqueNotes([...backNotes, ...now.notes]),
       })
     }
     field.current?.focus()
   }
 
+  /**
+   * Puts a message that the machine has in the field, and gives its text
+   * there. `at`: when its files left, or null while the log holds them.
+   */
+  function sentIntoField(message: SentWords, at: number | null): string {
+    let text = ""
+    intoField({
+      over: true,
+      back: () => {
+        text = draftFiles.restoreSent(
+          message.attachments ?? [],
+          message.text,
+          at,
+        )
+        return text
+      },
+      notes: message.notes,
+    })
+    return text
+  }
+
+  /**
+   * The pencil of a queued message. The message comes to the field only when
+   * the machine took it out of the queue, so it never runs and is edited too.
+   */
+  function editQueued(id: string) {
+    const message = state?.queued.find((q) => q.id === id)
+    if (message === undefined) return
+    // The machine does a command once, so a second press asks the same one.
+    const edit = appQueueEdits
+      .of(threadId)
+      .find((one) => one.message.id === id) ?? {
+      message,
+      command: removeCommand(threadId, id),
+    }
+    // Only the store has the message between the queue and the field.
+    if (!appQueueEdits.keep(edit)) {
+      setError(
+        "This browser cannot keep the message now, so it stays in the queue.",
+      )
+      return
+    }
+    setEditing(id)
+    setError(null)
+    // It waits for an answer already, so the press asks at once.
+    if (taking.current.has(id)) signAll()
+    else void takeQueued(edit)
+  }
+
+  // Ends with the composer: the next one of the thread asks again, because
+  // an answer after that would put the files in a field that is gone.
+  const open = React.useRef(new AbortController())
+  React.useEffect(() => {
+    const here = new AbortController()
+    open.current = here
+    return () => here.abort()
+  }, [])
+
+  /** The edits that this composer asks for, by the id of the message. */
+  const taking = React.useRef(new Set<string>())
+  /** Who hears a sign that the machine answers again. */
+  const signs = React.useRef(new Set<() => void>())
+  const signAll = () => {
+    for (const sign of signs.current) sign()
+  }
+
+  /** Brings the message of an edit to the field when the machine says so. */
+  async function takeQueued(edit: QueueEdit) {
+    const { id } = edit.message
+    const settled = () => {
+      setEditing((now) => (now === id ? null : now))
+      setError((now) => (now === EDIT_WAITS ? null : now))
+    }
+    taking.current.add(id)
+    try {
+      await appQueueEdits.take(edit, {
+        signal: open.current.signal,
+        ask: async () => {
+          const answer = await run(edit.command)
+          // A failure with no code: the message can be out of the queue.
+          return answer === "held" || answer?.code === null ? "lost" : answer
+        },
+        onLost: () => {
+          setEditing((now) => (now === id ? null : now))
+          setError((now) => now ?? EDIT_WAITS)
+        },
+        onSign: (again) => {
+          signs.current.add(again)
+          return () => signs.current.delete(again)
+        },
+        onAnswer: (answer) => {
+          settled()
+          if (answer === null) {
+            sentIntoField(edit.message, edit.message.at ?? null)
+            return
+          }
+          setError(
+            answer.code === REFUSAL.queuedUnknown
+              ? "This message left the queue already, so it did not come back to the field."
+              : answer.reason,
+          )
+        },
+      })
+    } finally {
+      taking.current.delete(id)
+      settled()
+    }
+  }
+
+  // An edit that did not end, also of a page that is gone, asks again with the
+  // same command. The machine then says if the edit took the message out, or if
+  // the message started. A new state is a sign that the machine answers again.
+  const settle = React.useEffectEvent(() => {
+    signAll()
+    for (const edit of appQueueEdits.of(threadId)) {
+      if (!taking.current.has(edit.message.id)) void takeQueued(edit)
+    }
+  })
+  React.useEffect(() => {
+    if (state !== null) queueMicrotask(settle)
+  }, [state])
+
+  // The last stopped message that came back, and its text in the field.
+  const returned = React.useRef<{ text: string; back: string } | null>(null)
+  /** The pencil of a stopped message, which stays in the thread. */
+  const editStopped: EditMessage = (message) => {
+    const { attachments = [], notes: own = [], text: words } = message
+    const now = draftNow.current
+    const last = returned.current
+    // A second press must not put the message there twice.
+    const there =
+      last !== null &&
+      last.text === words &&
+      now.text.includes(last.back) &&
+      attachments.every((ref) => now.files.some((f) => f.ref?.id === ref.id)) &&
+      own.every((note) => now.notes.some(({ id }) => id === note.id))
+    if (there) {
+      field.current?.focus()
+      return
+    }
+    returned.current = { text: words, back: sentIntoField(message, null) }
+  }
+  useServeEdit(editStopped, !controls.off)
+
   /** "Take back" of a message that waits on this device. */
   async function takeBack(message: Outgoing) {
     const command = message.command.id
+    // Read before the wait: the message leaves the list in that time.
+    const sent = sentDrafts.current.get(message.command.draft.id)
     holdTakeBack(command)
     setError(null)
     try {
       // False: it left in the meantime, and its line says so.
-      if (await outbox?.takeBack(command)) putBack(message)
+      if (await outbox?.takeBack(command)) putBack(message, sent)
     } catch (failure) {
       setError(reasonOf(failure))
     } finally {
@@ -635,9 +932,11 @@ export function ThreadComposer({
   /** "Remove" of a refused message. */
   async function removeRefused(message: Outgoing) {
     const row = outboxRowOf(kept.rows, message)
+    const sent = sentDrafts.current.get(message.command.draft.id)
     try {
-      if (row !== undefined) await outbox?.remove(row.id)
-      putBack(message)
+      // False: another tab sent it again or removed it, so its line says so.
+      if (row !== undefined && !(await outbox?.remove(row.id))) return
+      putBack(message, sent)
     } catch (failure) {
       setError(reasonOf(failure))
     }
@@ -657,10 +956,32 @@ export function ThreadComposer({
     setCancelling(false)
   }
 
+  // In the dock of the review, Esc closes the review.
+  const escape = useStopKey(
+    controls.stop && turn !== null && !cancelling && !docked
+      ? () => void cancel()
+      : null,
+  )
+
   async function remove(queued: string) {
     setRemoving(queued)
     setError(await act(removeCommand(threadId, queued)))
     setRemoving(null)
+  }
+
+  /** "Steer" of a queued message: it goes into the turn that runs. */
+  async function steerQueued(queued: string) {
+    setSteering(queued)
+    const answer = await run(steerQueuedCommand(threadId, queued))
+    // It left the queue in the meantime, so it is on its way already.
+    const left =
+      answer !== null &&
+      answer !== "held" &&
+      answer.code === REFUSAL.queuedUnknown
+    setError(
+      answer === null || answer === "held" || left ? null : answer.reason,
+    )
+    setSteering(null)
   }
 
   async function pick(option: string, value: string) {
@@ -682,12 +1003,60 @@ export function ThreadComposer({
     controls.send !== null
       ? {
           how: sendHowOf(controls.send),
-          label: controls.send === "queue" ? "Queue" : "Send",
+          label:
+            controls.send === "queue"
+              ? "Queue"
+              : controls.send === "steer"
+                ? "Steer"
+                : "Send",
         }
       : controls.sendNow
         ? { how: "interrupt", label: "Send now" }
         : null
   const sendNow = controls.sendNow && controls.send !== null && !empty
+  // Send steers, so the queue has its own button and key.
+  const steers = controls.send === "steer"
+
+  /** The × of a note, in the tray and in the folded dock. */
+  function removeNote(note: Note) {
+    removeDraftNote(appDrafts, threadId, note.id)
+    // A refusal of the limits goes with the note that broke it. Another
+    // error stays.
+    const refusal = notesRefusal.current
+    setError((shown) => (shown === refusal ? null : shown))
+    field.current?.focus()
+  }
+
+  const uploading = files.some((file) => stateOf(file) === "uploading")
+  // The folded dock shows what the composer holds, and sends as it does.
+  React.useLayoutEffect(() => {
+    dock?.report({
+      question,
+      text,
+      files: files.length,
+      send: primary?.label ?? null,
+      ready:
+        primary !== null && hold === null && !filing && !off && !controls.off,
+      pending: uploading || filing,
+      off: controls.off
+        ? (controls.reason ?? "")
+        : off
+          ? `${machine} does not answer.`
+          : null,
+      trouble:
+        large?.message ??
+        error ??
+        shown.findLast((o) => o.state === "refused")?.reason ??
+        null,
+      waiting: shown.filter((o) => o.state === "held").length,
+    })
+    return dock?.serve({
+      submit: () => {
+        if (primary !== null) submit(primary.how)
+      },
+      removeNote,
+    })
+  })
 
   const queued: QueueEntry[] = (state?.queued ?? []).map((q) => {
     // A message that the owner did not write names its sender here too.
@@ -704,6 +1073,12 @@ export function ThreadComposer({
         : {
             status: <QueueSender from={notice} />,
           }),
+      // Only the words of the owner go into a turn that runs or back to the
+      // field. A message with a setup needs a turn of its own, and the field
+      // cannot hold the setup.
+      ...(notice === null && q.session === undefined && q.options === undefined
+        ? { steers, edits: !controls.off }
+        : {}),
     }
   })
   for (const { command } of joining) {
@@ -720,28 +1095,35 @@ export function ThreadComposer({
     })
   }
 
-  // The files row of the plus sheet, off while the composer is off (as
-  // `takesFiles` turns off the menu row of the desktop). A sheet with no row
-  // has no plus button.
-  const phoneFiles =
-    controls.attachments === false || controls.off ? null : draftFiles.add
-  const plusRows = plusSheetHasRows({ mode, model, addFiles: phoneFiles })
+  // On the phone a pick opens its list in a sheet.
+  const PickHere = phone ? PhonePick : Pick
 
+  // No answer shows round the dock, so there is no text to select.
+  const planWaits = openCard?.kind === "approval" && openCard.plan !== undefined
+  const placeholder = planWaits
+    ? "Say what to change in the plan"
+    : phone || docked
+      ? "Message"
+      : PLACEHOLDER
   const renderField: NonNullable<ComposerShellProps["field"]> = (shell) => (
     <ThreadEditor
       {...shell}
       fieldRef={field}
       value={text}
       onChange={setText}
+      {...(steers ? { queue: () => submit("auto") } : {})}
+      escape={escape}
       threadId={threadId}
       commands={state?.commands}
       findFiles={(q, signal) =>
         client.files(threadId, q, signal).then((answer) => answer.files)
       }
       phone={phone}
-      addFiles={draftFiles.add}
+      addFiles={addFiles}
+      files={draftFiles}
+      handleRef={editor}
       label="Message"
-      placeholder={phone ? "Message" : PLACEHOLDER}
+      placeholder={placeholder}
     />
   )
 
@@ -761,7 +1143,10 @@ export function ThreadComposer({
           return (
             <PendingMessage
               key={message.command.draft.id}
-              message={message}
+              message={{
+                ...message,
+                reason: refusalText(message.reason, row),
+              }}
               delivery={delivery}
               takeBack={
                 delivery?.kind === "waiting"
@@ -792,13 +1177,13 @@ export function ThreadComposer({
           onSubmit={() => {
             if (primary !== null) submit(primary.how)
           }}
-          placeholder={phone ? "Message" : PLACEHOLDER}
+          placeholder={placeholder}
           label="Message"
           empty={empty}
           send={{
             // The upload of "Send as a file" shows on Send.
             pending: filing,
-            ready: primary !== null && !uploading && !off,
+            ready: primary !== null && hold === null && !off,
             ...(primary === null ? {} : { label: primary.label }),
           }}
           {...(controls.stop && turn !== null
@@ -811,12 +1196,18 @@ export function ThreadComposer({
                 },
               }
             : {})}
-          {...(controls.attachments === false || (phone && !plusRows)
+          renderSend={(button, cancels) => (
+            <StopTooltip
+              button={button}
+              on={cancels}
+              hasKey={!phone && !docked}
+            />
+          )}
+          // The phone shows no plus button while the composer is off.
+          {...(controls.attachments === false || (phone && controls.off)
             ? {}
-            : { files: { add: draftFiles.add } })}
-          {...(phone && plusRows
-            ? { plus: () => setPlusOpen(true), plusRef: plusButton }
-            : {})}
+            : { files: { add: addFiles } })}
+          phone={phone}
           // Round 12: a 10px corner and a field of two lines, as in the mock.
           // The phone: a one-line field in a rounder box.
           className={phone ? PHONE_BOX : DESKTOP_BOX}
@@ -826,6 +1217,17 @@ export function ThreadComposer({
               <ComposerQueue
                 queued={queued}
                 label="queued for the next turn"
+                steer={{
+                  run: (id) => void steerQueued(id),
+                  pending: steering,
+                }}
+                edit={{
+                  run: editQueued,
+                  pending: editing,
+                }}
+                // A card stands over the composer while it waits. A queue that
+                // lay over the end of the thread covered its buttons.
+                inFlow={docked || openCard !== null}
                 remove={{
                   run: (id) => void remove(id),
                   pending: removing,
@@ -840,52 +1242,66 @@ export function ThreadComposer({
                 placeOf={(note) =>
                   notePlace(note, { entries: log.entries, turns })
                 }
-                onRemove={(note) => {
-                  removeDraftNote(appDrafts, threadId, note.id)
-                  // A refusal of the limits goes with the note that broke it.
-                  // Another error stays.
-                  const refusal = notesRefusal.current
-                  setError((shown) => (shown === refusal ? null : shown))
-                  field.current?.focus()
-                }}
+                onRemove={removeNote}
+                {...(docked && dock !== null ? { onShow: dock.show } : {})}
               />
             )
           }
           attachments={
-            files.length > 0 && (
-              <DraftFileRow
+            files.some(isMedia) && (
+              <DraftFileTiles
                 files={files}
+                onOpen={(file) =>
+                  view?.(files.map(draftViewFile), files.indexOf(file))
+                }
+                onRetry={draftFiles.retry}
                 onRemove={(key) => {
                   draftFiles.remove(key)
+                  editor.current?.removeFile(key)
                   field.current?.focus()
                 }}
               />
             )
           }
+          sends={
+            ((steers && !empty) || sendNow) && (
+              <>
+                {steers && !empty && (
+                  <SendOption
+                    label="Queue"
+                    hint="Wait for the next turn"
+                    chord={keyRow("queue-message").chord}
+                    off={off}
+                    run={() => submit("auto")}
+                  />
+                )}
+                {sendNow && (
+                  <SendOption
+                    label="Send now"
+                    hint="Stop the turn and send"
+                    off={off}
+                    run={() => submit("interrupt")}
+                  />
+                )}
+              </>
+            )
+          }
           options={
             <>
-              {sendNow && (
-                <InputGroupButton
-                  size="pick"
-                  aria-disabled={off}
-                  className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
-                  onClick={() => submit("interrupt")}
-                >
-                  Send now
-                </InputGroupButton>
-              )}
-              {!phone && mode !== null && (
-                <Pick
+              {mode !== null && (
+                <PickHere
                   pick={mode}
                   label="Mode"
                   icon={<ShieldIcon className="size-3.5" />}
+                  field={field}
                   onPick={(value) => void pick(mode.option, value)}
                 />
               )}
-              {!phone && model !== null && (
-                <Pick
+              {model !== null && (
+                <PickHere
                   pick={model}
                   label="Model"
+                  field={field}
                   onPick={(value, option) => void pick(option, value)}
                 />
               )}
@@ -902,7 +1318,9 @@ export function ThreadComposer({
                 // takes the mode of now. "Send now" stays.
                 onSendAsFile={() =>
                   void sendAsFile(
-                    large.how === "interrupt"
+                    // "Queue" stays too, where Send steers.
+                    large.how === "interrupt" ||
+                      (large.how === "auto" && steers)
                       ? large.how
                       : (primary?.how ?? large.how),
                   )
@@ -934,106 +1352,73 @@ export function ThreadComposer({
             </>
           }
         />
-        {phone && (
-          <PlusSheet
-            open={plusOpen}
-            onOpenChange={setPlusOpen}
-            mode={mode}
-            model={model}
-            onPick={(option, value) => void pick(option, value)}
-            addFiles={phoneFiles}
-            opener={plusButton}
-          />
-        )}
       </div>
     </div>
   )
 }
 
-/**
- * A pick of the foot: the value of the stream, and a menu of its choices.
- * The new thread page shows its picks with it too.
- */
-export function Pick({
-  pick,
+/** Another way to send the message, beside Send: what it does on a hover. */
+function SendOption({
   label,
-  icon,
-  onPick,
+  hint,
+  chord,
+  off,
+  run,
 }: {
-  pick: PickView
   label: string
-  icon?: React.ReactNode
-  onPick: (value: string, option: string) => void
+  hint: string
+  chord?: KeyChord
+  off: boolean
+  run: () => void
 }) {
-  const column = (item: PickView, name: string) => (
-    <DropdownMenuGroup className="min-w-0 flex-1">
-      <DropdownMenuLabel>{name}</DropdownMenuLabel>
-      <DropdownMenuRadioGroup
-        value={item.waiting ?? item.value}
-        onValueChange={(value: string) => {
-          if (value !== item.value || item.waiting !== null)
-            onPick(value, item.option)
-        }}
-      >
-        {item.choices.map((choice) => (
-          <DropdownMenuRadioItem
-            key={choice.value}
-            value={choice.value}
-            closeOnClick={item !== pick || !pick.effort}
-            title={item.option === "provider" ? choice.label : choice.value}
-          >
-            <span className="truncate">{choice.label}</span>
-            {/* The empty model is the default of the agent. A runner that
-                knows that model names it, so the row says it is the
-                default, as the menu lists that model again by its id. */}
-            {item.option === "model" &&
-              choice.value === "" &&
-              choice.label !== "Default" && (
-                <span
-                  data-slot="composer-pick-default"
-                  className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground"
-                >
-                  default
-                </span>
-              )}
-          </DropdownMenuRadioItem>
-        ))}
-      </DropdownMenuRadioGroup>
-    </DropdownMenuGroup>
-  )
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
+    <Tooltip>
+      <TooltipTrigger
         render={
           <InputGroupButton
             size="pick"
-            aria-label={`${label}: ${pick.label}`}
-            data-slot={`composer-pick-${pick.option}`}
-            className="min-w-0"
+            aria-disabled={off}
+            {...(chord === undefined
+              ? {}
+              : { "aria-keyshortcuts": keyAria(chord) })}
+            className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+            onClick={run}
           />
         }
       >
-        {icon}
-        <span className="truncate">{pick.label}</span>
-        {pick.waiting === null && (pick.effort?.waiting ?? null) === null ? (
-          <ChevronDownIcon className="size-3 opacity-60" />
-        ) : (
-          <Spinner className="size-3" />
-        )}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        side="top"
-        align="end"
-        className={pick.effort ? "flex w-72" : "w-48"}
-      >
-        {column(pick, label)}
-        {pick.effort && (
-          <div className="ml-1 w-28 border-l pl-1">
-            {column(pick.effort, "Effort")}
-          </div>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+        {label}
+      </TooltipTrigger>
+      <TooltipContent>
+        {hint}
+        {chord !== undefined && <Kbd>{keyLabel(chord)}</Kbd>}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** The tooltip of Stop, with its key. Send draws it too, and it stays shut. */
+function StopTooltip({
+  button,
+  on,
+  hasKey,
+}: {
+  button: React.ReactElement
+  on: boolean
+  /** Esc stops the turn here. */
+  hasKey: boolean
+}) {
+  const { chord } = keyRow("stop-turn")
+  return (
+    <Tooltip disabled={!on}>
+      <TooltipTrigger
+        render={button}
+        {...(on && hasKey ? { "aria-keyshortcuts": keyAria(chord) } : {})}
+      />
+      <TooltipContent>
+        Stop the turn
+        {hasKey && <Kbd className="lowercase">{keyLabel(chord)}</Kbd>}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -1063,6 +1448,8 @@ export function PendingMessage({
   onRemove: () => void
 }) {
   const { draft } = message.command
+  // The text shows the name of a file at its place. The rest show under it.
+  const rest = filesOutOfText(draft.text, draft.attachments)
   // A refusal for a git shell setting with no approval: "Review" opens the
   // approval screen, and its "Approve" sends the message again. Only the
   // socket of the Mac answers the approvals.
@@ -1087,10 +1474,10 @@ export function PendingMessage({
           message.state !== "refused" && "opacity-60",
         )}
       >
-        <ThreadMessage text={draft.text} />
-        {draft.attachments !== undefined && draft.attachments.length > 0 && (
+        <ThreadMessage text={draft.text} files={draft.attachments ?? []} />
+        {rest.length > 0 && (
           <span className="block text-xs text-muted-foreground">
-            {draft.attachments.map((a) => a.name).join(", ")}
+            {rest.map((a) => a.name).join(", ")}
           </span>
         )}
         {draft.notes !== undefined && draft.notes.length > 0 && (

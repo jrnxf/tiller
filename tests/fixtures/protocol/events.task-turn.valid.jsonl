@@ -4,3 +4,7 @@
 {"type":"tasks.ended","reason":"option","options":["model"],"tasks":[{"id":"bg183bq00","kind":"shell","description":"bun run dev"}]}
 {"type":"tasks.ended","reason":"refused","tasks":[{"id":"a1","kind":"agent","description":"Review the diff"}]}
 {"type":"tasks.ended","reason":"later","tasks":[{"id":"a1","kind":"monitor","description":"watch the logs"}]}
+{"type":"task.ended","task":"bg183bq00","kind":"shell","status":"completed","description":"Run the import","exitCode":0,"command":"bun run import","durationMs":1540000,"output":"1204 rows\n","outputCut":true}
+{"type":"task.ended","task":"a1","kind":"agent","status":"failed","description":"Review the diff","exitCode":null}
+{"type":"task.stopped","task":"bg183bq00","description":"Start the dev server","command":"bun run dev","durationMs":7440000,"output":null}
+{"type":"restart.failed","reason":"The group 4242 still runs."}

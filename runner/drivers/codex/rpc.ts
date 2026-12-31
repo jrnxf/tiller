@@ -8,10 +8,28 @@ import type { z } from "zod"
 
 const maxLineBytes = 64 * 1024 * 1024
 
+/** The process ended with open requests. The message says why. */
+export class CodexEnded extends Error {}
+/** The message when the process ended by itself. */
+export const CODEX_EXITED = "Codex exited."
+
+/**
+ * Codex refused a request. `detail` is the message of Codex. It can quote a
+ * value of the owner's config, so it goes in no log and no error as it is.
+ */
+export class CodexFailed extends Error {
+  readonly detail: string
+  constructor(method: string, code: number, detail: string) {
+    super(`Codex ${method} failed (${code}).`)
+    this.detail = detail
+  }
+}
+
 type Message = z.infer<typeof incoming>
 type Pending = {
   method: string
   resolve: (value: unknown) => void
+  taken?: (() => void) | undefined
   reject: (error: Error) => void
 }
 
@@ -24,6 +42,11 @@ export function startCodex(
     /** Return false for a method the driver does not handle. */
     handle?: (message: Message) => boolean
     log?: (line: string) => void
+    /**
+     * The most bytes that Codex prints in the life of the process. Over it, the
+     * process ends. For a check only: a thread has no limit.
+     */
+    maxOutput?: number
   } = {},
 ) {
   // The detached leader owns this group. Signal it no later than the exit
@@ -40,12 +63,12 @@ export function startCodex(
   const pending = new Map<number, Pending>()
   let next = 0
   let ended = false
-  let failure = "Codex exited."
+  let failure = CODEX_EXITED
   const exited = new Promise<void>((resolve) => {
     function finish() {
       ended = true
       for (const request of pending.values()) {
-        request.reject(new Error(failure))
+        request.reject(new CodexEnded(failure))
       }
       pending.clear()
       resolve()
@@ -100,9 +123,10 @@ export function startCodex(
     pending.delete(id)
     if (error) {
       request.reject(
-        new Error(`Codex ${request.method} failed (${error.code}).`),
+        new CodexFailed(request.method, error.code, error.message ?? ""),
       )
     } else if ("result" in answer.data) {
+      request.taken?.()
       request.resolve(result)
     } else {
       skip(request.method)
@@ -111,6 +135,7 @@ export function startCodex(
   }
   let parts: Buffer[] = []
   let bytes = 0
+  let printed = 0
   function readLine() {
     const line = Buffer.concat(parts, bytes).toString()
     parts = []
@@ -125,6 +150,15 @@ export function startCodex(
   }
   child.stdout.on("error", close)
   child.stdout.on("data", (chunk: Buffer) => {
+    printed += chunk.length
+    if (options.maxOutput !== undefined && printed > options.maxOutput) {
+      failure = "Printed too much, so the check stopped it."
+      parts = []
+      void close()
+      // A process outside the group can print on after the kill.
+      child.stdout.destroy()
+      return
+    }
     let start = 0
     while (start < chunk.length) {
       const newline = chunk.indexOf(10, start)
@@ -147,7 +181,7 @@ export function startCodex(
   })
 
   function write(message: unknown) {
-    if (ended) throw new Error(failure)
+    if (ended) throw new CodexEnded(failure)
     child.stdin.write(JSON.stringify(message) + "\n")
   }
   function reply(
@@ -156,11 +190,15 @@ export function startCodex(
   ) {
     write({ id, ...answer })
   }
-  function request(method: string, params?: unknown) {
+  /**
+   * `taken` runs as the result comes, before the next message of Codex. The
+   * promise resolves later: a message of the same read comes before it.
+   */
+  function request(method: string, params?: unknown, taken?: () => void) {
     return new Promise<unknown>((resolve, reject) => {
       const id = ++next
       write({ id, method, params })
-      pending.set(id, { method, resolve, reject })
+      pending.set(id, { method, resolve, reject, taken })
     })
   }
   async function read<T>(

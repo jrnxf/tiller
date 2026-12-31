@@ -8,6 +8,7 @@ import {
   lastTurnFailed,
   ownerOf,
   pullRequestStatus,
+  wasStopped,
   type OwnerLabel,
   type PullRequestView,
 } from "../owner-label"
@@ -32,6 +33,18 @@ export function shortAge(ms: number): string {
   return `${Math.floor(secs / 86_400)}d`
 }
 
+/**
+ * The age of a thing at rest, for a time that no clock counts: "now" in the
+ * first minute, then "4m". A turn that just ended said "0s".
+ */
+export function restAge(ms: number): string {
+  return ms < 60_000 ? "now" : shortAge(ms)
+}
+
+function restSince(at: number | null, now: number): string | null {
+  return at === null ? null : restAge(now - at)
+}
+
 function ageSince(at: number | null | undefined, now: number): string | null {
   return at == null ? null : shortAge(now - at)
 }
@@ -45,10 +58,20 @@ function ageSince(at: number | null | undefined, now: number): string | null {
  */
 export type ThinStatus = { state: SessionState; text: string; ring: boolean }
 
-/** The bold label of part 1: "Working 4m", "Waiting 22m", "Done 3h", "Quiet 18m". */
+/**
+ * The bold label of part 1: "Working 4m", "Waiting 22m", "Done 3h",
+ * "Stopped 3h", "Quiet 18m".
+ */
 export type BandLabel = {
   state: SessionState
-  word: "Working" | "Waiting" | "Failed" | "Done" | "Quiet" | "Ended"
+  word:
+    | "Working"
+    | "Waiting"
+    | "Failed"
+    | "Done"
+    | "Stopped"
+    | "Quiet"
+    | "Ended"
   /** The age, or null when the summary has no time. */
   age: string | null
   text: string
@@ -146,7 +169,7 @@ export function thinStatusOf(
         state,
         text: isQuiet(summary)
           ? "Quiet"
-          : (ageSince(restedAt(summary), now) ?? ""),
+          : (restSince(restedAt(summary), now) ?? ""),
         ring: false,
       }
     case "ended":
@@ -160,8 +183,13 @@ export function thinStatusOf(
  */
 export function bandLabelOf(summary: ThreadRow, now: number): BandLabel {
   const state = shownState(summary, now)
-  const word = isQuiet(summary) ? "Quiet" : WORDS[state]
-  const age = ageSince(summary.stateSince ?? restedAt(summary), now)
+  const word = isQuiet(summary)
+    ? "Quiet"
+    : state === "idle" && wasStopped(summary.lastResult)
+      ? "Stopped"
+      : WORDS[state]
+  const at = summary.stateSince ?? restedAt(summary)
+  const age = state === "idle" ? restSince(at, now) : ageSince(at, now)
   return { state, word, age, text: joined(word, age) }
 }
 
@@ -174,7 +202,7 @@ export function latestEventOf(summary: ThreadRow): {
   text: string
   isTitle: boolean
 } {
-  const latest = latestLineOf(summary.latestEvent).trim()
+  const latest = latestLineOf(summary).trim()
   return latest === ""
     ? { text: titleOf(summary), isTitle: true }
     : { text: latest, isTitle: false }

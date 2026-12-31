@@ -48,7 +48,9 @@ import { automationRunRows, type AutomationRunRows } from "./automation-runs"
 import { automationRows, type AutomationRows } from "./automations"
 import { eventReadRows, type EventReadRows } from "./event-reads"
 import { eventRows, type EventRows } from "./events"
+import { lastStopRow, type LastStop } from "./last-stop"
 import { migrate } from "./migrate"
+import { planLimitRows, type PlanLimitRows } from "./plan-limits"
 import { pushRows, type PushRows } from "./push"
 import { receiptKey } from "./receipt-key"
 import { run } from "./run"
@@ -69,8 +71,10 @@ import {
   settings,
   threads,
   worktrees,
+  threadWork,
 } from "./schema"
 import { searchLog, searchRowid } from "./search"
+import { threadWorkRows, type ThreadWorkRows } from "./thread-work"
 
 import type {
   Command,
@@ -80,7 +84,7 @@ import type {
   QueuedDraft,
   KeepAwake,
   Receipt,
-  SearchAnswer,
+  SearchHits,
   SearchQuery,
   RunnerSettingsPatch,
   ThreadPlace,
@@ -175,6 +179,8 @@ export type StoredSettings = {
   settleAfterDays: number | null
   settleOnPullRequestEnd: boolean
   keepOpenPullRequests: boolean
+  /** "Paired devices may add folders" (runner spec 5.11). */
+  pairedDevicesAddFolders: boolean
 }
 
 /**
@@ -311,6 +317,8 @@ export type Store = {
    * keeps. Each later open of the same file gives the same id.
    */
   runnerId(): string
+  /** The last normal stop of the runner, for its next start. */
+  lastStop: LastStop
   /** The lane of a thread. Each call for one thread gives the same lane. */
   lane(thread: string): Lane
   /**
@@ -420,6 +428,10 @@ export type Store = {
    * stored one. It gives the mark after the write, or null for no thread.
    */
   raiseSeen(thread: string, seq: number): number | null
+  /** The title that the agent wrote for a thread, or null. */
+  writtenTitle(thread: string): string | null
+  /** A write outside a step (rule 2): the title is not an entry. */
+  writeTitle(thread: string, title: string): void
   /** The section marks of a thread: none for no thread. */
   sectionMarks(thread: string): SectionMarks
   /**
@@ -451,7 +463,7 @@ export type Store = {
    */
   namePlace(thread: string, repository: string): void
   /** The search of log text (thread protocol 5.22). */
-  search(query: SearchQuery): SearchAnswer
+  search(query: SearchQuery): SearchHits
   /** The rows of the attachment store (runner spec 5.16). */
   readonly attachments: AttachmentRows
   /** The repository list, by folder. */
@@ -499,6 +511,9 @@ export type Store = {
   deleteRepository(id: string): boolean
   /** The ACP agents of the owner (more drivers spec 5.10). */
   readonly acpAgents: AcpAgentRows
+  /** The last plan limits of each provider (more drivers spec 5.8). */
+  readonly planLimits: PlanLimitRows
+  readonly threadWork: ThreadWorkRows
   /** The approvals of git shell settings (runner spec 5.11). */
   readonly approvedCommands: ApprovedCommandRows
   /** What the runner remembers of its reads of GitHub (event triggers 5.6). */
@@ -549,14 +564,19 @@ function writeSearchRows(
   staged: StoredEntry<{ type: string }>[],
 ): void {
   const rows: { seq: number; text: string }[] = []
+  // A dropped steer comes again as a `user.message`, so its row goes: else a
+  // search finds one message two times.
+  const dropped: string[] = []
   let title: { seq: number; text: string } | undefined
   for (const entry of staged) {
     const text = searchText(entry.event)
     if (text !== null) rows.push({ seq: entry.seq, text })
+    const { type, id } = entry.event as { type: string; id?: unknown }
+    if (type === "steer.drop" && typeof id === "string") dropped.push(id)
     const next = titleText(entry.event)
     if (next !== undefined) title = { seq: entry.seq, text: next }
   }
-  if (rows.length === 0 && title === undefined) return
+  if (rows.length === 0 && title === undefined && dropped.length === 0) return
   const [found] = run(() =>
     tx
       .select({ id: searchThreads.id, titleSeq: searchThreads.titleSeq })
@@ -573,6 +593,30 @@ function writeSearchRows(
         .returning({ id: searchThreads.id, titleSeq: searchThreads.titleSeq })
         .get(),
     )
+  if (dropped.length > 0) {
+    const steers = run(() =>
+      tx
+        .select({ seq: entries.seq })
+        .from(entries)
+        .where(
+          and(
+            eq(entries.thread, thread),
+            eq(eventField("type"), "steer"),
+            inArray(eventField("id"), dropped),
+          ),
+        )
+        .all(),
+    )
+    for (const { seq } of steers) {
+      const old = searchRowid(key.id, seq)
+      run(() =>
+        tx
+          .delete(searchRows)
+          .where(eq(searchRows.id, sql`${old}`))
+          .run(),
+      )
+    }
+  }
   if (title !== undefined) {
     if (key.titleSeq !== null) {
       const old = searchRowid(key.id, key.titleSeq)
@@ -933,6 +977,7 @@ export function openStore(options: StoreOptions): Store {
           settleAfterDays: settings.settleAfterDays,
           settleOnPullRequestEnd: settings.settleOnPullRequestEnd,
           keepOpenPullRequests: settings.keepOpenPullRequests,
+          pairedDevicesAddFolders: settings.pairedDevicesAddFolders,
         })
         .from(settings)
         .where(eq(settings.key, 1))
@@ -954,6 +999,7 @@ export function openStore(options: StoreOptions): Store {
       settleAfterDays: row === undefined ? 7 : row.settleAfterDays,
       settleOnPullRequestEnd: row?.settleOnPullRequestEnd ?? true,
       keepOpenPullRequests: row?.keepOpenPullRequests ?? false,
+      pairedDevicesAddFolders: row?.pairedDevicesAddFolders ?? false,
       repositories: Object.fromEntries(
         overrides.map((o) => [
           o.repository,
@@ -1264,7 +1310,10 @@ export function openStore(options: StoreOptions): Store {
 
   return {
     runnerId: () => id,
+    lastStop: lastStopRow(orm),
     attachments: files,
+    planLimits: planLimitRows(orm),
+    threadWork: threadWorkRows(orm),
     approvedCommands: approvedCommandRows(orm, now),
     events: eventRows(orm, now),
     eventReads: eventReadRows(orm),
@@ -1457,7 +1506,7 @@ export function openStore(options: StoreOptions): Store {
           .where(
             and(
               eq(entries.thread, thread),
-              eq(eventField("type"), "user.message"),
+              inArray(eventField("type"), ["user.message", "steer"]),
               or(
                 isNull(eventField("from")),
                 eq(eventField("from.kind"), "device"),
@@ -1599,6 +1648,7 @@ export function openStore(options: StoreOptions): Store {
       const { autoFix, keepAwake, resumeCutTurn, paused } = patch
       const { settleAfterDays, settleOnPullRequestEnd, keepOpenPullRequests } =
         patch
+      const { pairedDevicesAddFolders } = patch
       const row = {
         ...(autoFix === undefined ? {} : { autoFix }),
         ...(keepAwake === undefined ? {} : { keepAwake }),
@@ -1609,6 +1659,9 @@ export function openStore(options: StoreOptions): Store {
           ? {}
           : { settleOnPullRequestEnd }),
         ...(keepOpenPullRequests === undefined ? {} : { keepOpenPullRequests }),
+        ...(pairedDevicesAddFolders === undefined
+          ? {}
+          : { pairedDevicesAddFolders }),
       }
       orm.transaction(
         (tx) => {
@@ -1716,6 +1769,27 @@ export function openStore(options: StoreOptions): Store {
       )
     },
 
+    writtenTitle(thread) {
+      const row = run(() =>
+        orm
+          .select({ writtenTitle: threads.writtenTitle })
+          .from(threads)
+          .where(eq(threads.id, thread))
+          .get(),
+      )
+      return row?.writtenTitle ?? null
+    },
+
+    writeTitle(thread, title) {
+      run(() =>
+        orm
+          .update(threads)
+          .set({ writtenTitle: title })
+          .where(eq(threads.id, thread))
+          .run(),
+      )
+    },
+
     sectionMarks(thread) {
       const row = run(() =>
         orm.select().from(threads).where(eq(threads.id, thread)).get(),
@@ -1789,6 +1863,9 @@ export function openStore(options: StoreOptions): Store {
           }
           run(() => tx.delete(queued).where(eq(queued.thread, thread)).run())
           run(() => tx.delete(driver).where(eq(driver.thread, thread)).run())
+          run(() =>
+            tx.delete(threadWork).where(eq(threadWork.thread, thread)).run(),
+          )
           run(() =>
             tx
               .delete(pullRequests)

@@ -102,7 +102,7 @@ export async function trustFolder(
     if (error.code === "folder_missing") {
       return { kind: "close", message: TRUST_FOLDER_MISSING }
     }
-    if (error.code === "folder_too_wide") {
+    if (error.code === "folder_too_wide" || error.code === "folder_private") {
       return { kind: "stay", message: error.message }
     }
     if (error.status === 503 || error.status === 504) {

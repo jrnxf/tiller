@@ -4,6 +4,18 @@
 // reference, never the bytes. The runner store keeps the
 // limits.
 
+import type { AttachmentRef } from "./events"
+
+/**
+ * The image of a `chat.show` entry. The runner adds the size in pixels, as
+ * the image shows, so an app holds its place before the bytes come. An entry
+ * of an older runner has no size, and an older app ignores it.
+ */
+export type ShownImageRef = AttachmentRef & {
+  width?: number
+  height?: number
+}
+
 /** One mebibyte, the unit of the limits. */
 const MIB = 1024 * 1024
 

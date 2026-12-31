@@ -1,8 +1,9 @@
 // What an automation is set to do, on its detail view (automations spec
 // 5.15): the rule read back as a sentence with its next times, each setting
 // with its label, the prompt, and the note that a run leaves for the next.
-import { modeName, repositoryLabel } from "@jrnxf/tiller/chat/client"
+import { modeName } from "@jrnxf/tiller/chat/client"
 import {
+  effortName,
   zoneWords,
   type Automation,
   type AutomationRun,
@@ -27,10 +28,12 @@ import {
   factValue,
   hasTimes,
   isEvent,
+  triggerOf,
   whenValue,
   whenWords,
   zoneOf,
 } from "@/api/receipt-view"
+import { usePlaceName } from "@/app/thread-list"
 import { RepoMark } from "@/components/repo-mark"
 import {
   AlertDialog,
@@ -89,6 +92,7 @@ export function CardTitle({ children }: { children: React.ReactNode }) {
 
 /** What it does, in one sentence. The words of the rule come from its machine. */
 export function Sentence({ facts }: { facts: DetailFacts }) {
+  const placeName = usePlaceName()
   const { automation, runner, threadTitle } = facts
   const { kind, place, permissionMode: mode, result, thread } = automation
   const rule = (
@@ -104,13 +108,13 @@ export function Sentence({ facts }: { facts: DetailFacts }) {
   if (kind === "reminder") {
     return (
       <p className={SENTENCE}>
-        {rule}tiller sends you a push
+        {rule}tiller sends you an alert
         {thread !== null && <> and puts a line in {named ?? "its thread"}</>}.
         No model runs.
       </p>
     )
   }
-  const repository = repositoryLabel(place ?? undefined)
+  const repository = placeName(place)
   return (
     <p className={SENTENCE}>
       {rule}tiller runs this{" "}
@@ -142,7 +146,7 @@ export function Sentence({ facts }: { facts: DetailFacts }) {
 const SENTENCE =
   "text-ui leading-5 text-pretty wrap-break-word text-muted-foreground"
 
-/** The next three times, or why there is none. */
+/** The next three times of a rule that repeats, or why there is none. */
 export function NextTimes({
   facts: { automation, now },
 }: {
@@ -151,7 +155,14 @@ export function NextTimes({
   const { state } = automation
   // The settings and the line above the history say how an event comes.
   if (!hasTimes(automation)) return null
-  const chips = nextChips(automation.next, zoneOf(automation), now)
+  const trigger = triggerOf(automation)
+  const once = trigger?.kind === "time" && trigger.rule.type === "once"
+  const chips = nextChips(
+    automation.next,
+    zoneOf(automation),
+    now,
+    whenWords(automation),
+  )
   const line =
     state === "ended" ? (
       "None. It was set for one time."
@@ -174,6 +185,8 @@ export function NextTimes({
     ) : waitingRun(automation) === null ? null : (
       "Skipped while the run waits on you"
     )
+  // The sentence above says the one time already.
+  if (once && chips.length > 0 && line === null) return null
   return (
     <div className="flex flex-col gap-1">
       <div className="flex flex-wrap items-start gap-1.5 text-xs leading-4.5 text-muted-foreground num">
@@ -204,17 +217,29 @@ export function NextTimes({
 
 // --- The settings as labelled lines -------------------------------------------
 
-export function SettingsList({ facts }: { facts: DetailFacts }) {
+export function SettingsList({
+  facts,
+  when = false,
+}: {
+  facts: DetailFacts
+  /** The rule, for a list that has no sentence above it. */
+  when?: boolean
+}) {
+  const placeName = usePlaceName()
   const { automation, runner, threadTitle } = facts
   const { kind, place, thread, result, effort } = automation
-  const names = { thread: undefined, runner: () => atStart(runner) }
+  const names = {
+    thread: undefined,
+    runner: () => atStart(runner),
+    place: placeName,
+  }
   const value = (key: string) => factValue(key, automation, names)
   const link =
     thread !== null && threadTitle !== null ? (
       <ThreadLink id={thread} title={threadTitle} />
     ) : null
   const from = value("from")
-  const repository = repositoryLabel(place ?? undefined)
+  const repository = placeName(place)
   // One thread for all runs. Its link shows, and the rule stands below it.
   const resultRule =
     result === "continue"
@@ -222,12 +247,14 @@ export function SettingsList({ facts }: { facts: DetailFacts }) {
       : "One thread, fresh session each run"
   return (
     <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-2 text-ui leading-5">
-      <Setting
-        label="When"
-        sub={hasTimes(automation) ? zoneWords(zoneOf(automation)) : undefined}
-      >
-        {whenValue(whenWords(automation))}
-      </Setting>
+      {when && (
+        <Setting
+          label="When"
+          sub={hasTimes(automation) ? zoneWords(zoneOf(automation)) : undefined}
+        >
+          {whenValue(whenWords(automation))}
+        </Setting>
+      )}
       {isEvent(automation) && (
         <>
           <Setting label="Checks" sub={sleepWords(runner)}>
@@ -240,12 +267,14 @@ export function SettingsList({ facts }: { facts: DetailFacts }) {
         <Setting
           label="Where"
           sub={
-            thread !== null && link !== null ? "A line, and a push" : undefined
+            thread !== null && link !== null
+              ? "A line, and an alert"
+              : undefined
           }
         >
           {thread === null
-            ? "A push"
-            : (link ?? "A line in its thread, and a push")}
+            ? "An alert"
+            : (link ?? "A line in its thread, and an alert")}
         </Setting>
       ) : (
         <>
@@ -280,7 +309,9 @@ export function SettingsList({ facts }: { facts: DetailFacts }) {
           <Setting
             label="Model"
             sub={
-              effort === null || effort === "" ? undefined : `Effort: ${effort}`
+              effort === null || effort === ""
+                ? undefined
+                : `Effort: ${effortName(effort)}`
             }
           >
             {value("model")}

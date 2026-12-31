@@ -3,7 +3,7 @@
 // and the parent said to each other in them. The runner writes the end of a
 // child turn into the parent as a notice, which starts a turn of the parent.
 // So three updates of a child were three turns, each with a wall of text.
-import { parseChildNotice } from "../protocol"
+import { parseChildNotice, type ChildEnd } from "../protocol"
 import {
   isThreadSend,
   type ThreadNotice,
@@ -18,8 +18,8 @@ export type ChildChatMessage = {
   by: "child" | "parent"
   /** Markdown, as its agent wrote it. */
   text: string
-  /** The child ended its turn with no success, and this is its message. */
-  failed: boolean
+  /** How the turn of the child ended. Null for a message that ended none. */
+  end: ChildEnd | null
   at: number | null
 }
 
@@ -69,6 +69,7 @@ function isQuiet(turn: ThreadTurn): boolean {
   return (
     !turn.running &&
     turn.messages.length === 0 &&
+    turn.steers.length === 0 &&
     turn.cut === null &&
     turn.failed === null &&
     turn.startLines.length === 0 &&
@@ -111,7 +112,7 @@ function chatsOf(turns: readonly ThreadTurn[]): Omit<ChildChat, "newest">[] {
         key: `${turn.id}:notice:${index}`,
         by: "child",
         text: said?.text ?? notice.text,
-        failed: said?.failed ?? false,
+        end: said?.end ?? null,
         at: notice.at,
       })
       chats.set(thread, chat)
@@ -124,7 +125,7 @@ function chatsOf(turns: readonly ThreadTurn[]): Omit<ChildChat, "newest">[] {
         key: `${turn.id}:step:${step.step.step}`,
         by: "parent",
         text: sent.text,
-        failed: false,
+        end: null,
         at: sent.at,
       })
     }

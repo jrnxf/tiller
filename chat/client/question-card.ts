@@ -2,7 +2,12 @@
 // the owner builds on the open card, the command that sends it, and the
 // line that a closed question leaves in its turn. The open card itself is
 // `openCardOf` of ./open-card. Pure: no React, no DOM, no clock.
-import type { QuestionCard, QuestionItem, QuestionReply } from "../protocol"
+import {
+  plainTitle,
+  type QuestionCard,
+  type QuestionItem,
+  type QuestionReply,
+} from "../protocol"
 
 /**
  * The answer of the owner to one question while the card is open: the
@@ -153,15 +158,20 @@ export function closedQuestionOf(
         kind: "skipped",
         text:
           questions.length === 1 && first !== undefined
-            ? `You skipped the question: ${first.question}`
+            ? `You skipped the question: ${plainTitle(first.question) ?? ""}`
             : `You skipped ${questions.length} questions.`,
       }
     }
-    case "cancelled":
+    case "cancelled": {
+      const [first] = questions
       return {
         kind: "unanswered",
-        text: "The turn ended before you answered.",
+        text:
+          questions.length === 1 && first !== undefined
+            ? `Closed before you answered: ${plainTitle(first.question) ?? ""}`
+            : `Closed before you answered ${questions.length} questions.`,
       }
+    }
     // A close state from a newer runner: the card closed with no answer
     // that this reader can show.
     case "closed":

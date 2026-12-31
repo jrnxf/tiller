@@ -3,13 +3,15 @@
 // the save sends, so it cannot show another automation than the one that is
 // saved. The words of a rule and its times come from `describeTrigger`, as in
 // each answer of the runner.
-import { modeName, repositoryLabel } from "@jrnxf/tiller/chat/client"
+import { modeName } from "@jrnxf/tiller/chat/client"
 import { zoneWords, type AutomationTrigger } from "@jrnxf/tiller/chat/protocol"
 import { describeTrigger, ruleWords } from "@shared/automations/trigger"
 
 import { lowerFirst } from "./automation-view"
 import { eventWords } from "./event-parts"
 import { clockOf, nextTimes } from "./receipt-view"
+
+import type { ThreadPlace } from "@jrnxf/tiller/chat/protocol"
 
 import type { FormField, FormValues, Mark } from "./automation-form"
 
@@ -18,6 +20,7 @@ export type SummaryPart = { text: string; field?: FormField }
 
 export type SummaryNames = {
   runner: (id: string) => string
+  place: (place: ThreadPlace | null | undefined) => string | null
   model: (provider: string, model: string) => string
   /**
    * The thread that the runs continue, or that gets the line of a reminder,
@@ -46,7 +49,7 @@ export function pollWords(
   /** The name of the runner that reads GitHub, or null. */
   name: string | null,
 ): string {
-  const catchUp = kind === "run" ? "run" : "push"
+  const catchUp = kind === "run" ? "run" : "alert"
   return `${name ?? "The machine that you choose"} checks GitHub every 60s. While ${name === null ? "it" : macInSentence(name)} sleeps, nothing starts. One catch-up ${catchUp} follows when it wakes.`
 }
 
@@ -87,17 +90,18 @@ export function summaryOf(
   ]
   if (kind === "reminder") {
     const text = values.prompt.trim()
+    const as = text === "" ? "" : " as an alert"
     return [
       ...when,
       { text: ", tiller sends you " },
       text === ""
-        ? { text: "a push", field: "prompt" }
+        ? { text: "an alert", field: "prompt" }
         : { text: `“${text}”`, field: "prompt" },
       {
         text:
           names.thread === null
-            ? " as a push. "
-            : ` as a push, and adds a line to ${names.thread}. `,
+            ? `${as}. `
+            : `${as}, and adds a line to ${names.thread}. `,
       },
       ...(values.schedule.start === "event"
         ? [
@@ -123,7 +127,7 @@ export function summaryOf(
       : { text: `“${name}”`, field: "name" },
     { text: place === null ? " with " : " in " },
     {
-      text: repositoryLabel(place ?? undefined) ?? "no repository",
+      text: names.place(place) ?? "no repository",
       field: "place",
     },
     { text: ". It runs on " },

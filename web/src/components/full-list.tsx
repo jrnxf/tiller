@@ -6,6 +6,7 @@
 // that the sidebar sets from `FullList`.
 import {
   bandOf,
+  countsOf,
   createCommandGate,
   rowCommandKey,
   type Band,
@@ -23,6 +24,7 @@ import {
   CheckIcon,
   CircleCheckIcon,
   CircleHelpIcon,
+  CircleStopIcon,
   CircleXIcon,
   FileIcon,
   GitMergeIcon,
@@ -254,10 +256,17 @@ export function useFullListKeys({
 /**
  * The count line after the lockup (spec 5.8): "4 open · 1 need you · 3
  * working". A count of 0 does not show. "New" waits on the seen mark in the
- * summary (spec 5.24), so it does not show yet.
+ * summary (spec 5.24), so it does not show yet. `threads` are the ones that the
+ * list shows: with a project picked, the ones of that project.
  */
-export function CountLine({ snapshot }: { snapshot: ThreadListSnapshot }) {
-  const { open, needYou, working } = snapshot.counts
+export function CountLine({
+  threads,
+  snapshot,
+}: {
+  threads: readonly ListThread[]
+  snapshot: ThreadListSnapshot
+}) {
+  const { open, needYou, working } = countsOf(threads, snapshot)
   const parts: { key: string; text: string; tone?: string }[] = []
   if (open > 0) parts.push({ key: "open", text: `${open} open` })
   if (needYou > 0) {
@@ -337,6 +346,13 @@ function leadLook(band: Band, openCard: OpenCard | null) {
     case "failed":
       return { icon: <CircleXIcon className="text-attn" />, tone: "text-attn" }
     case "idle":
+      // A turn that the owner stopped is no success: no green check.
+      if (band.label.word === "Stopped") {
+        return {
+          icon: <CircleStopIcon className="text-muted-foreground" />,
+          tone: "text-foreground",
+        }
+      }
       if (band.label.word === "Quiet") {
         return {
           icon: <CircleCheckIcon className="text-muted-foreground" />,
@@ -416,9 +432,9 @@ const chipTone: Record<PullRequestChip["state"], string> = {
 
 const chipFill: Record<PullRequestChip["state"], string> = {
   merged: "bg-muted text-muted-foreground",
-  failed: "bg-fail/11 text-fail",
+  failed: "bg-fail-soft text-fail",
   running: "bg-live/10 text-live",
-  ready: "bg-pass/11 text-pass",
+  ready: "bg-pass-soft text-pass",
 }
 
 function ChipIcon({ state }: { state: PullRequestChip["state"] }) {
@@ -548,7 +564,7 @@ const ownerFill: Record<OwnerLabel["who"], string> = {
   you: "bg-attn-soft text-attn",
   agent: "bg-live/11 text-live",
   ci: "bg-muted text-soft-foreground",
-  ready: "bg-pass/11 text-pass",
+  ready: "bg-pass-soft text-pass",
   none: "bg-muted text-muted-foreground",
 }
 
@@ -565,24 +581,20 @@ function OwnerMark({ who }: { who: OwnerLabel["who"] }) {
 }
 
 /**
- * The command that an action sends from the list: only a retry, the answer
- * of an approval and the choice of a one-question card, which need nothing
- * more. Every other action opens the thread: one with no command, a message
- * (it needs a draft) and a stop (it needs the id of the turn).
+ * The command that an action sends from the list: only a retry and the
+ * choice of a one-question card, which need nothing more. Every other action
+ * opens the thread: one with no command (an approval is one), a message (it
+ * needs a draft) and a stop (it needs the id of the turn).
  */
 type ListCommand = Extract<
   OwnerCommand,
-  { type: "turn.retry" | "approval.answer" | "question.answer" }
+  { type: "turn.retry" | "question.answer" }
 >
 
 function listCommand(action: OwnerAction): ListCommand | null {
   const { command } = action
   if (command === null) return null
-  if (
-    command.type === "turn.retry" ||
-    command.type === "approval.answer" ||
-    command.type === "question.answer"
-  ) {
+  if (command.type === "turn.retry" || command.type === "question.answer") {
     return command
   }
   return null
@@ -595,7 +607,7 @@ function failure(cause: unknown): string {
     : "The command did not go."
 }
 
-/** One command of a row at a time, for each approval or thread (spec 5.10). */
+/** One command of a row at a time, for each question or thread (spec 5.10). */
 const rowCommands = createCommandGate()
 
 /** What a sent command gave: the row shows it under its buttons. */
@@ -615,9 +627,8 @@ export type RowCommands = {
 
 /**
  * The actions of part 3 of a row and what they sent (spec 5.10). A retry
- * and the answer of an approval or a question go from the row. Each other
- * action opens
- * the thread. A sent command keeps the buttons off until its receipt. An
+ * and the answer of a question go from the row. Each other action opens the
+ * thread, where the card of an approval is. A sent command keeps the buttons off until its receipt. An
  * accepted one keeps them off until the actions change: the thread moved
  * on. A refused one says why in the row. The thread view does the same
  * (`thread-lines.tsx`, `thread-cards.tsx`).
@@ -631,21 +642,17 @@ export function useRowCommands(
 ): RowCommands {
   const actions = owner.actions.slice(0, max)
   const keys = actions.map((action) => `${action.kind}:${action.label}`)
-  // The card that the buttons answer, with the buttons: a second approval
-  // of the thread has the same buttons, and a second failure the same
-  // Retry, but not the same card. The approval has its id, and each other
-  // card the `seq` of the summary that shows it.
+  // The card that the buttons answer, with the buttons: a second question
+  // of the thread can have the same choices, and a second failure has the
+  // same Retry, but not the same card. The question has its id, and each
+  // other card the `seq` of the summary that shows it.
   const answer = actions.find(
-    (action) =>
-      action.command?.type === "approval.answer" ||
-      action.command?.type === "question.answer",
+    (action) => action.command?.type === "question.answer",
   )?.command
   const card =
-    answer?.type === "approval.answer"
-      ? `approval:${answer.approval}`
-      : answer?.type === "question.answer"
-        ? `question:${answer.question}`
-        : `seq:${thread.summary.seq}`
+    answer?.type === "question.answer"
+      ? `question:${answer.question}`
+      : `seq:${thread.summary.seq}`
   const shownKey = `${card}|${keys.join("|")}`
   const [sent, setSent] = React.useState<Sent | null>(null)
   // A new card starts with no receipt (React: state from a change of props).
@@ -659,8 +666,8 @@ export function useRowCommands(
       return
     }
     const id = thread.summary.id
-    // A second click before the receipt sends nothing: Deny after Approve
-    // too, because both answer the one approval.
+    // A second click before the receipt sends nothing: a click on another
+    // choice too, because both answer the one question.
     void rowCommands.once(rowCommandKey(id, command), async () => {
       setSent({ key: shownKey, state: "pending" })
       try {
@@ -729,14 +736,7 @@ export function OwnerButtons({
                   : "last:min-w-0 last:shrink",
               )}
             >
-              <span className="truncate">
-                <ShownText
-                  text={action.label}
-                  parts={action.labelParts}
-                  interactive={false}
-                  filled={action.primary}
-                />
-              </span>
+              <span className="truncate">{action.label}</span>
             </Button>
           ))}
         </div>

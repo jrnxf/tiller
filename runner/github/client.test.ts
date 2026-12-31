@@ -76,7 +76,12 @@ wait`,
   chmodSync(gh, 0o755)
   const file = join(folder, "pids")
   const limitMs = 1_000
-  const client = makeGithubClient({ gh, limitMs, env: { PIDS: file } })
+  const client = makeGithubClient({
+    dataFolder: folder,
+    gh,
+    limitMs,
+    env: { PIDS: file, GH_CONFIG_DIR: folder },
+  })
 
   // Start the real process group, but only advance the deadline once the
   // shell has written both pids. Starting the script can outlast the limit.
@@ -128,11 +133,20 @@ test("a gh auth status with no answer is a time-out, not a sign-out", async () =
   const slow = join(folder, "slow-gh")
   writeFileSync(slow, "#!/bin/sh\nexec sleep 30\n")
   chmodSync(slow, 0o755)
-  const late = makeGithubClient({ gh: slow, limitMs: 300 })
+  const late = makeGithubClient({
+    dataFolder: folder,
+    gh: slow,
+    limitMs: 300,
+    env: { GH_CONFIG_DIR: folder },
+  })
   expect(await late.signIn()).toBe("timeout")
 
   const gh = makeFakeGh(folder, { auth: "offline" })
-  const client = makeGithubClient({ gh: gh.path, env: gh.env })
+  const client = makeGithubClient({
+    dataFolder: gh.folder,
+    gh: gh.path,
+    env: gh.env,
+  })
   expect(await client.signIn()).toBe("timeout")
   // A real answer of signed out stays signed out.
   gh.set({ auth: "signed_out" })

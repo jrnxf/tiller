@@ -3,13 +3,13 @@
 Tell tiller what to do and when, and it does it without you. There are two kinds:
 
 - **An automation** starts an agent with a prompt that you saved, such as "every weekday at 9, write my standup".
-- **A reminder** sends you a push, such as "remind me to check the deploy tomorrow at 9". No agent runs when it is due.
+- **A reminder** sends you an alert, such as "remind me to check the deploy tomorrow at 9". No agent runs when it is due.
 
 Each one starts at a time or on a GitHub event.
 
 Each automation lives on one machine: the one that runs it. That machine keeps its clock, and starts a run when it is awake. You need no server. An automation never moves to another machine.
 
-The Automations page shows the automations of each machine that the app reads, also the ones that an agent made in a thread. With two machines or more, each row names its machine. When a machine does not answer, the page says which one. The page then shows the copy that this device keeps, and says when the copy was last in step. A pause, an edit, a delete or a new automation waits on the device, and you can take it back until it goes. It goes when the machine answers and a page of the app is open. Until then the automation goes on as before, so a run that is due first still starts. A reminder that an agent makes puts one line in its thread at its time. It also sends a push to each paired phone or browser that has push notifications on.
+The Automations page shows the automations of each machine that the app reads, also the ones that an agent made in a thread. With two machines or more, each row names its machine. When a machine does not answer, the page says which one. The page then shows the copy that this device keeps, and says when the copy was last in step. A pause, an edit, a delete or a new automation waits on the device, and you can take it back until it goes. It goes when the machine answers and a page of the app is open. Until then the automation goes on as before, so a run that is due first still starts. A reminder that an agent makes puts one line in its thread at its time. It also shows an alert in the open Mac app, and sends a push to each paired phone or browser that has push notifications on.
 
 ## Make one
 
@@ -38,7 +38,9 @@ A run starts at its time when its machine is awake. When it is not:
 | Stays away for longer | The run is missed. The history says "Missed", and you get one push |
 | Misses many times in a row | You get at most one run for them, not one for each |
 
-A reminder waits for its machine too, however long that takes. A late one says when it was due. A reminder that you made in a thread also puts a line in that thread. The push goes to each paired phone or browser that has push notifications on. When no device takes it, a reminder with no thread fails, and its history says why.
+A reminder waits for its machine too, however long that takes. A late one says when it was due. A reminder that you made in a thread also puts a line in that thread. The open Mac app shows it as an alert, also when its window is closed. It also goes as a push to each paired phone or browser that has push notifications on, unless you are at the Mac with the app in front. You are not at the Mac when nobody used it for 2 minutes or its screen is locked. The phone then gets the push too, and the Mac still shows the alert.
+
+A reminder counts as sent only when an alert showed or a push went out. When neither did, it fails, and its history says that nobody saw it. It then waits for 24h: when you open the app or turn on a phone, it still comes, and the history says that it was sent. When a reminder at a time fires again first, only the newest one waits. A reminder on a GitHub event waits for each event. With the switch "Alert on this Mac when a thread needs you" off, the app shows no reminder. An agent that makes a reminder while nobody would see it tells you so.
 
 An automation has one run at a time. When a run still works at the next due time, that time is skipped.
 
@@ -46,7 +48,7 @@ To start one now, open it and select "Run now". For a reminder, the button is "S
 
 ## When a run needs you
 
-Nobody has to watch a run. When it needs an approval or an answer, you get a push and the automation says "Waits on you". Open the thread and answer there.
+Nobody has to watch a run. When it needs an approval or an answer, you get an alert and the automation says "Waits on you". Open the thread and answer there.
 
 The run waits as long as you need. You get one more push for each 24h that it waits. The times that come due meanwhile are skipped.
 

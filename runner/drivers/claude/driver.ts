@@ -46,6 +46,7 @@
 // agent never saw.
 
 import {
+  type AccountInfo,
   query as sdkQuery,
   type CanUseTool,
   type EffortLevel,
@@ -56,13 +57,18 @@ import {
   type PermissionResult,
   type Query,
   type SDKMessage,
+  type SDKTaskNotificationMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk"
 import {
+  claudeModeNames,
   EXIT_PLAN_TOOL,
   isStored,
+  KEEP_PLANNING_DENY,
   OWNER_PLAN_DENY,
   questionItemsSchema,
+  type ApprovalGrant,
+  type ApprovalOption,
   type JsonObject,
   type QuestionItem,
   type ResultEvent,
@@ -79,17 +85,42 @@ import { randomUUID, type UUID } from "node:crypto"
 import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs"
 import { resolve as resolvePath } from "node:path"
 
-import { claudeWindow, planLimits } from "../../limits"
+import { runsPushHook } from "../../github/hooks"
+import {
+  accountKey,
+  claudeWindow,
+  planLimits,
+  type AgentLimits,
+} from "../../limits"
 import { redactedSink } from "../../mcp/redact"
 import { AskRefused, stoppedResult } from "../../queue/types"
+import { unwritableCall, writable } from "../../thread/cut"
 import { callerRank } from "../../tools/modes"
 import { servedTools, TOOL_SERVERS } from "../../tools/tool"
-import { scrubSecrets } from "../scrub"
+import {
+  grantLabel,
+  grantName,
+  grantReach,
+  pushPlace,
+  realFolder,
+} from "../grant"
+import { liveOutputSink, realTimers } from "../live-output"
+import { hideSecrets, scrubSecrets, secretForms, secretsOf } from "../scrub"
+import { short, textOf } from "../shown"
+import { claudeCard } from "./asks"
 import { claudeModelOptions, claudeModes, isClaudeMode } from "./choices"
 import { makeCommandList } from "./commands"
-import { claudeModelChoices, reportDefaultModel } from "./default-model"
-import { isReadBack, makeInput, userContent, type Input } from "./input"
+import {
+  claudeDefault,
+  claudeModelChoices,
+  defaultKey,
+  defaultModelName,
+  modelRowOf,
+  reportDefaultModel,
+} from "./default-model"
+import { makeInput, readMessageOf, userContent, type Input } from "./input"
 import { denyLaterRun, readCheckoutDeny } from "./later-run"
+import { makeLiveLines, type LiveLines } from "./live-lines"
 import {
   endProcessGroup,
   killGroup,
@@ -103,6 +134,7 @@ import {
   sandboxUnavailable,
 } from "./sandbox-check"
 import { quietExpectedShadow, toolRule } from "./shadow-warning"
+import { readTaskOutput } from "./task-output"
 
 import type {
   ApprovalAsk,
@@ -112,6 +144,7 @@ import type {
   DriverSink,
   Driver,
   QuestionAnswer,
+  TaskEndFacts,
   TasksEnded,
   ToolServerAccess,
 } from "../../queue/types"
@@ -147,6 +180,11 @@ export type ClaudeData = {
   sessionId: string
   /** The number of the next step, so the steps of a thread do not repeat. */
   nextStep: number
+  /**
+   * The session ran a model that the owner picked. A resume that names no
+   * model goes on with that model, so it must name the default by itself.
+   */
+  ownModel?: true
 }
 
 export type ClaudeDriverOptions = {
@@ -189,6 +227,11 @@ export type ClaudeDriverOptions = {
    * that the agent took by itself, so only this tells them apart.
    */
   ownerMode?: () => string
+  /**
+   * False while an automation or another agent started the turn and the
+   * owner did not steer it, so no owner waits for an answer.
+   */
+  ownerAsks?: () => boolean
   /** The saved data of the thread, from the store. */
   data?: ClaudeData
   /** The query of the SDK. The tests pass a fake that plays recordings. */
@@ -210,6 +253,8 @@ export type ClaudeDriverOptions = {
   beforeQuery?: () => Promise<void>
   /** Milliseconds. The tests pass a fake clock. */
   now?: () => number
+  /** The timers of the live output. The tests pass their own. */
+  timers?: typeof realTimers
   /**
    * How long a stopped turn may take to end before the driver aborts the
    * query, which kills the process group.
@@ -253,6 +298,9 @@ type EndCause = Omit<TasksEnded, "tasks">
 /** A user message of a turn: the prompt, a resume note or a steer. */
 type Message = { id: string; content: string | UserContent }
 
+const isDefaultCommand = (content: Message["content"] | undefined): boolean =>
+  typeof content === "string" && /^\s*\/model\s+default\s*$/i.test(content)
+
 /** A turn of the thread, in the query that runs it. */
 type Turn = {
   id: string
@@ -281,16 +329,24 @@ type Turn = {
   readTimer: ReturnType<typeof setTimeout> | undefined
   /** The step of each tool call, for the step of an approval. */
   steps: Map<string, number>
+  /** The calls that Claude Code began before their input came. */
+  began: Set<string>
+  /** The calls with their input that Claude Code did not begin yet. */
+  asked: Set<string>
   /** A mapper of its own, made when its query takes its message. */
   mapper: Mapper | null
   /** The last result of the turn. */
   result: ResultEvent | null
   /** The last result counts no queued turn. */
   final: boolean
+  /** Claude Code ended while a subagent worked in the background. */
+  lostAgents: boolean
   /** The query gave the result of a prompt of the turn. */
   answered: boolean
   /** A model call of the main agent came since the last result. */
   called: boolean
+  /** The owner sent `/model default`, and no result came since. */
+  toDefault: boolean
   /**
    * Resolves when the message of the turn went into the live query, or null
    * when it went at once. It waits for the tools of the turn, and a steer
@@ -313,6 +369,11 @@ type Live = {
   options: ClaudeThreadOptions
   /** The query started in the mode bypassPermissions, with its flag. */
   bypass: boolean
+  /**
+   * Set while the next init frame names the model of the default of the
+   * folder: the `defaultKey` from the start of the query.
+   */
+  asksDefault: string | null
   /**
    * The permission mode that Claude Code reported last, in the init of a
    * turn or in a status message, or null before the first. It can differ
@@ -351,6 +412,12 @@ type Live = {
    * of Claude Code or its `stopped` notice, however late.
    */
   stops: Map<string, { description: string; out: number }>
+  /** The command of each open Bash call, by the id of the call. */
+  commands: Map<string, string>
+  /** Asks for the output of each command that holds its call open. */
+  lines: ReturnType<typeof makeLiveLines>
+  /** What the stream told of each task that has not ended, by its id. */
+  known: Map<string, KnownTask>
   /** The tasks whose stop the sink got and that the list still holds. */
   stopped: Set<string>
   /** The total cost of the last result of the query. */
@@ -388,6 +455,20 @@ type Live = {
   before: Live | null
   /** Resolves when run() is over: the stream ended and the process exited. */
   done: Promise<void>
+}
+
+/**
+ * A task from its first message to its end. A command that holds its call
+ * open is a task too, but it never comes in the list (`listed`).
+ */
+type KnownTask = {
+  startedAt: number
+  /** The call that started it. */
+  call: string | null
+  command: string | null
+  /** The file of its output, from the result of its call. */
+  output: string | null
+  listed: Pick<ThreadTask, "kind" | "description"> | null
 }
 
 const defaultStopGraceMs = 10_000
@@ -537,7 +618,7 @@ function startsOwnTurn(message: SDKMessage): boolean {
 /**
  * The permission mode that a message of Claude Code reports, or null. The
  * init of each turn holds it, and a status message holds it when the mode
- * changed (`SDKStatusMessage` of sdk.d.ts in 0.3.332): Claude Code sends one
+ * changed (`SDKStatusMessage` of sdk.d.ts): Claude Code sends one
  * when the agent enters plan mode, and one when the owner approves its exit.
  */
 function permissionModeOf(message: SDKMessage): string | null {
@@ -546,6 +627,9 @@ function permissionModeOf(message: SDKMessage): string | null {
   const mode: unknown = message.permissionMode
   return typeof mode === "string" ? mode : null
 }
+
+/** The most places of Bash calls that the driver keeps for an ask. */
+const PLACES_MAX = 200
 
 /** The hook matcher of the runner tools: `mcp__thread__send` and the rest. */
 const TOOL_MATCHER = `^mcp__(${TOOL_SERVERS.join("|")})__`
@@ -560,8 +644,40 @@ function later<T>(work: () => Promise<T>): Promise<T> {
   })
 }
 
+/** How the result of a background command names its output file. */
+const OUTPUT_FILE = "Output is being written to: "
+
+/**
+ * The exit code at the end of the notice of a task: "completed (exit code
+ * 0)", "completed (exit code 1: no matches)", "failed with exit code 1" and
+ * "(exit 1)".
+ */
+const EXIT_CODE =
+  /(?:\(exit (?:code )?|with exit code )(-?\d+)(?:: [^)]*)?\)?\.?$/
+
+/** The text of a tool result. */
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content
+  if (!Array.isArray(content)) return ""
+  return content
+    .map((part: { text?: unknown }) =>
+      typeof part.text === "string" ? part.text : "",
+    )
+    .join("\n")
+}
+
 /** The plan mode of Claude Code. */
 const PLAN_MODE = "plan" satisfies PermissionMode
+
+/**
+ * A command that changes something asks the owner in plan mode, as in the
+ * mode `default`. By itself, Claude Code lets the classifier of its auto mode
+ * answer there: a `git push` ran with no card. The value holds for the whole
+ * process, so also after a change to plan, and for the subagents. It wins
+ * over `true` in the settings of the owner and of the folder (all measured on
+ * claude 2.1.353).
+ */
+const ASK_IN_PLAN = { useAutoModeDuringPlan: false }
 
 /** The narrower of two modes. A mode with no rank counts as the narrowest. */
 function narrowest(known: string | null, mode: string): string {
@@ -586,6 +702,40 @@ function toJsonObject(value: Record<string, unknown>): JsonObject {
     : {}
 }
 
+/**
+ * The approval of a call. A call that the runner cannot show throws
+ * `AskRefused`. The check reads the raw input first, because the card cuts a
+ * long one, and the host then sees no depth in it.
+ */
+function approvalAsk(
+  toolName: string,
+  input: Record<string, unknown>,
+  options: Parameters<CanUseTool>[2],
+  step: number | null,
+): ApprovalAsk {
+  // As a field, so the levels count as in the event that the host stores.
+  if (!writable({ input })) throw new AskRefused(unwritableCall(toolName))
+  try {
+    return {
+      step,
+      toolName,
+      toolUseId: options.toolUseID,
+      // The card shows it whole, when it says more than that Claude asks.
+      reason:
+        options.decisionReason === undefined
+          ? null
+          : textOf(short(options.decisionReason)),
+      ...claudeCard(toolName, toJsonObject(input), options),
+      body: null,
+      calls: 1,
+    }
+  } catch {
+    throw new AskRefused(
+      `The runner denied this ${toolName} call, and the owner did not see it: the runner could not make its card.`,
+    )
+  }
+}
+
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal) {
   return new Promise<T>((resolve, reject) => {
     const abort = () => reject(new Error("The call was aborted."))
@@ -597,6 +747,119 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal) {
   })
 }
 
+/** What a PreToolUse hook says of a Bash call: where and how it runs. */
+type CallPlace = { cwd: string; mode: string | undefined }
+
+/** The keys of a Bash input that do not change what the command does. */
+const QUIET_KEYS = new Set(["command", "description", "timeout"])
+/** The rows of a card that shows a command and nothing else about it. */
+const QUIET_ROWS = new Set(["Command", "description"])
+/**
+ * What Claude Code can say about a call that any grant may answer. Each
+ * other key marks a call that wants a person (an ask rule, a policy, a
+ * path outside the folder, a check that did not run), and so does a key that
+ * a later version adds.
+ */
+const QUIET_FACTS = new Set([
+  "signal",
+  "suggestions",
+  "decisionReason",
+  "title",
+  "displayName",
+  "description",
+  "toolUseID",
+  "agentID",
+  "requestId",
+])
+
+/**
+ * When a grant ends. The set of the grants belongs to the driver, which lives
+ * as long as the thread in one process of the runner. A new session, a stop,
+ * another model or mode, and the archive keep it.
+ */
+export const GRANT_ENDS =
+  "Always allow ends with this thread, or when the runner restarts."
+
+/**
+ * The modes in which Claude Code asks for each edit of a file, or refuses it
+ * (measured on claude 2.1.332). A mode that a later version adds is none of
+ * them.
+ */
+const ASKS_TO_EDIT = new Set(["default", "dontAsk", PLAN_MODE])
+
+/** What held when the owner gave a lasting grant. */
+type Granted = {
+  /** The command was a push that runs a git hook. */
+  hook: boolean
+  /** The count of the calls in a mode that edits files with no card. */
+  freeCalls: number
+}
+
+const off = (value: unknown) => value === undefined || value === false
+
+/** A lasting grant, with the facts of the call that asks for it. */
+type Grant = {
+  name: string
+  key: string
+  reach: ApprovalGrant
+  push: ReturnType<typeof pushPlace>
+  cwd: string
+  mode: string
+}
+
+/**
+ * The lasting grant that this call can get or use, or null. The name is the
+ * text of the button, and the key ties it to the folder of the call: the
+ * same `git push` in another folder pushes another repository. The rules
+ * that Claude Code suggests are wider (`git push *`, with the sandbox off
+ * too) and go to a settings file, so none of them is used.
+ */
+function grantOf(
+  ask: ApprovalAsk,
+  input: Record<string, unknown>,
+  options: Parameters<CanUseTool>[2],
+  place: CallPlace | undefined,
+  own: string,
+): Grant | null {
+  const { command } = input
+  if (ask.toolName !== "Bash" || typeof command !== "string") return null
+  // No grant answers in plan mode, where the owner wants no work.
+  if (place?.mode === undefined || place.mode === PLAN_MODE) return null
+  const quiet =
+    Object.entries(input).every(([k, v]) => QUIET_KEYS.has(k) || off(v)) &&
+    Object.entries(options).every(
+      ([k, v]) =>
+        QUIET_FACTS.has(k) ||
+        off(v) ||
+        (k === "decisionReasonType" && v === "other"),
+    )
+  // The card shows the whole command, and no reason for a second look.
+  const shown =
+    (ask.fields ?? []).every((field) => QUIET_ROWS.has(field.label)) &&
+    ask.fields?.some((field) => field.value === command) === true
+  if (!quiet || !shown) return null
+  const name = grantName(command)
+  const reach = grantReach(GRANT_ENDS, place.cwd, own)
+  if (name === null || reach === null) return null
+  const key = JSON.stringify([realFolder(place.cwd), name])
+  const push = pushPlace(command)
+  return { name, key, reach, push, cwd: place.cwd, mode: place.mode }
+}
+
+/** True when the call is a push that runs a git hook, or that can run one. */
+const runsHook = async ({ push, cwd }: Grant) =>
+  push === "unknown" || (push === "here" && (await runsPushHook(cwd)))
+
+/** The answer that keeps the grant. */
+const ALWAYS = "always"
+
+/** The answers of a card that offers a lasting grant. */
+const grantOptions = (name: string): ApprovalOption[] => [
+  { id: "approve", label: "Approve", kind: "allow_once" },
+  { id: ALWAYS, label: grantLabel(name), kind: "allow_always" },
+  { id: "deny", label: "Deny", kind: "reject_once" },
+]
+
 // The note of an approve goes nowhere yet: the SDK allow result has no
 // message. The options work of the drivers spec owns it.
 function permission(
@@ -604,10 +867,13 @@ function permission(
   input: Record<string, unknown>,
   toolUseID: string,
 ): PermissionResult {
-  if (reply.answer === "approve") {
+  // The host refuses an option that the card did not offer.
+  const answer =
+    typeof reply.answer === "string" ? reply.answer : reply.answer.option
+  if (answer === "approve" || answer === ALWAYS) {
     return { behavior: "allow", updatedInput: input, toolUseID }
   }
-  if (reply.answer === "deny") {
+  if (answer === "deny") {
     return {
       behavior: "deny",
       message: reply.note ?? "The owner denied this call.",
@@ -671,6 +937,17 @@ function questionResult(
 let commandsFailed = false
 
 /**
+ * The key of the account that Claude Code runs with. Undefined when it names
+ * none: a long-lived token gives no email and no organization, so two of them
+ * look the same.
+ */
+function claudeAccount(info: AccountInfo | undefined): string | undefined {
+  const { email, organization } = info ?? {}
+  if (email === undefined && organization === undefined) return undefined
+  return accountKey([email, organization])
+}
+
+/**
  * The reads of the checkout rules that run now, by folder. The drivers of
  * one folder whose first queries start together share one read, as when a
  * restart of the runner resumes many cut turns. A read leaves the map as it
@@ -688,12 +965,44 @@ function sharedCheckoutDeny(cwd: string): Promise<string[]> {
   return read
 }
 
+/**
+ * Stops the turn that runs. A plain interrupt leaves an unread steer in the
+ * queue of Claude Code, which then runs it as a turn of its own after the
+ * stop (measured on claude 2.1.332). So with an unread steer, the stop
+ * empties that queue, and the thread queues the steer again. It also drops
+ * the waiting notices of tasks, so a stop with no steer does not ask for it.
+ * The SDK takes the option, and its types leave it out.
+ */
+async function interrupt(query: Query, cancelQueued: boolean) {
+  const running = query as {
+    interrupt(options?: { cancelQueued: true }): Promise<unknown>
+  }
+  await (cancelQueued
+    ? running.interrupt({ cancelQueued: true })
+    : running.interrupt())
+}
+
+/**
+ * The last 8 KiB that a running command wrote. The SDK has the method, and its
+ * types leave it out. An SDK with no such method rejects here.
+ */
+export async function taskOutput(
+  query: Query | null,
+  task: string,
+): Promise<unknown> {
+  const running = query as unknown as {
+    getTaskOutput(task: string): Promise<unknown>
+  }
+  return await running.getTaskOutput(task)
+}
+
 export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   const { threadTools } = config
   // Scrub before the sink can persist SDK text, including tool inputs,
   // approval cards, errors and the live deltas. The query may outlive its
   // own registration.
-  const sink = redactedSink(config.sink, threadTools)
+  const timers = config.timers ?? realTimers
+  const sink = liveOutputSink(redactedSink(config.sink, threadTools), timers)
 
   const query = config.query ?? sdkQuery
   const now = config.now ?? Date.now
@@ -702,15 +1011,39 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   const readBackGraceMs = config.readBackGraceMs ?? defaultReadBackGraceMs
   const turns = new Map<string, Turn>()
   let session: ClaudeData | null = config.data ?? null
+  /** The plan limits, as the process of the query reports them. */
+  let limits: AgentLimits | null = null
   // The turn that takes a steer: the last one that started and was not
   // stopped. A stopped turn can still end while the next one waits.
   let steerable: Turn | null = null
   // The last query that started. A next message goes into it while its
   // input is open.
+  let models = claudeModelChoices(claudeDefault(settingsFolder()))
   let current: Live | null = null
+  // The lasting grants of the owner, by `grantOf`. They live here and in no
+  // file, so they end with the thread, and before it when the runner restarts.
+  const grants = new Map<string, Granted>()
+  // The calls so far in a mode that edits files with no card, of a subagent
+  // too, and the changes to such a mode (`countFree`). A push hook often runs a file of the work tree, so a grant for a
+  // push with a hook holds only while this count stands still. Limits: a rule
+  // of the settings can allow an edit in each mode, and a background command
+  // can write a file at any time.
+  let freeCalls = 0
+  // The place of each Bash call that can still ask, by its tool use id.
+  const places = new Map<string, CallPlace>()
   // The end of the last query. A new query waits for it, so two Claude Code
   // processes never write one session.
   let last: Promise<void> = Promise.resolve()
+
+  /**
+   * Counts a call in the mode, or a change to it, when it edits files with no
+   * card. Claude Code reads the mode again after the hooks of a call end, so an
+   * edit that began in Ask runs with no card after a change (measured on
+   * claude 2.1.353). In the other direction it asks.
+   */
+  function countFree(mode: string | undefined) {
+    if (!ASKS_TO_EDIT.has(mode ?? "")) freeCalls += 1
+  }
 
   /** Keeps the mode of the query, and gives it to the turn that runs. */
   function reportMode(q: Live, mode: string) {
@@ -745,6 +1078,68 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     }
 
   /**
+   * Tells when Claude Code begins a call. The commands of one message run in
+   * turn, and only this hook says which one runs. The call of a subagent can
+   * begin before the message with its input comes. It is the one hook of each
+   * call, so it also counts the calls of `freeCalls`.
+   */
+  const beginHook =
+    (q: Live): HookCallback =>
+    async (input) => {
+      if (input.hook_event_name !== "PreToolUse") return {}
+      countFree(input.permission_mode)
+      if (q.turn === null) return {}
+      const { turn } = q
+      const call = input.tool_use_id
+      if (turn.asked.has(call)) began(turn, call)
+      else turn.began.add(call)
+      return {}
+    }
+
+  function began(turn: Turn, call: string) {
+    turn.asked.delete(call)
+    turn.began.delete(call)
+    const step = turn.steps.get(call)
+    if (step === undefined || turn.stopped || turn.finished) return
+    sink.event(turn.id, { type: "tool.start", step, toolUseId: call })
+  }
+
+  /** Keeps the folder and the mode of a Bash call: an ask names neither. */
+  const placeHook: HookCallback = async (input) => {
+    if (input.hook_event_name !== "PreToolUse") return {}
+    const { cwd, permission_mode: mode } = input
+    places.set(input.tool_use_id, { cwd, mode })
+    // Most calls never ask, so the oldest ones go.
+    for (const id of places.keys()) {
+      if (places.size <= PLACES_MAX) break
+      places.delete(id)
+    }
+    return {}
+  }
+
+  /**
+   * Follows `/model` of the owner. Claude Code tells the new model only to
+   * this hook. The options of the query take it at once, so the next message
+   * sends no change back to the old model. A change of the runner itself
+   * (`sdk`) and a fallback of Claude Code (`auto`) are no pick.
+   */
+  const modelHook =
+    (q: Live): HookCallback =>
+    async (input) => {
+      if (input.hook_event_name !== "PostModelSwitch") return {}
+      if (input.source !== "command") return {}
+      const model =
+        input.requested_model === null
+          ? undefined
+          : (modelRowOf(input.to_model) ?? input.to_model)
+      q.options = { ...q.options, model }
+      keepOwnModel()
+      if (model === undefined) toFolderDefault(q, input.to_model)
+      sink.modelChanged(model ?? "")
+      return {}
+    }
+
+  /**
    * Allows the tools of the `run` server while the process has it. No rule
    * of `allowedTools` does: those are fixed at the start of the process, and
    * this server comes and goes with the turns. The owner can have a server
@@ -761,6 +1156,67 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
               permissionDecision: "allow",
             },
           }
+
+  /**
+   * The answers of the card of a plan: one for each mode that can build it,
+   * the first one leads, then "Keep planning". The mode that the owner had
+   * before the agent took plan by itself leads, else "Accept edits". Claude
+   * Code takes bypassPermissions only with a flag at its start: without it,
+   * it runs the plan in `default` (measured on claude 2.1.332).
+   */
+  function planOptions(q: Live): ApprovalOption[] {
+    const modes: PermissionMode[] = ["default", "acceptEdits", "auto"]
+    if (q.bypass) modes.push("bypassPermissions")
+    const own = config.ownerMode?.()
+    const lead = modes.find((mode) => mode === own) ?? "acceptEdits"
+    return [
+      ...[lead, ...modes.filter((mode) => mode !== lead)].map(
+        (mode): ApprovalOption => ({
+          id: `build-${mode}`,
+          label: `Build it (${claudeModeNames[mode]})`,
+          kind: "allow_once",
+          mode,
+        }),
+      ),
+      { id: "keep-planning", label: "Keep planning", kind: "reject_once" },
+    ]
+  }
+
+  /**
+   * The answer of the owner to a plan. An allow alone would build it in
+   * `default`, whatever the thread shows, so the answer names the mode. The
+   * options take that mode at once: the status message that follows is then
+   * no change, and one with another mode still reaches the thread.
+   */
+  function planAnswer(
+    q: Live,
+    reply: ApprovalReply,
+    ask: ApprovalAsk,
+    input: Record<string, unknown>,
+    toolUseID: string,
+  ): PermissionResult {
+    const { answer } = reply
+    const mode =
+      typeof answer === "string"
+        ? undefined
+        : ask.options?.find((option) => option.id === answer.option)?.mode
+    if (mode === undefined || !isClaudeMode(mode)) {
+      return {
+        behavior: "deny",
+        message: reply.note ?? KEEP_PLANNING_DENY,
+        toolUseID,
+      }
+    }
+    countFree(mode)
+    q.options = { ...q.options, mode }
+    q.prePlan = undefined
+    return {
+      behavior: "allow",
+      updatedInput: input,
+      updatedPermissions: [{ type: "setMode", mode, destination: "session" }],
+      toolUseID,
+    }
+  }
 
   const canUseTool =
     (q: Live): CanUseTool =>
@@ -782,30 +1238,54 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         }
       }
       if (toolName === ASK_TOOL) return question(turn, input, options)
-      // The setting never goes past the plan mode that the owner set, so an
-      // approved ExitPlanMode would change nothing. Claude Code takes a
-      // deny of it as "keep planning". A plan that the agent took by itself
-      // still asks: options with no mode follow only plan, the owner mode not.
-      if (toolName === EXIT_PLAN_TOOL && config.ownerMode?.() === PLAN_MODE) {
+      const exitsPlan = toolName === EXIT_PLAN_TOOL
+      // An automation or another agent that asked for a plan gets it as text:
+      // it must not wait for a card. A plan mode that the agent took by itself
+      // still asks.
+      if (
+        exitsPlan &&
+        config.ownerMode?.() === PLAN_MODE &&
+        config.ownerAsks?.() === false
+      ) {
         return {
           behavior: "deny",
           message: OWNER_PLAN_DENY,
           toolUseID: options.toolUseID,
         }
       }
-      const ask: ApprovalAsk = {
-        step: turn.steps.get(options.toolUseID) ?? null,
-        toolName,
-        toolUseId: options.toolUseID,
-        input: toJsonObject(input),
-        reason: options.decisionReason ?? null,
-        question: options.title ?? `Claude wants to use ${toolName}.`,
-        effect: options.description ?? "",
-        fields: [],
-        body: null,
-        calls: 1,
-      }
       try {
+        const ask = approvalAsk(
+          toolName,
+          input,
+          options,
+          turn.steps.get(options.toolUseID) ?? null,
+        )
+        const place = places.get(options.toolUseID)
+        places.delete(options.toolUseID)
+        const grant = grantOf(ask, input, options, place, config.cwd)
+        // What the owner grants is what holds before the card shows.
+        const held: Granted = { hook: false, freeCalls }
+        if (grant !== null) {
+          held.hook = await untilAborted(runsHook(grant), options.signal)
+          // The mode can change after the hook of the call read it.
+          const asksToEdit =
+            ASKS_TO_EDIT.has(grant.mode) &&
+            ASKS_TO_EDIT.has(q.options.mode ?? grant.mode)
+          const given = grants.get(grant.key)
+          // Claude can change what a hook runs. So with a hook, a grant holds
+          // only when the owner saw each edit since, and knew of a hook.
+          const holds =
+            !held.hook ||
+            (asksToEdit && given?.hook && given.freeCalls === freeCalls)
+          if (given !== undefined && holds) {
+            return permission({ answer: "approve" }, input, options.toolUseID)
+          }
+          if (!held.hook || asksToEdit) {
+            ask.options = grantOptions(grant.name)
+            ask.grant = grant.reach
+          }
+        }
+        if (exitsPlan) ask.options = planOptions(q)
         // An interrupt aborts the signal of an open question (measured on
         // claude 2.1.332, `./fake-query.ts`), so an ask that waits in the
         // lane of the thread behind a stop gets a deny at once.
@@ -813,7 +1293,17 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           sink.approval(turn.id, ask),
           options.signal,
         )
-        return permission(reply, input, options.toolUseID)
+        const { answer } = reply
+        if (
+          grant !== null &&
+          typeof answer === "object" &&
+          answer.option === ALWAYS
+        ) {
+          grants.set(grant.key, held)
+        }
+        return exitsPlan
+          ? planAnswer(q, reply, ask, input, options.toolUseID)
+          : permission(reply, input, options.toolUseID)
       } catch (error) {
         // A refused ask names its cause, so the agent does not try the same
         // call again.
@@ -893,7 +1383,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     // The plan limits of the runner keep the windows of the stream.
     if (body.type === "rate_limit.sample") {
       const window = claudeWindow(body)
-      if (window !== null) planLimits.update("claude", [window])
+      if (window !== null) limits?.update([window])
     }
     if (body.type === "result") {
       turn.result = body
@@ -903,16 +1393,89 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       turn.steps.set(body.toolUseId, body.step)
     }
     sink.event(turn.id, body)
+    if (body.type === "tool.input") {
+      turn.asked.add(body.toolUseId)
+      if (turn.began.has(body.toolUseId)) began(turn, body.toolUseId)
+    }
   }
 
   // The last events of the turn, and the step count of the session.
   function settle(turn: Turn) {
     if (turn.mapper === null) return
-    for (const event of turn.mapper.endBackground()) take(turn, event)
+    for (const event of turn.mapper.endBackground()) {
+      if (event.type === "background.agents") turn.lostAgents = true
+      take(turn, event)
+    }
     if (session !== null) {
       session = { ...session, nextStep: turn.mapper.state().nextStep }
       sink.saved({ ...session })
     }
+  }
+
+  /**
+   * The folder whose settings the next session loads, or null when it loads
+   * the user settings only.
+   */
+  function settingsFolder(): string | null {
+    if (!config.projectSettings()) return null
+    return config.projectConfigRoot ?? config.cwd
+  }
+
+  /** Names the default row for the model that the settings of now give. */
+  function readModels() {
+    models = claudeModelChoices(claudeDefault(settingsFolder()))
+  }
+
+  /**
+   * The model of a session that follows the default. The default that the
+   * settings name goes to each resume, as they can name a new one since the
+   * last turn. With no name, only a session that left the default needs one.
+   */
+  function resumedDefault(resume: string | null): { model?: string } {
+    if (resume === null) return {}
+    const name = defaultModelName(settingsFolder())
+    if (name !== undefined) return { model: name }
+    return session?.ownModel === true ? { model: "default" } : {}
+  }
+
+  /**
+   * `/model default` takes the default of the account, also where the
+   * settings of the folder name another model (measured on claude 2.1.332).
+   * The thread follows the default of its folder, so the process goes there.
+   */
+  function toFolderDefault(q: Live, model: string) {
+    const name = defaultModelName(settingsFolder())
+    if (name === undefined || modelRowOf(name) === modelRowOf(model)) return
+    const link = q.changes.then(() => q.query?.setModel(name))
+    q.changes = link.catch(() => undefined)
+  }
+
+  /**
+   * `/model default` on a thread whose own model is the default of the
+   * account switches nothing, so Claude Code tells no hook. The thread lets
+   * go of that model all the same.
+   */
+  function followDefault(q: Live) {
+    const { model } = q.options
+    if (model === undefined) return
+    q.options = { ...q.options, model: undefined }
+    keepOwnModel()
+    toFolderDefault(q, model)
+    sink.modelChanged("")
+  }
+
+  /** Marks that the session ran a model of the owner (`ownModel`). */
+  function keepOwnModel() {
+    if (session === null || session.ownModel === true) return
+    session = { ...session, ownModel: true }
+    sink.saved({ ...session })
+  }
+
+  /** The draft ids of the steers that Claude Code has not read. */
+  function unreadSteers(turn: Turn): string[] {
+    return Array.from(turn.unread).flatMap(([uuid, id]) =>
+      uuid === turn.prompt ? [] : [id],
+    )
   }
 
   function finish(turn: Turn, result: ResultEvent) {
@@ -922,10 +1485,12 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     clearTimeout(turn.readTimer)
     turns.delete(turn.id)
     if (steerable === turn) steerable = null
-    sink.ended(turn.id, { result })
+    const unread = unreadSteers(turn)
+    sink.ended(turn.id, { result, ...(unread.length > 0 ? { unread } : {}) })
     turn.end()
     const q = turn.live
     if (q.turn === turn) {
+      q.lines.endAll()
       q.turn = null
       rest(q)
     }
@@ -937,6 +1502,21 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
    * last query.
    */
   function setTasks(q: Live, list: readonly ThreadTask[]) {
+    for (const { id, kind, description, startedAt } of list) {
+      const listed = { kind, description }
+      const known = q.known.get(id)
+      if (known !== undefined) known.listed = listed
+      // The thread has the row of a stopped task already.
+      else if (!q.stopped.has(id)) {
+        q.known.set(id, {
+          startedAt,
+          call: null,
+          command: null,
+          output: null,
+          listed,
+        })
+      }
+    }
     const changed = JSON.stringify(list) !== JSON.stringify(q.tasks)
     q.tasks = list
     // A stopped task that left the list can take no second stop.
@@ -995,6 +1575,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   // and run() ends what the group left (runner spec 5.5).
   function end(q: Live) {
     q.ending = true
+    q.lines.endAll()
     const own = q.notice || q.early !== null || q.orphan
     if (q.tasks.length > 0 || q.turn !== null || own) {
       q.input.close()
@@ -1078,7 +1659,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         // A message of the owner took the messages of the turn first.
         if (turn.waiting === null || turn.finished) return
         // The run.start of the turn names the model of the live query.
-        took(await sink.begin(id, q.options.model))
+        took(await sink.begin(id, q.options.model, "task"))
       })
       .catch(() => took(false))
   }
@@ -1176,13 +1757,147 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   // sends the stop again. A query that ends, or that a new one replaced,
   // tells no stop: the end of its tasks has its own `tasks.ended` entry,
   // and a task that left its list may have ended by itself.
-  function tellStopped(q: Live, task: string) {
+  function tellStopped(
+    q: Live,
+    task: string,
+    message?: SDKTaskNotificationMessage,
+  ) {
     const stop = q.stops.get(task)
     if (stop === undefined) return
     q.stops.delete(task)
     if (q.over || q.ending || q !== current || q.stopped.has(task)) return
     if (q.tasks.some((one) => one.id === task)) q.stopped.add(task)
-    sink.taskStopped({ task, description: stop.description })
+    const known = q.known.get(task)
+    q.known.delete(task)
+    sink.taskStopped({
+      task,
+      description: stop.description,
+      ...(known === undefined ? {} : factsOf(task, known, message)),
+    })
+  }
+
+  /** What the thread keeps of the end of a task. */
+  function factsOf(
+    task: string,
+    { startedAt, command, output, listed }: KnownTask,
+    message?: SDKTaskNotificationMessage,
+  ): TaskEndFacts {
+    const facts = {
+      command,
+      durationMs: message?.usage?.duration_ms ?? now() - startedAt,
+    }
+    // The file of an agent is its transcript, so its last words stand in.
+    if (listed?.kind === "agent") {
+      const words = message?.summary.trim() ?? ""
+      return {
+        ...facts,
+        output:
+          words === ""
+            ? null
+            : hideSecrets(words, secretForms(secretsOf(process.env))),
+      }
+    }
+    // The notice of some ends names no file.
+    const path = message?.output_file || output
+    const read = path === null ? null : readTaskOutput(path, task)
+    return { ...facts, ...(read ?? { output: null }) }
+  }
+
+  /**
+   * A task ended by itself: the row in the thread names it and shows how it
+   * ended. A task that was never in the list held its call open, and the
+   * call shows its end.
+   */
+  function tellTaskEnd(
+    q: Live,
+    message: SDKTaskNotificationMessage,
+    status: "completed" | "failed",
+  ) {
+    const task = message.task_id
+    const known = q.known.get(task)
+    q.known.delete(task)
+    if (known?.listed == null || q !== current || q.ending) return
+    const exit = EXIT_CODE.exec(message.summary.trim())?.[1]
+    sink.taskEnded({
+      task,
+      ...known.listed,
+      status,
+      exitCode: exit === undefined ? null : Number(exit),
+      ...factsOf(task, known, message),
+    })
+  }
+
+  /** The live lines of a command go into the row of its own call. */
+  function showLines(q: Live, call: string, lines: LiveLines | null) {
+    const turn = q.turn
+    const step = turn?.steps.get(call)
+    // The turn of the call ended, or it waits for the queue.
+    if (turn === null || step === undefined) return
+    sink.live(turn.id, {
+      type: "tool.output",
+      step,
+      toolUseId: call,
+      text: lines?.text ?? "",
+      ...(lines === null
+        ? { last: true as const }
+        : lines.part === "end"
+          ? { cut: true as const }
+          : lines.part === "all"
+            ? { replace: true as const }
+            : {}),
+      stored: false,
+    })
+  }
+
+  /** Keeps what the stream tells of the tasks before their notices. */
+  function noteTasks(q: Live, message: SDKMessage) {
+    if (message.type === "system" && message.subtype === "task_started") {
+      const { task_id: task, tool_use_id: call = null } = message
+      const before = q.known.get(task)
+      q.known.set(task, {
+        startedAt: before?.startedAt ?? now(),
+        call,
+        command: call === null ? null : (q.commands.get(call) ?? null),
+        output: before?.output ?? null,
+        listed: before?.listed ?? null,
+      })
+      // A command in the background gave its result already, so its row ended.
+      // A subagent that goes on after the turn has no open row.
+      if (
+        call !== null &&
+        message.task_type === "local_bash" &&
+        message.is_backgrounded !== true &&
+        q.turn?.stopped === false &&
+        q.turn.steps.has(call)
+      ) {
+        q.lines.start(call, task)
+      }
+      return
+    }
+    if (message.type !== "assistant" && message.type !== "user") return
+    const { content } = message.message
+    if (typeof content === "string") return
+    for (const block of content) {
+      if (block.type === "tool_use" && block.name === "Bash") {
+        const command = toJsonObject(block.input as Record<string, unknown>)[
+          "command"
+        ]
+        if (typeof command === "string") q.commands.set(block.id, command)
+      } else if (block.type === "tool_result") {
+        // The task of the call has its command now.
+        q.commands.delete(block.tool_use_id)
+        q.lines.end(block.tool_use_id)
+        const text = resultText(block.content)
+        for (const [task, known] of q.known) {
+          if (known.call !== block.tool_use_id) continue
+          const end = text.indexOf(`${task}.output`)
+          const start = text.lastIndexOf(OUTPUT_FILE, end)
+          if (end === -1 || start === -1) continue
+          known.output =
+            text.slice(start + OUTPUT_FILE.length, end) + `${task}.output`
+        }
+      }
+    }
   }
 
   // The owner sees why a task went away (thread screens issue 13): the
@@ -1263,7 +1978,13 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   function onMessage(turn: Turn, message: SDKMessage) {
     const mapper = turn.mapper
     if (mapper === null) return
-    if (isReadBack(message) && turn.unread.delete(message.uuid)) {
+    const uuid = readMessageOf(message)
+    const draft = uuid === undefined ? undefined : turn.unread.get(uuid)
+    if (uuid !== undefined && draft !== undefined) {
+      turn.unread.delete(uuid)
+      if (uuid !== turn.prompt) {
+        sink.event(turn.id, { type: "steer.read", id: draft })
+      }
       // A new turn took the message. Its answer can take as long as it
       // needs, and an earlier result cannot stand in for it on exit.
       clearTimeout(turn.readTimer)
@@ -1275,19 +1996,35 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       session = {
         sessionId: message.session_id,
         nextStep: mapper.state().nextStep,
+        ...(session?.ownModel === true || turn.live.options.model !== undefined
+          ? { ownModel: true }
+          : {}),
       }
       sink.saved({ ...session })
     }
     const kept: ResultEvent | null = turn.result
     for (const event of mapper.map(message)) take(turn, event)
     if (message.type !== "result") return
+    if (turn.toDefault) {
+      turn.toDefault = false
+      followDefault(turn.live)
+    }
     const noQueue = (message.queued_turn_count ?? 0) === 0
     // Leave stdin open for a late steer, but never wait forever for an idle
     // CLI. Another notice must not extend the deadline.
     if (noQueue && turn.unread.size > 0 && turn.readTimer === undefined) {
       turn.readTimer = setTimeout(() => {
         settle(turn)
-        unanswered(turn, null)
+        const answer: ResultEvent | null = turn.result
+        if (turn.unread.has(turn.prompt) || !turn.final || answer === null) {
+          unanswered(turn, null)
+          return
+        }
+        // Only steers wait: the turn has its answer, and the queue sends
+        // them again. A Claude Code that did not read them is stuck, so the
+        // next message starts a new one.
+        finish(turn, answer)
+        if (!turn.live.over) end(turn.live)
       }, readBackGraceMs)
     }
     const reason = message.terminal_reason ?? message.stop_reason
@@ -1344,6 +2081,28 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     return causeOf(failure, config.folderless)
   }
 
+  /**
+   * The result of a turn whose Claude Code ended while a subagent still
+   * worked in the background. The answer came before the report of the
+   * subagent, so the turn is not done. It keeps the usage and the cost.
+   */
+  function lostAgentsResult(
+    result: ResultEvent,
+    failure: unknown,
+  ): ResultEvent {
+    const lost = "Claude Code ended before its subagent was done"
+    return {
+      ...result,
+      status: "error",
+      subtype: "driver_failed",
+      stopReason: null,
+      terminalReason: null,
+      errors: [
+        failure === null ? `${lost}.` : `${lost}: ${startFailure(failure)}`,
+      ],
+    }
+  }
+
   // The turn fails and names each message that Claude Code never read.
   // A failure of Claude Code comes first: the thread shows the first error,
   // and Claude Code, the Agent SDK and Codex CLI each lead with the cause.
@@ -1368,10 +2127,12 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     const result: ResultEvent | null = turn.result
     if (result !== null && turn.stopped) {
       finish(turn, stoppedResult(result))
-    } else if (!turn.stopped && turn.unread.size > 0) {
+    } else if (!turn.stopped && turn.unread.has(turn.prompt)) {
       unanswered(turn, failure)
     } else if (result !== null && turn.final) {
-      finish(turn, result)
+      // An abort of the runner is no failure: it ended Claude Code itself.
+      const lost = turn.lostAgents && !turn.live.abort.signal.aborted
+      finish(turn, lost ? lostAgentsResult(result, failure) : result)
     } else if (turn.stopped) {
       finish(
         turn,
@@ -1522,8 +2283,9 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
             // Claude Code refuses to start (`failIfUnavailable`).
             permissions: { deny, blockWritesOutsideWorkingDirectories: true },
             sandbox: FOLDERLESS_SANDBOX,
+            ...ASK_IN_PLAN,
           }
-        : { permissions: { deny } },
+        : { permissions: { deny }, ...ASK_IN_PLAN },
       // The settings of the owner, as Claude Code in the same folder loads
       // them. The default of the SDK, said out loud (runner spec 5.3). A
       // thread with no folder loads the user settings only (spec 5.11).
@@ -1532,7 +2294,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       // Claude Code writes the cause of a failed start into an error result,
       // which the SDK throws, and not only into stderr, which the spawn below
       // leaves on the runner log (`CLAUDE_CODE_STARTUP_FAILURE_RESULTS` of
-      // `SDKResultError.startup_failure_reason`, SDK 0.3.332). A set `env`
+      // `SDKResultError.startup_failure_reason`). A set `env`
       // replaces the env of the process, and the SDK default is
       // `process.env` (`Options.env`), so this keeps the env of the runner.
       // The spawn adds its own keys on top of it.
@@ -1547,9 +2309,12 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       canUseTool: canUseTool(q),
       hooks: {
         PreToolUse: [
+          { hooks: [beginHook(q)] },
           { matcher: TOOL_MATCHER, hooks: [modeHook(q)] },
           { matcher: RUN_MATCHER, hooks: [runHook(q)] },
+          { matcher: "^Bash$", hooks: [placeHook] },
         ],
+        PostModelSwitch: [{ hooks: [modelHook(q)] }],
       },
       spawnClaudeCodeProcess: spawnInGroup(
         (group) => {
@@ -1564,7 +2329,12 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         : {}),
       // Claude Code keeps no effort in a session, so each query sends it.
       ...(thread.effort === undefined ? {} : { effort: thread.effort }),
-      ...(thread.model === undefined ? {} : { model: thread.model }),
+      // With no model, Claude Code picks its default for a new session, and
+      // goes on with the last model of a session that it resumes (measured on
+      // claude 2.1.332), so `resumedDefault` names the default then.
+      ...(thread.model === undefined
+        ? resumedDefault(resume)
+        : { model: thread.model }),
       ...(resume === null ? {} : { resume }),
       ...(config.pathToClaudeCodeExecutable === undefined
         ? {}
@@ -1663,19 +2433,32 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       q.options = options
       q.bypass = options.mode === "bypassPermissions"
       quietExpectedShadow()
-      const running = query({
-        prompt: q.input.iterable,
-        options: queryOptions(q, session?.sessionId || null, files, deny),
-      })
+      const resume = session?.sessionId || null
+      const started = queryOptions(q, resume, files, deny)
+      // A resumed session with no name goes on with its last model, which
+      // can be an older default.
+      q.asksDefault =
+        options.model === undefined &&
+        (resume === null || started.model !== undefined)
+          ? defaultKey(settingsFolder())
+          : null
+      readModels()
+      const running = query({ prompt: q.input.iterable, options: started })
       q.query = running
       // The rows of the slash menu come from the start of the query, and
       // their tags from its `init` message (commands.ts).
       const commandList = makeCommandList(config.folder, (list) =>
         sink.commands(list),
       )
+      const reported = planLimits.agent("claude")
+      limits = reported
       running
         .initializationResult()
-        .then((result) => commandList.rows(result.commands))
+        .then((result) => {
+          // It comes before the first message of the turn.
+          reported.signedIn(claudeAccount(result.account))
+          return commandList.rows(result.commands)
+        })
         .catch((error: unknown) => {
           if (q.abort.signal.aborted || commandsFailed) return
           commandsFailed = true
@@ -1685,8 +2468,12 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         // A message only narrows the mode. It can come after a newer mode
         // that a hook gave: the SDK queues each message, while it answers
         // a hook at once. The hook before each thread tool widens it again.
+        noteTasks(q, message)
         const mode = permissionModeOf(message)
-        if (mode !== null) reportMode(q, narrowest(q.mode, mode))
+        if (mode !== null) {
+          countFree(mode)
+          reportMode(q, narrowest(q.mode, mode))
+        }
         // A status message holds a mode that the main agent took by itself.
         // The setting of the thread follows it, in the order of the stream.
         if (
@@ -1737,12 +2524,25 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           message.type === "system" &&
           message.subtype === "task_notification"
         ) {
-          if (message.status === "stopped") tellStopped(q, message.task_id)
-          else q.stops.delete(message.task_id)
+          const { status, task_id: task } = message
+          if (status === "stopped") {
+            tellStopped(q, task, message)
+            q.known.delete(task)
+          } else {
+            q.stops.delete(task)
+            // The host queues this entry before `begin` of the task turn,
+            // so the row comes above the turn that it starts.
+            tellTaskEnd(q, message, status)
+          }
         }
         if (message.type === "system" && message.subtype === "init") {
           // A turn that names no model runs the default of Claude Code.
-          if (q.options.model === undefined) reportDefaultModel(message.model)
+          if (q.asksDefault !== null) {
+            reportDefaultModel(q.asksDefault, message.model)
+          }
+          // Only the first turn: Claude Code can fall back to another model.
+          q.asksDefault = null
+          readModels()
           commandList.tags({
             skills: message.skills,
             terminal: message.terminal_slash_commands ?? [],
@@ -1767,6 +2567,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     }
     // The stream ended: the next query has no process to wait for.
     q.over = true
+    q.lines.endAll()
     q.failure = failure
     clearTimeout(q.hang)
     clearTimeout(q.ownTimer)
@@ -1802,11 +2603,15 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       grace: undefined,
       readTimer: undefined,
       steps: new Map(),
+      began: new Set(),
+      asked: new Set(),
       mapper: null,
       result: null,
       final: false,
+      lostAgents: false,
       answered: false,
       called: false,
+      toDefault: isDefaultCommand(message?.content),
       sent: null,
       ended,
       end,
@@ -1862,12 +2667,17 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     if (options.model !== q.options.model) {
       await running.setModel(options.model)
       q.options = { ...q.options, model: options.model }
+      keepOwnModel()
     }
     if (options.mode !== q.options.mode) {
       const asked = options.mode ?? "default"
       // Claude Code answers with the mode now in effect, which is not
-      // always the one asked for (sdk.d.ts of 0.3.332).
+      // always the one asked for (sdk.d.ts).
+      // Before the change, for a grant that the owner gave already, and after
+      // it, for one that they give in between.
+      countFree(asked)
       const answer = await running.setPermissionMode(asked)
+      countFree(asked)
       q.options = { ...q.options, mode: options.mode }
       const resolved: unknown = answer?.mode
       reportMode(q, typeof resolved === "string" ? resolved : asked)
@@ -1994,6 +2804,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       first: id,
       options,
       bypass: options.mode === "bypassPermissions",
+      asksDefault: null,
       mode: null,
       files: null,
       run: null,
@@ -2005,6 +2816,13 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       groups: [],
       tasks: [],
       stops: new Map(),
+      commands: new Map(),
+      known: new Map(),
+      lines: makeLiveLines(
+        (task) => taskOutput(q.query, task),
+        (call, lines) => showLines(q, call, lines),
+        timers,
+      ),
       stopped: new Set(),
       costBase: 0,
       turn: null,
@@ -2036,8 +2854,11 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   return {
     modes: claudeModes,
     // The default row names the model that Claude Code runs, as "Opus 5.5".
-    models: claudeModelChoices(),
+    get models() {
+      return models
+    },
     attachments: true,
+    steers: true,
     async start(turn, message: DriverDraft, setup) {
       const content = await userContent(message)
       // The query goes on in the session of the turn before, which may
@@ -2055,7 +2876,11 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       await begin(
         turn,
         { id: turn, content: note },
-        { sessionId: data.sessionId, nextStep: data.nextStep },
+        {
+          sessionId: data.sessionId,
+          nextStep: data.nextStep,
+          ...(data.ownModel === true ? { ownModel: true } : {}),
+        },
       )
     },
     async steer(id, message: DriverDraft) {
@@ -2067,6 +2892,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       // A fresh uuid for each user message: its read-back names it.
       const uuid: UUID = randomUUID()
       turn.unread.set(uuid, message.id)
+      turn.toDefault ||= isDefaultCommand(content)
       q.input.push(userMessage(content, { uuid, priority: "next" }))
     },
     // It resolves when the turn has ended, also for a second stop of a turn
@@ -2078,6 +2904,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         turn.stopped = true
         if (steerable === turn) steerable = null
         const q = turn.live
+        q.lines.endAll()
         const running = q.query
         if (running === null) {
           // No query yet: Claude Code never got the message.
@@ -2120,7 +2947,10 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
               q.input.close()
             }
           }
-          void running.interrupt().then(after, after)
+          void interrupt(running, unreadSteers(turn).length > 0).then(
+            after,
+            after,
+          )
         }
       }
       await turn.ended

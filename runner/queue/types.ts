@@ -17,12 +17,16 @@ import type {
   Refusal,
   ResultEvent,
   RunCancelEvent,
+  RunOrigin,
   RunStartEvent,
   SlashCommand,
+  SteerDropEvent,
   SteerEvent,
   StoredEventBody,
   EndedTask,
+  TaskEndedEvent,
   TasksEndedEvent,
+  TaskStoppedEvent,
   ThreadTask,
   TurnSetup,
   UserMessageEvent,
@@ -64,7 +68,7 @@ export type DriverDraft = Draft & { files?: readonly DriverFile[] }
 /** The commands that the queue does. The runner routes the others. */
 export type QueueCommand = Extract<
   Command,
-  { type: "message.send" | "queue.remove" | "turn.cancel" }
+  { type: "message.send" | "queue.remove" | "queue.steer" | "turn.cancel" }
 >
 
 /**
@@ -103,6 +107,11 @@ export type Driver = {
    */
   readonly attachments?: boolean
   /**
+   * The driver takes a message into the turn that runs. A driver that leaves
+   * it out takes none: the thread offers the queue in place of a steer.
+   */
+  readonly steers?: boolean
+  /**
    * Start a turn with a message. With `fresh`, the turn starts a new session
    * of the provider, so the agent sees no turn before it. The process that
    * the driver kept, and its tasks, end first. A later `start` goes on in
@@ -118,7 +127,12 @@ export type Driver = {
    * agent as its prompt (runner spec 5.5). It resolves as `start` does.
    */
   resume(turn: string, data: DriverData, note: string): Promise<void>
-  /** Send a message into the turn that runs. */
+  /**
+   * Send a message into the turn that runs. The agent reads it before its
+   * next model call: the driver then gives a `steer.read` event with the id
+   * of the draft. A message that the agent never read comes back in `unread`
+   * of the outcome, so it is not lost.
+   */
   steer(turn: string, message: DriverDraft): Promise<void>
   /**
    * Stop a turn. Unlike the other requests, it resolves only when the turn
@@ -167,7 +181,14 @@ export type Driver = {
  * How a turn ended (runner spec 5.3). The thread host stages `result` as the
  * last entry of the turn.
  */
-export type TurnOutcome = { result: ResultEvent }
+export type TurnOutcome = {
+  result: ResultEvent
+  /**
+   * The draft ids of the steers that the agent did not read, in order. The
+   * agent never reads them later, so the queue can send each one again.
+   */
+  unread?: readonly string[]
+}
 
 /**
  * A question about a tool call. The thread host adds the `id` and the state
@@ -227,8 +248,16 @@ export type DriverSink = {
    * approval that the thread host made for it. It rejects when the approval
    * closed with no answer, as at the end of the turn, and with `AskRefused`
    * when the store cannot write it.
+   *
+   * An abort of `withdrawn` closes an approval that is still open, with no
+   * answer: the call changed, so its card is out of date. An answer that the
+   * owner gave before the abort still resolves.
    */
-  approval(turn: string, request: ApprovalAsk): Promise<ApprovalReply>
+  approval(
+    turn: string,
+    request: ApprovalAsk,
+    withdrawn?: AbortSignal,
+  ): Promise<ApprovalReply>
   /**
    * A question of the agent. It resolves with the answer of the owner to the
    * question that the thread host made for it. It rejects when the question
@@ -258,8 +287,13 @@ export type DriverSink = {
    * and false when it did not: another turn runs, or the host stopped.
    * `model` is the model that the agent runs the turn on, when the driver
    * knows it: the owner can change it after the last `run.start`.
+   * `origin` says why the turn opened. The `run.start` of the turn keeps it.
    */
-  begin(turn: string, model?: string): Promise<boolean>
+  begin(
+    turn: string,
+    model: string | undefined,
+    origin: RunOrigin,
+  ): Promise<boolean>
   /**
    * The live tasks of the agent in the background, the whole list, which
    * replaces the last one (runner spec 5.13). It lives in memory only.
@@ -279,6 +313,13 @@ export type DriverSink = {
    * in memory only. Not optional, as `mode`.
    */
   pending(list: readonly string[]): void
+  /**
+   * A task in the background ended by itself (runner spec 5.13): the thread
+   * host writes one `task.ended` entry. The driver tells it before the
+   * `begin` of the turn that the agent starts for it. Not optional, as
+   * `mode`.
+   */
+  taskEnded(ended: TaskEnded): void
   /**
    * A stop of the owner took effect (runner spec 5.13): the thread host
    * writes one `task.stopped` entry. The driver tells each stop once. Not
@@ -301,6 +342,19 @@ export type DriverSink = {
    */
   modeChanged(mode: string): void
   /**
+   * The owner changed the model with a command of the agent itself (`/model`
+   * of Claude Code), "" for its default. The thread setting follows it, so
+   * the model pick and the next turn agree with the agent. Not optional, as
+   * `mode`.
+   */
+  modelChanged(model: string): void
+  /**
+   * The agent gave its session a title of its own (`session_info_update` of
+   * ACP). The thread host decides if the thread takes it: a name wins over
+   * it. Not optional, as `mode`.
+   */
+  titled(title: string): void
+  /**
    * The commands and skills that the agent takes as `/name` now, for the
    * slash menu. Each list replaces the one before. Not in the store. A
    * driver whose agent lists none never calls it. Not optional, as `mode`.
@@ -308,8 +362,22 @@ export type DriverSink = {
   commands(list: readonly SlashCommand[]): void
 }
 
+/** What an entry keeps of the end of a task. */
+export type TaskEndFacts = Pick<
+  TaskEndedEvent,
+  "command" | "durationMs" | "output" | "outputCut"
+>
+
+/** What `taskEnded` tells: the fields of a `task.ended` entry. */
+export type TaskEnded = Pick<
+  TaskEndedEvent,
+  "task" | "kind" | "status" | "description" | "exitCode"
+> &
+  TaskEndFacts
+
 /** What `taskStopped` tells: the fields of a `task.stopped` entry. */
-export type TaskStopped = { task: string; description: string }
+export type TaskStopped = Pick<TaskStoppedEvent, "task" | "description"> &
+  TaskEndFacts
 
 /** What `tasksEnded` tells: the fields of a `tasks.ended` entry. */
 export type TasksEnded = {
@@ -322,7 +390,12 @@ export type TasksEnded = {
 export type DriverData = { [key: string]: unknown }
 
 /** A value of an option of a driver, with the name that the owner reads. */
-export type DriverChoice = { value: string; label: string }
+export type DriverChoice = {
+  value: string
+  label: string
+  /** What the choice does, in one short sentence, as a mode has. */
+  line?: string
+}
 
 /** The permission modes of a provider, and the one it starts in. */
 export type DriverModes = {
@@ -370,6 +443,8 @@ export const QUEUE_REFUSAL = {
    * changed nothing. A retry of the command gets this receipt again.
    */
   agentFailed: "agent_failed",
+  /** The waiting message needs a turn of its own, so it cannot steer. */
+  ownTurn: "own_turn",
 } as const
 
 /**
@@ -399,6 +474,7 @@ export function stoppedResult(result: ResultEvent): ResultEvent {
 export type QueueEvent =
   | (UserMessageEvent & { command: string })
   | (SteerEvent & { command: string })
+  | SteerDropEvent
   | RunCancelEvent
   | RunStartEvent
   | ResultEvent
@@ -492,8 +568,12 @@ export type ThreadQueue = {
    * with no turn until the next `message.send`, which queues its own message
    * and then starts the first one. The same holds when a log write fails
    * after the driver stopped a turn.
+   *
+   * `unread` holds the draft ids of the steers that the agent never read.
+   * They go to the front of the queue, as in Claude Code. The host stages
+   * their `steer.drop` entries, because those go before the `result`.
    */
-  ended(turn: string): Promise<Step>
+  ended(turn: string, unread?: readonly string[]): Promise<Step>
   /**
    * Starts the first waiting message when no turn runs, as at the end of a
    * turn: the step of "Take new runs" (runner spec 5.14). It does nothing
@@ -521,9 +601,13 @@ export type ThreadQueue = {
   /**
    * Take a turn that the driver started by itself (runner spec 5.13), in
    * the serial lane of the queue, as `resume` does with no driver call.
-   * The step holds the first entry of the turn: a `run.start` with
-   * `origin: "task"`. A turn that runs refuses it: the step holds no entry,
-   * and `taken` is false.
+   * The step holds the first entry of the turn: a `run.start` with that
+   * `origin`. A turn that runs refuses it: the step holds no entry, and
+   * `taken` is false.
    */
-  task(turn: string, from: ResumeFrom): Promise<Step & { taken: boolean }>
+  task(
+    turn: string,
+    from: ResumeFrom,
+    origin: RunOrigin,
+  ): Promise<Step & { taken: boolean }>
 }

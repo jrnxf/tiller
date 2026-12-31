@@ -8,7 +8,6 @@ import {
   ArrowRightIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
-  PlusIcon,
   SearchIcon,
   SquarePenIcon,
 } from "lucide-react"
@@ -16,8 +15,15 @@ import * as React from "react"
 
 import { Lockup } from "@/components/brand"
 import { newThreadPage, newThreadTo } from "@/components/nav"
+import { Kbd } from "@/components/ui/kbd"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { useIsPhone } from "@/hooks/use-media-query"
 import { keyAria, keyLabel, keyRow } from "@/lib/keys"
+import { useNewThreadKey } from "@/lib/new-thread-key"
 import { cn } from "@/lib/utils"
 
 // A press shrinks a button for 120ms, so each click gets an answer at once.
@@ -191,12 +197,50 @@ export function SidebarTop({ children }: { children?: React.ReactNode }) {
   )
 }
 
+/** The icon link to the new thread page, with the key that works here in the tooltip. */
+function NewThreadLink({
+  to,
+  slot,
+  onClick,
+  className,
+}: {
+  to: ReturnType<typeof newThreadTo>
+  slot: string
+  onClick?: () => void
+  className: string
+}) {
+  const key = useNewThreadKey()
+  const chord = key === null ? null : keyRow(key).chord
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        data-slot={slot}
+        render={
+          <Link
+            to={to}
+            state={{ startFocus: true }}
+            onClick={onClick}
+            aria-label={newThreadPage.label}
+            aria-keyshortcuts={chord === null ? undefined : keyAria(chord)}
+            className={className}
+          />
+        }
+      >
+        <SquarePenIcon aria-hidden />
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {newThreadPage.label}
+        {chord !== null && <Kbd>{keyLabel(chord)}</Kbd>}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
 /**
  * The window bar in a screen header while the sidebar is hidden: the space
  * under the window corner, then back, forward and New thread.
  */
 export function HiddenSidebarBar() {
-  const newThread = keyRow("new-thread").chord
   return (
     <span
       data-slot="hidden-sidebar-bar"
@@ -204,17 +248,11 @@ export function HiddenSidebarBar() {
     >
       <CornerSpace />
       <HistoryButtons className="ml-2.5" />
-      <Link
+      <NewThreadLink
         to={newThreadTo(false)}
-        state={{ startFocus: true }}
-        data-slot="new-thread-bar"
-        aria-label={newThreadPage.label}
-        aria-keyshortcuts={keyAria(newThread)}
-        title={`${newThreadPage.label} (${keyLabel(newThread)})`}
+        slot="new-thread-bar"
         className={barButton}
-      >
-        <SquarePenIcon aria-hidden />
-      </Link>
+      />
       <span aria-hidden className="ml-3 h-4 w-px bg-border" />
     </span>
   )
@@ -226,15 +264,15 @@ const searchRowButton = cn(
   press,
 )
 
-/** A button of the search row that is no link, as the trigger of a menu. */
+/** An icon button of the search row that is no link, as the trigger of a menu. */
 export function SearchRowButton(props: React.ComponentProps<"button">) {
   return <button type="button" {...props} className={searchRowButton} />
 }
 
 /**
- * The row under the top row of a sidebar: New thread, the options of the
- * list, and Search, which opens the palette. `children` follow them (the key
- * hint of the full list).
+ * The row under the top row of a sidebar: Search, which opens the palette, the
+ * options of the list, and New thread. `children` follow them (the key hint of
+ * the full list).
  */
 export function SearchRow({
   onSearch,
@@ -250,34 +288,29 @@ export function SearchRow({
 }) {
   const phone = useIsPhone()
   const palette = keyRow("palette").chord
-  const newThread = keyRow("new-thread").chord
   return (
     <div className="mt-1.5 flex h-8 shrink-0 items-center px-2">
-      <Link
-        to={newThreadTo(phone)}
-        state={{ startFocus: true }}
-        onClick={onNavigate}
-        data-slot="new-thread-row"
-        aria-keyshortcuts={keyAria(newThread)}
-        title={`${newThreadPage.label} (${keyLabel(newThread)})`}
+      <button
+        type="button"
+        data-slot="search-row"
+        aria-keyshortcuts={keyAria(palette)}
+        title={`Search (${keyLabel(palette)})`}
+        onClick={onSearch}
         className={cn(
           "mr-1 flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 text-left text-sm font-medium text-muted-foreground outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
           "transition duration-120 ease-out-strong active:scale-99 motion-reduce:transition-colors motion-reduce:active:scale-100",
         )}
       >
-        <PlusIcon aria-hidden className="size-4 shrink-0 text-sidebar-icon" />
-        <span className="truncate">{newThreadPage.label}</span>
-      </Link>
+        <SearchIcon aria-hidden className="size-4 shrink-0 text-sidebar-icon" />
+        <span className="truncate">Search</span>
+      </button>
       {filter}
-      <SearchRowButton
-        data-slot="search-row"
-        aria-label="Search"
-        aria-keyshortcuts={keyAria(palette)}
-        title={`Search (${keyLabel(palette)})`}
-        onClick={onSearch}
-      >
-        <SearchIcon aria-hidden />
-      </SearchRowButton>
+      <NewThreadLink
+        to={newThreadTo(phone)}
+        slot="new-thread-row"
+        onClick={onNavigate}
+        className={searchRowButton}
+      />
       {children}
     </div>
   )

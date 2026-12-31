@@ -6,7 +6,7 @@ import { cutTurnLine } from "@jrnxf/tiller/chat/client"
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
 
 export type FailureNames = {
-  /** A reminder sends a push, and it has no run. */
+  /** A reminder sends an alert, and it has no run. */
   kind: Automation["kind"]
   /** The Mac of the automation: "This Mac". */
   runner: string
@@ -78,8 +78,8 @@ const FAILURES = new Map<string, Row>([
   [
     "push_not_set_up",
     [
-      "The reminder reached no device.",
-      "Turn on push notifications on your phone, or give the reminder a thread.",
+      "Nobody saw the reminder.",
+      "Keep tiller open on your Mac with its alerts on, or pair a phone in Settings → Phone.",
     ],
   ],
   // The runner, when it refuses the run.

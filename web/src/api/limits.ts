@@ -13,12 +13,7 @@ import {
 } from "@tanstack/react-query"
 import * as React from "react"
 
-import {
-  newestLimits,
-  planLimitsReadOf,
-  type LimitsReading,
-  type PlanLimitsRead,
-} from "./limits-view"
+import { planLimitsAsOf, planUsageOf, type PlanUsageRead } from "./limits-view"
 import { HOME, useOtherMachines } from "./other-machines"
 import {
   otherClient,
@@ -26,6 +21,7 @@ import {
   protocolProvidersQuery,
 } from "./protocol-source"
 import { useMachineKey } from "@/app/machine"
+import { useMinute } from "@/hooks/use-minute"
 
 import type { RunnerView } from "@jrnxf/tiller/chat/client"
 import type { PlanLimits, ProviderInfo } from "@jrnxf/tiller/chat/protocol"
@@ -116,54 +112,27 @@ export function useReadPlanLimitsWhenRunnerReturns(
 
 /**
  * The plan limits of the machine of this part of the page (this Mac in the
- * shell), and whether the first read failed. A later
- * failed read keeps the limits of the last read that answered, as the query
- * does. With no runner, or a runner with no such path, the list is empty.
+ * shell), whether the first read failed, and the time that their ages count
+ * from. A later failed read keeps the limits of the last read that answered,
+ * as the query does. With no runner, or a runner with no such path, the list
+ * is empty.
  */
-export function usePlanLimitsRead(): PlanLimitsRead {
-  return planLimitsReadOf(useQuery(planLimitsAt(useMachineKey())))
-}
-
-/**
- * The plan limits of this Mac. Undefined while the first read runs, and
- * empty with no runner, a runner with no such path, or a first read that
- * failed.
- */
-export function usePlanLimits(): readonly PlanLimits[] | undefined {
-  return usePlanLimitsRead().limits
-}
-
-/**
- * The readings of the other machines of this device. A machine that does not
- * answer keeps its last one, which then says how old it is.
- */
-function useOtherLimits(): readonly LimitsReading[] {
-  const machines = useOtherMachines()
-  return useQueries({
-    queries: machines
-      .filter((machine) => !machine.signedOut)
-      .map((machine) => planLimitsAt(machine.key)),
-  }).flatMap(({ data = NO_LIMITS, dataUpdatedAt, errorUpdatedAt }) =>
-    data.map((limits) => ({
-      ...limits,
-      online: errorUpdatedAt <= dataUpdatedAt,
-    })),
-  )
+export function usePlanLimitsRead(): PlanUsageRead {
+  return planLimitsAsOf(useQuery(planLimitsAt(useMachineKey())), useMinute())
 }
 
 /**
  * The plan limits for the sidebar foot, the phone and Usage: the newest of
- * each provider from the machines of this page.
+ * each window from the machines of this page.
  */
-export function usePlanUsageRead(): PlanLimitsRead {
-  const home = usePlanLimitsRead()
-  const others = useOtherLimits()
-  if (others.length === 0) return home
-  // A home that is silent or off does not hide what another machine gave.
-  return {
-    limits: newestLimits([...(home.limits ?? NO_LIMITS), ...others]),
-    failed: false,
-  }
+export function usePlanUsageRead(): PlanUsageRead {
+  const home = useQuery(planLimitsAt(useMachineKey()))
+  const others = useQueries({
+    queries: useOtherMachines()
+      .filter((machine) => !machine.signedOut)
+      .map((machine) => planLimitsAt(machine.key)),
+  })
+  return planUsageOf(home, others, useMinute())
 }
 
 /**

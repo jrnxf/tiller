@@ -5,18 +5,86 @@
 // text of a message, a reply or a question plain (`latestText` of
 // `chat/protocol/summary-facts.ts`), so a change to the plain-text rules
 // needs a new runner.
-import { knownLatestEvent, type SummaryLatestEvent } from "../protocol"
+import {
+  EXIT_PLAN_TOOL,
+  knownLatestEvent,
+  STEP_ARGUMENT_KEYS,
+  type LastResult,
+  type SummaryLatestEvent,
+} from "../protocol"
 import { cutTurnLine } from "./owner-label"
 import { commandLine } from "./steps"
+import {
+  afterVerb,
+  answerHead,
+  askedCall,
+  callVerb,
+  KEPT_PLANNING,
+  kindVerb,
+  STOPPED_TURN,
+} from "./thread-turns"
+import { toolVerb, toolWords } from "./tool-verbs"
 
-/** The line of a call: the tool, then its argument as the step line shows it. */
-function callLine(tool: string, arg: string | null): string {
-  if (arg === null) return tool
-  return `${tool} ${tool === "Bash" ? commandLine(arg) : arg}`
+/**
+ * The verbs of a kind that a sentence of an ask can say: "Asks to edit
+ * src/app.ts". It can say each verb of a tool: "Asks to set reminder".
+ */
+const ASK_VERBS = new Set(["Read", "Search", "List", "Edit"])
+
+/** The values of a call in `latestEvent`. */
+type Call = { tool: string; arg: string | null; does?: string | undefined }
+
+/**
+ * The verb of a call and its argument, both as the step line shows them. The
+ * verb of a command comes from `does`, which the source reads from the whole
+ * command. `arg` is a cut line of it.
+ */
+function callWords({ tool, arg, does }: Call) {
+  const keys = Object.hasOwn(STEP_ARGUMENT_KEYS, tool)
+    ? STEP_ARGUMENT_KEYS[tool]
+    : undefined
+  const input = arg === null ? null : { [keys?.[0] ?? "input"]: arg }
+  return {
+    verb:
+      (does === undefined ? null : kindVerb(does)) ??
+      callVerb({ toolName: tool, input }, null),
+    words: arg !== null && tool === "Bash" ? commandLine(arg) : (arg ?? ""),
+  }
+}
+
+/** The line of a call: "Run bun test". */
+function callLine(call: Call): string {
+  const { verb, words } = callWords(call)
+  return `${verb} ${words}`.trim()
+}
+
+/** The line of a call that waits for an approval: "Asks to run bun test". */
+function askLine(call: Call): string {
+  const { tool } = call
+  if (tool === EXIT_PLAN_TOOL) return "The plan is ready"
+  const { verb, words } = callWords(call)
+  if (tool === "Bash") return `Asks to run ${words || "a command"}`
+  return ASK_VERBS.has(verb) || toolVerb(tool) !== null
+    ? `Asks to ${afterVerb(verb)} ${words}`.trim()
+    : `Asks to run ${toolWords(tool)} ${words}`.trim()
+}
+
+/** The line of an answered card, as the thread says it: "Denied: run bun test". */
+function answerLine(call: Call, state: string, asked: string | null): string {
+  const head = answerHead(state)
+  if (head === null) return callLine(call)
+  if (call.tool === EXIT_PLAN_TOOL && state === "denied") return KEPT_PLANNING
+  const { verb, words } = callWords(call)
+  return `${head}: ${asked === null ? askedCall(verb, words) : afterVerb(asked)}`
 }
 
 /** The line of a `result`, as the end of a turn reads in the thread. */
-function resultLine(status: string, subtype: string): string {
+function resultLine(
+  { status, subtype }: { status: string; subtype: string },
+  cancelled: boolean,
+): string {
+  // A stop ends the turn with an error, and it is no failure.
+  if (cancelled) return STOPPED_TURN
   const cut = cutTurnLine(subtype)
   if (cut !== null) return cut
   if (status === "success") return "Done"
@@ -24,14 +92,21 @@ function resultLine(status: string, subtype: string): string {
   return "Failed"
 }
 
+/** What the line reads of a summary: `lastResult` says who ended the turn. */
+export type LatestLineInput = {
+  latestEvent?: SummaryLatestEvent | null | undefined
+  lastResult?: Pick<LastResult, "cancelled"> | null | undefined
+}
+
 /**
  * The latest event of a summary as one line, or "" for none and for a kind
  * that this app does not know (spec 5.17): the row then shows its title.
  */
-export function latestLineOf(
-  event: SummaryLatestEvent | null | undefined,
-): string {
-  const latest = knownLatestEvent(event)
+export function latestLineOf({
+  latestEvent,
+  lastResult,
+}: LatestLineInput): string {
+  const latest = knownLatestEvent(latestEvent)
   if (latest === null) return ""
   switch (latest.kind) {
     case "message":
@@ -39,10 +114,12 @@ export function latestLineOf(
     case "question":
       return latest.text
     case "tool":
-      return callLine(latest.tool, latest.arg)
+      return callLine(latest)
     case "approval":
-      return `Asks to run ${callLine(latest.tool, latest.arg)}`
+      return askLine(latest)
+    case "answer":
+      return answerLine(latest, latest.state, latest.asked)
     case "result":
-      return resultLine(latest.status, latest.subtype)
+      return resultLine(latest, lastResult?.cancelled === true)
   }
 }

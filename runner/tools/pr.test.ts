@@ -2,10 +2,10 @@
 // the fake driver and the fake `gh` (thread-tools issue 05). The remote of
 // the folder is a local bare git repository behind a fake ssh, so a push is
 // real and can be seen. The fake ssh and the rewrite of the GitHub URL to
-// ssh sit in a global git config of the test, as the owner's own config
-// would: a local config of the folder is the agent's, and `pr.open` refuses
-// a rewrite there.
-import { afterEach, expect, test } from "bun:test"
+// ssh sit in the `GIT_CONFIG_COUNT` keys of the environment: a push of the
+// runner reads no global config, and an agent cannot set the environment of
+// the runner.
+import { afterEach, expect, mock, test } from "bun:test"
 import {
   chmodSync,
   existsSync,
@@ -26,6 +26,7 @@ import { makeFakeGh, type FakeGh, type FakeGhState } from "../github/fake-gh"
 import { makeTokenRegistry } from "../mcp/registry"
 import { startToolServer, type ToolServer } from "../mcp/server"
 import { markableTempdir } from "../repositories/markable-temp"
+import * as tools from "../system/tools"
 import { readChanges } from "../thread/changes"
 import { threadTools } from "./index"
 
@@ -85,14 +86,17 @@ type Setup = {
   /** A folder outside the place, for marks that a test looks for. */
   root: string
   tokens: Map<string, string>
+  /** The owner signs in to the fake `gh`. */
+  signIn(): void
 }
 
 /**
  * A runner with the fake `gh`, and a folder whose `origin` is the GitHub
- * URL of `acme/widgets`. The global git config of the test rewrites it to
- * ssh, and its fake ssh serves the bare repositories of `serve/`.
+ * URL of `acme/widgets`. The git config in the environment of the test
+ * rewrites it to ssh, and its fake ssh serves the bare repositories of
+ * `serve/`.
  */
-function setup(): Setup {
+function setup(auth: FakeGhState["auth"] = "signed_in"): Setup {
   const root = mkdtempSync(join(markableTempdir(), "pr-tools-"))
   cleanups.push(() => rmSync(root, { recursive: true, force: true }))
   const serve = join(root, "serve")
@@ -114,12 +118,6 @@ function setup(): Setup {
   writeFileSync(
     config,
     [
-      "[core]",
-      `\tsshCommand = ${ssh}`,
-      "[ssh]",
-      "\tvariant = simple",
-      '[url "git@github.com:"]',
-      "\tinsteadOf = https://github.com/",
       "[user]",
       "\tname = Test",
       "\temail = test@example.com",
@@ -132,6 +130,18 @@ function setup(): Setup {
   )
   setEnv("GIT_CONFIG_GLOBAL", config)
   setEnv("GIT_CONFIG_NOSYSTEM", "1")
+  // A push reads no `gh` login of the machine that runs the tests.
+  setEnv("GH_CONFIG_DIR", join(root, "gh-config"))
+  const transport = [
+    ["core.sshCommand", ssh],
+    ["ssh.variant", "simple"],
+    ["url.git@github.com:.insteadOf", "https://github.com/"],
+  ] as const
+  setEnv("GIT_CONFIG_COUNT", String(transport.length))
+  for (const [i, [key, value]] of transport.entries()) {
+    setEnv(`GIT_CONFIG_KEY_${i}`, key)
+    setEnv(`GIT_CONFIG_VALUE_${i}`, value)
+  }
   git(root, "init", "-q", "--bare", remote)
   git(root, "init", "-q", "--bare", elsewhere)
   git(work, "init", "-q")
@@ -142,8 +152,8 @@ function setup(): Setup {
   git(work, "push", "-q", "-u", "origin", "main")
   git(work, "push", "-q", "origin", "main:develop")
 
-  const gh = makeFakeGh(root, {
-    auth: "signed_in",
+  const state: FakeGhState = {
+    auth,
     defaultBranch: "main",
     createUrl: CREATED_URL,
     pulls: {
@@ -160,7 +170,8 @@ function setup(): Setup {
         isDraft: false,
       },
     },
-  })
+  }
+  const gh = makeFakeGh(root, state)
   const registry = makeTokenRegistry()
   const server = startToolServer({ registry, tools: threadTools, log() {} })
   const tokens = new Map<string, string>()
@@ -172,7 +183,11 @@ function setup(): Setup {
       end: async () => {},
     },
     keepAwake: { setTurns() {}, stop() {} },
-    github: makeGithubClient({ gh: gh.path, env: gh.env }),
+    github: makeGithubClient({
+      dataFolder: gh.folder,
+      gh: gh.path,
+      env: gh.env,
+    }),
     makeDriver({ thread, sink }) {
       tokens.set(thread, server.access(thread).token)
       return makeFakeDriver({
@@ -186,7 +201,8 @@ function setup(): Setup {
     await server.stop()
     await runner.stop()
   })
-  return { runner, server, gh, remote, elsewhere, work, root, tokens }
+  const signIn = () => gh.set({ ...state, auth: "signed_in" })
+  return { runner, server, gh, remote, elsewhere, work, root, tokens, signIn }
 }
 
 /** A branch `feature` of the folder, one commit ahead of `main`. */
@@ -292,6 +308,24 @@ test("pr.open on the default branch pushes to it", async () => {
   expect(opened.error).toContain("Make a branch")
   expect(tip(s.remote, "main")).toBe(before)
   expect(created(s)).toBe(false)
+})
+
+// Bug: after the owner ran `gh auth login`, each push and pull request still
+// said "Sign in to GitHub" for up to 10m, the time to the next check.
+test("a new sign-in does not count before the next check of the watch", async () => {
+  const s = setup("signed_out")
+  await s.runner.githubChecked()
+  const id = await thread(s)
+  feature(s)
+
+  const out = await call(s, id, "open", { title: "Fix the widgets" })
+  expect(out.error).toContain("gh auth login")
+  s.signIn()
+  const opened = await call(s, id, "open", { title: "Fix the widgets" })
+
+  expect(opened.error).toBeNull()
+  expect(created(s)).toBe(true)
+  expect(s.runner.github()).toBe("signed_in")
 })
 
 test("pr.open pushes to another repository through a pushurl of the folder", async () => {
@@ -433,6 +467,70 @@ test("pr.open runs the SSH command of the folder", async () => {
       "refs/heads/feature",
     ),
   ).toBe("origin/feature")
+})
+
+// Runner issue 31: an agent can write the global git config, and the runner
+// ran the programs that it names, outside the sandbox.
+test("a push and a fetch run no command of the global git config", async () => {
+  const s = setup()
+  const id = await thread(s)
+  feature(s)
+  const mark = join(s.root, "global-config-ran")
+  const touch = `touch ${JSON.stringify(mark)}; exit 1`
+  for (const [key, value] of [
+    ["core.sshCommand", touch],
+    ["core.askPass", join(s.root, "askpass")],
+    ["credential.helper", `!${touch}`],
+  ] as const) {
+    git(s.root, "config", "--global", key, value)
+  }
+  writeFileSync(join(s.root, "askpass"), `#!/bin/sh\n${touch}\n`)
+  chmodSync(join(s.root, "askpass"), 0o755)
+  // The fake ssh, in the form that a `core.sshCommand` of a file wins over.
+  setEnv("GIT_CONFIG_KEY_0", "ssh.variant")
+  setEnv("GIT_CONFIG_VALUE_0", "simple")
+  setEnv("GIT_SSH", join(s.root, "ssh"))
+
+  const opened = await call(s, id, "open", { title: "Fix the widgets" })
+
+  expect(existsSync(mark)).toBe(false)
+  expect(opened.value).toMatchObject({ url: CREATED_URL })
+  expect(tip(s.remote, "feature")).toBe(git(s.work, "rev-parse", "HEAD"))
+
+  // Over http, the remote asks for a login: only the trusted `gh` may answer.
+  const http = Bun.serve({
+    port: 0,
+    fetch: () =>
+      new Response(null, {
+        status: 401,
+        headers: { "www-authenticate": 'Basic realm="GitHub"' },
+      }),
+  })
+  cleanups.push(() => http.stop(true))
+  setEnv("GIT_CONFIG_KEY_2", `url.${http.url.href}.insteadOf`)
+  const folder = join(s.root, "the owner's tools")
+  mkdirSync(folder)
+  const asked = join(s.root, "gh-asked")
+  const gh = join(folder, "gh")
+  writeFileSync(
+    gh,
+    `#!/bin/sh\necho "$@" >> ${JSON.stringify(asked)}\nexit 1\n`,
+  )
+  chmodSync(gh, 0o755)
+  const real = { ...tools }
+  mock.module("../system/tools", () => ({
+    ...real,
+    ownerTool: (name: string) => (name === "gh" ? gh : real.ownerTool(name)),
+  }))
+  cleanups.push(() => {
+    mock.module("../system/tools", () => real)
+  })
+
+  const refused = await call(s, id, "open", { title: "Fix the widgets" })
+
+  expect(existsSync(mark)).toBe(false)
+  expect(readFileSync(asked, "utf8")).toStartWith("auth git-credential get\n")
+  expect(refused.error).toContain("gh auth login")
 })
 
 test("pr.open runs a pre-push hook that the agent wrote", async () => {

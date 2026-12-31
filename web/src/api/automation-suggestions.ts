@@ -63,7 +63,7 @@ export const automationSuggestionSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     ...common,
     kind: z.literal("reminder"),
-    /** The text of the push, and the name of the reminder. */
+    /** The text of the alert, and the name of the reminder. */
     prompt: lines.pipe(reminder.shape.prompt),
   }),
   z.strictObject({

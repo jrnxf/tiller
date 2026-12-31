@@ -42,6 +42,7 @@ import * as React from "react"
 
 import { HOME, useOtherMachines } from "@/api/other-machines"
 import { useOwnMachine } from "@/api/own-machine"
+import { useHasUnsentThreads } from "@/api/unsent-threads"
 import { useReportInView, useThreadListSnapshot } from "@/app/thread-list"
 import { AutomationMark } from "@/components/automation-mark"
 import { OwnerButtons, useRowCommands } from "@/components/full-list"
@@ -62,6 +63,7 @@ import { TaskMark } from "@/components/task-mark"
 import { RowStatus } from "@/components/thin-sidebar"
 import { WaitingThreads } from "@/components/thread/waiting-threads"
 import { Skeleton } from "@/components/ui/skeleton"
+import { UnsentRows } from "@/components/unsent-rows"
 import { QuotaMeta, useQuota } from "@/components/workspace/parts"
 import { useClock } from "@/lib/clock"
 import { cn } from "@/lib/utils"
@@ -158,9 +160,9 @@ function RepoLabel({ thread }: { thread: ListThread }) {
 
 /**
  * A card of "Needs you": the kind, the repository and the age, the title
- * (or the question), and the actions in place. Approve, Retry and the
- * choice of a one-question card send their command from here, as the rows
- * of the desktop do. Each other action opens the thread.
+ * (or the question), and the actions in place. Retry and the choice of a
+ * one-question card send their command from here, as the rows of the desktop
+ * do. Each other action opens the thread, where the card of an approval is.
  */
 function NeedCard({
   thread,
@@ -250,7 +252,7 @@ const ownerFill: Record<OwnerLabel["who"], string> = {
   you: "bg-attn-soft text-attn",
   agent: "bg-live/11 text-live",
   ci: "bg-muted text-soft-foreground",
-  ready: "bg-pass/11 text-pass",
+  ready: "bg-pass-soft text-pass",
   none: "bg-muted text-muted-foreground",
 }
 
@@ -549,6 +551,7 @@ export function PhoneHomeSkeleton() {
 /** The home list with no row: no threads, or a machine that is away. */
 function EmptyHome({ view }: { view: RunnerView }) {
   const machine = useOwnMachine()
+  const drafts = useHasUnsentThreads()
   if (isAway(view, HOME)) {
     return (
       <div
@@ -567,6 +570,8 @@ function EmptyHome({ view }: { view: RunnerView }) {
   }
   // Each other state has its words in the banner above.
   if (view.state !== "ok" && view.state !== "restarting") return null
+  // The drafts are in the list, so it is not empty.
+  if (drafts) return null
   return (
     <p className="py-6 text-center text-sm text-muted-foreground">
       No threads yet.
@@ -675,6 +680,7 @@ export function PhoneHome() {
         <UsageLine />
         <WaitingThreads phone />
         <LostCommands phone />
+        <UnsentRows phone />
         {!snapshot.loaded ? (
           <ListSkeleton />
         ) : empty ? (

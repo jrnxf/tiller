@@ -2,8 +2,11 @@
 // the other active threads, "Working", "Snoozed" and "Settled", in this
 // order. The shared rule of the sections gives the group, so the phone says
 // what the sidebar says. A child has a row of its own, in the group of its
-// parent. The card of "Needs you" names its kind and its actions.
+// parent. A child that is snoozed or settled under an open parent is not open
+// (`openThreadsOf`), and the phone has no tree to show it in, so its row goes
+// to "Snoozed" or "Settled". The card of "Needs you" names its kind and its actions.
 import { needsRowsOf } from "./list-rows"
+import { isOver, isSnoozed, openThreadsOf } from "./needs-you"
 import { sectionsOf, threadsOfTree } from "./sections"
 
 import type { ThreadSection } from "../../protocol"
@@ -22,17 +25,42 @@ export function phoneGroupsOf(
   needsYou: ReadonlySet<string>,
   now: number,
 ): PhoneGroups {
-  const sections = sectionsOf(threads, { needsYou, now })
-  const rows = (section: ThreadSection) =>
-    sections[section]
-      .flatMap(threadsOfTree)
-      .filter(({ summary }) => !needsYou.has(summary.id))
+  const context = { needsYou, now }
+  const sections = sectionsOf(threads, context)
+  const open = new Set(openThreadsOf(threads, context))
+  const openRows = (section: "active" | "working") =>
+    sections[section].flatMap(threadsOfTree).filter((row) => open.has(row))
+  // The children that are over under an open parent.
+  const alone = [...sections.active, ...sections.working]
+    .flatMap(threadsOfTree)
+    .filter((row) => isOver(row, now))
+  const overRows = (
+    section: "snoozed" | "settled",
+    orderOf: (thread: ListThread) => number,
+  ) =>
+    [
+      ...sections[section].map(threadsOfTree),
+      ...alone
+        .filter((row) => isSnoozed(row, now) === (section === "snoozed"))
+        .map((row): [ListThread] => [row]),
+    ]
+      .toSorted(([a], [b]) => orderOf(a) - orderOf(b))
+      .flat()
+  const rows = {
+    active: openRows("active"),
+    working: openRows("working"),
+    // The orders of `sectionsOf`: the next one to wake, the last one settled.
+    snoozed: overRows("snoozed", (row) => row.summary.snooze?.until ?? 0),
+    settled: overRows("settled", (row) => -(row.summary.settled?.at ?? 0)),
+  }
+  const others = (list: ListThread[]) =>
+    list.filter(({ summary }) => !needsYou.has(summary.id))
   return {
     needsYou: needsRowsOf(threads, needsYou, now),
-    active: rows("active"),
-    working: rows("working"),
-    snoozed: rows("snoozed"),
-    settled: rows("settled"),
+    active: others(rows.active),
+    working: others(rows.working),
+    snoozed: others(rows.snoozed),
+    settled: others(rows.settled),
   }
 }
 
@@ -70,13 +98,18 @@ const OPEN: OwnerAction = {
 }
 
 /**
- * The actions of a card (spec 5.12): "Approve" and "Open" for an approval,
- * one button for each choice of a question, "Ask to fix #33" and "Open" for
- * a failed check, "Retry" and "Open" for a failed run, and "Open" for a
- * thread that waits with no open card.
+ * The actions of a card (spec 5.12): "Open" for an approval and for a thread
+ * that waits, one button for each choice of a question, "Ask to fix #33" and
+ * "Open" for a failed check, and "Retry" and "Open" for a failed run.
  */
 export function phoneCardActions(owner: OwnerLabel): OwnerAction[] {
-  if (owner.case === "question") return owner.actions
+  if (
+    owner.case === "question" ||
+    owner.case === "approval" ||
+    owner.case === "waiting"
+  ) {
+    return owner.actions
+  }
   const first = owner.actions.find(
     (action) => action.primary && action.kind !== "open",
   )

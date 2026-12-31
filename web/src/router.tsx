@@ -4,12 +4,14 @@ import {
   RouterProvider,
   createRootRoute,
   createRoute,
+  createBrowserHistory,
   createRouter,
   Link,
   lazyRouteComponent,
   redirect,
   useRouter,
   useRouterState,
+  type HistoryLocation,
   type ParsedLocation,
 } from "@tanstack/react-router"
 import * as React from "react"
@@ -39,7 +41,11 @@ import { queryClient } from "@/api/queries"
 import { loadSavedAutomations, savedAutomations } from "@/api/saved-automations"
 import { savedList, savedThreads, savedThreadsAt } from "@/api/saved-threads"
 import { shellMachines } from "@/api/shell-machines"
+import { unsentStore } from "@/api/unsent-threads"
+import { DiagramContext } from "@/components/ai/markdown"
 import { AutomationsSkeleton } from "@/components/automations/page-frame"
+import { Diagram } from "@/components/diagram/diagram"
+import { newThreadPage } from "@/components/nav"
 import { PageHeader, ScreenError } from "@/components/page"
 import { PhoneHome, PhoneHomeSkeleton } from "@/components/phone-home"
 import { Shell } from "@/components/shell"
@@ -47,6 +53,7 @@ import { WaitingThreadPage } from "@/components/thread/waiting-threads"
 import { Button } from "@/components/ui/button"
 import { isPhoneNow, useIsPhone } from "@/hooks/use-media-query"
 import { removedPath } from "@/lib/removed-path"
+import { reviewSearch } from "@/lib/review-route"
 import { shell } from "@/lib/shell"
 import { familyViewIn, type FamilyViewId } from "@/lib/thread-views"
 import { AutomationScreen } from "@/routes/automation"
@@ -60,8 +67,11 @@ import { ProtocolThreadPage, ThreadPending } from "@/routes/protocol-thread"
 import { RemovedScreen } from "@/routes/removed"
 import { PAIR_PATH, SignInPage } from "@/routes/sign-in"
 
+import type { GroupStart } from "@jrnxf/tiller/chat/client"
+
 import type { AutomationFormStart } from "@/api/automation-form-start"
 import type { MachineFacts } from "@/api/other-machines"
+import type { NewThreadPath } from "@/components/thread/unsent-draft"
 
 // A page at a door with no valid cookie shows the sign-in page in place of its
 // screen, at its own URL (sign-in spec 5.5). The shell adds its machines in
@@ -126,6 +136,8 @@ const shellRoute = createRoute({
 const newThreadLoader = async () => {
   const client = await protocolClient()
   if (client === null) throw new Error("This window has no source of threads.")
+  // A draft can start on an added machine.
+  await shellMachines()
   // A machine that is off can take a minute to fail. The kept list of this
   // device says enough for a first message that waits.
   const kept = (await savedList()) !== null
@@ -143,9 +155,20 @@ const newThreadLoader = async () => {
 
 type NewThreadData = Awaited<ReturnType<typeof newThreadLoader>>
 
-function NewThreadBody({ data: { client, down } }: { data: NewThreadData }) {
+/** The address of an unsent thread of this device (draft threads spec 3.6). */
+const draftSearch = (search: Record<string, unknown>): { draft?: string } =>
+  typeof search.draft === "string" ? { draft: search.draft } : {}
+
+function NewThreadBody({
+  path,
+  data: { client, down },
+}: {
+  path: NewThreadPath
+  data: NewThreadData
+}) {
   return (
     <ProtocolNewThreadPage
+      path={path}
       client={client}
       settings={appSettings}
       chooseFolder={appChooseFolder}
@@ -174,6 +197,7 @@ function NewThreadFailed({ error }: { error: unknown }) {
 const newThreadRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/",
+  validateSearch: draftSearch,
   loader: () => (isPhoneNow() ? null : newThreadLoader()),
   pendingComponent: function NewThreadPending() {
     return useIsPhone() ? <PhoneHomeSkeleton /> : <ProtocolNewThreadSkeleton />
@@ -195,7 +219,7 @@ const newThreadRoute = createRoute({
     }, [missing, router])
     if (phone) return <PhoneHome />
     if (data === null) return <ProtocolNewThreadSkeleton />
-    return <NewThreadBody data={data} />
+    return <NewThreadBody path="/" data={data} />
   },
 })
 
@@ -398,6 +422,15 @@ const threadRoute = createRoute({
   },
 })
 
+// The review of the changes of a thread (review screen spec 3.1). The page
+// of the thread draws it in a slot, over the thread that stays mounted, so
+// this route has no component and the thread route has no outlet.
+const reviewRoute = createRoute({
+  getParentRoute: () => threadRoute,
+  path: "/review",
+  validateSearch: reviewSearch,
+})
+
 // Machines, Repositories and Usage open in the settings dialog (settings
 // dialog spec 5.1). Each old path opens its section over the new thread
 // page, with its query, so a bookmark or a push link still lands there.
@@ -468,11 +501,17 @@ const shellTableRoutes = [machineMovedRoute, repositoriesRoute] as const
 const phoneNewThreadRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/threads/new",
+  validateSearch: draftSearch,
   loader: newThreadLoader,
   pendingComponent: ProtocolNewThreadSkeleton,
   errorComponent: NewThreadFailed,
   component: function PhoneNewThreadRoute() {
-    return <NewThreadBody data={phoneNewThreadRoute.useLoaderData()} />
+    return (
+      <NewThreadBody
+        path="/threads/new"
+        data={phoneNewThreadRoute.useLoaderData()}
+      />
+    )
   },
 })
 // --- End of the phone home list block ---------------------------------------
@@ -599,7 +638,7 @@ const otherRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   shellRoute.addChildren([
     newThreadRoute,
-    threadRoute,
+    threadRoute.addChildren([reviewRoute]),
     boardRoute,
     machineRoute,
     usageRoute,
@@ -616,8 +655,42 @@ const routeTree = rootRoute.addChildren([
   signInRoute,
 ])
 
+/**
+ * True when `path` opens a new thread and the address is a new thread form
+ * with no words and no files. A query other than the draft is another place,
+ * such as the settings dialog over the form.
+ */
+function opensOverEmptyForm(path: string, at: HistoryLocation): boolean {
+  if (path !== newThreadPage.to && path !== newThreadPage.phoneTo) return false
+  if (at.pathname !== path) return false
+  const { draft, ...others } = Object.fromEntries(
+    new URLSearchParams(at.search),
+  )
+  if (Object.keys(others).length > 0) return false
+  // The store drops a draft when its content goes.
+  return draft === undefined || unsentStore.read(draft) === null
+}
+
+/**
+ * The history of the browser, with one entry for an empty form. New thread
+ * has a state of its own (`startFocus`), so the router pushes a second entry
+ * for the same address. After a send, Back would then open the first one.
+ */
+function appHistory() {
+  const history = createBrowserHistory()
+  const { push } = history
+  history.push = (path, state, options) => {
+    const write = opensOverEmptyForm(path, history.location)
+      ? history.replace
+      : push
+    write(path, state, options)
+  }
+  return history
+}
+
 export const router = createRouter({
   routeTree,
+  history: appHistory(),
   defaultPreload: "intent",
   // A hover preloads the data, so most screens open with no pending state.
   // When a load is slow, the skeleton shows after 150 ms and stays at least
@@ -647,16 +720,27 @@ declare module "@tanstack/history" {
      */
     noFolder?: boolean
     /**
-     * The Mac and the folder that the new thread page opens on: those of a
-     * first message that the owner took back before the Mac made its thread.
+     * "New thread in" of a project: the new thread page opens fresh, on its
+     * machine and with its folder picked. The key of the press makes a second
+     * press open it again.
      */
-    startsIn?: { runner: string; folder: string }
+    startIn?: GroupStart & { key: string }
     /**
      * The entry that the thread page opens at: the `seq` of a hit of the
-     * log search of the palette (thread protocol 5.22), and a key of the
-     * pick, so a second hit of the open thread jumps again.
+     * log search of the palette (thread protocol 5.22), its words, and a key
+     * of the pick, so a second hit of the open thread jumps again.
      */
-    openAt?: { seq: number; key: string }
+    openAt?: { seq: number; words?: string; key: string }
+    /**
+     * The entry under this one is the thread of this review
+     * (lib/review-route): the review closes with a step back.
+     */
+    reviewBelow?: boolean
+    /**
+     * The entry under this one is the file list of this review, as the phone
+     * shows it (lib/review-route): a file goes back to it.
+     */
+    reviewList?: boolean
     /** What the form of an automation starts with (routes/automation-form). */
     automationForm?: AutomationFormStart
     /**
@@ -669,10 +753,18 @@ declare module "@tanstack/history" {
   }
 }
 
+const drawDiagram = (code: string, block: React.ReactNode) => (
+  <Diagram key={code} code={code}>
+    {block}
+  </Diagram>
+)
+
 export function AppRouter() {
   return (
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <DiagramContext value={drawDiagram}>
+        <RouterProvider router={router} />
+      </DiagramContext>
     </QueryClientProvider>
   )
 }

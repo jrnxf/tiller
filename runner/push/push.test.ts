@@ -2,10 +2,14 @@
 // its door, and phones that pair through it. Only the call to the push
 // service is a fake: it notes each payload, and answers as the test says.
 import {
+  alertAnswerSchema,
   PROTOCOL_VERSION,
   pushStateSchema,
+  REMINDER_EVENT,
+  reminderAlertSchema,
   runnerPairingSchema,
 } from "@jrnxf/tiller/chat/protocol"
+import { Database } from "bun:sqlite"
 import { afterEach, expect, test } from "bun:test"
 import { createECDH, randomBytes } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -16,8 +20,9 @@ import { generateVAPIDKeys } from "web-push"
 
 import { sendPush } from "../../shared/notify/web-push"
 import { startRunner } from "../core/core"
-import { makeFakeDriver, stoppedResult } from "../drivers/fake"
+import { makeFakeDriver, stoppedResult, type FakeDriver } from "../drivers/fake"
 import { startServer } from "../server/server"
+import { STORE_FILE } from "../store/store"
 import { UnknownProvider } from "../thread/host"
 import { isPublicAddress, isPushEndpoint, makePushAgent } from "./address"
 import { startPush } from "./push"
@@ -85,7 +90,7 @@ function freePort(): number {
 }
 
 /** One data folder. Each message to a thread asks to run a tool of its text. */
-async function setup() {
+async function setup(lookMs = 50) {
   const folder = mkdtempSync(join(tmpdir(), "runner-push-"))
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
   const port = freePort()
@@ -98,6 +103,7 @@ async function setup() {
   const answers = new Map<string, PushOutcome>()
   /** True: the next start of the runner finds no agent. */
   const agent = { gone: false }
+  const drivers = new Map<string, FakeDriver>()
   /** How far the clock of the push is ahead, in ms. */
   const clock = { ahead: 0 }
 
@@ -115,20 +121,30 @@ async function setup() {
   const open = async () => {
     const core = startRunner({
       folder,
-      makeDriver: ({ provider, sink }) => {
+      makeDriver: ({ thread, provider, sink }) => {
         if (agent.gone) throw new UnknownProvider(provider)
-        return makeFakeDriver({
+        const driver = makeFakeDriver({
           sink,
           script: ({ text }) => ({
             steps:
               text === "idle" || text.includes("fail")
                 ? []
-                : [{ kind: "approval", request: ask(text) }],
-            result: text.includes("fail")
+                : text === "hold" || text === "break"
+                  ? [
+                      {
+                        kind: "event",
+                        event: { type: "step.start", step: 1, kind: "text" },
+                      },
+                      { kind: "hold" },
+                    ]
+                  : [{ kind: "approval", request: ask(text) }],
+            result: /fail|break/.test(text)
               ? { ...stoppedResult, status: "error", subtype: "broken" }
               : { ...stoppedResult, status: "success", subtype: "success" },
           }),
         })
+        drivers.set(thread, driver)
+        return driver
       },
       keepAwake: { setTurns() {}, stop() {} },
     })
@@ -137,7 +153,8 @@ async function setup() {
       core,
       name: "test mac",
       push: {
-        lookMs: 50,
+        lookMs,
+        claimMs: 200,
         retryMs: [300, 300, 300, 300],
         send,
         now: () => Date.now() + clock.ahead,
@@ -175,10 +192,17 @@ async function setup() {
     socket,
     answers,
     agent,
+    drivers,
     clock,
     core: () => live.core,
-    async restart() {
+    /** `between` changes the store while no runner has it. */
+    async restart(between?: (store: Database) => void) {
       await close()
+      if (between !== undefined) {
+        const store = new Database(join(folder, STORE_FILE))
+        between(store)
+        store.close()
+      }
       live = await open()
     },
     /** Starts a thread that asks to run `tool`. */
@@ -296,6 +320,43 @@ test("a push that waits for its next try outlives a restart", async () => {
   expect(h.sent).toEqual(["laptop: Failed"])
 })
 
+// "I came back to my computer and read the question, and then my phone buzzed
+// for it." The first try had no network.
+test("a push that waits for its next try stops when the owner reads the thread", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  h.answers.set("phone", { state: "failed", message: "offline", again: true })
+  const read = await h.thread("Read")
+  await waitFor(() => h.sent.length > 0, "the first try")
+  h.core().markSeen(read, h.core().thread(read)?.seq ?? 0)
+  h.answers.delete("phone")
+  h.sent.length = 0
+  await Bun.sleep(600)
+  expect(h.sent).toEqual([])
+})
+
+// "The runner failed under a thread while I was away, and my phone never said
+// so." The store refuses each new entry, so the failure has none, and the
+// first try had no network. The owner saw no part of the turn after their
+// own message.
+test("a push for a thread that a fault stopped goes on to its next try", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  const thread = await h.thread("hold")
+  await waitFor(() => (h.core().thread(thread)?.seq ?? 0) > 2, "the text")
+
+  h.answers.set("phone", { state: "failed", message: "offline", again: true })
+  await h.restart((store) =>
+    store.exec(
+      "CREATE TRIGGER crash BEFORE INSERT ON entries BEGIN SELECT RAISE(ABORT, 'crash'); END",
+    ),
+  )
+  await waitFor(() => h.sent.length > 0, "the first try")
+  h.answers.delete("phone")
+  await waitFor(() => h.sent.length > 1, "the next try")
+  expect(h.sent).toEqual(["phone: Failed", "phone: Failed"])
+})
+
 // "My daily report did not start for three days, and my phone said nothing."
 test("a run that cannot start pushes, also when its thread failed before", async () => {
   const h = await setup()
@@ -373,12 +434,188 @@ test("a reminder that comes again goes only to the device that missed it", async
     })
 
   h.answers.set("laptop", { state: "failed", message: "503", again: true })
-  await expect(Promise.resolve(reminder())).rejects.toThrow()
+  expect(await reminder()).toBe("again")
   h.sent.length = 0
   h.answers.delete("laptop")
   await reminder()
   await reminder()
   expect(h.sent).toEqual(["laptop: Call the bank"])
+})
+
+/**
+ * A window of the Mac app on `machine`, that reads its stream of reminders.
+ * `says` gives what became of each alert that the window may show.
+ */
+async function appWindow(
+  h: Awaited<ReturnType<typeof setup>>,
+  machine: string,
+  says: () => object | null = () => ({ state: "shown", front: false }),
+) {
+  const shown: string[] = []
+  const response = await h.socket("GET", `/v1/alerts/events?machine=${machine}`)
+  const take = async (data: string) => {
+    const { run, body } = reminderAlertSchema.parse(JSON.parse(data))
+    const report = async (said: object) =>
+      alertAnswerSchema.parse(
+        await (
+          await h.socket("POST", `/v1/alerts/${run}`, { machine, ...said })
+        ).json(),
+      )
+    if (!(await report({ state: "claim" })).show) return
+    shown.push(body)
+    const said = says()
+    if (said !== null) await report(said)
+  }
+  const read = async () => {
+    if (response.body === null) return
+    let text = ""
+    for await (const part of response.body.pipeThrough(
+      new TextDecoderStream(),
+    )) {
+      const blocks = (text + part).split("\n\n")
+      text = blocks.pop() ?? ""
+      for (const block of blocks) {
+        if (block.includes(`event: ${REMINDER_EVENT}\n`)) {
+          await take(block.replace(/^[^]*data: /, ""))
+        }
+      }
+    }
+  }
+  // The stop of the runner cuts the stream.
+  void read().catch(() => undefined)
+  return shown
+}
+
+/** Makes a reminder that is due now. Gives the read of its outcome. */
+async function dueReminder(h: Awaited<ReturnType<typeof setup>>) {
+  const { api } = h.core().clock
+  const made = await api.create({
+    kind: "reminder",
+    name: "Bank",
+    prompt: "Call the bank",
+    madeBy: { kind: "page" },
+    trigger: {
+      kind: "time",
+      rule: { type: "cron", cron: "0 9 1 1 *", timeZone: "UTC" },
+    },
+  })
+  if (!made.ok) throw new Error(made.message)
+  await api.runNow(made.value.id)
+  return async () => {
+    const history = await h.core().clock.api.history(made.value.id)
+    return history.ok ? history.value.runs[0]?.outcome : null
+  }
+}
+
+/** The pushes that went out, read once a reminder had the time to send one. */
+const ended = async (h: Awaited<ReturnType<typeof setup>>) => {
+  await Bun.sleep(300)
+  return h.sent
+}
+
+// "The Mac app was open, I have no phone, and my reminder came to nobody", and
+// "my Mac showed one reminder two times".
+test("a reminder shows once on a computer with two windows", async () => {
+  const h = await setup()
+  const shown = [
+    await appWindow(h, "mac"),
+    await appWindow(h, "mac"),
+    await appWindow(h, "laptop"),
+  ]
+  const outcome = await dueReminder(h)
+  await waitFor(() => shown.flat().length === 2, "the alert on each computer")
+  expect(await ended(h)).toEqual([])
+  expect(shown[0]?.length === 1 ? shown[1] : shown[0]).toEqual([])
+  expect(await outcome()).toBe("ran")
+})
+
+// "I read the reminder on my Mac, and then my phone buzzed for it too."
+test("a phone gets a reminder unless the owner has the app in front", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  h.sent.length = 0
+  let front = true
+  const shown = await appWindow(h, "mac", () => ({ state: "shown", front }))
+  await dueReminder(h)
+  await waitFor(() => shown.length === 1, "the first alert")
+  expect(await ended(h)).toEqual([])
+  front = false
+  const { api } = h.core().clock
+  const list = await api.list()
+  await api.runNow(list.ok ? (list.value[0]?.id ?? "") : "")
+  await waitFor(() => h.sent.length === 1, "the push")
+  // The push can go out before the stream of the window gives the alert.
+  await waitFor(() => shown.length === 2, "the second alert")
+})
+
+// "macOS blocks the alerts of tiller, and the history says that my reminder
+// was sent." Then the owner allows them.
+test("a reminder that the system refused reached nobody, until it shows", async () => {
+  const h = await setup()
+  const blocked = await appWindow(h, "mac", () => ({ state: "failed" }))
+  const outcome = await dueReminder(h)
+  await waitFor(async () => (await outcome()) === "failed", "the failure")
+  expect(blocked).toHaveLength(1)
+  expect(h.core().clock.reaches()).toBe(false)
+
+  // The runner stops while the alert shows, so it hears no end of it.
+  await h.restart()
+  const lost = await appWindow(h, "mac", () => null)
+  await waitFor(() => lost.length === 1, "the alert")
+  await h.restart()
+  expect(await outcome()).toBe("failed")
+  await appWindow(h, "mac")
+  await waitFor(async () => (await outcome()) === "ran", "the end of it")
+})
+
+// "My computer was offline, and the history said that my reminder was sent."
+test("a reminder is not sent while its only push waits for the network", async () => {
+  const h = await setup()
+  const phone = await h.phone("phone")
+  await h.phone("laptop")
+  const offline = { state: "failed", message: "offline", again: true } as const
+  h.answers.set("phone", offline)
+  h.answers.set("laptop", offline)
+  const outcome = await dueReminder(h)
+  await waitFor(async () => (await outcome()) === "failed", "the failure")
+
+  // One of the two is enough for "sent", and the other one still gets it.
+  h.answers.delete("phone")
+  h.core().clock.tellAgain()
+  await waitFor(async () => (await outcome()) === "ran", "the first push")
+  // The phone had it, also when it then turns its notifications off.
+  expect((await phone.push("DELETE")).ok).toBe(true)
+  h.sent.length = 0
+  h.core().clock.tellAgain()
+  await waitFor(() => h.sent.length > 0, "a try with no phone")
+  await ended(h)
+  expect(await outcome()).toBe("ran")
+  h.sent.length = 0
+  h.answers.delete("laptop")
+  h.core().clock.tellAgain()
+  await waitFor(() => h.sent.length > 0, "the second push")
+  expect(await ended(h)).toEqual(["laptop: Call the bank"])
+})
+
+// "I turned the notifications of my phone on again, and the reminder that
+// waited for me never came."
+test("a phone that turns its notifications on again gets the reminder that waits", async () => {
+  const h = await setup()
+  const phone = await h.phone("phone")
+  h.sent.length = 0
+  h.answers.set("phone", { state: "gone", status: 410 })
+  h.clock.ahead = 120_000
+  const outcome = await dueReminder(h)
+  await waitFor(async () => (await outcome()) === "failed", "the failure")
+  // With no subscription, no try goes out.
+  h.core().clock.tellAgain()
+  expect(await ended(h)).toHaveLength(1)
+
+  h.answers.delete("phone")
+  await phone.push("PUT", "", phone.subscription)
+  h.core().clock.tellAgain()
+  await waitFor(async () => (await outcome()) === "ran", "the push")
+  expect(h.sent).toHaveLength(2)
 })
 
 // "The runner keeps sending to a phone that removed the app."
@@ -569,6 +806,38 @@ test("an open window holds the alert back only while the owner reads it", async 
   await open("Left")
   await waitFor(() => h.sent.length > 0, "the push of the open thread")
   expect(h.sent).toEqual(["phone: Wants to run Left"])
+
+  // Bug: a turn fails, the card of its sub-agent comes in the hold, and the
+  // phone never hears of the failure.
+  const slow = await setup(1000)
+  await slow.phone("phone")
+  const failed = await slow.thread("break")
+  const state = () => slow.core().thread(failed)?.state
+  await waitFor(() => state() === "running", "the turn starts")
+  const follow = slow.core().follow(failed, null)
+  if (follow === null) throw new Error("No stream.")
+  cleanups.push(() => follow.close())
+  await slow.drivers.get(failed)?.held()
+  slow.drivers.get(failed)?.release()
+  await waitFor(() => state() === "failed", "the failure")
+  await slow.drivers.get(failed)?.task("approval")
+  await waitFor(() => state() === "waiting", "the card")
+  expect(slow.sent).toEqual([])
+  const { event } =
+    slow
+      .core()
+      .log(failed)
+      ?.findLast((entry) => entry.event.type === "approval") ?? {}
+  await slow.core().command({
+    id: crypto.randomUUID(),
+    thread: failed,
+    type: "approval.answer",
+    approval: String((event as { id?: string } | undefined)?.id),
+    answer: "approve",
+  })
+  await waitFor(() => slow.sent.length > 0, "the push of the failure")
+  await Bun.sleep(200)
+  expect(slow.sent).toEqual(["phone: Failed"])
 })
 
 // "A stolen phone makes the runner call my router."

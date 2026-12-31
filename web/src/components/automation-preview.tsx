@@ -8,6 +8,7 @@
 import { BellIcon, CalendarClockIcon, CornerDownLeftIcon } from "lucide-react"
 import * as React from "react"
 
+import { saidOf } from "@/api/automation-draft-view"
 import { EVENT_ICONS } from "@/components/automations/trigger-icon"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -76,7 +77,7 @@ export function AutomationPreview({
         <p role="status" className="sr-only">
           {preview === null
             ? "Reading the sentence"
-            : `Read: ${preview.name ?? "no name"}. ${preview.summary ?? (preview.event === null ? "No time or event was read." : "No repository was read.")}`}
+            : `Read: ${preview.name ?? "no name"}. ${saidOf(preview)}`}
         </p>
         {preview === null || state.phase !== "shown" ? (
           <PreviewSkeleton />

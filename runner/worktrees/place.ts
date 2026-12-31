@@ -6,11 +6,20 @@
 // the first turn, so the driver makes nothing (spec rule 4). A step that fails
 // then ends that turn, and `turn.retry` makes it again.
 import { REFUSAL, type Refusal } from "@jrnxf/tiller/chat/protocol"
-import { existsSync, mkdirSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs"
 import { basename, dirname, join, relative } from "node:path"
 
+import { fetchOrigin } from "../github/fetch"
+import { shellWord } from "../github/network-env"
 import { realFolder, realHome } from "../repositories/path"
-import { countLines, FETCH_LIMIT_MS, lastLine, read, run } from "./git"
+import {
+  countChanged,
+  FETCH_LIMIT_MS,
+  lastLine,
+  read,
+  run,
+  runNoFilters,
+} from "./git"
 import { lockReason, lockWorktree } from "./lock"
 
 import type { StoredWorktree } from "../store/store"
@@ -81,7 +90,7 @@ function failed(message: string): { refusal: Refusal } {
 }
 
 /** The commit that a name of `folder` names, or null. */
-function commitOf(folder: string, name: string): Promise<string | null> {
+export function commitOf(folder: string, name: string): Promise<string | null> {
   return read(folder, [
     "rev-parse",
     "--verify",
@@ -96,7 +105,7 @@ function commitOf(folder: string, name: string): Promise<string | null> {
  * fetch saw it, else `main` or `master` when one exists, else the branch of
  * the main checkout. Null on a detached head with none of those.
  */
-async function defaultBranch(main: string): Promise<string | null> {
+export async function defaultBranch(main: string): Promise<string | null> {
   const head = await read(main, [
     "symbolic-ref",
     "--quiet",
@@ -118,40 +127,22 @@ async function defaultBranch(main: string): Promise<string | null> {
  * The base of a new branch with no `base` (spec 5.12, step 2): a fetch of
  * the default branch of `origin`, with a limit of 30s, then
  * `origin/<default branch>`. With no `origin`, or when the fetch fails, the
- * local default branch, so the base is still a commit that the owner had.
+ * local default branch, so the base is still a commit that the owner had,
+ * and a thread can start offline. The log gets the reason of the failure.
  */
-async function defaultBase(main: string): Promise<string | null> {
+async function defaultBase(data: string, main: string): Promise<string | null> {
   const branch = await defaultBranch(main)
   if (branch === null) return commitOf(main, "HEAD")
-  if (await fetchBranch(main, branch)) {
-    const remote = await commitOf(main, `refs/remotes/origin/${branch}`)
-    if (remote !== null) return remote
+  const fetched = await fetchOrigin(data, main, branch, FETCH_LIMIT_MS)
+  if (fetched.kind === "fetched") return fetched.commit
+  if (fetched.kind === "failed") {
+    console.log(
+      `A new worktree of ${main} starts from the local ${branch}, which can be old: ${fetched.reason}`,
+    )
   }
   return (
     (await commitOf(main, `refs/heads/${branch}`)) ?? commitOf(main, "HEAD")
   )
-}
-
-/**
- * Fetches `branch` of `origin` into its remote ref, with a limit of 30s.
- * False with no `origin`, when the fetch fails, or when origin has no such
- * branch.
- */
-async function fetchBranch(main: string, branch: string): Promise<boolean> {
-  const origin = await read(main, ["config", "--get", "remote.origin.url"])
-  if (origin === null) return false
-  const fetched = await run(
-    main,
-    [
-      "fetch",
-      "--quiet",
-      "--no-tags",
-      "origin",
-      `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
-    ],
-    { limitMs: FETCH_LIMIT_MS },
-  )
-  return fetched.code === 0
 }
 
 /** True when a worktree of the repository has `branch` checked out. */
@@ -186,8 +177,10 @@ export async function planWorktree(input: {
   /** The text of the first message, for the name of a new branch. */
   text: string
   root: string
+  /** The data folder of the runner, for the fetch. */
+  data: string
 }): Promise<{ plan: WorktreePlan } | { refusal: Refusal }> {
-  const { folder, ask, root } = input
+  const { folder, ask, root, data } = input
   const notRepository = {
     refusal: {
       code: REFUSAL.notARepository,
@@ -230,18 +223,35 @@ export async function planWorktree(input: {
       return failed(`${branch} is checked out in another folder already.`)
     }
     // A branch that a teammate pushed since the last fetch is checked out
-    // as it is, not started again from the base.
-    await fetchBranch(main, branch)
+    // as it is, not started again from the base. With no answer of origin, a
+    // branch that is not local can be there with newer commits, or not at
+    // all: a guess would start the thread from the wrong commit.
+    const fetched = await fetchOrigin(data, main, branch, FETCH_LIMIT_MS)
+    if (fetched.kind === "failed") {
+      if ((await commitOf(main, `refs/heads/${branch}`)) === null) {
+        const cached = await commitOf(main, `refs/remotes/origin/${branch}`)
+        const wayOut =
+          cached === null
+            ? ""
+            : ` To start from the last fetched commit, run \`git branch ${shellWord(branch)} ${shellWord(`origin/${branch}`)}\` in ${main}, then try again.`
+        return failed(
+          `${branch} is not a local branch, and the runner could not look for it on origin. ${fetched.reason}${wayOut}`,
+        )
+      }
+      console.log(
+        `The branch ${branch} of ${main} was not fetched, so a worktree takes the local one: ${fetched.reason}`,
+      )
+    }
     const existing = await existingBranch(main, branch)
     if (existing !== null) {
       base = existing.commit
     } else {
-      const from = await baseOf(folder, main, ask.base)
+      const from = await baseOf(input, main)
       if ("refusal" in from) return from
       base = from.commit
     }
   } else {
-    const from = await baseOf(folder, main, ask.base)
+    const from = await baseOf(input, main)
     if ("refusal" in from) return from
     base = from.commit
     const slug = branchSlug(input.text)
@@ -285,41 +295,101 @@ export async function planWorktree(input: {
  * base.
  */
 async function baseOf(
-  folder: string,
+  {
+    folder,
+    data,
+    ask: { base },
+  }: { folder: string; data: string; ask: WorktreeAsk },
   main: string,
-  base: string | undefined,
 ): Promise<{ commit: string } | { refusal: Refusal }> {
   if (base === undefined) {
-    const commit = await defaultBase(main)
+    const commit = await defaultBase(data, main)
     return commit === null
       ? failed("The repository has no commit to start a worktree from.")
       : { commit }
   }
   const commit = base.startsWith("-") ? null : await commitOf(folder, base)
+  // The new thread page sends the full name of a ref.
+  const name = base.replace(/^refs\/(?:heads|remotes)\//, "")
   return commit === null
-    ? failed(`${base} is not a commit of this repository.`)
+    ? failed(`${name} is not a branch or a commit of this repository.`)
     : { commit }
 }
 
 /**
+ * True when `folder` is the top of a checkout of the repository of `main`.
+ * A plain folder can lie in another repository, which then answers for it, so
+ * the top counts too.
+ */
+async function isWorktreeOf(main: string, folder: string): Promise<boolean> {
+  const common = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
+  const [own, found] = await Promise.all([
+    read(main, common),
+    read(folder, [...common, "--show-toplevel"]),
+  ])
+  const [shared, top] = found?.split("\n") ?? []
+  if (own === null || shared === undefined || top === undefined) return false
+  const repository = realFolder(own)
+  return (
+    repository !== null &&
+    realFolder(shared) === repository &&
+    realFolder(top) === realFolder(folder)
+  )
+}
+
+/**
+ * Writes the files of a new worktree, with the command that `git worktree
+ * add` runs for its own checkout, and each filter driver off. The names of
+ * the drivers come from the config as the worktree reads it: an `includeIf`
+ * can hold only there. git writes the index last, so a worktree with no index
+ * is new, or a crash cut its checkout: git writes each file again. One whose
+ * files an agent deleted has an index, and stays as it is. Null when done.
+ */
+async function checkOut(folder: string): Promise<string | null> {
+  const index = await read(folder, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    "index",
+  ])
+  if (index !== null) {
+    if (existsSync(index)) return null
+    // A git that was killed leaves its lock, and the next one refuses to run.
+    rmSync(`${index}.lock`, { force: true })
+  }
+  const done = await runNoFilters(folder, [
+    "reset",
+    "--hard",
+    "--quiet",
+    "--no-recurse-submodules",
+  ])
+  return done.code === 0 ? null : lastLine(done)
+}
+
+/**
  * Makes the worktree of a row from its main checkout, when its folder does
- * not exist yet (spec 5.12, step 4). A branch that exists is checked out as
+ * not exist yet or is empty (spec 5.12, step 4). A folder with something else
+ * in it is a failure: a turn there would run outside the worktree. A branch that exists is checked out as
  * it is. A new branch starts from the base, with no upstream: its commits
  * are not ahead of the default branch until a push sets one. git makes the
- * worktree with the lock of the thread, so it never stands with none. Null
- * when the worktree is there, else the last line of git.
+ * worktree with the lock of the thread, so it never stands with none. The
+ * checkout is a step of its own and runs no filter program, so a Git LFS
+ * file stays a pointer (`checkOut`). Null when the worktree is there, else
+ * the reason.
  */
 export async function makeWorktree(
   row: Pick<StoredWorktree, "thread" | "main" | "folder" | "branch" | "base">,
   place: string,
 ): Promise<string | null> {
-  if (realFolder(row.folder) === null) {
+  const real = realFolder(row.folder)
+  if (real === null || readdirSync(real).length === 0) {
     mkdirSync(dirname(row.folder), { recursive: true, mode: 0o700 })
     const existing = await existingBranch(row.main, row.branch)
     const add = [
       "worktree",
       "add",
       "--quiet",
+      "--no-checkout",
       "--lock",
       "--reason",
       lockReason(row.thread),
@@ -332,6 +402,8 @@ export async function makeWorktree(
           : [...add, "--track", "-b", row.branch, row.folder, existing.ref]
     const done = await run(row.main, args)
     if (done.code !== 0) return lastLine(done)
+  } else if (!(await isWorktreeOf(row.main, real))) {
+    return `The folder ${row.folder} exists, and it is not a worktree of this repository. Move it away, then try again.`
   } else {
     // The folder of a make that a crash cut, or of an archive that failed
     // half way: it can stand with no lock. A failure stops no thread.
@@ -341,6 +413,15 @@ export async function makeWorktree(
         `The worktree ${row.folder} of the thread ${row.thread} has no lock: ${open}`,
       )
     }
+  }
+  // A crash can cut the make before or in the checkout, so a retry checks
+  // out too.
+  const failure = await checkOut(row.folder)
+  if (failure !== null) {
+    // As a failed checkout of `git worktree add`: the next try starts again.
+    const remove = ["worktree", "remove", "--force", "--force", row.folder]
+    await run(row.main, remove)
+    return failure
   }
   // A folder inside the repository that the branch does not hold.
   if (realFolder(place) === null) mkdirSync(place, { recursive: true })
@@ -356,7 +437,7 @@ export async function readWorktree(
   folder: string,
 ): Promise<{ changed: number; ahead: number | null } | null> {
   if (realFolder(folder) === null) return null
-  const changed = await countLines(folder, ["status", "--porcelain"])
+  const changed = await countChanged(folder)
   if (changed === null) return null
   const ahead = await read(folder, ["rev-list", "--count", "@{upstream}..HEAD"])
   return { changed, ahead: ahead === null ? null : Number(ahead) }

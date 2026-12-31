@@ -1,7 +1,6 @@
 // The list of the Automations page (automations spec 5.15): one row for each
 // automation, with its state on the right and its menu. The order and the
 // words come from `web/src/api/automation-rows.ts`.
-import { repositoryLabel } from "@jrnxf/tiller/chat/client"
 import { Link } from "@tanstack/react-router"
 import {
   BellIcon,
@@ -30,13 +29,14 @@ import {
   runOff,
   type AutomationRow,
 } from "@/api/automation-rows"
+import { timesOf } from "@/api/automation-view"
 import {
   awayWords,
   isSilent,
   type JoinedAutomations,
   type MachineAutomations,
 } from "@/api/automations"
-import { useThreadTitles } from "@/app/thread-list"
+import { usePlaceName, useThreadTitles } from "@/app/thread-list"
 import { RepoMark } from "@/components/repo-mark"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -47,7 +47,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { useMinute } from "@/hooks/use-minute"
+import { useNearClock } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
@@ -79,7 +79,7 @@ export function AutomationList({
   fresh: ReadonlySet<string>
   acts: PageActs
 }) {
-  const now = useMinute()
+  const now = useNearClock(automations.flatMap(timesOf))
   const homes = React.useMemo(
     () =>
       new Map(
@@ -115,10 +115,15 @@ export function AutomationList({
         )}
       </div>
       {away.length > 0 && (
-        <div role="status" className="mt-1 text-xs leading-4.5 text-attn">
-          {away.map((part) => (
-            <p key={part.machine.key}>{awayWords(part, now)}</p>
-          ))}
+        <div className="mt-1 text-xs leading-4.5 text-attn">
+          {away.map((part) => {
+            const { news, rest } = awayWords(part, now)
+            return (
+              <p key={part.machine.key}>
+                <span role="status">{news}</span> {rest}
+              </p>
+            )
+          })}
         </div>
       )}
       {keepers.map(({ machine, away }) => (
@@ -187,7 +192,7 @@ function Row({
   const { id, name, place, thread } = automation
   const reminder = automation.kind === "reminder"
   const quiet = state.kind === "paused" || state.kind === "ended"
-  const label = repositoryLabel(place ?? undefined)
+  const label = usePlaceName()(place)
   const titles = useThreadTitles()
   const title = reminder && thread !== null ? titles.get(thread) : undefined
   const error = acts.errors.get(id)

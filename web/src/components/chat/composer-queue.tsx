@@ -2,8 +2,10 @@
 // queued messages, the messages that a Send now cut, and the notes for an
 // answer. The host gives its actions and the label of its queue. A missing
 // action hides its button.
+import { filesOutOfText, plainLinks } from "@jrnxf/tiller/chat/protocol"
 import {
   CornerDownLeftIcon,
+  CornerDownRightIcon,
   PencilIcon,
   RotateCcwIcon,
   ScissorsIcon,
@@ -48,6 +50,10 @@ export type QueueEntry = {
   status?: React.ReactNode
   /** The host does not have the message yet, so its controls wait. */
   waiting?: boolean
+  /** The turn that runs can take the message (`steer`). */
+  steers?: boolean
+  /** The message can go back to the field (`edit`). */
+  edits?: boolean
 }
 
 /** An action on one message of the queue, by its id. */
@@ -90,7 +96,10 @@ export function ComposerQueue({
   notes = NONE,
   outgoing = null,
   sendNow,
+  steer,
+  edit,
   remove,
+  inFlow = false,
 }: {
   /** The messages that wait for their turn, in order. */
   queued: readonly QueueEntry[]
@@ -106,22 +115,38 @@ export function ComposerQueue({
    * queued message has no Send now, as no turn runs to cut.
    */
   sendNow?: QueueAction & { can: boolean }
+  /** Sends a queued message into the turn that runs. Unset: no Steer. */
+  steer?: QueueAction
+  /** Takes a queued message back to the field. Unset: no pencil. */
+  edit?: QueueAction
   /** Takes back a queued message. Unset: no remove button. */
   remove?: QueueAction
+  /**
+   * The queue takes room over the field and covers nothing: in the note dock
+   * of the review, the last lines of a file stand above it, and in a thread,
+   * the card that waits for an answer.
+   */
+  inFlow?: boolean
 }) {
   const outgoingKind = outgoing?.kind ?? null
   const firstCan = sendNow?.can === true
   const ref = useOverlayRoom()
+  // A short window: the list gives its height to what stands above the queue,
+  // down to one row of a touch screen.
+  const list = inFlow ? "max-h-[clamp(2.75rem,100dvh-26rem,10rem)]" : undefined
   return (
     <Queue
-      ref={ref}
+      ref={inFlow ? undefined : ref}
       data-slot="composer-queue"
       // The queue lies over the end of the transcript, tucked behind the
       // field. In the flow it grew the composer when a steer queued and
       // shrank it when the agent read the steer, so the whole transcript
       // jumped with no click. The muted tint lies on an opaque base, as the
       // transcript is under it now.
-      className="absolute inset-x-3 bottom-full -mb-5 rounded-t-2xl rounded-b-none border-foreground/10 bg-background bg-linear-to-b from-muted/50 to-muted/50 px-1.5 pt-1 pb-6 shadow-none"
+      className={cn(
+        "-mb-5 rounded-t-2xl rounded-b-none border-foreground/10 bg-background bg-linear-to-b from-muted/50 to-muted/50 px-1.5 pt-1 pb-6 shadow-none",
+        inFlow ? "mx-3" : "absolute inset-x-3 bottom-full",
+      )}
     >
       {(queued.length > 0 || outgoingKind === "steer") && (
         <QueueSection>
@@ -133,7 +158,7 @@ export function ComposerQueue({
             />
           </QueueSectionTrigger>
           <QueueSectionContent>
-            <QueueList>
+            <QueueList className={list}>
               {queued.map((item, i) => (
                 <QueuedSteer
                   key={item.id}
@@ -146,6 +171,18 @@ export function ComposerQueue({
                       : undefined
                   }
                   sending={sendNow?.pending === item.id}
+                  onSteer={
+                    steer !== undefined && item.steers === true
+                      ? () => steer.run(item.id)
+                      : undefined
+                  }
+                  steering={steer?.pending === item.id}
+                  onEdit={
+                    edit !== undefined && item.edits === true
+                      ? () => edit.run(item.id)
+                      : undefined
+                  }
+                  editing={edit?.pending === item.id}
                   removing={remove?.pending === item.id}
                   waiting={item.waiting === true}
                   onRemove={
@@ -174,7 +211,7 @@ export function ComposerQueue({
             />
           </QueueSectionTrigger>
           <QueueSectionContent>
-            <QueueList>
+            <QueueList className={list}>
               {held.map((item) => (
                 <QueueItem key={item.id} data-slot="held-steer">
                   <QueueItemIndicator className="border-dashed" />
@@ -228,18 +265,18 @@ export function ComposerQueue({
             />
           </QueueSectionTrigger>
           <QueueSectionContent>
-            <QueueList>
+            <QueueList className={list}>
               {/* The host keeps a note until the answer, so it has no remove
                 control. */}
               {notes.map((item) => (
                 <QueueItem key={item.id} data-slot="queued-note">
                   <QueueItemIndicator />
                   <QueueItemContent>
-                    {item.text || (
+                    {plainLinks(item.text) || (
                       <span className="text-muted-foreground">Files only</span>
                     )}
                   </QueueItemContent>
-                  {item.attachments?.map((f) => (
+                  {filesOutOfText(item.text, item.attachments).map((f) => (
                     <QueueItemFile key={f.id}>{f.name}</QueueItemFile>
                   ))}
                 </QueueItem>
@@ -388,7 +425,7 @@ function SteerText({ item }: { item: { text: string; notes?: number } }) {
   if (notes > 0) {
     return (
       <>
-        {item.text}
+        {plainLinks(item.text)}
         <span
           data-slot="queued-notes"
           className={cn("text-muted-foreground", item.text !== "" && "ml-1.5")}
@@ -398,14 +435,23 @@ function SteerText({ item }: { item: { text: string; notes?: number } }) {
       </>
     )
   }
-  if (item.text !== "") return <>{item.text}</>
+  if (item.text !== "") return <>{plainLinks(item.text)}</>
   return <span className="text-muted-foreground">Files only</span>
 }
+
+// On a touch screen, each icon takes taps in a 44px area, and the icons stand
+// 20px apart.
+const iconArea =
+  "relative aria-disabled:pointer-events-none aria-disabled:opacity-40 pointer-coarse:mx-2 pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5"
 
 function QueuedSteer({
   item,
   onSendNow,
   sending,
+  onSteer,
+  steering = false,
+  onEdit,
+  editing = false,
   onRemove,
   removing,
   waiting = false,
@@ -414,6 +460,12 @@ function QueuedSteer({
   /** Set for the first queued steer of a working run. */
   onSendNow: (() => void) | undefined
   sending: boolean
+  /** Unset: the turn that runs cannot take the message. */
+  onSteer?: (() => void) | undefined
+  steering?: boolean
+  /** Unset: the message cannot go back to the field. */
+  onEdit?: (() => void) | undefined
+  editing?: boolean
   /** Unset: the host cannot take back a message. */
   onRemove: (() => void) | undefined
   removing: boolean
@@ -423,13 +475,15 @@ function QueuedSteer({
   // After the interrupt result, the steer waits for its turn. Its button
   // has nothing more to do.
   const sent = sending || waiting || item.cut === true
+  const busy = removing || steering || editing || waiting
   return (
-    <QueueItem data-slot="queued-steer">
+    // On a touch screen the row is as high as the area of its icons.
+    <QueueItem data-slot="queued-steer" className="pointer-coarse:min-h-11">
       <QueueItemIndicator />
       <QueueItemContent>
         <SteerText item={item} />
       </QueueItemContent>
-      {item.attachments?.map((f) => (
+      {filesOutOfText(item.text, item.attachments).map((f) => (
         <QueueItemFile key={f.id}>{f.name}</QueueItemFile>
       ))}
       {item.status}
@@ -447,13 +501,41 @@ function QueuedSteer({
             Send now
           </Button>
         )}
+        {onSteer !== undefined && (
+          <Button
+            size="xs"
+            variant="outline"
+            title="Send it into the turn that runs"
+            disabled={busy}
+            onClick={onSteer}
+          >
+            {steering ? (
+              <Spinner className="size-3" />
+            ) : (
+              <CornerDownRightIcon />
+            )}
+            Steer
+          </Button>
+        )}
+        {onEdit !== undefined && (
+          <QueueItemAction
+            aria-label="Edit the queued message"
+            title="Put the message back in the field"
+            data-command="edit-queued-message"
+            aria-disabled={busy}
+            className={iconArea}
+            onClick={busy ? undefined : onEdit}
+          >
+            <PencilIcon />
+          </QueueItemAction>
+        )}
         {onRemove !== undefined && (
           <QueueItemAction
             aria-label="Remove the queued message"
             title="Remove the queued message"
-            aria-disabled={removing || waiting}
-            className="aria-disabled:pointer-events-none aria-disabled:opacity-40"
-            onClick={removing || waiting ? undefined : onRemove}
+            aria-disabled={busy}
+            className={iconArea}
+            onClick={busy ? undefined : onRemove}
           >
             <XIcon />
           </QueueItemAction>

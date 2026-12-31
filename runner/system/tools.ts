@@ -254,6 +254,17 @@ function shebang(file: string): string | null {
 }
 
 /**
+ * How the owner starts this copy of a program in a terminal: its name when the
+ * PATH finds the same file, else its path. Another copy can work where this
+ * one fails.
+ */
+export function terminalCommand(name: string, file: string): string {
+  const first = Bun.which(name, { PATH: process.env.PATH ?? "" })
+  if (first !== null && real(first) === real(file)) return name
+  return /^[\w./-]+$/.test(file) ? file : `'${file.replaceAll("'", `'\\''`)}'`
+}
+
+/**
  * The command that runs `file`, the real path of a program that the owner
  * installs. The caller checks that its folder is trusted (`findOwnerTool`,
  * `trustedFile`). A script that starts with `#!` names its interpreter, and

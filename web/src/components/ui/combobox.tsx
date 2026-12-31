@@ -11,6 +11,13 @@ import type React from "react"
 
 export const Combobox: typeof ComboboxPrimitive.Root = ComboboxPrimitive.Root
 
+/**
+ * For `autoHighlight`: a row is on as soon as the list opens, the picked one
+ * or else the first. The type of Base UI allows this value only on the
+ * Autocomplete, but both have the same root, and it takes the value.
+ */
+export const HIGHLIGHT_ON_OPEN = "always" as unknown as boolean
+
 // As the Autocomplete input: the base-nova Input is a single element, so the
 // padding for the trigger sits on the field.
 export function ComboboxInput({
@@ -81,8 +88,10 @@ export function ComboboxPopup({
   side = "bottom",
   sideOffset = 4,
   align = "start",
+  anchor,
   ...props
 }: ComboboxPrimitive.Popup.Props & {
+  anchor?: ComboboxPrimitive.Positioner.Props["anchor"]
   align?: ComboboxPrimitive.Positioner.Props["align"]
   sideOffset?: ComboboxPrimitive.Positioner.Props["sideOffset"]
   side?: ComboboxPrimitive.Positioner.Props["side"]
@@ -90,6 +99,7 @@ export function ComboboxPopup({
   return (
     <ComboboxPrimitive.Portal>
       <ComboboxPrimitive.Positioner
+        anchor={anchor}
         align={align}
         className="z-50 select-none"
         data-slot="combobox-positioner"

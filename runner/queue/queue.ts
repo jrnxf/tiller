@@ -18,7 +18,12 @@ import {
   type TurnSetup,
 } from "@jrnxf/tiller/chat/protocol"
 
-import { agentText, promptTitle, referenceBlock } from "../tools/references"
+import {
+  agentText,
+  namedFiles,
+  promptTitle,
+  referenceBlock,
+} from "../tools/references"
 import { QUEUE_MAX_BYTES, queueFits } from "./size"
 import { QUEUE_REFUSAL, StartRefused } from "./types"
 
@@ -111,6 +116,11 @@ const queueFull: Refusal = {
   message: `The queue of this thread is full: at most ${QUEUE_MAX_BYTES / 1024 / 1024} MB of messages can wait. Send it again when a waiting message starts, or remove one from the queue.`,
 }
 
+const queuedUnknown: Refusal = {
+  code: REFUSAL.queuedUnknown,
+  message: "The message is no longer in the queue.",
+}
+
 /** True for the owner's words: no `from`, or a device of the owner. */
 function ownerOf(from: MessageFrom | undefined): boolean {
   return from === undefined || isDeviceFrom(from)
@@ -176,8 +186,10 @@ function partsOf({
 /** The driver as the queue uses it. The thread host ends the tasks. */
 export type QueueDriver = Omit<
   Driver,
-  "endTasks" | "stopTask" | "optionsChanged" | "start"
+  "endTasks" | "stopTask" | "optionsChanged" | "start" | "stop"
 > & {
+  /** As `stop` of the driver, with the `unread` of the outcome. */
+  stop(turn: string): Promise<readonly string[]>
   /** The host applies the options of the setup, and the driver its session. */
   start(
     turn: string,
@@ -235,6 +247,9 @@ export function makeQueue(options: {
     setup: setupOf(queued),
     ...(queued.from === undefined ? {} : { from: queued.from }),
   }))
+  // The steers of the turn that runs, by draft id, so one that the agent
+  // never reads goes back to the queue.
+  let steers = new Map<string, Waiting>()
   let last: Promise<unknown> = Promise.resolve()
 
   // One call at a time, in the order of the calls (rule 2). A call that
@@ -274,6 +289,7 @@ export function makeQueue(options: {
    * starts with its heading. A resume goes on in the same session, which
    * holds it, and such a message never steers (see `message.send` below).
    * Its own lines that read as a line of the runner are escaped.
+   * A file link reads as the name of its file.
    * A block for each thread link follows the text (spec 5.10). The log
    * keeps the text as sent.
    */
@@ -282,9 +298,10 @@ export function makeQueue(options: {
     // A message from a device of the owner is the owner's words: no heading,
     // and no escape.
     const from = ownerOf(sender) ? undefined : sender
+    const words = namedFiles(draft.text)
     const parts = [
       ...(from === undefined ? [] : [fromHeading(from, titleOf)]),
-      from === undefined ? draft.text : agentText(draft.text),
+      from === undefined ? words : agentText(words),
       ...(titleOf === undefined ? [] : [referenceBlock(draft.text, titleOf)]),
     ].filter((part) => part !== "")
     const text = parts.join("\n\n")
@@ -353,6 +370,37 @@ export function makeQueue(options: {
     waiting = []
   }
 
+  /** Sends a message into the turn that runs. A rejection changes nothing. */
+  async function steer(doing: Doing, running: string, message: Waiting) {
+    const { draft, command, from } = message
+    const sent = forDriver(draft, undefined)
+    await request(doing, () => options.driver.steer(running, sent))
+    steers.set(draft.id, message)
+    waiting = waiting.filter((w) => w !== message)
+    write(
+      doing,
+      running,
+      {
+        type: "steer",
+        id: draft.id,
+        text: draft.text,
+        ...partsOf(draft),
+        // The device of the owner. No other sender steers.
+        ...(from === undefined ? {} : { from }),
+        command,
+      },
+      true,
+    )
+  }
+
+  /** The steers with these ids go first in the queue, in their order. */
+  function giveBack(unread: readonly string[]): string[] {
+    const back = unread.flatMap((id) => steers.get(id) ?? [])
+    steers = new Map()
+    waiting = [...back, ...waiting]
+    return back.map((message) => message.draft.id)
+  }
+
   /**
    * Stops the turn that runs. `cause` goes on the `run.cancel` (protocol
    * spec 5.19): `stop` for a `turn.cancel`, from the owner or from a tool of
@@ -364,9 +412,16 @@ export function makeQueue(options: {
     cause: RunCancelCause,
     first?: Waiting,
   ) {
-    await request(doing, () => options.driver.stop(running))
+    let unread: readonly string[] = []
+    await request(doing, async () => {
+      unread = await options.driver.stop(running)
+    })
     turn = null
+    const dropped = giveBack(unread)
     if (first) waiting = [first, ...waiting]
+    for (const id of dropped) {
+      write(doing, running, { type: "steer.drop", id }, false)
+    }
     write(
       doing,
       running,
@@ -389,9 +444,8 @@ export function makeQueue(options: {
           setup: setupOf(command),
           ...(command.from === undefined ? {} : { from: command.from }),
         }
-        // A steer has no `from` in the log, so a message of an agent or of
-        // the runner never steers: it waits as `auto` does, and reads as
-        // a notice when its turn starts. A message from a device of the
+        // A message of an agent or of the runner never steers: it waits as
+        // `auto` does, and reads as a notice when its turn starts. A message from a device of the
         // owner steers, as the owner's words do. A message with its own
         // session or options never steers: it needs a turn of its own.
         const own =
@@ -426,18 +480,15 @@ export function makeQueue(options: {
           return
         }
         if (how === "steer") {
-          const running = turn
-          const sent = forDriver(command.draft, undefined)
-          await request(doing, () => options.driver.steer(running, sent))
-          const { draft } = command
-          const event: QueueEvent = {
-            type: "steer",
-            id: draft.id,
-            text: draft.text,
-            ...partsOf(draft),
-            command: command.id,
+          try {
+            await steer(doing, turn, message)
+          } catch (thrown) {
+            if (!(thrown instanceof DriverFailed)) throw thrown
+            // The turn ends right now, or the agent takes no message in it.
+            // The message waits for the next turn, so it is not lost.
+            if (!hasRoom(message, waiting)) return queueFull
+            waiting = [...waiting, message]
           }
-          write(doing, running, event, true)
           return
         }
         // While paused, the message stays in the queue after the stop.
@@ -450,12 +501,41 @@ export function makeQueue(options: {
         await start(doing, message, false)
         return
       }
+      case "queue.steer": {
+        const message = waiting.find((w) => w.command === command.queued)
+        if (message === undefined) return queuedUnknown
+        if (turn === null) {
+          return {
+            code: REFUSAL.turnEnded,
+            message:
+              "No turn runs, so the message waits for a turn of its own.",
+          }
+        }
+        const { session, options: own } = message.setup
+        if (
+          !ownerOf(message.from) ||
+          session !== undefined ||
+          own !== undefined
+        ) {
+          return {
+            code: QUEUE_REFUSAL.ownTurn,
+            message: "The message needs a turn of its own.",
+          }
+        }
+        try {
+          await steer(doing, turn, message)
+        } catch (thrown) {
+          if (!(thrown instanceof DriverFailed)) throw thrown
+          return {
+            code: QUEUE_REFUSAL.agentFailed,
+            message: "The agent did not take the message. It stays queued.",
+          }
+        }
+        return
+      }
       case "queue.remove": {
         if (!waiting.some((w) => w.command === command.queued)) {
-          return {
-            code: REFUSAL.queuedUnknown,
-            message: "The message is no longer in the queue.",
-          }
+          return queuedUnknown
         }
         waiting = waiting.filter((w) => w.command !== command.queued)
         return
@@ -536,10 +616,11 @@ export function makeQueue(options: {
         kept.set(command.id, { command, receipt })
         return { receipt, entries: doing.entries, state: state(), ...error }
       }),
-    ended: (ended) =>
+    ended: (ended, unread = []) =>
       serial(async (): Promise<Step> => {
         if (ended !== turn) return { entries: [], state: state() }
         turn = null
+        giveBack(unread)
         return next()
       }),
     release: () =>
@@ -568,7 +649,7 @@ export function makeQueue(options: {
         )
         return { entries: doing.entries, state: state() }
       }),
-    task: (id, from) =>
+    task: (id, from, origin) =>
       serial(async () => {
         const doing: Doing = { entries: [], called: false }
         // A turn of the queue ran first: the driver gives the steps of its
@@ -578,7 +659,7 @@ export function makeQueue(options: {
         write(
           doing,
           id,
-          { type: "run.start", ...from, resumed: false, origin: "task" },
+          { type: "run.start", ...from, resumed: false, origin },
           false,
         )
         return { entries: doing.entries, state: state(), taken: true }

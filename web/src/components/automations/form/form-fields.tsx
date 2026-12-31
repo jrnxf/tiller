@@ -1,4 +1,10 @@
-import { modeName, placeOf, repositoryLabel } from "@jrnxf/tiller/chat/client"
+import {
+  modelLabelOf,
+  modelNameIn,
+  modelRows,
+  modeName,
+  placeOf,
+} from "@jrnxf/tiller/chat/client"
 import {
   effortOption,
   rankedModesOf,
@@ -185,10 +191,10 @@ const ITEM = "max-md:min-h-11 pointer-coarse:min-h-11"
 const NO_PLACE = ""
 
 function PlaceControl() {
-  const { values, change, places } = useForm()
+  const { values, change, places, names } = useForm()
   const { place } = values
   const folder = place?.folder ?? NO_PLACE
-  const label = repositoryLabel(place ?? undefined)
+  const label = names.place(place)
   const hints = React.useMemo(() => clashHints(places), [places])
   const listed = places.some((one) => one.folder === folder)
   return (
@@ -348,16 +354,24 @@ function ModelControl() {
                   ? each.label
                   : `${each.label}. ${each.reason ?? "It is not ready."}`}
               </SelectLabel>
-              {each.models.map((one) => (
-                <SelectItem
-                  key={one.value}
-                  value={modelKey(each.id, one.value)}
-                  disabled={!each.ready}
-                  className={ITEM}
-                >
-                  {one.label}
-                </SelectItem>
-              ))}
+              {modelRows(each.models, provider === each.id ? model : "").map(
+                (one) => (
+                  <SelectItem
+                    key={one.value}
+                    value={modelKey(each.id, one.value)}
+                    disabled={!each.ready}
+                    className={ITEM}
+                  >
+                    {one.label}
+                    {/* The mark of the model menu of the composer. */}
+                    {one.value === "" && one.label !== "Default" && (
+                      <span className="ml-auto self-center pl-2 text-xs text-muted-foreground">
+                        default
+                      </span>
+                    )}
+                  </SelectItem>
+                ),
+              )}
             </SelectGroup>
           ))}
         </SelectContent>
@@ -407,7 +421,11 @@ function shortModel(
   providers: FormView["providers"],
 ): string {
   const words = modelWords(providers, provider, model)
-  return model === "" ? words.replace(/^the d/, "D") : words
+  if (model !== "") return words
+  // The list names the default when the runner knows it, so the pick does too.
+  const rows = providers.find(({ id }) => id === provider)?.models ?? []
+  const name = modelNameIn(rows, "")
+  return name === modelLabelOf("") ? words.replace(/^the d/, "D") : name
 }
 
 function ResultControl() {
@@ -483,7 +501,7 @@ function wideHint({ values, settings }: FormView): string | null {
   const { provider } = values.model
   const wide = (rankedModesOf(provider) ?? [])
     .filter((mode) => isTooWide(provider, mode, settings))
-    .map(modeName)
+    .map((mode) => modeName(mode))
   if (wide.length === 0) return null
   const [last] = wide.slice(-1)
   const names =
@@ -611,8 +629,8 @@ export const GROUPS: readonly GroupDef[] = [
               ? "The run works in no repository."
               : `${lostWords(lostPlace, names.runner(values.runner))}, so the run works in no repository.`
             : "The run opens this folder on the run place.",
-        value: ({ values }) =>
-          repositoryLabel(values.place ?? undefined) ?? "No repository",
+        value: ({ values, names }) =>
+          names.place(values.place) ?? "No repository",
         Control: PlaceControl,
         shows: isRun,
       },
@@ -624,7 +642,7 @@ export const GROUPS: readonly GroupDef[] = [
             ? "A run waits while its machine sleeps, and starts late."
             : onEvent(view)
               ? "It reads GitHub with its own gh sign-in. No model runs."
-              : "A push waits while its machine sleeps, and comes late.",
+              : "An alert waits while its machine sleeps, and comes late.",
         value: ({ values, names }) =>
           values.runner === null ? "Not set" : names.runner(values.runner),
         Control: RunnerControl,
@@ -666,7 +684,7 @@ export const GROUPS: readonly GroupDef[] = [
       {
         field: "quiet",
         title: () => "Stay quiet when a run has nothing to report",
-        hint: () => "A quiet run sends no push and leaves no unread mark.",
+        hint: () => "A quiet run sends no alert and leaves no unread mark.",
         value: ({ values }) => (values.quiet ? "On" : "Off"),
         Control: QuietControl,
         inline: true,
