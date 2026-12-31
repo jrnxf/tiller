@@ -977,7 +977,11 @@ export function ThreadComposer({
   const [opensHanded] = React.useState(() => handedMessageOf(threadId) !== null)
   const focusHanded = React.useEffectEvent(() => {
     // On a phone the focus opens the keyboard over the thread.
-    if (opensHanded && !phone) focusEditor()
+    if (!opensHanded || phone) return
+    // A review over the app that leaves in this step gives the app back only
+    // after it, and a box out of use takes no focus.
+    if (field.current?.closest("[inert]")) requestAnimationFrame(focusEditor)
+    else focusEditor()
   })
   React.useLayoutEffect(() => {
     takeHanded()
