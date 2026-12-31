@@ -44,6 +44,7 @@ import {
   decisionOf,
   declineLines,
   declines,
+  defaultIdleMs,
   NO_NOTE_LINE,
   noteSteer,
   questionPlan,
@@ -81,7 +82,6 @@ import type { z } from "zod"
 import type { AgentLimits } from "../../limits"
 import type { ThreadSettings } from "../../thread/host"
 
-const defaultIdleMs = 120_000
 const defaultStopGraceMs = 5_000
 const defaultStartupMs = 60_000
 /** The longest time for the leftovers of a turn when Codex must end too. */

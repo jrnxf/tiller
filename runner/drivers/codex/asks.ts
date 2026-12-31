@@ -2,6 +2,7 @@
 // (more drivers spec, section 5.5). The shapes come from
 // `codex app-server generate-ts`, Codex CLI 0.167.1. Each answer that the
 // owner did not give is a decline or a cancel, never an accept.
+import { formatDuration } from "@jrnxf/tiller/chat/client/duration"
 import { questionItemsSchema } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
@@ -60,20 +61,22 @@ export function approvalOptions(session: string | null): ApprovalOption[] {
   ]
 }
 
+/** How long the driver keeps the Codex process after the last turn. */
+export const defaultIdleMs = 120_000
+const IDLE = formatDuration(defaultIdleMs / 1000)
+
 /**
  * When "Always allow" of a command ends. Codex keeps the grant in its
- * process, and the driver ends that process 2m after the last turn. A new
- * session, a turn with other tools and a stop that hangs end it before that.
+ * process, and the driver ends that process some time after the last turn. A
+ * new session, a turn with other tools and a stop that hangs end it before
+ * that.
  */
-export const GRANT_ENDS =
-  "Always allow ends 2m after the last turn of this thread, or sooner if Codex or the runner restarts."
+export const GRANT_ENDS = `Always allow ends ${IDLE} after the last turn of this thread, or sooner if Codex or the runner restarts.`
 
-// Codex keeps a session grant in its process, and the driver keeps that
-// process 2m after the last turn (driver.ts). The line is a fact of the
-// card, not a line of the effect: the effect box scrolls, and a long
-// command would hide the line below its fold.
-export const SESSION_LINE =
-  "A session grant lasts until the Codex process ends (2m after the last turn, or a runner restart), across turns."
+// The same end for the other cards. The line is a fact of the card, not a
+// line of the effect: the effect box scrolls, and a long command would hide
+// the line below its fold.
+export const SESSION_LINE = `A session grant lasts until the Codex process ends (${IDLE} after the last turn, or a runner restart), across turns.`
 
 const decisions: Partial<Record<string, Decision>> = {
   accept: "accept",
