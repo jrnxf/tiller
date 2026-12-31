@@ -1,10 +1,11 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router"
 import { useEffect } from "react"
-import { AppState, useColorScheme } from "react-native"
+import { Alert, AppState, useColorScheme } from "react-native"
 import { GestureHandlerRootView } from "react-native-gesture-handler"
 import { KeyboardProvider } from "react-native-keyboard-controller"
 
 import { machines, threads } from "../machines"
+import { outboxLoss } from "../machines/device"
 import { font } from "../ui/text"
 import { color } from "../ui/theme"
 
@@ -29,8 +30,29 @@ function useFollow() {
   }, [])
 }
 
+/** A message that waited can be gone, and only the owner knows its words. */
+function useOutboxLoss() {
+  useEffect(() => {
+    const tell = () => {
+      if (AppState.currentState !== "active" || !outboxLoss.take()) return
+      Alert.alert(
+        "Messages that waited can be lost",
+        "The file that kept them on this phone was damaged. Look in your threads, and send again what is not there.",
+      )
+    }
+    tell()
+    const stop = outboxLoss.subscribe(tell)
+    const listener = AppState.addEventListener("change", tell)
+    return () => {
+      stop()
+      listener.remove()
+    }
+  }, [])
+}
+
 export default function Layout() {
   useFollow()
+  useOutboxLoss()
   // The native bars take light or dark from this theme. The colors of the app
   // come from ui/theme.ts.
   const theme = useColorScheme() === "dark" ? DarkTheme : DefaultTheme

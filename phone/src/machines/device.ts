@@ -12,6 +12,27 @@ const SAVED = "saved.db"
 // The connections are ours alone: a delete must know that each one is closed.
 const own = { useNewConnection: true }
 
+const lossListeners = new Set<() => void>()
+let isLost = false
+
+/**
+ * The file of the outbox was damaged, and no one can read what waited in it.
+ * The first look at the file comes before the first screen, so this keeps the
+ * news until a screen takes it.
+ */
+export const outboxLoss = {
+  /** True one time after each loss. */
+  take(): boolean {
+    const was = isLost
+    isLost = false
+    return was
+  },
+  subscribe(listener: () => void) {
+    lossListeners.add(listener)
+    return () => lossListeners.delete(listener)
+  },
+}
+
 /** The one device of the app. The machines share its files and its locks. */
 export const phoneDevice = sqliteDevice({
   openOutbox() {
@@ -24,6 +45,10 @@ export const phoneDevice = sqliteDevice({
     }
   },
   removeOutbox: () => files.remove(OUTBOX),
+  onOutboxLost() {
+    isLost = true
+    for (const listener of lossListeners) listener()
+  },
   async openSaved() {
     const db = await openDatabaseAsync(SAVED, own, files.folder())
     return {

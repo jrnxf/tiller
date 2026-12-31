@@ -925,4 +925,6 @@ test("a damaged file kept each later message from the disk", async () => {
   await next.ready
   expect(idOf(next.snapshot().rows, "keep me")).not.toBe("")
   next.close()
+  // The owner hears one time that older messages can be lost.
+  expect(phone.lost).toBe(1)
 })

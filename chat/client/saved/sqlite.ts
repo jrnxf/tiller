@@ -51,6 +51,8 @@ export type SqliteDeviceOptions = {
   openOutbox(): SqlDatabase
   /** Deletes the file of the outbox, with its `-wal` and `-shm` files. */
   removeOutbox(): void
+  /** The file of the outbox was damaged and is gone, with what waited in it. */
+  onOutboxLost(): void
   openSaved(): Later<LaterSqlDatabase>
   /** Deletes the file of the saved copy, with its `-wal` and `-shm` files. */
   removeSaved(): Later<void>
@@ -157,7 +159,11 @@ const isDamaged = (error: unknown) =>
     error.message.includes("database disk image is malformed"))
 
 /** The outbox file: its rows, and the store beside them. */
-function outboxOf({ openOutbox, removeOutbox }: SqliteDeviceOptions): {
+function outboxOf({
+  openOutbox,
+  removeOutbox,
+  onOutboxLost,
+}: SqliteDeviceOptions): {
   database: OutboxDatabase
   beside: StoragePort
 } {
@@ -204,7 +210,10 @@ function outboxOf({ openOutbox, removeOutbox }: SqliteDeviceOptions): {
     } catch (error) {
       if (held !== null) close(held)
       held = null
-      if (isDamaged(error)) removeOutbox()
+      if (isDamaged(error)) {
+        removeOutbox()
+        onOutboxLost()
+      }
       throw error
     }
   }

@@ -39,6 +39,7 @@ Tasks 5 and 6.
 - An approval, an answer and a stop never enter the outbox. With no connection each one says what did not happen.
 - A sign-in end and a Remove clear the copy and the outbox of that machine only, and empty the write-ahead log. A new pairing first clears what the address still has, and does not go on when that fails.
 - A Remove that cannot delete all of it says so, and the machine stays in the list with no credential. The next start, or a second Remove, tries again.
+- A damaged outbox file is deleted, because no one can read it. One alert says that messages that waited can be lost.
 - The agents and projects of each machine are kept too, so a new thread can wait after a start of the app with no connection.
 
 ## Left

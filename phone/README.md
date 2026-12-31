@@ -40,7 +40,7 @@ The runner also takes `away`, `back`, `devices`, `forget` and `quit`. Use `--nam
 - `modules/tiller-network` gives the app a cache with no disk. Without it, an attachment stays on the phone after the owner removes its machine.
 - An agent wrote the text of a thread, so do not trust it. Open its links with `src/thread/links.ts` only. A web view that shows its content gets no network, no credential and no `onMessage`.
 - `metro.config.js` copies Mermaid to `src/thread/generated/`. Git ignores that folder.
-- The saved copy and the outbox have one database file each, so a clear of the copy never loses a message. `src/machines/device.ts` opens both for the whole app, and `src/machines/copies.ts` gives each machine its part.
+- The saved copy and the outbox have one database file each, so a clear of the copy never loses a message. `src/machines/device.ts` opens both for the whole app, and `src/machines/copies.ts` gives each machine its part. A damaged file is deleted, and for the outbox the app says so.
 - `modules/tiller-files` gives the folder of both files. It is protected until the first unlock and stays out of the iCloud backup. It also deletes a file with its `-wal` and `-shm`, which `expo-sqlite` does not do for a damaged file.
 - A message and a new thread go through the outbox of their machine. An approval, an answer to a question and a stop never do: with no connection they fail, and the app says so.
 - Judge a scroll in a Release build only. More than half of the work of a Debug build is React's own checks.
