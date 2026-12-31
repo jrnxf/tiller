@@ -5,6 +5,7 @@ import {
   appleKeyStateSchema,
   PROTOCOL_VERSION,
   pushStateSchema,
+  runnerCountsSchema,
   runnerPairingSchema,
 } from "@jrnxf/tiller/chat/protocol"
 import { afterEach, expect, spyOn, test } from "bun:test"
@@ -133,7 +134,10 @@ function freePort(): number {
 const WORK = "work on secret-branch"
 
 /** A runner with a push key and one phone. A thread asks to run its text. */
-async function setup(liveTimes?: Partial<LiveTimes>) {
+async function setup(
+  liveTimes?: Partial<LiveTimes>,
+  retryMs: readonly number[] = [10],
+) {
   const time = { ahead: 0 }
   const apple = await startApple()
   const folder = mkdtempSync(join(tmpdir(), "runner-apple-"))
@@ -176,7 +180,7 @@ async function setup(liveTimes?: Partial<LiveTimes>) {
       core,
       name: "test mac",
       push: {
-        retryMs: [10],
+        retryMs,
         now: () => Date.now() + time.ahead,
         liveTimes,
         appleHosts: { sandbox: apple.host, production: "http://127.0.0.1:1" },
@@ -245,6 +249,7 @@ async function setup(liveTimes?: Partial<LiveTimes>) {
     const id = core.access.devices().find((row) => !known.has(row.id))?.id ?? ""
     return {
       id,
+      counts: () => call("GET", "/v1/counts", undefined, { cookie }),
       push: async (method: string, body?: unknown, path = "") =>
         pushStateSchema.parse(
           await (
@@ -289,6 +294,7 @@ async function setup(liveTimes?: Partial<LiveTimes>) {
   return {
     core,
     phone,
+    stranger: () => call("GET", "/v1/counts"),
     pairPhone,
     time,
     /** Deletes each thread, so nothing works and nothing waits. */
@@ -583,7 +589,8 @@ async function begin(
 }
 
 // Bugs: the Lock Screen says that nothing needs me while a thread waits, the
-// activity stays there after the last thread, and Apple reads a title of mine.
+// activity stays there after the last thread, Apple reads a title of mine, and
+// the widget says other numbers than the Lock Screen.
 test("the activity follows the counts, and Apple reads no text of a thread", async () => {
   const h = await setup(SOON)
   const activity = await begin(h, h.phone)
@@ -595,6 +602,14 @@ test("the activity follows the counts, and Apple reads no text of a thread", asy
   await h.ask(WORK)
   await comes("update 1 need, 2 work, priority 5")
   const more = livePushes(h).at(-1)
+  const counts = runnerCountsSchema.parse(await (await h.phone.counts()).json())
+  expect(counts).toEqual({
+    needsYou: 1,
+    working: 2,
+    thread: asks,
+    at: expect.any(Number) as number,
+  })
+  expect((await h.stranger()).status).toBe(401)
   await h.rest()
   await comes("end 0 need, 0 work, priority 10")
 
@@ -648,6 +663,52 @@ test("a restart goes on with the activity that is open", async () => {
     "start 0 need, 1 work, priority 10",
     "update 0 need, 2 work, priority 5",
   ])
+})
+
+// Bug: the answer of Apple is lost after my phone got the activity, and the Lock
+// Screen shows a second one.
+test("a start whose answer is lost is not sent again", async () => {
+  const h = await setup(SOON)
+  const gate = Promise.withResolvers<void>()
+  cleanups.push(() => gate.resolve())
+  h.apple.gate = gate.promise
+  const activity = await begin(h, h.phone)
+  h.apple.gate = Promise.resolve()
+  h.apple.sessions.at(-1)?.destroy()
+  await h.ask(WORK)
+  await waitFor(() => livePushes(h).length === 2, "the next push")
+  expect(linesOf(h).at(-1)).toBe("update 0 need, 2 work, priority 5")
+  expect(await openOf(h.phone)).toBe(activity)
+})
+
+// Bug: the disk is full, and the runner sends one update to Apple 600 times a
+// second.
+test("a push that the store cannot write waits before it goes again", async () => {
+  const h = await setup(SOON, [60_000])
+  await begin(h, h.phone)
+  const tell = spyOn(h.core.live, "tell").mockImplementation(() => {
+    throw new Error("disk full")
+  })
+  cleanups.push(() => tell.mockRestore())
+  await h.ask(WORK)
+  await waitFor(() => livePushes(h).length === 2, "the update")
+  await Bun.sleep(100)
+  expect(livePushes(h)).toHaveLength(2)
+})
+
+// Bug: the clock of the Mac was 2h ahead and is right again. The work ends, and
+// the Lock Screen says "1 working" for 2h more.
+test("a clock that went back does not hold the end", async () => {
+  const h = await setup({ ...SOON, restMs: 300 })
+  h.time.ahead = 2 * 60 * 60 * 1000
+  await begin(h, h.phone)
+  await h.rest()
+  // It rests by the wrong clock now.
+  await Bun.sleep(100)
+  h.time.ahead = 0
+  await waitFor(() => linesOf(h).at(-1)?.startsWith("end") === true, "the end")
+  const [start, end] = livePushes(h)
+  expect(end?.aps.timestamp).toBeGreaterThan(start?.aps.timestamp ?? Infinity)
 })
 
 // Bug: Apple answers about an old token, and the counts of my phone stand still.

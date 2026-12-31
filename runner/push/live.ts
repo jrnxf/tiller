@@ -23,6 +23,7 @@ import {
   buildLivePayload,
   LIVE_STALE_MS,
   LIVE_TOPIC_SUFFIX,
+  liveStateOf,
 } from "../../shared/notify/live-push"
 
 import type { LiveStart, PushState } from "@jrnxf/tiller/chat/protocol"
@@ -42,6 +43,13 @@ const APPLE_LIFE_MS = 8 * HOUR
  * end of Apple would leave the old one on the Lock Screen for 4h more.
  */
 const LIFE_MS = APPLE_LIFE_MS - 10 * MINUTE
+
+/**
+ * How long Apple keeps a push for a phone that it cannot reach. Old counts are
+ * no news. A start is: the runner sends no second one, so the phone would show
+ * nothing for the rest of the work. An end is, for as long as iOS can show it.
+ */
+const KEEP_MS = { start: LIFE_MS, update: LIVE_STALE_MS, end: 12 * HOUR }
 
 export type LiveTimes = {
   /** Changes that come this close together go out as one. */
@@ -102,12 +110,19 @@ const isOpen = (row: LiveRow): row is Open =>
 const isRest = ({ needsYou, working }: PhoneCounts) =>
   needsYou.length === 0 && working === 0
 
+/** A clock that went back must not hold a push, so a later time counts as none. */
+const since = (time: number | null | undefined, at: number) =>
+  time == null || time > at ? 0 : time
+
 /** True when the phone shows the same for both. */
 const isSame = (a: PhoneCounts | null, b: PhoneCounts) =>
   a !== null &&
   a.working === b.working &&
   a.needsYou.length === b.needsYou.length &&
   a.needsYou[0] === b.needsYou[0]
+
+const textOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error)
 
 const whereOf = ({ device, environment }: LiveRow) =>
   `device ${device}, Apple ${environment}`
@@ -126,12 +141,12 @@ export function startLive(deps: LiveDeps): Live {
   const busy = new Set<string>()
   const failures = new Map<
     string,
-    { message: string; tries: number; until: number }
+    { message: string; tries: number; at: number; wait: number }
   >()
   /** The last push of each phone with priority 10. */
   const urgentAt = new Map<string, number>()
-  /** The newest time in a payload, in seconds. */
-  let stamp = 0
+  /** The time in the last payload of each phone, in seconds. */
+  const stamps = new Map<string, number>()
   /** The rows as last read. A removal of the device takes the row first. */
   let last = new Map<string, LiveRow>()
   const leaves = new Map<string, () => void>()
@@ -170,7 +185,7 @@ export function startLive(deps: LiveDeps): Live {
         checkAll()
       } catch (error) {
         console.error(
-          `The check of the Live Activities failed: ${error instanceof Error ? error.message : String(error)}`,
+          `The check of the Live Activities failed: ${textOf(error)}`,
         )
         plan(times.repeatMs)
       }
@@ -179,26 +194,32 @@ export function startLive(deps: LiveDeps): Live {
     timer = { at, stop: () => clearTimeout(handle) }
   }
 
-  /** One push. iOS drops one that is not newer, so the time always goes up. */
+  /**
+   * One push. iOS drops one that is not newer than the last of its activity, so
+   * the time goes up, also when the clock went back.
+   */
   function push(
     row: LiveRow,
     what:
       | { event: "start"; activity: string }
       | { event: "update" | "end"; token: string },
-    { needsYou, working }: PhoneCounts,
+    counts: PhoneCounts,
     priority: 5 | 10,
   ): Promise<AppleOutcome> {
     const at = now()
-    stamp = Math.max(Math.floor(at / 1000), stamp + 1)
-    const [thread] = needsYou
+    const seconds = Math.floor(at / 1000)
+    const before =
+      stamps.get(row.device) ?? Math.floor((row.toldAt ?? 0) / 1000)
+    const stamp =
+      what.event === "start" ? seconds : Math.max(seconds, before + 1)
+    stamps.set(row.device, stamp)
     return deps.sender.send({
       environment: row.environment,
       token: what.event === "start" ? row.startToken : what.token,
       topic: `${row.topic}${LIVE_TOPIC_SUFFIX}`,
       type: "liveactivity",
       priority,
-      // Old counts are no news. An end is, for as long as iOS can show it.
-      expiresAt: at + (what.event === "end" ? 12 * HOUR : LIVE_STALE_MS),
+      expiresAt: at + KEEP_MS[what.event],
       id: randomUUID(),
       payload: buildLivePayload(
         what.event === "start"
@@ -207,12 +228,7 @@ export function startLive(deps: LiveDeps): Live {
               attributes: { runner: core.id, activity: what.activity },
             }
           : { event: what.event },
-        {
-          needsYou: needsYou.length,
-          working,
-          ...(thread === undefined ? {} : { thread }),
-          at: stamp,
-        },
+        liveStateOf(counts, stamp),
       ),
     })
   }
@@ -226,13 +242,14 @@ export function startLive(deps: LiveDeps): Live {
     deps.track(
       push(row, { event: "end", token }, { needsYou: [], working: 0 }, 10),
     )
+    stamps.delete(row.device)
   }
 
   function fail(row: LiveRow, message: string): void {
     const before = failures.get(row.device)
     const tries = (before?.tries ?? 0) + 1
     const wait = retryMs[Math.min(tries, retryMs.length) - 1] ?? times.repeatMs
-    failures.set(row.device, { message, tries, until: now() + wait })
+    failures.set(row.device, { message, tries, at: now(), wait })
     if (before?.message !== message) {
       console.error(
         `A push of a Live Activity failed: ${message} (${whereOf(row)}).`,
@@ -245,11 +262,20 @@ export function startLive(deps: LiveDeps): Live {
     const { device } = row
     busy.add(device)
     deps.track(
-      work().finally(() => {
-        busy.delete(device)
-        plan(0)
-      }),
+      work()
+        // The push can be out with no word of it in the store. Without a wait,
+        // the next check sends it again at once, for ever.
+        .catch((error: unknown) => fail(row, textOf(error)))
+        .finally(() => {
+          busy.delete(device)
+          plan(0)
+        }),
     )
+  }
+
+  function hasToken(device: string, activity: string): boolean {
+    const row = core.live.of(device)
+    return row?.activity === activity && row.token !== null
   }
 
   function start(row: LiveRow, counts: PhoneCounts): void {
@@ -284,6 +310,11 @@ export function startLive(deps: LiveDeps): Live {
         case "failed":
           // The stop cut it off, so it can have come. The claim stays.
           if (stopping && !outcome.again) return
+          // Only the answer was lost: the phone gave the token of it.
+          if (hasToken(device, activity)) {
+            failures.delete(device)
+            return
+          }
           core.live.end(device, activity)
           fail(row, outcome.message)
       }
@@ -332,8 +363,11 @@ export function startLive(deps: LiveDeps): Live {
     if (!isReady()) {
       return isOpen(row) || works !== null ? at + times.repeatMs : null
     }
-    const until = failures.get(device)?.until ?? 0
-    if (until > at) return until
+    const failure = failures.get(device)
+    if (failure !== undefined) {
+      const until = since(failure.at, at) + failure.wait
+      if (until > at) return until
+    }
 
     if (!isOpen(row)) {
       if (works === null) return null
@@ -344,7 +378,11 @@ export function startLive(deps: LiveDeps): Live {
 
     const age = at - row.startedAt
     const restEnd = restsSince === null ? null : restsSince + times.restMs
-    const isOver = age >= LIFE_MS || (restEnd !== null && restEnd <= at)
+    const isOver =
+      age >= LIFE_MS ||
+      // The clock went back, so nobody knows when Apple ends it.
+      age < -MINUTE ||
+      (restEnd !== null && restEnd <= at)
     const lifeEnd = row.startedAt + LIFE_MS
     const { token } = row
     if (isOver) {
@@ -359,10 +397,7 @@ export function startLive(deps: LiveDeps): Live {
     // The end follows, and says the same.
     if (token === null || restEnd !== null) return next
 
-    // A clock that went back must not hold a push.
-    const since = (time: number | null | undefined) =>
-      time == null || time > at ? 0 : time
-    const told = since(row.toldAt)
+    const told = since(row.toldAt, at)
     if (isSame(row.told, counts)) {
       const repeat = told + times.repeatMs
       if (repeat > at) return Math.min(next, repeat)
@@ -372,7 +407,8 @@ export function startLive(deps: LiveDeps): Live {
     const isUrgent = counts.needsYou.some(
       (id) => row.told?.needsYou.includes(id) !== true,
     )
-    const due = (isUrgent ? since(urgentAt.get(device)) : told) + times.gapMs
+    const due =
+      (isUrgent ? since(urgentAt.get(device), at) : told) + times.gapMs
     if (due > at) return Math.min(next, due)
     tell({ ...row, token }, "update", counts, isUrgent ? 10 : 5)
     return null
@@ -387,8 +423,8 @@ export function startLive(deps: LiveDeps): Live {
     }
     const at = now()
     const counts = phoneCountsOf(core.threads(), at)
-    worksSince = counts.working > 0 ? (worksSince ?? at) : null
-    restsSince = isRest(counts) ? (restsSince ?? at) : null
+    worksSince = counts.working > 0 ? Math.min(worksSince ?? at, at) : null
+    restsSince = isRest(counts) ? Math.min(restsSince ?? at, at) : null
     // A credential that ended takes no push: a lost phone goes quiet too.
     const devices = new Set(
       core.access
