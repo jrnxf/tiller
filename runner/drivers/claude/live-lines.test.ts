@@ -197,6 +197,30 @@ test("the lines grow past the 8 KiB of an answer", async () => {
   await turn.record.ended("turn-1")
 })
 
+// Bug: Claude Code names a second task for a call while the question for the
+// first one has no answer. No command got a question after that.
+test("a second task of a call does not block the other commands", async () => {
+  const second = task({ task_id: "again", tool_use_id: childCall })
+  const turn = await running(
+    (id) =>
+      id === "child"
+        ? new Promise(() => {})
+        : Promise.resolve({ output: `${id}\n`, truncated: false }),
+    {
+      messages: [
+        ...before,
+        second,
+        ...play.messages.slice(before.length),
+      ] as SDKMessage[],
+      holdAt: before.length + 1,
+    },
+  )
+  await turn.pass()
+  expect(turn.shown()).toEqual({ [childCall]: "again\n", [ownCall]: "own\n" })
+  turn.fake.release()
+  await turn.record.ended("turn-1")
+})
+
 // Bug: the questions go on after the command, for as long as its turn does.
 test("a command that ended gets no more questions", async () => {
   let asked = 0

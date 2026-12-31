@@ -88,6 +88,8 @@ export function makeLiveLines(
 
   return {
     start(call: string, task: string) {
+      // A question for an older task of this call can have no answer.
+      end(call)
       const { promise, resolve } = Promise.withResolvers<null>()
       commands.set(call, { task, before: null, ended: promise, end: resolve })
       if (!asking && timer === null) void round()
