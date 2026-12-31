@@ -4,10 +4,10 @@ import Foundation
 func needWords(_ count: Int) -> String { count == 1 ? "needs you" : "need you" }
 
 /// The hour of a read, with no "AM": a widget is too small for it. The day
-/// comes with a time that is not of today.
-func hour(_ time: Date) -> String {
+/// comes with a time that is not of `day`, the day that shows it.
+func hour(_ time: Date, on day: Date = .now) -> String {
   let plain = Date.FormatStyle.dateTime.hour(.defaultDigits(amPM: .omitted)).minute()
-  return time.formatted(Calendar.current.isDateInToday(time) ? plain : plain.weekday(.abbreviated))
+  return time.formatted(Calendar.current.isDate(time, inSameDayAs: day) ? plain : plain.weekday(.abbreviated))
 }
 
 let home = URL(string: "tiller:///")!

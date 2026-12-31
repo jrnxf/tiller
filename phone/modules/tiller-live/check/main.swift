@@ -92,6 +92,9 @@ check([("Studio", .silent(nil))], says: "No answer | Studio | no time | tiller:/
 check([("Studio", .signedOut)], says: "Pair again | Studio | no time | tiller:///", "a machine that forgot the phone")
 check(threadLink("a", "../machines").absoluteString == "tiller://thread/a/%2E%2E%2Fmachines", "an id stays an id")
 
+let nextDay = read + 24 * 3600
+check(hour(read, on: read) != hour(read, on: nextDay), "a time of the day before has its day")
+
 // 3. The read of the machines, from a test runner.
 let setup = try JSONDecoder().decode(Setup.self, from: FileHandle.standardInput.readDataToEndOfFile())
 let session = URLSession(configuration: .ephemeral, delegate: TrustAll(), delegateQueue: nil)

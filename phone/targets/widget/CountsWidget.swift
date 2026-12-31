@@ -9,6 +9,8 @@ struct CountsEntry: TimelineEntry {
   var isOld = false
 
   var face: Face { overview.map(Face.init) ?? .locked }
+  /// When the numbers were read, as this entry says it.
+  var time: String? { face.time.map { hour($0, on: date) } }
 }
 
 struct CountsProvider: TimelineProvider {
@@ -16,6 +18,8 @@ struct CountsProvider: TimelineProvider {
   private static let again: TimeInterval = 30 * 60
   /// A guess, with no measurement: two reads did not come.
   private static let old: TimeInterval = 60 * 60
+  /// Nothing tells a widget of the first unlock after a restart.
+  private static let unlock: TimeInterval = 5 * 60
   private static let keptKey = "kept"
 
   func placeholder(in context: Context) -> CountsEntry { sample }
@@ -30,13 +34,15 @@ struct CountsProvider: TimelineProvider {
     Task {
       let overview = await Self.read()
       let now = Date.now
+      let old = now + Self.old
+      // iOS draws each entry now, so the hour gets its day in an entry of its own.
+      let today = Calendar.current.startOfDay(for: now)
+      let midnight = Calendar.current.date(byAdding: .day, value: 1, to: today)
       completion(
         Timeline(
-          entries: [
-            CountsEntry(date: now, overview: overview),
-            CountsEntry(date: now + Self.old, overview: overview, isOld: true),
-          ],
-          policy: .after(now + Self.again)))
+          entries: [now, old, midnight].compactMap { $0 }.sorted()
+            .map { CountsEntry(date: $0, overview: overview, isOld: $0 >= old) },
+          policy: .after(now + (overview == nil ? Self.unlock : Self.again))))
     }
   }
 
@@ -77,12 +83,14 @@ private struct CountsView: View {
 
   var body: some View {
     let face = entry.face
+    // "Pair a Mac" has no numbers, so it does not get old.
+    let isOld = entry.isOld && face.time != nil
     Group {
       switch family {
-      case .accessoryCircular: Circular(face: face)
-      case .accessoryRectangular: Rectangular(face: face)
-      case .systemMedium: Medium(entry: entry, face: face)
-      default: Small(face: face, isOld: entry.isOld)
+      case .accessoryCircular: Circular(face: face, time: entry.time, isOld: isOld)
+      case .accessoryRectangular: Rectangular(face: face, time: entry.time, isOld: isOld)
+      case .systemMedium: Medium(rows: entry.overview?.rows ?? [], face: face, time: entry.time, isOld: isOld)
+      default: Small(face: face, time: entry.time, isOld: isOld)
       }
     }
     .widgetURL(face.link)
@@ -91,11 +99,12 @@ private struct CountsView: View {
 
 private struct Small: View {
   let face: Face
+  let time: String?
   let isOld: Bool
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      TopRow(time: face.time)
+      TopRow(time: time)
       Spacer(minLength: 4)
       FaceText(face: face, isOld: isOld)
     }
@@ -106,14 +115,14 @@ private struct Small: View {
 }
 
 private struct TopRow: View {
-  let time: Date?
+  let time: String?
 
   var body: some View {
     HStack(spacing: 7) {
       Text("Threads").geist(.medium, 13)
       Spacer(minLength: 0)
       if let time {
-        Text(hour(time)).geist(.regular, 11, .caption2).accessibilityLabel("Read at \(hour(time))")
+        Text(time).geist(.regular, 11, .caption2).accessibilityLabel("Read at \(time)")
       }
       Leaf(size: 16).foregroundStyle(Tone.brand).widgetAccentable()
     }
@@ -139,7 +148,7 @@ private struct FaceText: View {
         Text(word).geist(.medium, 13).foregroundStyle(tone)
         sub.padding(.top, 4)
       case .words(let words):
-        Text(words).geist(.strong, 17, .headline).tracking(-0.2).foregroundStyle(Tone.fg)
+        Text(words).geist(.strong, 17, .headline).tracking(-0.2).foregroundStyle(isOld ? Tone.mutedFg : Tone.fg)
         sub.padding(.top, 2)
       }
     }
@@ -161,19 +170,20 @@ private struct FaceText: View {
 }
 
 private struct Medium: View {
-  let entry: CountsEntry
+  let rows: [Overview.Row]
   let face: Face
+  let time: String?
+  let isOld: Bool
 
   var body: some View {
-    let rows = entry.overview?.rows ?? []
     VStack(alignment: .leading, spacing: 0) {
-      TopRow(time: face.time)
+      TopRow(time: time)
       Spacer(minLength: 4)
       HStack(alignment: .bottom, spacing: 22) {
         // The names of silent machines are long, and the rows need the width.
-        AtMost(width: rows.isEmpty ? .infinity : 118) { FaceText(face: face, isOld: entry.isOld) }
+        AtMost(width: rows.isEmpty ? .infinity : 118) { FaceText(face: face, isOld: isOld) }
           .layoutPriority(1)
-        if !rows.isEmpty { MachineRows(rows: rows, isOld: entry.isOld) }
+        if !rows.isEmpty { MachineRows(rows: rows, isOld: isOld) }
       }
     }
     .dynamicTypeSize(...DynamicTypeSize.xxLarge)
@@ -272,10 +282,12 @@ extension Overview.Row {
 }
 
 // The widgets of the Lock Screen. iOS gives them one color, so a size or a
-// word carries what a color says on the Home Screen.
+// word carries what a color says on the Home Screen. Old numbers are dim.
 
 private struct Circular: View {
   let face: Face
+  let time: String?
+  let isOld: Bool
 
   var body: some View {
     ZStack {
@@ -288,14 +300,16 @@ private struct Circular: View {
       }
     }
     .dynamicTypeSize(.large)
-    .opacity(face.isSilent ? 0.6 : 1)
+    .opacity(face.isSilent || isOld ? 0.6 : 1)
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(face.label)
+    .accessibilityLabel(face.label(time))
   }
 }
 
 private struct Rectangular: View {
   let face: Face
+  let time: String?
+  let isOld: Bool
 
   var body: some View {
     VStack(alignment: .leading, spacing: 1) {
@@ -305,14 +319,16 @@ private struct Rectangular: View {
       }
       .widgetAccentable()
       Text(face.title).geist(.strong, 17, .headline)
-      if !face.last.isEmpty { Text(face.last).geist(.medium, 15, .subheadline).opacity(0.92) }
+      let last = [face.sub, time].compactMap { $0 }.joined(separator: " · ")
+      if !last.isEmpty { Text(last).geist(.medium, 15, .subheadline).opacity(0.92) }
     }
     .lineLimit(1)
     .minimumScaleFactor(0.7)
     .frame(maxWidth: .infinity, alignment: .leading)
     .dynamicTypeSize(.large)
+    .opacity(isOld ? 0.6 : 1)
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(face.label)
+    .accessibilityLabel(face.label(time))
   }
 }
 
@@ -324,14 +340,12 @@ extension Face {
     }
   }
 
-  fileprivate var last: String { [sub, time.map(hour)].compactMap { $0 }.joined(separator: " · ") }
-
   fileprivate var isSilent: Bool {
     if case .count(_, .old, _) = head { return true }
     return false
   }
 
-  fileprivate var label: String {
-    ["Threads", title, sub, time.map { "Read at \(hour($0))" }].compactMap { $0 }.joined(separator: ". ")
+  fileprivate func label(_ time: String?) -> String {
+    ["Threads", title, sub, time.map { "Read at \($0)" }].compactMap { $0 }.joined(separator: ". ")
   }
 }
