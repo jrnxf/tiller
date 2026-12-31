@@ -211,6 +211,29 @@ describe("threadTurns", () => {
     expect(turn?.steps[0]?.ms).toBe(10 * s)
   })
 
+  // Bug: a restart cut a turn while a background subagent worked, and the
+  // turn ended at its last step: "Worked for 1s" after 60s.
+  test("the time of a cut turn counts its background subagent", () => {
+    const log = play([
+      { turn: "a", at: 0, body: message("Count the orders") },
+      { turn: "a", at: 0, body: runStart() },
+      ...bash("a", 1, "ls orders", 0, 1 * s),
+      {
+        turn: "a",
+        at: 1 * s,
+        body: { type: "background.agents", count: 1, ids: ["tool-1"] },
+      },
+      ...say("a", 2, "The subagent works.", 1 * s),
+      {
+        turn: "a",
+        at: 60 * s,
+        body: { ...result("error"), terminalReason: "runner_restart" },
+      },
+    ])
+    const [turn] = threadTurns({ log, now: 90 * s, clock })
+    expect(turn?.fold?.workMs).toBe(60 * s)
+  })
+
   test("a running turn shows a live fold, its text in view and the call that runs", () => {
     const log = play([
       { turn: "a", at: 0, body: message("Run the tests") },
