@@ -1,16 +1,23 @@
 // The threads of the app: one list for each machine. The lists stay apart,
 // because two machines can have a thread with the same id, and one list keeps
 // each id once. Home merges them, and a command goes to the list of its row.
+//
+// A list starts with the saved copy of its machine, so Home has its threads
+// before a machine answers, and also when none does.
 import {
   createThreadList,
   HTTP1_SHARED_TAIL_CAP,
+  keepSavedThreads,
   memoryStorage,
+  openCardOf,
+  type OpenCard,
+  type SavedDevice,
   type SourceState,
   type ThreadList,
   type ThreadListSnapshot,
 } from "@jrnxf/tiller/chat/client"
 
-import type { OpenCard } from "@jrnxf/tiller/chat/client"
+import { readsOf } from "./client"
 
 import type { Machines, OpenMachine } from "./store"
 
@@ -28,6 +35,16 @@ export type AppThreads = {
   /** Each machine that this phone can ask. The value is stable. */
   snapshot(): readonly MachineThreads[]
   subscribe(listener: () => void): () => void
+  /**
+   * True when each list has what this phone saved of it. Before that, an
+   * empty list says nothing.
+   */
+  isRead(): boolean
+  /**
+   * When the machine was last in step: its last byte, or the time of the
+   * saved copy. Null: this phone has nothing of it.
+   */
+  readAt(key: string): number | null
   /** The list that takes the commands of the threads of a machine. */
   of(key: string): ThreadList | null
   /** Follows each machine, until `pause`. A second call does nothing. */
@@ -50,9 +67,16 @@ type Pending = { since: number | null; until: number }
  */
 const HOLD_BACK_MS = 1000
 
+/** The first view of Home waits for these, and has no room for more cards. */
+const SAVED_CARDS = 6
+
 type Held = {
   machine: OpenMachine
   list: ThreadList
+  /** What this phone saved of the machine is in the list. */
+  isRead: () => boolean
+  /** The time of the saved copy that the list started with. */
+  savedAt: () => number | null
   cards: Map<string, KeptCard>
   pending: Map<string, Pending>
   stop: () => void
@@ -80,9 +104,11 @@ function holdBack(
     const since = summary.stateSince ?? null
     let wait = pending.get(id)
     if (wait === undefined || wait.since !== since) {
-      wait = { since, until: now + HOLD_BACK_MS }
+      // A saved thread waited before now, so nothing is new about it.
+      const isSaved = threads.sources[0]?.saved === true
+      wait = { since, until: isSaved ? now : now + HOLD_BACK_MS }
       pending.set(id, wait)
-      isNew = true
+      isNew = !isSaved || isNew
     }
     if (now >= wait.until) return thread
     isWhole = false
@@ -124,11 +150,35 @@ function keepCards(
       else kept.delete(id)
     }
   }
-  for (const id of kept.keys()) if (!waiting.has(id)) kept.delete(id)
+  // The cards of the saved copy come just before its rows.
+  if (threads.sources[0]?.loaded === true) {
+    for (const id of kept.keys()) if (!waiting.has(id)) kept.delete(id)
+  }
   return { ...threads, openCards }
 }
 
-export function appThreads(machines: Machines): AppThreads {
+/** The saved list of a machine, with the open cards of its first threads. */
+async function readSaved({ saved }: OpenMachine, cards: Map<string, KeptCard>) {
+  const kept = await saved.readList()
+  if (kept === null) return null
+  // The newest one is first.
+  const waiting = kept.rows
+    .filter(({ state }) => state === "waiting")
+    .slice(0, SAVED_CARDS)
+  for (const { id, stateSince } of waiting) {
+    const log = (await saved.read(id))?.log
+    const card = log && openCardOf(log.entries)
+    const seq = log?.entries.at(-1)?.seq
+    if (card == null || seq === undefined) continue
+    cards.set(id, { card, seq, since: stateSince ?? null })
+  }
+  return kept
+}
+
+export function appThreads(
+  machines: Machines,
+  device: SavedDevice,
+): AppThreads {
   const held = new Map<string, Held>()
   const listeners = new Set<() => void>()
   let cached: readonly MachineThreads[] | null = null
@@ -180,7 +230,9 @@ export function appThreads(machines: Machines): AppThreads {
       const isReady =
         source?.loaded === true
           ? isWhole
-          : source?.connection === "retrying" ||
+          : // The saved copy is a whole list, of an earlier time.
+            source?.saved === true ||
+            source?.connection === "retrying" ||
             source?.connection === "refused"
       return { key, source, threads, isReady }
     })
@@ -190,7 +242,17 @@ export function appThreads(machines: Machines): AppThreads {
   }
 
   function hold(machine: OpenMachine): Held {
-    const { key, url, runner, fetch } = machine
+    const { key, url, runner, fetch, saved, outbox } = machine
+    const cards = new Map<string, KeptCard>()
+    let savedAt: number | null = null
+    let isSeeded = false
+    // One time, and now: a list that starts again has newer rows and cards.
+    const seed = readSaved(machine, cards)
+      .then((kept) => {
+        savedAt = kept?.at ?? null
+        return kept
+      })
+      .catch(() => null)
     const list = createThreadList({
       sources: [
         {
@@ -205,19 +267,51 @@ export function appThreads(machines: Machines): AppThreads {
       // Each machine keeps the seen marks of its threads too (`seenPath`).
       storage: memoryStorage(),
       fetch,
+      seed: () => seed,
+      onDeleted: (thread) => void saved.forget(thread),
     })
-    const quiet = list.subscribe(changed)
+    let wasOpen = false
+    const quiet = list.subscribe(() => {
+      const isOpen = list.snapshot().sources[0]?.connection === "open"
+      // It answers again, so what waits for it goes now.
+      if (isOpen && !wasOpen) outbox.wake()
+      wasOpen = isOpen
+      changed()
+    })
+    void Promise.all([seed, outbox.ready.catch(() => undefined)]).then(() => {
+      isSeeded = true
+      changed()
+    })
+    const endKeep = keepSavedThreads({
+      device,
+      saved,
+      threads: list,
+      source: key,
+      stream: (thread) => readsOf(machine).thread(thread),
+    })
     return {
       machine,
       list,
-      cards: new Map(),
+      isRead: () =>
+        isSeeded &&
+        (savedAt === null ||
+          list.snapshot().sources[0]?.loaded === true ||
+          list.snapshot().sources[0]?.connection === "refused"),
+      savedAt: () => savedAt,
+      cards,
       pending: new Map(),
       stop() {
         quiet()
+        endKeep()
         // With no source, the list ends its streams.
         list.setSources([])
       },
     }
+  }
+
+  function start({ list, machine }: Held, signal: AbortSignal) {
+    void list.start(signal)
+    machine.outbox.wake()
   }
 
   /** Makes the lists match the machines. A new pairing starts a new list. */
@@ -234,7 +328,7 @@ export function appThreads(machines: Machines): AppThreads {
       if (held.has(machine.key)) continue
       const one = hold(machine)
       held.set(machine.key, one)
-      if (running !== null) void one.list.start(running.signal)
+      if (running !== null) start(one, running.signal)
       isSame = false
     }
     if (!isSame) changed()
@@ -248,6 +342,11 @@ export function appThreads(machines: Machines): AppThreads {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
+    isRead: () => [...held.values()].every((one) => one.isRead()),
+    readAt(key) {
+      const one = held.get(key)
+      return one?.list.heardAt(key) ?? one?.savedAt() ?? null
+    },
     of: (key) => held.get(key)?.list ?? null,
     follow() {
       if (running !== null) return
@@ -259,7 +358,7 @@ export function appThreads(machines: Machines): AppThreads {
           changed()
         }, HOLD_BACK_MS)
       }
-      for (const { list } of held.values()) void list.start(running.signal)
+      for (const one of held.values()) start(one, running.signal)
     },
     pause() {
       running?.abort()

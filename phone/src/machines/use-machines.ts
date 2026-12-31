@@ -23,11 +23,7 @@ export function useMachineViews(): MachineView[] {
     return {
       ...machine,
       state,
-      words: stateWords(
-        state,
-        threads.of(machine.key)?.heardAt(machine.key) ?? null,
-        now,
-      ),
+      words: stateWords(state, threads.readAt(machine.key), now),
     }
   })
 }

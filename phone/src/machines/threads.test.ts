@@ -5,6 +5,8 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 import { expect, test } from "bun:test"
 
+import { createCopies } from "./copies"
+import { testPhone } from "./phone.fixtures"
 import { createMachines, machineKey } from "./store"
 import { appThreads } from "./threads"
 
@@ -96,11 +98,13 @@ function phone(
       credential: "bearer",
     }),
   )
+  const device = testPhone().start()
   const machines = createMachines({
     vault: { all: () => items, save() {}, remove() {} },
     send,
+    copies: createCopies(device),
   })
-  return { threads: appThreads(machines), sent }
+  return { threads: appThreads(machines, device), sent }
 }
 
 type Threads = ReturnType<typeof phone>["threads"]

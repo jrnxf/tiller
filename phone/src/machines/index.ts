@@ -2,13 +2,21 @@
 import { modelName } from "expo-device"
 
 import vault from "../../modules/tiller-vault"
+import { createCopies } from "./copies"
+import { phoneDevice } from "./device"
 import { network } from "./network"
 import { createPairing } from "./pairing"
 import { createMachines } from "./store"
 import { appThreads } from "./threads"
+import { waitingThreads } from "./waiting"
 
-export const machines = createMachines({ vault, send: network })
-export const threads = appThreads(machines)
+export const machines = createMachines({
+  vault,
+  send: network,
+  copies: createCopies(phoneDevice),
+})
+export const threads = appThreads(machines, phoneDevice)
+export const waiting = waitingThreads(machines)
 export const pairing = createPairing({
   machines,
   send: network,

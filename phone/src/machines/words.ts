@@ -31,6 +31,8 @@ export function problemWords(
       return `${machine} stopped in the middle, and the ${from} may be used. ${NEW_CODE}`
     case "keychain":
       return `This phone could not keep the pairing. ${NEW_CODE}`
+    case "old-messages":
+      return `This phone still has old messages for the address of ${machine} and could not delete them. Restart the app. ${NEW_CODE}`
   }
 }
 

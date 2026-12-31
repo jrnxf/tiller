@@ -87,8 +87,12 @@ async function dropMachine(tx: SavedTx, machine: string) {
 }
 
 export type SavedThreads = {
-  /** The list as the device kept it, or null. */
-  readList(): Promise<{ info: SourceInfo; rows: readonly ThreadRow[] } | null>
+  /** The list as the device kept it, in step at `at`, or null. */
+  readList(): Promise<{
+    info: SourceInfo
+    rows: readonly ThreadRow[]
+    at: number
+  } | null>
   /**
    * Keeps the whole list of the machine, in step at `at`. A thread that is
    * not in the list loses its copy. A machine with a new id loses all of its
@@ -135,8 +139,9 @@ export type SavedThreads = {
    * Drops all of the machine: this device may not read it any more. Each open
    * page then stops its writes for good. A new page starts again. When the
    * device refuses, this page still stops, and the next call tries again.
+   * True: the copy is gone.
    */
-  clear(): Promise<void>
+  clear(): Promise<boolean>
 }
 
 export type SavedFollow = {
@@ -410,6 +415,7 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
         const kept = await tx.get("lists", machine.id)
         return {
           info: info.data,
+          at: machine.at,
           rows: (kept?.rows ?? []).filter(
             (row) => threadSummarySchema.safeParse(row).success,
           ),
@@ -529,7 +535,7 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
       return done
     },
     async clear() {
-      if (cleared) return
+      if (cleared) return true
       // No write of this page can follow, also when each try below fails.
       closed = true
       const gone =
@@ -542,9 +548,10 @@ export function openSavedThreads(options: SavedThreadsOptions): SavedThreads {
           await empty().catch(database.drop)
         }))
       // The next call, or the next page that the machine refuses, tries again.
-      if (!gone || cleared) return
+      if (!gone || cleared) return cleared
       cleared = true
       channel.post(base)
+      return true
     },
   }
 }

@@ -2,13 +2,15 @@
 // `fetch` of each one. No file outside `phone/src/machines` sees a credential.
 //
 // A 401 `signin_required` ends the requests of that machine at once, and its
-// credential leaves the Keychain. The machine stays in the list, so that the
-// owner sees why its threads are gone and can pair again. Another machine does
-// not notice.
+// credential leaves the Keychain, and its saved copy and its outbox go
+// (`./copies.ts`). The machine stays in the list, so that the owner sees why
+// its threads are gone and can pair again. Another machine does not notice.
 import { machineFetch } from "@shared/machine/machine-fetch"
 import { z } from "zod"
 
 import type { Fetch } from "@jrnxf/tiller/chat/client"
+
+import type { Copies, MachineCopies } from "./copies"
 
 /** The Keychain (`modules/tiller-vault`). Each call throws when it is closed. */
 export type Vault = {
@@ -27,11 +29,13 @@ const recordSchema = z.object({
   device: z.string(),
   /** Null: that machine does not know this phone any more. */
   credential: z.string().nullable(),
+  /** Its old addresses, while messages that wait there move to this one. */
+  from: z.array(z.string()).optional(),
 })
 export type MachineRecord = z.infer<typeof recordSchema>
 
 /** A machine as a screen sees it. */
-export type MachineFacts = Omit<MachineRecord, "credential"> & {
+export type MachineFacts = Omit<MachineRecord, "credential" | "from"> & {
   /** The key of its source in the thread list. */
   key: string
   /** That machine does not know this phone: the owner must pair again. */
@@ -41,7 +45,7 @@ export type MachineFacts = Omit<MachineRecord, "credential"> & {
 }
 
 /** A machine that takes requests. A new pairing makes a new object. */
-export type OpenMachine = {
+export type OpenMachine = MachineCopies & {
   key: string
   url: string
   runner: string
@@ -56,15 +60,26 @@ export type Machines = {
   subscribe(listener: () => void): () => void
   /** Reads the Keychain again after a start on a locked phone. */
   wake(): void
+  /**
+   * Drops what an older pairing left for the address, before `keep`: an old
+   * message must not go to a new machine. False: a part can still be there.
+   */
+  clean(record: Pick<MachineRecord, "runner" | "url">): Promise<boolean>
   /** Keeps a pairing in place of an older one. It throws when it cannot. */
-  keep(record: MachineRecord): void
-  /** Drops all that this phone has of a machine. */
-  drop(runner: string): void
+  keep(record: Omit<MachineRecord, "from">): void
+  /**
+   * Drops all that this phone has of a machine. It rejects when the Keychain
+   * is closed.
+   */
+  drop(runner: string): Promise<void>
 }
 
 export const machineKey = (runner: string) => `runner:${runner}`
 
 type Held = { machine: OpenMachine; credential: string; stop: AbortController }
+
+/** The next try to move the messages of a machine to its new address. */
+const MOVE_AGAIN_MS = 2000
 
 function parse(value: string): MachineRecord | null {
   try {
@@ -78,9 +93,11 @@ function parse(value: string): MachineRecord | null {
 export function createMachines({
   vault,
   send,
+  copies,
 }: {
   vault: Vault
   send: Fetch
+  copies: Copies
 }): Machines {
   let records: readonly MachineRecord[] = []
   let read = false
@@ -94,17 +111,18 @@ export function createMachines({
     const { url, runner } = record
     const key = machineKey(runner)
     const stop = new AbortController()
+    const onSignedOut = () => {
+      // A new pairing can be newer than this answer.
+      if (stop.signal.aborted) return
+      change(runner, { credential: null })
+    }
     const fetch = machineFetch({
       send,
       origin: url,
       runner,
       credential,
       stop: stop.signal,
-      onSignedOut: () => {
-        // A new pairing can be newer than this answer.
-        if (stop.signal.aborted) return
-        change(runner, { credential: null })
-      },
+      onSignedOut,
       onReplaced: () => {
         if (stop.signal.aborted || replaced.has(key)) return
         replaced.add(key)
@@ -117,7 +135,43 @@ export function createMachines({
         }
       },
     })
-    return { machine: { key, url, runner, fetch }, credential, stop }
+    const kept = copies.open({ url, fetch, onSignedOut })
+    return { machine: { key, url, runner, fetch, ...kept }, credential, stop }
+  }
+
+  /**
+   * Ends a machine that is not paired this way any more. What it kept goes,
+   * unless the address has a pairing: `clean` ran before that one.
+   */
+  function end({ machine, stop }: Held) {
+    stop.abort()
+    const isMoved = records.some(
+      ({ runner, credential }) =>
+        runner === machine.runner && credential !== null,
+    )
+    if (isPaired(machine.url)) machine.outbox.close()
+    else if (isMoved) {
+      // Its messages go with it (`move`). The app reads the threads again.
+      machine.outbox.close()
+      void machine.saved.clear()
+    } else void copies.forget(machine)
+  }
+
+  /**
+   * Moves the messages that wait for a machine to its new address. The record
+   * names the old one until they are here, so an app that ends in the middle
+   * goes on at the next start.
+   */
+  async function move({ machine, stop }: Held, from: readonly string[]) {
+    while (!stop.signal.aborted) {
+      try {
+        for (const url of from) await machine.outbox.take(url, machine.runner)
+        if (!stop.signal.aborted) change(machine.runner, { from: undefined })
+        return
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, MOVE_AGAIN_MS))
+      }
+    }
   }
 
   /** Makes the open machines match the records. */
@@ -133,19 +187,21 @@ export function createMachines({
       if (same) continue
       held.delete(key)
       replaced.delete(key)
-      one.stop.abort()
+      end(one)
     }
     for (const record of records) {
       const key = machineKey(record.runner)
       if (record.credential === null || held.has(key)) continue
-      held.set(key, open(record, record.credential))
+      const one = open(record, record.credential)
+      held.set(key, one)
+      if (record.from !== undefined) void move(one, record.from)
     }
     reachable = [...held.values()].map(({ machine }) => machine)
     tell()
   }
 
   function tell() {
-    facts = records.map(({ credential, ...record }) => ({
+    facts = records.map(({ credential, from: _from, ...record }) => ({
       ...record,
       key: machineKey(record.runner),
       signedOut: credential === null,
@@ -168,12 +224,19 @@ export function createMachines({
     set(next)
   }
 
+  const isPaired = (url: string) =>
+    records.some((one) => one.url === url && one.credential !== null)
+
   function wake() {
     if (read) return
     try {
       const kept = vault.all()
       read = true
       set(kept.flatMap((value) => parse(value) ?? []))
+      // The app can end before a clear does.
+      for (const { credential, url } of records) {
+        if (credential === null && !isPaired(url)) void copies.wipe(url)
+      }
     } catch {
       // The phone was not unlocked since its start. The next wake reads again.
     }
@@ -188,8 +251,22 @@ export function createMachines({
       return () => listeners.delete(listener)
     },
     wake,
-    keep(record) {
+    async clean({ runner, url }) {
+      const isSame = records.some(
+        (one) =>
+          one.runner === runner && one.url === url && one.credential !== null,
+      )
+      // The messages that wait for this very machine still can go.
+      return isSame || copies.wipe(url)
+    },
+    keep(pairing) {
       wake()
+      const old = records.find((one) => one.runner === pairing.runner)
+      const from =
+        old === undefined || old.credential === null
+          ? []
+          : [...(old.from ?? []), old.url].filter((url) => url !== pairing.url)
+      const record = { ...pairing, ...(from.length > 0 && { from }) }
       vault.save(record.runner, JSON.stringify(record))
       // One address has one runner: an older one there is gone.
       const gone = records.filter(
@@ -210,9 +287,28 @@ export function createMachines({
         record,
       ])
     },
-    drop(runner) {
-      vault.remove(runner)
-      set(records.filter((one) => one.runner !== runner))
+    async drop(runner) {
+      const key = machineKey(runner)
+      const one = held.get(key)
+      const record = records.find((each) => each.runner === runner)
+      if (record === undefined) return
+      // First what it kept: an app that ends in between still has the machine
+      // in its list, and the owner can remove it again.
+      one?.stop.abort()
+      const old = [...(one ? [] : [record.url]), ...(record.from ?? [])]
+      await Promise.all([
+        one && copies.forget(one.machine),
+        ...old.filter((url) => !isPaired(url)).map(copies.wipe),
+      ])
+      try {
+        vault.remove(runner)
+      } catch (error) {
+        // It stays, so it opens again.
+        if (one !== undefined && held.get(key) === one) held.delete(key)
+        set(records)
+        throw error
+      }
+      set(records.filter((each) => each.runner !== runner))
     },
   }
 }
