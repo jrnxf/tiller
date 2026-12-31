@@ -96,8 +96,10 @@ export function None({
   onStart: () => void
 }) {
   const { height } = useWindowDimensions()
+  // A search has the keyboard under it, so its words sit higher.
+  const paddingTop = height * (item.isSearch ? 0.2 : 0.243)
   return (
-    <View style={[styles.none, { paddingTop: height * 0.18 }]}>
+    <View style={[styles.none, { paddingTop }]}>
       <Text look="rowTitleStrong" style={styles.center}>
         {item.title}
       </Text>
@@ -106,7 +108,7 @@ export function None({
           {item.text}
         </Text>
       )}
-      {item.text === "" ? null : (
+      {item.isSearch || item.text === "" ? null : (
         <View style={styles.start}>
           <Button
             id="new-thread"
@@ -175,6 +177,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
     minHeight: 32,
+    paddingVertical: 8,
     paddingHorizontal: space.screen,
   },
   banner: {

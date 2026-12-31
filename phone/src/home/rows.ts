@@ -85,7 +85,14 @@ export type HomeItem =
   | ThreadItem
   | WaitingItem
   | { kind: "more"; key: string; left: number }
-  | { kind: "none"; key: string; title: string; text: string }
+  | {
+      kind: "none"
+      key: string
+      title: string
+      text: string
+      /** A search found nothing. */
+      isSearch: boolean
+    }
   | { kind: "skeleton"; key: string }
 
 /** How many settled threads show at first, and how many one press adds. */
@@ -327,6 +334,7 @@ export function homeItems({
             : unread.length === 1
               ? `${one.name} is not searched. ${one.offWords.replace(one.name, (_, at) => (at === 0 ? "It" : "it"))}`
               : `${namesOf(unread)} are not searched.`,
+        isSearch: true,
       },
     ]
   }
@@ -370,6 +378,7 @@ export function homeItems({
             text: machines.some(({ isOff }) => !isOff)
               ? "Start one here, or on your Mac."
               : "",
+            isSearch: false,
           },
     )
     return all

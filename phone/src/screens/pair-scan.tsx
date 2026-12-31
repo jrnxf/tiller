@@ -85,7 +85,7 @@ export function PairScan() {
         {header}
         <View style={styles.off}>
           <SymbolView name="camera.fill" size={50} tintColor={dark.mutedFg} />
-          <Text look="statement" style={[styles.title, styles.offTitle]}>
+          <Text look="screenTitle" style={[styles.title, styles.offTitle]}>
             The camera is off for tiller.
           </Text>
           <Text style={styles.hint}>
@@ -144,7 +144,7 @@ export function PairScan() {
       <View style={[styles.words, { paddingTop: top + 88 }]}>
         <View style={styles.head}>
           <Text
-            look="statement"
+            look="screenTitle"
             accessibilityRole="header"
             style={styles.title}
           >
@@ -189,12 +189,12 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#141516" },
   words: { flex: 1, alignItems: "center", paddingHorizontal: 40 },
   // Room for two lines, so the frame stays in its place for a short title.
-  head: { minHeight: 52, justifyContent: "flex-end" },
+  head: { minHeight: 56, justifyContent: "flex-end" },
   title: { color: dark.fg, textAlign: "center" },
   frame: {
     width: FRAME,
     height: FRAME,
-    marginTop: 94,
+    marginTop: 90,
     marginBottom: 33,
     alignItems: "center",
     justifyContent: "center",

@@ -100,10 +100,7 @@ export function PairLink({
         contentContainerStyle={styles.page}
         alwaysBounceVertical={false}
       >
-        <Text look="largeTitle" accessibilityRole="header">
-          Paste the link
-        </Text>
-        <Text look="lead" tone="mutedFg" style={styles.lead}>
+        <Text look="lead" tone="mutedFg">
           On the Mac, select Copy link. Then paste it here.
         </Text>
         <View style={[styles.field, error !== null && styles.bad]}>
@@ -163,8 +160,7 @@ export function PairLink({
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  page: { paddingHorizontal: space.column, paddingTop: 14, paddingBottom: 16 },
-  lead: { marginTop: 8 },
+  page: { paddingHorizontal: space.column, paddingTop: 10, paddingBottom: 16 },
   field: {
     marginTop: 22,
     minHeight: height.field,

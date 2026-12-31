@@ -100,9 +100,9 @@ function useHomeItems(query: string, settledShown: number) {
 }
 
 // The event of a scroll has no system insets. These are the heights of the
-// large title and of the search field, which the system draws over the list.
-// The title leaves while the field has the search.
-const TITLE = 106
+// bar and of the search field, which the system draws over the list. The bar
+// leaves while the field has the search.
+const TITLE = 54
 const SEARCH = 53
 /** Some frames, so the list has placed its rows. */
 const PLACED_MS = 80
@@ -308,7 +308,6 @@ export function Home() {
         options={{
           headerShown: true,
           title: "Threads",
-          headerLargeTitle: true,
           headerSearchBarOptions: {
             placeholder: "Search",
             hideWhenScrolling: false,
@@ -370,7 +369,6 @@ export function Home() {
           <HomeSkeleton />
         </View>
       ) : null}
-      {/* iOS folds the large title for the first child only, so the list is first. */}
       <BottomBar onNew={openNew} />
     </StageContext>
   )

@@ -269,7 +269,6 @@ export function Machines() {
         options={{
           headerShown: true,
           title: "Machines",
-          headerLargeTitle: true,
           unstable_headerRightItems: () => [
             {
               type: "button",

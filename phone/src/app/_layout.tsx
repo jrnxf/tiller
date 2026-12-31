@@ -92,8 +92,14 @@ export default function Layout() {
               headerBackButtonDisplayMode: "minimal",
               headerShadowVisible: false,
               headerTransparent: true,
+              // The rows under the bar must not run through its title.
+              scrollEdgeEffects: {
+                top: "hard",
+                bottom: "automatic",
+                left: "automatic",
+                right: "automatic",
+              },
               headerTitleStyle: { fontFamily: font.strong, fontSize: 17 },
-              headerLargeTitleStyle: { fontFamily: font.strong, fontSize: 34 },
             }}
           >
             <Stack.Screen name="index" options={{ title: "" }} />
@@ -124,14 +130,20 @@ export default function Layout() {
                 headerShown: false,
               }}
             />
-            <Stack.Screen name="pair/index" options={{ title: "" }} />
+            <Stack.Screen
+              name="pair/index"
+              options={{ title: "Paste the link" }}
+            />
             {/* No modal: a link that opens over a modal would be one too, with no
           way back. */}
             <Stack.Screen
               name="pair/scan"
               options={{ animation: "slide_from_bottom", title: "" }}
             />
-            <Stack.Screen name="pair/link" options={{ title: "" }} />
+            <Stack.Screen
+              name="pair/link"
+              options={{ title: "Paste the link" }}
+            />
           </Stack>
         </ThemeProvider>
       </KeyboardProvider>

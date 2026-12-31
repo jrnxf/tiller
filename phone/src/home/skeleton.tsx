@@ -63,6 +63,7 @@ export function HomeSkeleton() {
       <Row title={256} chip={false} />
       <Row title={214} chip />
       <Row title={280} chip />
+      <Row title={232} chip={false} />
     </View>
   )
 }

@@ -1,6 +1,6 @@
 // The text of the app: one look for each use, from the design tokens. Each look
 // follows the text size of iOS (Dynamic Type), by the ramp of its style: a
-// large title grows less than a line of text.
+// title grows less than a line of text.
 import {
   StyleSheet,
   Text as NativeText,
@@ -21,13 +21,13 @@ export const font = {
 } as const
 
 const looks = StyleSheet.create({
-  largeTitle: {
+  /** The title of a screen with no title in its bar. */
+  screenTitle: {
     fontFamily: font.strong,
-    fontSize: 34,
-    lineHeight: 41,
-    letterSpacing: -0.6,
+    fontSize: 22,
+    lineHeight: 28,
+    letterSpacing: -0.3,
   },
-  statement: { fontFamily: font.strong, fontSize: 20, lineHeight: 26 },
   navTitle: { fontFamily: font.strong, fontSize: 17, lineHeight: 22 },
   threadTitle: { fontFamily: font.strong, fontSize: 15, lineHeight: 19 },
   rowTitle: { fontFamily: font.regular, fontSize: 16, lineHeight: 22 },
@@ -54,8 +54,7 @@ const looks = StyleSheet.create({
 export type TextLook = keyof typeof looks
 
 const ramp: Record<TextLook, NativeProps["dynamicTypeRamp"]> = {
-  largeTitle: "largeTitle",
-  statement: "title3",
+  screenTitle: "title2",
   navTitle: "headline",
   threadTitle: "subheadline",
   rowTitle: "callout",

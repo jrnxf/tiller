@@ -53,7 +53,6 @@ export function FirstRun() {
         options={{
           headerShown: true,
           title: "",
-          headerLargeTitle: false,
           headerSearchBarOptions: undefined,
           unstable_headerRightItems: undefined,
         }}
@@ -67,7 +66,11 @@ export function FirstRun() {
       >
         <View style={styles.above} />
         <Leaf />
-        <Text look="largeTitle" accessibilityRole="header" style={styles.title}>
+        <Text
+          look="screenTitle"
+          accessibilityRole="header"
+          style={styles.title}
+        >
           Connect to your Mac
         </Text>
         <Text look="lead" tone="mutedFg" style={styles.lead}>
@@ -108,8 +111,8 @@ export function FirstRun() {
 const styles = StyleSheet.create({
   page: { flexGrow: 1, paddingHorizontal: space.column },
   // The text sits a bit above the middle, on a screen of each height.
-  above: { flexGrow: 125 },
-  below: { flexGrow: 210, minHeight: 32 },
+  above: { flexGrow: 122 },
+  below: { flexGrow: 213, minHeight: 32 },
   title: { marginTop: 28 },
   lead: { marginTop: 8 },
   steps: { marginTop: 32, gap: 14 },
