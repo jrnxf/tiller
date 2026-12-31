@@ -818,11 +818,13 @@ function NotedRows({
       setToLine(false)
     })
     if (afterAdd !== undefined) {
-      // A field that came back has no last press, so its own line takes the
-      // focus. The first line of the file would scroll the view away.
+      // The line of the note takes the focus. The last press can be on another
+      // line now: the agent put lines above it, and a focus there would scroll
+      // the view away.
       const at = pick?.b ?? -1
-      const side = sides.find((one) => hasCell(lines, at, one))
-      const back = active === null && side ? { side, index: at } : tab
+      const has = (one: Side) => sides.includes(one) && hasCell(lines, at, one)
+      const side = active && has(active.side) ? active.side : sides.find(has)
+      const back = side === undefined ? tab : { side, index: at }
       if (back !== null) focusCell(back)
       afterAdd(send)
       return
