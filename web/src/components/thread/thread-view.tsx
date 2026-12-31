@@ -49,6 +49,7 @@ import {
 import * as React from "react"
 import { createPortal } from "react-dom"
 
+import { BranchedFrom } from "./branched-from"
 import { ComposerDockContext, createComposerDock } from "./composer-dock"
 import { ThreadComposerSkeleton } from "./composer-frame"
 import { ThreadViewSwitch, type ThreadViewPick } from "./family-view"
@@ -1501,6 +1502,7 @@ function Turns({
   dockRef,
   runner,
   provider,
+  first,
 }: {
   turns: readonly ThreadTurn[]
   threadId: string | undefined
@@ -1519,6 +1521,8 @@ function Turns({
   /** The runner of the thread, and its name in the header of the view. */
   runner: { id: string | null; name: string | null }
   provider: string | null
+  /** The thread that this one is a branch of, or null. */
+  first: string | null
 }) {
   const summaries = useSummaries()
   const children = React.useMemo(
@@ -1538,6 +1542,13 @@ function Turns({
   )
   // A jump names a turn, and the scroller knows the item that shows it.
   const itemOf = React.useMemo(() => itemIds(items), [items])
+  // The line of a branch stands after the last turn that it copied. Null: that
+  // place is in a page that did not load yet.
+  const lastCopied = items.findLastIndex(({ turn }) => turn.copied)
+  const branchedAt =
+    first === null || (lastCopied === -1 && earlier !== null)
+      ? null
+      : lastCopied + 1
   const keys = React.useMemo(() => {
     const all = turnKeys(turns)
     return new Map(turns.map((turn, index) => [turn.id, all[index]]))
@@ -1784,6 +1795,9 @@ function Turns({
           >
             <OutputClosedContext value={outputClosed}>
               <OpenPlaceContext value={jump?.place ?? null}>
+                {first !== null && branchedAt === 0 && (
+                  <BranchedFrom thread={first} />
+                )}
                 {items.map(({ id, turn, child }, index) => (
                   // The message of the owner in the last turn of a child chat
                   // must not change the key: the chat would close.
@@ -1797,6 +1811,9 @@ function Turns({
                       last={index === items.length - 1}
                       close={answersRowAbove(turn, items[index - 1]?.turn)}
                     />
+                    {first !== null && branchedAt === index + 1 && (
+                      <BranchedFrom thread={first} afterTurn />
+                    )}
                   </ConversationItem>
                 ))}
               </OpenPlaceContext>
@@ -1997,9 +2014,15 @@ export function ThreadView({
   // The turns of the last fold, so a new entry folds only its own turn.
   // A turn of another log never matches: the key holds its entry objects.
   const [turnsCache] = React.useState(createThreadTurnsCache)
+  // A tail holds no `thread.start` until its oldest page loads, so the
+  // summary gives the provider until then (thread protocol 5.13). A new
+  // branch has its start before a list names it.
+  const start = threadStartOf(log.entries)
+  const branchOf = summary?.branchOf ?? start?.branchOf
+  const copied = branchOf?.copied ?? 0
   const turns = React.useMemo(
-    () => threadTurns({ log: shownLog, now, placeFolder }, turnsCache),
-    [shownLog, now, placeFolder, turnsCache],
+    () => threadTurns({ log: shownLog, now, placeFolder, copied }, turnsCache),
+    [shownLog, now, placeFolder, copied, turnsCache],
   )
   // With no pick of the owner, the panel opens once a turn has ended with
   // something to show: a file it changed or a pull request. Never while the
@@ -2030,9 +2053,6 @@ export function ThreadView({
     () => ({ log, info, now, turns, toEnd }),
     [log, info, now, turns, toEnd],
   )
-  // A tail holds no `thread.start` until its oldest page loads, so the
-  // summary gives the provider until then (thread protocol 5.13).
-  const start = threadStartOf(log.entries)
   const provider = start?.provider ?? summary?.provider ?? null
   const slotState = React.useMemo(
     () => ({
@@ -2248,6 +2268,7 @@ export function ThreadView({
                           dockRef={dock}
                           runner={{ id: runner ?? null, name: place }}
                           provider={provider}
+                          first={branchOf?.thread ?? null}
                         />
                       ) : (
                         <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">

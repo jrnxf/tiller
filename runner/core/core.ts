@@ -230,6 +230,12 @@ export type RunnerOptions = {
  */
 export const REOPEN_HOLD_MS = EXIT_TIMEOUT_S * 1_000
 
+/**
+ * How long a stop of the runner waits for a branch in work: as long as for a
+ * driver, and less than `EXIT_TIMEOUT_S`.
+ */
+const BRANCH_STOP_MS = 20_000
+
 export type Runner = {
   /** The id of the runner, from the store (runner spec 5.2). */
   readonly id: string
@@ -787,6 +793,7 @@ export function startRunner(options: RunnerOptions): Runner {
       model: facts.model,
       ...(facts.parent === undefined ? {} : { parent: facts.parent }),
       ...(facts.startedBy === undefined ? {} : { startedBy: facts.startedBy }),
+      ...(facts.branchOf === undefined ? {} : { branchOf: facts.branchOf }),
       ...(turn === null ? {} : { turn }),
       firstAt: facts.firstAt,
       // The push of a host stop reads its age from `lastAt`.
@@ -1618,8 +1625,25 @@ export function startRunner(options: RunnerOptions): Runner {
       stopped: () => stopped,
       unknown,
     })
-    if (receipt.state === "accepted") await open(command.thread)
+    // A stop took the hosts already: the next start opens the thread.
+    if (receipt.state === "accepted" && !stopped) await open(command.thread)
     return receipt
+  }
+
+  /**
+   * Waits for each branch in work, so the agent can remove a copy that got no
+   * thread. A limit ends the wait: the system kills a runner that stops for
+   * too long.
+   */
+  async function branchesDone(): Promise<void> {
+    if (branching.size === 0) return
+    const limit = Promise.withResolvers<"late">()
+    const timer = setTimeout(() => limit.resolve("late"), BRANCH_STOP_MS)
+    const all = Promise.allSettled(branching.values())
+    if ((await Promise.race([all, limit.promise])) === "late") {
+      console.error("The runner stopped before a branch of a thread ended.")
+    }
+    clearTimeout(timer)
   }
 
   /**
@@ -1990,7 +2014,7 @@ export function startRunner(options: RunnerOptions): Runner {
           // Each host is closed now and writes no more entries. The write goes
           // before the wait, so a stop that the system kills still has it.
           keepLastStop()
-          await Promise.all(closes)
+          await Promise.all([...closes, branchesDone()])
         } finally {
           keepAwake.stop()
           // A sweep in flight reads the store.
