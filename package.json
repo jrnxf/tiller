@@ -44,6 +44,11 @@
       "types": "./dist/types/chat/client/branch-chip.d.ts",
       "default": "./chat/client/branch-chip.ts"
     },
+    "./chat/client/duration": {
+      "tiller-source": "./chat/client/duration.ts",
+      "types": "./dist/types/chat/client/duration.d.ts",
+      "default": "./chat/client/duration.ts"
+    },
     "./chat/client/providers": {
       "tiller-source": "./chat/client/providers.ts",
       "types": "./dist/types/chat/client/providers.d.ts",

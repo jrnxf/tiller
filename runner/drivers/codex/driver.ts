@@ -41,9 +41,11 @@ import { endProcessGroup } from "../claude/process"
 import { liveOutputSink } from "../live-output"
 import {
   approvalAsk,
+  askedCommand,
   decisionOf,
   declineLines,
   declines,
+  defaultIdleMs,
   NO_NOTE_LINE,
   noteSteer,
   questionPlan,
@@ -68,6 +70,7 @@ import {
   turnNotice,
   turnStarted,
 } from "./schema"
+import { holdsGrant } from "./steady"
 import { isIdle, makeWorkLog, type Work, type WorkLog } from "./work"
 
 import type {
@@ -80,7 +83,6 @@ import type { z } from "zod"
 import type { AgentLimits } from "../../limits"
 import type { ThreadSettings } from "../../thread/host"
 
-const defaultIdleMs = 120_000
 const defaultStopGraceMs = 5_000
 const defaultStartupMs = 60_000
 /** The longest time for the leftovers of a turn when Codex must end too. */
@@ -975,7 +977,17 @@ export function makeCodexDriver(
     id: string | number,
     params: unknown,
   ) {
-    const asked = approvalAsk(method, params, map.lookup)
+    // The read comes first: a stop or an end of the turn in that time counts
+    // below, before the owner sees a card.
+    const command =
+      method === "item/commandExecution/requestApproval"
+        ? askedCommand(params)
+        : null
+    const own =
+      command !== null && (await holdsGrant(config.cwd, command))
+        ? config.cwd
+        : null
+    const asked = approvalAsk(method, params, map.lookup, own)
     const turn = turnFor(p, asked?.turnId ?? turnIdOf(params))
     const ask: Ask = {
       proc: p,
