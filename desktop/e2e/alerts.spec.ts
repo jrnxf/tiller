@@ -75,6 +75,26 @@ function alerts(): Promise<string[]> {
   )
 }
 
+/**
+ * How long nobody used the Mac, and its lock. A stand-in: a Linux machine in
+ * CI has neither, and a Mac would give those of the person at it.
+ */
+function mac(
+  idle: number,
+  state: "unlocked" | "locked" | "broken",
+): Promise<void> {
+  return app.evaluate(
+    ({ powerMonitor }, now) => {
+      powerMonitor.getSystemIdleState = (threshold) => {
+        if (now.state === "broken") throw new Error("No answer.")
+        if (now.state === "locked") return "locked"
+        return now.idle >= threshold ? "idle" : "active"
+      }
+    },
+    { idle, state },
+  )
+}
+
 /** The Dock badge, or null with no Dock (Linux). */
 function badge(): Promise<string | null> {
   return app.evaluate(({ app: main }) => main.dock?.getBadge() ?? null)
@@ -193,20 +213,8 @@ test("a reminder alerts once, and the runner hears that it showed", async () => 
 
 // "I left the Mac with tiller in front, a reminder came, and my phone stayed
 // quiet." The runner sends no push for a reminder that the window reports as
-// `front`. The idle time and the lock are a stand-in: a Linux machine in CI
-// has neither, and a Mac would give those of the person at it.
+// `front`.
 test("a reminder on a Mac that the owner left does not count as seen", async () => {
-  const mac = (idle: number, state: "unlocked" | "locked" | "broken") =>
-    app.evaluate(
-      ({ powerMonitor }, now) => {
-        powerMonitor.getSystemIdleState = (threshold) => {
-          if (now.state === "broken") throw new Error("No answer.")
-          if (now.state === "locked") return "locked"
-          return now.idle >= threshold ? "idle" : "active"
-        }
-      },
-      { idle, state },
-    )
   const cdp = await page.context().newCDPSession(page)
   await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true })
   await expect.poll(() => reminders.size).toBe(1)
@@ -295,6 +303,42 @@ test("an alert shows for the thread the owner is reading", async () => {
   await expect
     .poll(async () => (await alerts()).slice(shown))
     .toEqual(["Thread e: Waits for you"])
+
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false })
+  await cdp.detach()
+})
+
+// "I left the Mac with a thread open, it asked for my approval, and neither the
+// Mac nor my phone said so." The runner sends no push for a card that a window
+// marks as seen. Value score: 80.
+test("a thread that asks on a Mac that the owner left waits as not seen", async () => {
+  const open = thread("left", { state: "running" })
+  runner.write(open)
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true })
+  const before = listStreams()
+  await page.goto(`app://app/threads/${open.id}`)
+  await listFollows(before)
+  const seen = () =>
+    runner.threads.find((one) => one.id === open.id)?.seenSeq ?? 0
+  await expect.poll(seen).toBe(open.seq)
+  const shown = (await alerts()).length
+
+  await mac(120, "unlocked")
+  // The window takes an answer of the last 2s.
+  await page.waitForTimeout(2_500)
+  const asks = open.seq + 1
+  runner.write({ ...open, state: "waiting", seq: asks, seenSeq: open.seq })
+  await expect
+    .poll(async () => (await alerts()).slice(shown))
+    .toEqual(["Thread left: Waits for you"])
+  // A write of the mark waits up to 2s.
+  await page.waitForTimeout(2_500)
+  expect(seen()).toBe(open.seq)
+
+  await mac(0, "unlocked")
+  await expect.poll(seen).toBe(asks)
+  expect((await alerts()).slice(shown)).toHaveLength(1)
 
   await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false })
   await cdp.detach()

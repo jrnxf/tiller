@@ -485,8 +485,9 @@ export const REFUSAL = {
   /**
    * A trust mark covers the folder of the thread, but the folder fails the
    * trust check, such as a folder that another user can write. The message
-   * names the cause. A new mark would not help, so the Mac shows the text
-   * and asks for no trust (runner issue 43).
+   * names the cause. Or no mark covers it, and none can, as it can hold keys.
+   * A new mark would not help, so the Mac shows the text and asks for no trust
+   * (runner issue 43).
    */
   folderCheckFailed: "folder_check_failed",
   /** The folder of the thread is not a folder on the Mac. */

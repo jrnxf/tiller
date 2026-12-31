@@ -518,6 +518,57 @@ describe("the trust mark", () => {
     expect((await trust(h, outside)).trusted).toBe(true)
   })
 
+  test("the app trusts a folder that holds keys", async () => {
+    const data = tempFolder("runner-trust-")
+    const [inner, old] = [join(data, "inner"), join(data, "old")]
+    mkdirSync(inner)
+    mkdirSync(old)
+    const link = join(tempFolder("runner-trust-link-"), "app")
+    symlinkSync(inner, link)
+    // A mark from before the rule.
+    const store = openStore({ folder: data })
+    const { id } = store.putRepository({
+      folder: old,
+      repository: null,
+      trust: true,
+    })
+    store.close()
+    const h = harness(data)
+    const answer = async (method: string, path: string, body: unknown) => {
+      const response = await h.socket(path, { method, body })
+      const { code } = (await response.json()) as { code?: string }
+      return [response.status, code]
+    }
+
+    for (const folder of [data, dirname(data), inner, link, old]) {
+      const body = { folder, trust: true }
+      expect([
+        folder,
+        ...(await answer("POST", "/v1/repositories", body)),
+      ]).toEqual([folder, 400, "folder_private"])
+    }
+    // The old mark holds until the owner takes it back, and then for good.
+    expect(await list(h)).toMatchObject([{ folder: old, trusted: true }])
+    const first = create(h.core, old)
+    expect((await h.core.command(first)).state).toBe("accepted")
+    const row = `/v1/repositories/${id}`
+    expect(await answer("PATCH", row, { trust: false })).toEqual([
+      200,
+      undefined,
+    ])
+    expect(await answer("PATCH", row, { trust: true })).toEqual([
+      400,
+      "folder_private",
+    ])
+    // The thread does not ask for a trust that the runner refuses.
+    expect(await h.core.command(send(first.thread, "Go on."))).toMatchObject({
+      reason: {
+        code: REFUSAL.folderCheckFailed,
+        message: `${old} can hold keys or the data of an app, so tiller does not add it. Choose the folder of a project.`,
+      },
+    })
+  })
+
   test("a turn runs on in a folder whose mark the owner takes back", async () => {
     const h = harness()
     const back = tempFolder("runner-trust-stop-")
@@ -730,7 +781,11 @@ describe("the trust mark", () => {
     cleanups.push(() => store.close())
     store.putRepository({ folder: "/", repository: null, trust: true })
     if (statSync("/usr").uid !== process.getuid?.()) {
-      expect(makeRepositories(store).trusted("/usr").kind).toBe("untrusted")
+      expect(
+        makeRepositories(store, {
+          data: tempFolder("runner-trust-data-"),
+        }).trusted("/usr").kind,
+      ).toBe("untrusted")
     }
   })
 
@@ -1745,7 +1800,9 @@ describe("the trust mark", () => {
       const folder = make(tempFolder("runner-trust-work-"), temp)
       const store = openStore({ folder: tempFolder("runner-trust-store-") })
       cleanups.push(() => store.close())
-      const repositories = makeRepositories(store)
+      const repositories = makeRepositories(store, {
+        data: tempFolder("runner-trust-data-"),
+      })
       // A mark from before the rule. The folder is trusted while the temp
       // folder is elsewhere.
       store.putRepository({ folder, repository: null, trust: true })
@@ -1782,7 +1839,9 @@ describe("the trust mark", () => {
       run(folder, "init", "-q", `--separate-git-dir=${join(other, "git")}`)
       const store = openStore({ folder: tempFolder("runner-trust-store-") })
       cleanups.push(() => store.close())
-      const repositories = makeRepositories(store)
+      const repositories = makeRepositories(store, {
+        data: tempFolder("runner-trust-data-"),
+      })
       store.putRepository({ folder, repository: null, trust: true })
       expect(repositories.trusted(folder).kind).toBe("trusted")
       const before = process.env.TMPDIR
@@ -1995,13 +2054,16 @@ describe("the trust mark", () => {
     const store = openStore({ folder: tempFolder("runner-trust-store-") })
     cleanups.push(() => store.close())
     // The owner takes the row off the list while the runner reads git.
-    const repositories = makeRepositories({
+    const failing = {
       ...store,
-      noteRepository(path) {
+      noteRepository(path: string) {
         const row = store.noteRepository(path)
         if (row !== null) store.deleteRepository(row.id)
         return row
       },
+    }
+    const repositories = makeRepositories(failing, {
+      data: tempFolder("runner-trust-data-"),
     })
 
     await repositories.note(folder)
@@ -2057,7 +2119,12 @@ describe("a git folder that another thread can write", () => {
     for (const mark of marks) {
       store.putRepository({ folder: mark, repository: null, trust: true })
     }
-    return { store, repositories: makeRepositories(store) }
+    return {
+      store,
+      repositories: makeRepositories(store, {
+        data: tempFolder("runner-trust-data-"),
+      }),
+    }
   }
 
   /** Adds a thread row as `thread.create` leaves it, and gives its id. */
@@ -3878,17 +3945,17 @@ test("a trust refusal quotes a path with a hidden character", () => {
 test("a folder of a phone gets a mark after the switch went off", async () => {
   const store = openStore({ folder: tempFolder("runner-trust-store-") })
   cleanups.push(() => store.close())
-  const repositories = makeRepositories(store)
   const [folder, data] = [
     tempFolder("runner-trust-late-"),
     tempFolder("runner-trust-data-"),
   ]
+  const repositories = makeRepositories(store, { data })
   const asked = { count: 0 }
   const may = () => {
     asked.count += 1
     return false
   }
-  const add = repositories.addForDevice(folder, { data, may })
+  const add = repositories.addForDevice(folder, { may })
   // Git reads the folder now. The question comes after it.
   expect(asked.count).toBe(0)
   expect(await add).toEqual({ refused: "stopped" })
@@ -3896,9 +3963,9 @@ test("a folder of a phone gets a mark after the switch went off", async () => {
   // The store of the runner, a folder in it and one that holds it.
   mkdirSync(join(data, "threads"))
   for (const one of [data, join(data, "threads"), dirname(data)]) {
-    expect(
-      await repositories.addForDevice(one, { data, may: () => true }),
-    ).toEqual({ refused: "private" })
+    expect(await repositories.addForDevice(one, { may: () => true })).toEqual({
+      refused: "private",
+    })
   }
   expect(store.repositories()).toEqual([])
 })
@@ -3922,6 +3989,46 @@ test("a paired device can add the folder that a private folder links to", () => 
       refused.includes(one),
     ])
   }
+})
+
+// Bug: tiller refused a project in a cloud drive of a Mac, or a worktree of
+// another agent app, as a folder with keys.
+test("a project in a place that apps share with keys is refused", () => {
+  const home = realpathSync(tempFolder("runner-trust-home-"))
+  const data = join(home, "Library/Application Support/tiller/runner")
+  const projects = [
+    "code/app",
+    "dotfiles",
+    ".tiller/worktrees/app/fix",
+    ".codex/worktrees/1a2b/app",
+    ".cursor/worktrees/app/fix",
+    ".local/share/opencode/worktree/1a2b3c/fix",
+    "Library/CloudStorage/Dropbox/app",
+    "Library/Mobile Documents/com~apple~CloudDocs/app",
+  ]
+  const keys = [
+    ".codex",
+    ".codex/worktrees",
+    ".codex/sessions",
+    ".local/share/opencode",
+    ".local/share/opencode/worktree",
+    ".local/share/opencode/log",
+    "Library/CloudStorage",
+    "Library/Keychains",
+    // The keys of a link stay refused, also in a cloud drive.
+    "Library/CloudStorage/Dropbox/ssh",
+  ]
+  for (const one of [...projects, ...keys, "Library/Application Support"]) {
+    mkdirSync(join(home, one), { recursive: true })
+  }
+  symlinkSync(
+    join(home, "Library/CloudStorage/Dropbox/ssh"),
+    join(home, ".ssh"),
+  )
+  const refused = [...projects, ...keys].filter((one) =>
+    isPrivate(join(home, one), home, data),
+  )
+  expect(refused).toEqual(keys)
 })
 
 // Bug: the list names the checkout of each thread, so one project folder with

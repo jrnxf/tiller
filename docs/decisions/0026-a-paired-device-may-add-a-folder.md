@@ -18,7 +18,7 @@ Only the socket of the Mac added a folder and set its trust mark. So a browser o
 | 4 | **Only an add with its mark passes the door** | The whole list | To remove a folder, or to approve a setup script or a git command, is a second kind of trust |
 | 5 | **No page of another origin can add**, also not the home page that may read this machine | Let the home page add with its credential | One page of one machine shows the form. A page that the owner only visits must not reach it |
 | 6 | **A link is refused at the door** | Follow it, as the socket does | The owner reads a path and trusts it. The folder behind a link is another one |
-| 7 | **Folders with keys and the data of apps are refused at the door** | No extra rule. Each dot folder | A mark there lets an agent work beside the keys. Some owners keep a repository in a dot folder. So there is one list of names, in `runner/repositories/private-folders.ts` |
+| 7 | **Folders with keys and the data of apps are refused**, at the door and in the Mac app. At first only the door refused them. The owner picked one rule for each device on 2026-12-31 | No extra rule. Each dot folder. The door only | A mark there lets an agent work beside the keys. Some owners keep a repository in a dot folder. So there is one list of names, in `runner/repositories/private-folders.ts` |
 | 8 | **A refusal names only the path that was sent.** While the switch is off, there is one answer for each path | The full cause, as on the socket | A device must not read the folders of the Mac from the refusals |
 
 ## Consequences
@@ -31,7 +31,9 @@ Only the socket of the Mac added a folder and set its trust mark. So a browser o
 ## Limits of the private folders
 
 - The list holds the usual tools. A tool that is not on it, or that keeps its keys in a place that the owner chose, is not covered.
-- A private folder that is a link is refused at its target too, with each folder in it. **The folder above a target stays allowed**: with `~/.azure` linked to `~/dotfiles/ssh`, a device can add `~/dotfiles`, and a thread there can read `ssh`. The option that lost refuses it, and then a repository of dotfiles does not work.
+- A private folder that is a link is refused at its target too, with each folder in it. **The folder above a target stays allowed**: with `~/.azure` linked to `~/dotfiles/ssh`, the owner or a device can add `~/dotfiles`, and a thread there can read `ssh`. The option that lost refuses it, and then a repository of dotfiles does not work.
+- A project in a cloud drive on a Mac, or in the worktrees of the Codex app, Cursor or OpenCode, is allowed, although `~/Library`, `~/.codex`, `~/.cursor` and `~/.local/share/opencode` are private. The folder of another app in iCloud (`~/Library/Mobile Documents/<app>`) is refused.
+- A folder that had its mark before the Mac app got this rule keeps it.
 - Only links of folders count. A key file in `~/dotfiles` that a link in `~/.ssh` leads to does not make its folder private.
 
 ## Limits of the data

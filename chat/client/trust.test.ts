@@ -36,6 +36,7 @@ test("a thread starts in a folder that the runner refused to trust", async () =>
     { add: refuse(404, "path_unknown"), kind: "start" },
     { add: refuse(400, "folder_missing"), kind: "close" },
     { add: refuse(400, "folder_too_wide", "too wide"), kind: "stay" },
+    { add: refuse(400, "folder_private", "holds keys"), kind: "stay" },
     { add: refuse(400, "body_invalid"), kind: "close" },
     { add: refuse(503, "runner_unreachable"), kind: "close" },
     { add: refuse(504, "runner_timeout"), kind: "close" },

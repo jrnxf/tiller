@@ -620,7 +620,6 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     const named = readFolder(json.value)
     if (named instanceof Response) return named
     const added = await folders.add(named, {
-      data: folder,
       // A page that no longer waits says that the add failed.
       may: () => now() === null && !request.signal.aborted,
     })

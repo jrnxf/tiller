@@ -80,7 +80,7 @@ export function TrustDialog({
             <p
               role="alert"
               data-slot={`${slot}-error`}
-              className="text-sm text-destructive"
+              className="text-sm wrap-anywhere text-destructive"
             >
               {error}
             </p>

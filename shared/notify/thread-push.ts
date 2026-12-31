@@ -66,6 +66,11 @@ export type ThreadPushInput = {
   childRuns: boolean
 }
 
+/** The key of a fact that has an entry: a card or a result. */
+export function entryKey(logId: string, seq: number): string {
+  return `entry:${logId}:${seq}`
+}
+
 /** The title of a push: the title of the thread, or "New thread". */
 export function pushTitle(summary: Pick<ThreadSummary, "title">): string {
   const title = summary.title?.trim() ?? ""
@@ -192,7 +197,7 @@ export function threadPushOf(input: ThreadPushInput): ThreadPush | null {
   const push = (entry: Entry, body: string): ThreadPush | null =>
     now - entry.at > PUSH_MAX_AGE_MS
       ? null
-      : { key: `entry:${input.logId}:${entry.seq}`, title, body }
+      : { key: entryKey(input.logId, entry.seq), title, body }
 
   const result = entries.findLast((entry) => entry.event.type === "result")
   const card = openCardIn(entries)

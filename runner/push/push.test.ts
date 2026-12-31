@@ -9,6 +9,7 @@ import {
   reminderAlertSchema,
   runnerPairingSchema,
 } from "@jrnxf/tiller/chat/protocol"
+import { Database } from "bun:sqlite"
 import { afterEach, expect, test } from "bun:test"
 import { createECDH, randomBytes } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -21,6 +22,7 @@ import { sendPush } from "../../shared/notify/web-push"
 import { startRunner } from "../core/core"
 import { makeFakeDriver, stoppedResult } from "../drivers/fake"
 import { startServer } from "../server/server"
+import { STORE_FILE } from "../store/store"
 import { UnknownProvider } from "../thread/host"
 import { isPublicAddress, isPushEndpoint, makePushAgent } from "./address"
 import { startPush } from "./push"
@@ -126,7 +128,15 @@ async function setup() {
             steps:
               text === "idle" || text.includes("fail")
                 ? []
-                : [{ kind: "approval", request: ask(text) }],
+                : text === "hold"
+                  ? [
+                      {
+                        kind: "event",
+                        event: { type: "step.start", step: 1, kind: "text" },
+                      },
+                      { kind: "hold" },
+                    ]
+                  : [{ kind: "approval", request: ask(text) }],
             result: text.includes("fail")
               ? { ...stoppedResult, status: "error", subtype: "broken" }
               : { ...stoppedResult, status: "success", subtype: "success" },
@@ -181,8 +191,14 @@ async function setup() {
     agent,
     clock,
     core: () => live.core,
-    async restart() {
+    /** `between` changes the store while no runner has it. */
+    async restart(between?: (store: Database) => void) {
       await close()
+      if (between !== undefined) {
+        const store = new Database(join(folder, STORE_FILE))
+        between(store)
+        store.close()
+      }
       live = await open()
     },
     /** Starts a thread that asks to run `tool`. */
@@ -298,6 +314,43 @@ test("a push that waits for its next try outlives a restart", async () => {
   await waitFor(() => h.sent.length > 0, "the next try")
   await Bun.sleep(400)
   expect(h.sent).toEqual(["laptop: Failed"])
+})
+
+// "I came back to my computer and read the question, and then my phone buzzed
+// for it." The first try had no network.
+test("a push that waits for its next try stops when the owner reads the thread", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  h.answers.set("phone", { state: "failed", message: "offline", again: true })
+  const read = await h.thread("Read")
+  await waitFor(() => h.sent.length > 0, "the first try")
+  h.core().markSeen(read, h.core().thread(read)?.seq ?? 0)
+  h.answers.delete("phone")
+  h.sent.length = 0
+  await Bun.sleep(600)
+  expect(h.sent).toEqual([])
+})
+
+// "The runner failed under a thread while I was away, and my phone never said
+// so." The store refuses each new entry, so the failure has none, and the
+// first try had no network. The owner saw no part of the turn after their
+// own message.
+test("a push for a thread that a fault stopped goes on to its next try", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  const thread = await h.thread("hold")
+  await waitFor(() => (h.core().thread(thread)?.seq ?? 0) > 2, "the text")
+
+  h.answers.set("phone", { state: "failed", message: "offline", again: true })
+  await h.restart((store) =>
+    store.exec(
+      "CREATE TRIGGER crash BEFORE INSERT ON entries BEGIN SELECT RAISE(ABORT, 'crash'); END",
+    ),
+  )
+  await waitFor(() => h.sent.length > 0, "the first try")
+  h.answers.delete("phone")
+  await waitFor(() => h.sent.length > 1, "the next try")
+  expect(h.sent).toEqual(["phone: Failed", "phone: Failed"])
 })
 
 // "My daily report did not start for three days, and my phone said nothing."
