@@ -48,18 +48,21 @@ import {
   approvalAsk,
   type AskingAgent,
   askedCommand,
+  COMMAND_KEY,
   type Decision,
   decisionOf,
   declines,
   defaultIdleMs,
   ELICITATION,
   NO_NOTE_LINE,
+  NOT_KEPT_LINE,
   noteSteer,
   PERMISSIONS,
   questionPlan,
   questionResult,
   SECRET_LINE,
   UNFIT_QUESTION_LINE,
+  type Writes,
 } from "./asks"
 import { endCommands, endLeftovers } from "./commands"
 import { configFault, openFault } from "./config-fault"
@@ -72,6 +75,7 @@ import {
   type MapOut,
 } from "./map"
 import { approvalConfig, at, toolConfig } from "./owner-limits"
+import { followed } from "./permissions"
 import { CodexEnded, startCodex } from "./rpc"
 import {
   agentRead,
@@ -236,10 +240,17 @@ type Proc = {
   /** The access that the owner's Codex config gives (`readOwnerAccess`). */
   access: OwnerAccess
   /**
-   * Whether a lasting answer can hold in this process (`canLast`). The first
-   * permission of the owner to write elsewhere ends it.
+   * Whether a lasting answer of a command can hold in this process
+   * (`canLast`). The first write elsewhere that the owner allows ends it.
    */
   lasting: boolean
+  /**
+   * The lasting answers of the owner (`Asked.keys`). The driver keeps them and
+   * Codex does not: its process has no way to end one. After a plain `accept`
+   * it asks again for the same command or change (measured on Codex CLI
+   * 0.172.0; a host was not). Null once the agent got access to write elsewhere.
+   */
+  grants: Set<string> | null
   /** The settings that Codex holds for the thread. */
   applied: CodexOptions
   /** The last turn that used it. */
@@ -261,8 +272,10 @@ type Ask = {
   id: string | number
   /** The answer that a stop gives. */
   cancel: unknown
-  /** An allow ends the lasting answers of the process (`canLast`). */
-  writes?: boolean
+  /** What an allow lets the agent write, which can end lasting answers. */
+  writes?: Writes | null
+  /** What the lasting answer of the card allows (`Asked.keys`). */
+  keys?: string[]
   /** Stops the sub-agent that asks, when no answer does that. */
   interrupt?: () => void
   answered: boolean
@@ -874,7 +887,10 @@ function turnIdOf(params: unknown) {
 }
 
 /** The answer of a command or a file change approval. */
-const decisionAnswer = (decision: Decision): unknown => ({ decision })
+// Codex gets no lasting answer: the driver keeps it (`Proc.grants`).
+const decisionAnswer = (decision: Decision): unknown => ({
+  decision: decision === "acceptForSession" ? "accept" : decision,
+})
 
 const approvalMethods = new Set([
   "item/commandExecution/requestApproval",
@@ -1351,7 +1367,6 @@ export function makeCodexDriver(
       id,
       cancel: answer("cancel"),
       answered: false,
-      writes: wish?.writes === true,
       withdrawn,
     }
     const lost = () => {
@@ -1369,19 +1384,19 @@ export function makeCodexDriver(
       method === "item/commandExecution/requestApproval"
         ? askedCommand(params)
         : null
-    const own =
+    const holds =
       command !== null &&
       p.lasting &&
       (await holdsGrant(config.cwd, command, {
         ...process.env,
         ...p.access.variables,
       }))
-        ? config.cwd
-        : null
+    // The owner can allow a write in that time.
+    const own = holds && p.lasting ? config.cwd : null
     if (ask.answered) return
     const asked =
       wish === null
-        ? approvalAsk(method, params, map.lookup, own)
+        ? approvalAsk(method, params, map.lookup, own, null, p.grants !== null)
         : wish.asked(map.lookup(wish.itemId).step, null)
     // Codex can name the turn in that time, and it can be another one.
     if (asked === null || turnFor(p, turnId) !== turn) {
@@ -1392,6 +1407,13 @@ export function makeCodexDriver(
       notice(turn, String(id), asked.declined)
       return respond(turn, ask, answer("decline"))
     }
+    const { keys } = asked
+    if (keys.length > 0 && keys.every((key) => p.grants?.has(key))) {
+      log(`runner: answered Codex approval ${id} by a lasting answer`)
+      return respond(turn, ask, answer("accept"))
+    }
+    ask.writes = asked.writes
+    ask.keys = keys
     let decision: Decision = "cancel"
     let note = ""
     try {
@@ -1418,6 +1440,24 @@ export function makeCodexDriver(
   }
 
   /**
+   * Ends the lasting answers that an allowed write can turn against the owner,
+   * for the rest of the process: what the agent leaves there stays.
+   */
+  function endGrants(p: Proc, writes: Writes) {
+    if (writes === "access") p.grants = null
+    else {
+      const own = followed(config.cwd)
+      const { files } = writes
+      const inside = files.every((path) => covers(own, followed(path)))
+      if (files.length > 0 && inside) return
+      for (const key of p.grants ?? []) {
+        if (key.startsWith(COMMAND_KEY)) p.grants?.delete(key)
+      }
+    }
+    p.lasting = false
+  }
+
+  /**
    * Sends the decision of the owner. True when Codex got it and a note can
    * follow: a note with "Deny and stop" would reach a turn that stops.
    */
@@ -1431,9 +1471,16 @@ export function makeCodexDriver(
     // A stop sent its cancel before the owner answered: the log says what
     // Codex got, not what the owner tapped.
     const same = isDeepStrictEqual(ask.sent, answer)
-    if (same && decision === "accept" && ask.writes === true) {
-      // As a writable root of the owner: what the agent leaves there stays.
-      ask.proc.lasting = false
+    if (same && (decision === "accept" || decision === "acceptForSession")) {
+      const { proc: p, writes, keys = [] } = ask
+      if (writes) endGrants(p, writes)
+      if (decision === "acceptForSession") {
+        const isCommand = keys.some((key) => key.startsWith(COMMAND_KEY))
+        // The owner can allow a write while this card is open.
+        if (p.grants === null || (isCommand && !p.lasting)) {
+          notice(turn, String(ask.id), NOT_KEPT_LINE)
+        } else for (const key of keys) p.grants.add(key)
+      }
     }
     if (same) {
       log(`runner: answered Codex approval ${ask.id} with ${decision}`)
@@ -1525,7 +1572,6 @@ export function makeCodexDriver(
       id,
       cancel: (wish?.answer ?? decisionAnswer)("cancel"),
       answered: false,
-      writes: wish?.writes === true,
       threadId: agent,
       turnId: turnIdOf(params) ?? "",
       withdrawn: new AbortController(),
@@ -1565,6 +1611,7 @@ export function makeCodexDriver(
         ? fits
         : askedBy(await agentNamed(p, agent))
     const shows = named !== null && "ask" in named ? named.ask : null
+    if (named !== null && "ask" in named) ask.writes = named.writes
     const turn = shows === null || ask.answered ? null : await turnForAgent(p)
     // Codex took the request back.
     if (ask.answered || p.gone) return
@@ -1904,6 +1951,7 @@ export function makeCodexDriver(
       model: "",
       access: noAccess,
       lasting: false,
+      grants: new Set(),
       applied: { ...turn.options },
       owner: turn.id,
       gone: false,
@@ -2038,6 +2086,8 @@ export function makeCodexDriver(
       const applied = p.applied
       const preset = presetOf(mode, config.holdsData?.() === true)
       turn.requested = true
+      // Such a turn writes everywhere with no card.
+      if (preset.sandbox === "danger-full-access") endGrants(p, "access")
       const answer = await p.rpc.read(
         "turn/start",
         {

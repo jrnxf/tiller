@@ -21,7 +21,7 @@ import {
   type ShownTexts,
 } from "../shown"
 import { innerCommand } from "./map"
-import { permissionFields } from "./permissions"
+import { followed, permissionFields, WRITES } from "./permissions"
 
 import type {
   ApprovalOption,
@@ -67,17 +67,29 @@ export const defaultIdleMs = 120_000
 const IDLE = formatDuration(defaultIdleMs / 1000)
 
 /**
- * When "Always allow" of a command ends. Codex keeps the grant in its
- * process, and the driver ends that process some time after the last turn. A
- * new session, a turn with other tools and a stop that hangs end it before
- * that.
+ * When "Always allow" of a command ends. The driver keeps the grant for one
+ * Codex process, and ends that process some time after the last turn. A new
+ * session, a turn with other tools and a stop that hangs end it before that.
+ * An allowed write outside the folder does too: see `Writes`.
  */
-export const GRANT_ENDS = `Always allow ends ${IDLE} after the last turn of this thread, or sooner if Codex or the runner restarts.`
+export const GRANT_ENDS = `Always allow ends ${IDLE} after the last turn of this thread, or sooner if Codex or the runner restarts or you allow a write outside this folder.`
 
 // The same end for the other cards. The line is a fact of the card, not a
 // line of the effect: the effect box scrolls, and a long command would hide
 // the line below its fold.
-export const SESSION_LINE = `A session grant lasts until the Codex process ends (${IDLE} after the last turn, or a runner restart), across turns.`
+export const SESSION_LINE = `A session grant lasts until the Codex process ends (${IDLE} after the last turn, or a runner restart), across turns, or until you give access to write outside this folder.`
+
+/** The line for a lasting answer that came after such a write. */
+export const NOT_KEPT_LINE =
+  "The runner allowed this once and keeps no lasting answer, as you allowed a write outside this folder."
+
+/**
+ * What an allow lets the agent write. `access` is access to a place, which ends
+ * each lasting answer: the agent can change there what a granted command runs.
+ * Else it is the files of one change. Those outside the folder of the thread
+ * end the lasting answers of commands, as one can be a hook or a config of git.
+ */
+export type Writes = "access" | { files: string[] }
 
 const decisions: Partial<Record<string, Decision>> = {
   accept: "accept",
@@ -157,6 +169,7 @@ const commandApproval = z.looseObject({
     .looseObject({ host: z.string(), protocol: z.string() })
     .nullish(),
   additionalPermissions: z.unknown().optional(),
+  environmentId: z.string().nullish(),
   // Not in the 0.167.1 types of this request, but in the auto review of a
   // stdin write: read it if it comes.
   stdin: z.string().nullish(),
@@ -192,7 +205,10 @@ const fileChanges = z.looseObject({
   changes: z.array(
     z.looseObject({
       path: z.string(),
-      kind: z.looseObject({ type: z.string() }),
+      kind: z.looseObject({
+        type: z.string(),
+        move_path: z.string().nullish(),
+      }),
     }),
   ),
 })
@@ -300,8 +316,20 @@ export function askedCommand(params: unknown): string | null {
 
 /** A request that the card shows, or one that the runner declines. */
 export type Asked =
-  | { turnId: string; ask: ApprovalAsk }
+  | {
+      turnId: string
+      ask: ApprovalAsk
+      writes: Writes | null
+      /**
+       * What the lasting answer of the card allows. A later request whose keys
+       * are all kept needs no card. Empty when the card has no such answer.
+       */
+      keys: string[]
+    }
   | { turnId: string; declined: string }
+
+/** The keys of the lasting answers of commands. */
+export const COMMAND_KEY = "command:"
 
 /**
  * The card of a command approval or a file change approval, with the
@@ -310,14 +338,13 @@ export type Asked =
  * characters. A kind that the card cannot show is declined with a line.
  * Null when the request does not fit its shape. `own` is the folder of the
  * thread when a lasting grant of this command holds there (`holdsGrant`), else null. A
- * command gets the lasting answer only in that folder, by the same text:
- * Codex keeps the grant for the text of the folder, so a link or a folder
- * that the agent moves would take it to another repository.
+ * command gets the lasting answer only in that folder, by the same text: a link
+ * or a folder that the agent moves would take it to another repository.
  *
  * `agent` is the sub-agent that asks, or null for the main agent. Its card has
- * no session answer: Codex keeps such a grant for the thread of that sub-agent
- * only, so the main agent and each other sub-agent ask again (measured on
- * Codex CLI 0.172.0).
+ * no session answer: an answer for one sub-agent would say nothing about the
+ * others, and none about the main agent. `lasts` is false when no card can have
+ * one (`Proc.grants`).
  */
 export function approvalAsk(
   method: string,
@@ -325,12 +352,14 @@ export function approvalAsk(
   lookup: ItemLookup,
   own: string | null,
   agent: AskingAgent | null = null,
+  lasts = agent === null,
 ): Asked | null {
   const who = asker(agent)
   if (method === "item/commandExecution/requestApproval") {
     const one = commandApproval.safeParse(params)
     if (!one.success) return null
     const { turnId, itemId, reason, cwd, networkApprovalContext } = one.data
+    const environmentId = one.data.environmentId ?? null
     const more = one.data.additionalPermissions
     const kind = one.data.kind ?? "command"
     const command =
@@ -371,6 +400,8 @@ export function approvalAsk(
           body: null,
           calls: 1,
         },
+        writes: null,
+        keys: [],
       }
     }
     if (!commandKinds.has(kind)) {
@@ -385,16 +416,15 @@ export function approvalAsk(
         extra.map(({ label, value }) => [label, textOf(value)]),
       ),
     }
-    const lasting =
-      agent !== null
-        ? null
-        : host === null
-          ? commandSession(command, more)
-          : namesWhole(
-              "Allow network access to `",
-              host,
-              "` for the rest of the session",
-            )
+    const lasting = !lasts
+      ? null
+      : host === null
+        ? commandSession(command, more)
+        : namesWhole(
+            "Allow network access to `",
+            host,
+            "` for the rest of the session",
+          )
     const grant =
       host === null && lasting !== null && own !== null && cwd === own
         ? { ends: GRANT_ENDS }
@@ -436,6 +466,16 @@ export function approvalAsk(
         body: null,
         calls: 1,
       },
+      writes: extra.some(({ label }) => label === WRITES) ? "access" : null,
+      keys:
+        session === null
+          ? []
+          : host === null
+            ? [
+                COMMAND_KEY +
+                  JSON.stringify([kind, one.data.command, cwd, environmentId]),
+              ]
+            : [`host:${host}`],
     }
   }
   if (method === "item/fileChange/requestApproval") {
@@ -446,22 +486,23 @@ export function approvalAsk(
     const found = lookup(itemId)
     const parsed = fileChanges.safeParse(found.item)
     const changes = parsed.success
-      ? parsed.data.changes.map(({ path, kind }) => ({ path, kind: kind.type }))
+      ? parsed.data.changes.map(({ path, kind }) => ({
+          path,
+          kind: kind.type,
+          ...(kind.move_path ? { to: kind.move_path } : {}),
+        }))
       : []
     const only = changes.length === 1 ? changes[0] : undefined
     // With no files on the card, "these files" names nothing.
+    // Below, a key is the real path, so a link that moves takes no answer along.
+    // Access to a whole place ends each lasting answer, so it is none itself.
     const session =
-      agent !== null
+      !lasts || grantRoot || changes.length === 0
         ? null
-        : grantRoot
-          ? namesWhole(
-              "Allow writes under `",
-              grantRoot,
-              "` for the rest of the session",
-            )
-          : changes.length === 0
-            ? null
-            : ["Allow changes to these files for the rest of the session"]
+        : ["Allow changes to these files for the rest of the session"]
+    const written = changes.flatMap(({ path, to }) =>
+      to === undefined ? [path] : [path, to],
+    )
     const texts = shown({
       question: only
         ? join(who, " wants to change `", short(only.path), "`.")
@@ -471,7 +512,11 @@ export function approvalAsk(
       effect: lines([
         ...(changes.length === 0
           ? [["Codex did not name the files."]]
-          : changes.map(({ path, kind }) => flat(`${kind} ${path}`))),
+          : changes.map(({ path, kind, to }) =>
+              flat(
+                `${kind} ${path}${to === undefined ? "" : ` and move it to ${to}`}`,
+              ),
+            )),
         grantRoot ? flat(`Write access to ${grantRoot}`) : null,
       ]),
       fields: sessionFields(reason, session),
@@ -494,6 +539,9 @@ export function approvalAsk(
         body: null,
         calls: 1,
       },
+      writes: grantRoot ? "access" : { files: written },
+      keys:
+        session === null ? [] : written.map((path) => `file:${followed(path)}`),
     }
   }
   return null

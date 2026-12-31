@@ -700,8 +700,12 @@ function heldCards(begin?: () => Promise<boolean>) {
     approval: (turn, ask, withdrawn) =>
       new Promise((resolve, reject) => {
         withdrawn?.addEventListener("abort", () => reject(new Error("gone")))
-        const answer: Card["answer"] = (one) => resolve({ answer: one })
-        cards.push({ turn, ask, withdrawn, answer })
+        const answer: Card["answer"] = (one) => {
+          cards.splice(cards.indexOf(card), 1)
+          resolve({ answer: one })
+        }
+        const card = { turn, ask, withdrawn, answer }
+        cards.push(card)
         look()
       }),
   }
@@ -2056,6 +2060,102 @@ const asksFor = (cwd: string, id: number, command: string) => {
   const text = `/bin/zsh -lc '${command}'`
   return { ...ask, params: { ...ask.params, command: text, cwd } }
 }
+
+const hooks = "/home/user/remote.git/hooks"
+const hooksAccess = { fileSystem: { write: [hooks] } }
+const moreAccess = (id: number, more: object = {}) => ({
+  id,
+  method: "item/permissions/requestApproval",
+  params: { turnId: "t1", itemId: "p1", permissions: hooksAccess, ...more },
+})
+const gives = (id: number, after: unknown[]) => ({
+  reply: { id, result: { permissions: hooksAccess, scope: "turn" } },
+  after,
+})
+const accepts = (id: number, after: unknown[]) => ({
+  reply: { id, result: { decision: "accept" } },
+  after,
+})
+const lastingOf = (ask: ApprovalAsk) =>
+  ask.options?.some(({ kind }) => kind === "allow_always")
+
+// Bug: the owner allowed a push for good, then a write to the hooks folder of
+// the local remote. The next push ran a hook of the agent outside the sandbox
+// with no card, as Codex held the grant and nothing could end it.
+test.each<[string, (push: (id: number) => unknown) => unknown]>([
+  ["more access", () => moreAccess(61)],
+  [
+    "a command with more access",
+    (push) => {
+      const ask = push(61) as { params: object }
+      const more = { additionalPermissions: hooksAccess }
+      return { ...ask, params: { ...ask.params, ...more } }
+    },
+  ],
+])("a lasting answer outlives %s to write elsewhere", async (_, wider) => {
+  const asked: (boolean | undefined)[] = []
+  const record = recordingSink((ask) => {
+    const lasting = lastingOf(ask)
+    asked.push(lasting)
+    return Promise.resolve({
+      answer: lasting ? { option: "acceptForSession" } : "approve",
+    })
+  })
+  const cwd = checkout()
+  const push = (id: number) => asksFor(cwd, id, "git push origin main")
+  const given = wider(push) as { method: string }
+  const reply = given.method.includes("permissions") ? gives : accepts
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [turnStarted("t1"), push(50)]),
+      // The runner answers the same push by itself, and no other one.
+      accepts(50, [push(51)]),
+      accepts(51, [given]),
+      reply(61, [push(52)]),
+      accepts(52, answer("t1", "Pushed.").slice(1)),
+    ],
+    record.sink,
+    { cwd },
+  )
+  await driver.start("turn-1", draft("d1", "Push it."))
+  await record.ended("turn-1")
+  expect(asked).toEqual([true, false, false])
+})
+
+// Bug: a push card was open while the owner allowed a sub-agent to write to
+// the hooks folder. "Always allow" on that card then let each push run.
+test("a lasting answer on an open card outlives an allowed write", async () => {
+  const record = heldCards()
+  const cwd = checkout()
+  const push = (id: number) => asksFor(cwd, id, "git push origin main")
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        push(50),
+        moreAccess(61, { threadId: "one", turnId: "one-t1" }),
+      ]),
+      agentName("/root/one"),
+      gives(61, []),
+      accepts(50, [push(51)]),
+      accepts(51, answer("t1", "Pushed.").slice(1)),
+    ],
+    record.sink,
+    { cwd },
+  )
+  await driver.start("turn-1", draft("d1", "Push it."))
+  const open = await record.card("git push")
+  const wider = await record.card("more permissions")
+  expect(lastingOf(open.ask)).toBe(true)
+  wider.answer("approve")
+  open.answer({ option: "acceptForSession" })
+  const next = await record.card("git push")
+  expect(lastingOf(next.ask)).toBe(false)
+  next.answer("approve")
+  await record.ended("turn-1")
+})
 
 // Bug: Codex took a request back while the runner still read the git config
 // for its lasting answer. The card then showed, and no answer had an effect.

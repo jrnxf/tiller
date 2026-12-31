@@ -278,7 +278,7 @@ A Codex command approval and a Codex file change approval each become one `appro
 | Option | Kind | Codex answer |
 |---|---|---|
 | Allow | `allow_once` | `accept` |
-| A session answer that names its grant, when a button can show it whole | `allow_always` | `acceptForSession` |
+| A session answer that names its grant, when a button can show it whole | `allow_always` | `accept`: the runner keeps the answer (issue 07) |
 | Deny | `reject_once` | `decline` |
 | Deny and stop | `reject_once` | `cancel` |
 
@@ -300,7 +300,7 @@ A request for more permissions (`item/permissions/requestApproval`) gets the car
 
 A sub-agent of Codex gets the same cards, and the question names the sub-agent: "Codex sub-agent `check_tests` wants to run `<command>`." The name is the path of the sub-agent in Codex, or its nickname when the model gives no path. The rules of this card are:
 
-- It has no session answer. Codex keeps such a grant only for the thread of that one sub-agent: the main agent and each other sub-agent ask again (measured on Codex CLI 0.172.0).
+- It has no session answer, as one for a single sub-agent would say nothing about the others.
 - A sub-agent can outlive its turn. The turn stays open while its card waits. When no turn runs, the driver opens one for the card, as for a turn that the agent starts by itself (runner spec section 5.13), and that turn ends with the answer. Its `run.start` has `origin: "approval"`.
 - The end of such a turn is no news, as the sub-agent still works: no "Done" push, no alert, no unread mark, no new place in the list, and no notice to a parent thread (`chat/protocol/quiet-run.ts`). It leaves each fact about the thread as it was before the turn (`summaryFacts`): a failed turn before it still needs the owner and still has Retry, a stopped turn still reads "Stopped", and a limit stays. The end counts as usual when the owner wrote in the turn, when the main agent worked in it, when it failed, or when no card came in it.
 - A stop answers `cancel` to a sub-agent of the turn, and to one whose card opened the turn. A sub-agent of an earlier turn gets `decline` and runs on. "Deny and stop" answers `cancel`, and stops the turn too.

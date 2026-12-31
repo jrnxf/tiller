@@ -179,10 +179,7 @@ test("a Codex session answer hides what it allows", () => {
   }
   const file = "item/fileChange/requestApproval"
   expect(session(file, {})).toBeUndefined()
-  expect(session(file, { grantRoot: "/repo/out" })).toBe(
-    "Allow writes under `/repo/out` for the rest of the session",
-  )
-  expect(session(file, { grantRoot: `/${"a".repeat(300)}` })).toBeUndefined()
+  expect(session(file, { grantRoot: "/repo/out" })).toBeUndefined()
 })
 
 // Bug: a command that asked for more permissions got a card with the command

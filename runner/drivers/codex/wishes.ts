@@ -39,8 +39,6 @@ export type Wish = {
   asked: (step: number | null, agent: AskingAgent | null) => Asked
   /** No answer stops the agent: the driver interrupts it for a cancel. */
   answer: (decision: Decision) => unknown
-  /** An allow lets the agent write outside its folder. */
-  writes: boolean
   /** What was asked, for the line of a sub-agent that gets no card. */
   wanted: string
 }
@@ -161,7 +159,6 @@ export function toolWish(call: ToolCall): Wish {
   return {
     turnId,
     itemId,
-    writes: false,
     wanted: `asked to use ${textOf(named)}\``,
     answer: (decision) => ({
       action: TOOL_ANSWERS[decision],
@@ -198,6 +195,8 @@ export function toolWish(call: ToolCall): Wish {
           body: null,
           calls: 1,
         },
+        writes: null,
+        keys: [],
       }
     },
   }
@@ -226,7 +225,6 @@ export function permissionWish(params: unknown): Wish | null {
   return {
     turnId,
     itemId,
-    writes: fields.some(({ label }) => label === WRITES),
     wanted: "asked for more permissions",
     // Codex takes only what it asked for, by the same text.
     answer: (decision) => ({
@@ -255,6 +253,8 @@ export function permissionWish(params: unknown): Wish | null {
         body: null,
         calls: 1,
       },
+      writes: fields.some(({ label }) => label === WRITES) ? "access" : null,
+      keys: [],
     }),
   }
 }

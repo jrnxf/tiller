@@ -47,7 +47,7 @@ const TEXT_MAX = 8000
 const LINKS_MAX = 40
 
 /** The path with each link followed, where the end of it can be missing. */
-function followed(path: string): string {
+export function followed(path: string): string {
   const missing: string[] = []
   let head = resolve(path)
   let links = 0
