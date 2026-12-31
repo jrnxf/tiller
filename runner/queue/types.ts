@@ -188,6 +188,12 @@ export type Driver = {
    * `branchable`.
    */
   fork?(point: ForkPoint | null, title: string): Promise<DriverData>
+  /**
+   * Removes the session that `fork` made, when no thread came of it. `data` is
+   * the answer of `fork`, so it never names the session of a thread. It never
+   * rejects: a copy that stays costs only its file.
+   */
+  dropFork?(data: DriverData): Promise<void>
 }
 
 /** The point before the message that started `turn`. */

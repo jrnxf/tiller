@@ -4698,6 +4698,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
             named: hasName(facts),
             untrusted: untrusted(),
             fork: driver?.fork?.bind(driver),
+            dropFork: driver?.dropFork?.bind(driver),
           },
     worktreeChanged() {
       if (closed || deleting) return

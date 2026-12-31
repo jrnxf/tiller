@@ -57,7 +57,7 @@ import {
 } from "./asks"
 import { endCommands, endLeftovers } from "./commands"
 import { configFault, openFault } from "./config-fault"
-import { forkBefore } from "./fork"
+import { dropCopy, forkBefore } from "./fork"
 import {
   codexServerName,
   makeCodexMap,
@@ -1838,6 +1838,26 @@ export function makeCodexDriver(
         return { threadId: forked, nextStep } satisfies CodexData
       } finally {
         await removeTemp(temp)
+      }
+    },
+    async dropFork(made) {
+      const { threadId } = made as CodexData
+      if (threadId === "") return
+      try {
+        const temp = await makeTemp()
+        try {
+          await dropCopy(threadId, {
+            path: config.path,
+            env: codexEnv(config.cwd, temp.path),
+            timeoutMs: startupMs,
+            log,
+          })
+        } finally {
+          await removeTemp(temp)
+        }
+      } catch (error) {
+        const why = error instanceof Error ? error.message : "no reason"
+        log(`The copy of a Codex thread stays: ${why}`)
       }
     },
     async dispose() {

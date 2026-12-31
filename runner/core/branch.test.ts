@@ -62,6 +62,8 @@ function setUp() {
     data: new Map<string, DriverData | null>(),
     fork: async (): Promise<DriverData> => ({ sessionId: "s-fork" }),
     can: true,
+    /** The sessions that the runner asked the agent to remove. */
+    dropped: [] as DriverData[],
     /** The driver of each thread. The text "hold" runs until its release. */
     drivers: new Map<string, FakeDriver>(),
     async start() {
@@ -106,6 +108,9 @@ function setUp() {
                   fork: (point, title) => {
                     forks.push({ thread, point, title })
                     return it.fork()
+                  },
+                  dropFork: async (made) => {
+                    it.dropped.push(made)
                   },
                 }
               : {}),
@@ -459,6 +464,42 @@ test("a delete of the first thread takes the worktree of its branch", async () =
   )
   await remove(second)
   expect(existsSync(folder)).toBe(false)
+})
+
+test("a refused branch leaves a session of the agent with no thread", async () => {
+  const { it, first, folder } = await shared()
+  it.forks.length = 0
+  // The copy exists, then the first thread goes, or the store fails.
+  for (const late of ["delete", "store"] as const) {
+    const source = late === "delete" ? await it.thread(["a", "b"]) : first
+    const command = it.branch(source, late === "delete" ? "b" : "two")
+    const errors = spyOn(console, "error").mockImplementation(() => {})
+    it.fork = async () => {
+      if (late === "delete") {
+        await it.core.command({
+          id: crypto.randomUUID(),
+          thread: source,
+          type: "thread.delete",
+        })
+      }
+      // The store cannot write a bigint.
+      if (late === "store") return { sessionId: "s-store", bad: 1n }
+      return { sessionId: `s-${late}` }
+    }
+    expect((await it.core.command(command)).state).toBe("refused")
+    errors.mockRestore()
+  }
+  expect(it.dropped).toEqual([
+    { sessionId: "s-delete" },
+    { sessionId: "s-store", bad: 1n },
+  ])
+  // With no folder, no copy is made.
+  it.forks.length = 0
+  rmSync(folder, { recursive: true })
+  expect(await it.core.command(it.branch(first, "two"))).toMatchObject({
+    reason: { code: REFUSAL.worktreeGone },
+  })
+  expect(it.forks).toEqual([])
 })
 
 test("a retry in a new branch takes the wider mode of one copied message", async () => {

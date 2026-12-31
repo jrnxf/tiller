@@ -47,6 +47,15 @@ export async function forkBefore(
   }
 }
 
+/** Removes a copy that no thread uses. It never rejects. */
+export async function dropCopy(session: string): Promise<void> {
+  if (session === "") return
+  await deleteSession(session).catch((error: unknown) => {
+    const why = error instanceof Error ? error.message : "no reason"
+    console.error(`The copy of a Claude session stays: ${why}`)
+  })
+}
+
 /** The texts are those of the SDK 0.3.353. They name a path of the owner. */
 function refusalOf(error: unknown): unknown {
   const text = error instanceof Error ? error.message : ""

@@ -37,6 +37,8 @@ export type BranchSource = {
   /** Why no turn can start in the folder now, or null. */
   untrusted: Refusal | null
   fork: Driver["fork"]
+  /** Removes a copy of `fork`, also after a delete of the thread. */
+  dropFork: Driver["dropFork"]
 }
 
 /** What the log of a thread gives for a branch before one message. */
@@ -229,7 +231,28 @@ export async function makeBranch(
   const own = sourceOf(from)
   const log = own === null ? null : store.log(from)
   if (own === null || log === null) return unknown(command)
-  if (own.untrusted !== null) return refused(own.untrusted)
+  /** Why the first thread gives no branch now, or null. */
+  const closedTo = (): Refusal | null => {
+    const now = sourceOf(from)
+    if (now === null || store.thread(from) === null) {
+      return unavailable("The thread was deleted meanwhile.")
+    }
+    if (now.untrusted !== null) return now.untrusted
+    const tree = store.worktree(from)
+    if (
+      tree !== null &&
+      (tree.removedAt !== null || !existsSync(tree.folder))
+    ) {
+      return {
+        code: REFUSAL.worktreeGone,
+        message: `The worktree folder ${tree.folder} of this thread is not there. Unarchive the thread to make it again on its branch, then branch.`,
+      }
+    }
+    return null
+  }
+  // Before the copy, so a refusal here leaves nothing with the agent.
+  const early = closedTo()
+  if (early !== null) return refused(early)
   const plan = planBranch(log.entries, command.entry)
   if ("refusal" in plan) return refused(plan.refusal)
 
@@ -249,7 +272,7 @@ export async function makeBranch(
         ? branchOf.thread
         : null
   }
-  const fork = sourceOf(holder)?.fork
+  const { fork, dropFork } = sourceOf(holder) ?? {}
   if (fork === undefined) return refused(holder === from ? NO_POINT : GONE)
 
   const title =
@@ -266,28 +289,15 @@ export async function makeBranch(
         "The agent could not copy its session, so there is no new thread. Try again.",
     })
   }
-  if (stopped()) throw new Error("The runner stopped.")
 
   const write = (): Receipt => {
     if (stopped()) throw new Error("The runner stopped.")
     // The first thread went on meanwhile: a delete or an archive takes the
     // folder, and the owner can take the mark back.
-    const now = sourceOf(from)
-    const row = store.thread(from)
-    if (now === null || row === null) {
-      return refused(unavailable("The thread was deleted meanwhile."))
-    }
-    if (now.untrusted !== null) return refused(now.untrusted)
+    const late = closedTo()
+    if (late !== null) return refused(late)
+    const now = sourceOf(from) ?? own
     const tree = store.worktree(from)
-    if (
-      tree !== null &&
-      (tree.removedAt !== null || !existsSync(tree.folder))
-    ) {
-      return refused({
-        code: REFUSAL.worktreeGone,
-        message: `The worktree folder ${tree.folder} of this thread is not there. Unarchive the thread to make it again on its branch, then branch.`,
-      })
-    }
     const { settings, place, provider } = now
     const { copy } = plan
     const start: ThreadStartEvent = {
@@ -335,6 +345,22 @@ export async function makeBranch(
     })
     return receipt
   }
-  const tree = store.worktree(from)
-  return tree === null ? write() : inFolder(tree.folder, write)
+  try {
+    const tree = store.worktree(from)
+    const receipt = await (tree === null
+      ? write()
+      : inFolder(tree.folder, write))
+    if (receipt.state === "refused") await dropFork?.(data)
+    return receipt
+  } catch (error) {
+    // After a stop the store is closed, and the write did not run.
+    const halted = stopped()
+    if (halted || store.thread(thread) === null) await dropFork?.(data)
+    if (halted) throw error
+    console.error(`The branch of the thread ${from} was not stored:`, error)
+    return refused({
+      code: REFUSAL.branchFailed,
+      message: "The runner could not store the new thread. Try again.",
+    })
+  }
 }

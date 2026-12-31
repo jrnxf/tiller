@@ -192,7 +192,13 @@ const COMPACT = /^\s*\/compact(?:\s|$)/i
 /** The driver as the queue uses it. The thread host ends the tasks. */
 export type QueueDriver = Omit<
   Driver,
-  "endTasks" | "stopTask" | "optionsChanged" | "start" | "stop" | "fork"
+  | "endTasks"
+  | "stopTask"
+  | "optionsChanged"
+  | "start"
+  | "stop"
+  | "fork"
+  | "dropFork"
 > & {
   /** As `stop` of the driver, with the `unread` of the outcome. */
   stop(turn: string): Promise<readonly string[]>

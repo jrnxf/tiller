@@ -119,7 +119,7 @@ import {
   modelRowOf,
   reportDefaultModel,
 } from "./default-model"
-import { forkBefore } from "./fork"
+import { dropCopy, forkBefore } from "./fork"
 import { makeInput, readMessageOf, userContent, type Input } from "./input"
 import { denyLaterRun, readCheckoutDeny } from "./later-run"
 import { makeLiveLines, type LiveLines } from "./live-lines"
@@ -3041,6 +3041,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           : {}),
       } satisfies ClaudeData
     },
+    dropFork: (made) => dropCopy((made as ClaudeData).sessionId),
   }
 }
 
