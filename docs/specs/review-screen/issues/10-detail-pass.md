@@ -1,6 +1,6 @@
 # The detail pass
 
-Status: part 1 built. Of part 2, the small faults of the list, the header and the shared parts are built (PR 1259), points 1 to 5, 7 and 18 (PR 1263), and the open note of a file that leaves the review (PR 1264). A rename keeps the line of the reader, with an open note (point 20) and without one (point 25). Points 6, 19 and 21 to 24 stay. The rest waits for the drawer answer. See "What is left".
+Status: part 1 built. Of part 2, the small faults of the list, the header and the shared parts are built (PR 1259), points 1 to 5, 7 and 18 (PR 1263), and the open note of a file that leaves the review (PR 1264). A rename keeps the line of the reader, with an open note (point 20) and without one (point 25). Points 6, 19, 21 to 24 and 26 to 28 stay. The rest waits for the drawer answer. See "What is left".
 
 Wave 5. Spec: [the review screen](../spec.md), sections 3.10, 3.11 and 7. Depends on: issues 05 to 09.
 
@@ -116,6 +116,12 @@ For the scroll and anchor code:
 24. In `url(//x.co/שלום) } /* אב "גד" הו */` the `//` counts as the start of a comment (`code-text.tsx`, `STRING_OR_COMMENT`), so parts of the line change places. An idea, not tested: start no comment at a `//` right after a `(`.
 
 After the drawer answer: look again at the frame, its motion, its focus, and which part takes a letter key while the drawer is collapsed.
+
+From the last review of PR 1293. A fourth point is fixed: a new file no longer takes the fold state of a file that went in the same step (417 of 160,000 random steps before).
+
+26. When the late answer of a renamed file gets no new list, its old rows stay with no message (`isLate` in `web/src/api/review.ts`). On a review that just opened, a skeleton stays, and "Viewed" can be pressed. It is not a small fix: the row needs a time after which it asks again or says why it waits.
+27. When the search for renames takes over 250ms (`LIST_LIMIT_MS` in `runner/thread/renames.ts`), the list names no pair. The line then moves 58.5px in the split view with no wrap. Before PR 1293 it moved 3,338px. A higher limit makes each list slower, so it needs a measure of large folders first.
+28. A swap of two files, and a delete of the old file while the owner reads the copy, still move the line. A slow swap: 41.5px at 1440px, 42px at 390px and 100px in the split view. The copy: about 41px, 82.5px at 390px with no wrap, and 100px in the split view.
 
 ## Why
 

@@ -410,7 +410,9 @@ export function keepBoxes(
       changed = true
     }
   }
-  let free = Math.max(-1, ...[...next.values()].map(({ id }) => id)) + 1
+  // Also past the id of a box that went in this step: React would give its
+  // state to another file.
+  let free = Math.max(-1, ...[...known.values()].map(({ id }) => id)) + 1
   for (const { path } of files) {
     const box = next.get(path)
     const read = reads.get(path)
