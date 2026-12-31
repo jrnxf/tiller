@@ -15,6 +15,14 @@ import { approvalText } from "./push-text"
 /** The most characters of a command that fits: four lines on the card. */
 export const FIT_CHARACTERS = 140
 
+/**
+ * The letters whose width is known: Latin, Greek, Cyrillic, Chinese, Japanese
+ * and Korean. Another one can be five times as wide as a W, so iOS cuts the end
+ * of the command. Or it turns the order of the text around, as Hebrew does.
+ */
+const KNOWN_LETTERS =
+  /^[\u0020-\u007E\u00A1-\u017F\p{Mn}\u0370-\u04FF\u2010-\u2026\u3001-\u301F\u3041-\u30FF\p{Script=Han}\uAC00-\uD7A3\uFF01-\uFF60]*$/u
+
 /** A run of nothing that pushes the end of a command away from its start. */
 const LONG_BLANK = /[\p{Zs}\u2800]{4,}/u
 
@@ -113,6 +121,7 @@ export function approvalFit(
   // A line break and a tab are hidden characters here.
   if (
     command !== null &&
+    KNOWN_LETTERS.test(command) &&
     !HIDDEN_CHAR.test(command) &&
     !LONG_BLANK.test(command)
   ) {
