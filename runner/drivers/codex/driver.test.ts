@@ -882,6 +882,46 @@ test("a stop that Codex does not answer ends its process, and the next turn resu
   ).toMatchObject({ threadId: thread })
 })
 
+// Bug: Codex freezes before it answers `turn/start`, and the owner presses
+// Stop. The turn read as a failure of Codex, and no line said that a command
+// of an earlier turn ended with Codex.
+test("a stop before Codex starts the turn reads as a failure", async () => {
+  const record = recordingSink()
+  const { driver, clock, dir } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        item("started", "t1", command("c0", "inProgress")),
+        turnCompleted("t1"),
+      ]),
+      { method: "turn/start" },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Start the server."))
+  await record.ended("turn-1")
+  await driver.start("turn-2", draft("d2", "Go on."))
+  const deadline = Date.now() + 5_000
+  while (
+    receivedBy(dir).filter((one) => one.method === "turn/start").length < 2
+  ) {
+    if (Date.now() > deadline) throw new Error("No second turn.")
+    await Bun.sleep(10)
+  }
+  const stopped = driver.stop("turn-2")
+  clock.advance(5_000)
+  await stopped
+
+  expect((await record.ended("turn-2")).result).toMatchObject({
+    terminalReason: "aborted_streaming",
+    errors: ["The turn was stopped."],
+  })
+  expect(
+    record.eventsOf("turn-2").filter((event) => event.type === "tool.result"),
+  ).toHaveLength(1)
+})
+
 // Bug: after `thread/resume`, Codex 0.167.1 sends the token usage of the
 // last turn of the thread. The driver took its turn id as the id of the new
 // turn, dropped each event of the new turn, and the resume never ended.

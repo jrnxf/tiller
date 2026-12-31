@@ -62,7 +62,7 @@ import {
   turnMethods,
   type MapOut,
 } from "./map"
-import { startCodex } from "./rpc"
+import { CodexEnded, startCodex } from "./rpc"
 import {
   configLayers,
   configRead,
@@ -981,7 +981,9 @@ export function makeCodexDriver(
   // it, so the owner reads that the work of an earlier turn ended too.
   async function endCodex(p: Proc, turn: Turn | null) {
     const own = turn?.codexTurn ?? null
-    if (own !== null && p.work.runs(p.work.of(own))) {
+    // A turn that Codex did not start yet has no work of its own.
+    const mine = own === null ? undefined : p.work.of(own)
+    if (turn !== null && p.work.runs(mine)) {
       notice(turn, "stop", ENDED_EARLIER_LINE)
     }
     if (own !== null) {
@@ -1699,10 +1701,16 @@ export function makeCodexDriver(
       if (!turn.finished) adopt(turn, answer.turn.id)
       await turn.done.promise
     } catch (error) {
-      if (!turn.finished) {
-        emit(turn, map.close("error"))
-        finish(turn, errorResult("driver_error", messageOf(error)))
-      }
+      // The exit of Codex ends a stopped turn, after its processes ended.
+      if (turn.stopped && error instanceof CodexEnded) await turn.proc?.handled
+      if (turn.finished) return
+      emit(turn, map.close(turn.stopped ? "stopped" : "error"))
+      finish(
+        turn,
+        turn.stopped
+          ? stoppedEnd()
+          : errorResult("driver_error", messageOf(error)),
+      )
     }
   }
 
