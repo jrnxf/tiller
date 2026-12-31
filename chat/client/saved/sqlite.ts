@@ -49,6 +49,8 @@ export type LaterSqlDatabase = {
 export type SqliteDeviceOptions = {
   /** Opens the file of the outbox. It makes a new connection at each call. */
   openOutbox(): SqlDatabase
+  /** Deletes the file of the outbox, with its `-wal` and `-shm` files. */
+  removeOutbox(): void
   openSaved(): Later<LaterSqlDatabase>
   /** Deletes the file of the saved copy, with its `-wal` and `-shm` files. */
   removeSaved(): Later<void>
@@ -61,7 +63,7 @@ export type SqliteDeviceOptions = {
  * the locks.
  */
 export function sqliteDevice(options: SqliteDeviceOptions): SavedDevice {
-  const outbox = outboxOf(options.openOutbox)
+  const outbox = outboxOf(options)
   const saved = savedOf(options)
   return {
     name: "phone",
@@ -120,6 +122,7 @@ function appChannel(): OpenChannel {
     all.add(one)
     return {
       post(news) {
+        if (!all.has(one)) return
         for (const other of all) {
           if (other === one || other.name !== name) continue
           // As in a browser, the news comes after the work of the sender.
@@ -144,15 +147,24 @@ class NewerFile extends Error {
   }
 }
 
+/**
+ * No later call can read the file either. So it goes, and the next call starts
+ * a new one: with the old one, the device would keep nothing any more.
+ */
+const isDamaged = (error: unknown) =>
+  error instanceof Error &&
+  (error.message.includes("file is not a database") ||
+    error.message.includes("database disk image is malformed"))
+
 /** The outbox file: its rows, and the store beside them. */
-function outboxOf(open: () => SqlDatabase): {
+function outboxOf({ openOutbox, removeOutbox }: SqliteDeviceOptions): {
   database: OutboxDatabase
   beside: StoragePort
 } {
   let held: SqlDatabase | null = null
 
   function start(): SqlDatabase {
-    const db = open()
+    const db = openOutbox()
     try {
       // `FULL` and `fullfsync`: the screen says "waiting", so the bytes must
       // be on the disk.
@@ -185,12 +197,13 @@ function outboxOf(open: () => SqlDatabase): {
 
   /** The next call after a failure opens the file again. */
   function use<T>(work: (db: SqlDatabase) => T): T {
-    held ??= start()
     try {
+      held ??= start()
       return work(held)
     } catch (error) {
-      close(held)
+      if (held !== null) close(held)
       held = null
+      if (isDamaged(error)) removeOutbox()
       throw error
     }
   }
@@ -326,43 +339,56 @@ function savedOf({
     work: (tx: SavedTx) => Promise<T>,
   ): Promise<T> =>
     turn(async () => {
-      const db = (held ??= await start())
-      await db.exec(begin)
-      const { tx, stop } = savedTx(db)
       try {
-        const value = await work(tx)
-        await stop()
-        await db.exec("COMMIT")
-        return value
+        return await transact(begin, work)
       } catch (error) {
-        // A statement after the undo would count by itself.
-        await stop()
-        try {
-          await db.exec("ROLLBACK")
-        } catch {
-          // SQLite undid it.
-        }
+        if (isDamaged(error)) await remove()
         throw error
       }
     })
+
+  async function transact<T>(
+    begin: string,
+    work: (tx: SavedTx) => Promise<T>,
+  ): Promise<T> {
+    const db = (held ??= await start())
+    await db.exec(begin)
+    const { tx, stop } = savedTx(db)
+    try {
+      const value = await work(tx)
+      await stop()
+      await db.exec("COMMIT")
+      return value
+    } catch (error) {
+      // A statement after the undo would count by itself.
+      await stop()
+      try {
+        await db.exec("ROLLBACK")
+      } catch {
+        // SQLite undid it.
+      }
+      throw error
+    }
+  }
+
+  async function closeHeld() {
+    const old = held
+    held = null
+    await end(old)
+  }
+
+  async function remove() {
+    await closeHeld()
+    await removeSaved()
+  }
 
   return {
     read: (work) => inTransaction("BEGIN", work),
     write: (work) => inTransaction("BEGIN IMMEDIATE", work),
     drop() {
-      void turn(async () => {
-        const old = held
-        held = null
-        await end(old)
-      })
+      void turn(closeHeld)
     },
-    destroy: () =>
-      turn(async () => {
-        const old = held
-        held = null
-        await end(old)
-        await removeSaved()
-      }),
+    destroy: () => turn(remove),
     isFull: (error) =>
       error instanceof Error &&
       error.message.includes("database or disk is full"),

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { deleteDB, openDB } from "idb"
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
 
 import {
   entryFrame,
@@ -348,4 +350,16 @@ test("the app died as it kept a thread, and half of an answer was gone", async (
     const all = [...old, "two", "answer two"]
     expect(texts).toEqual(texts?.length === old.length ? old : all)
   }
+})
+
+test("a damaged file ended the saved copy for good", async () => {
+  const mac = machineOf("damaged")
+  const phone = testPhone()
+  writeFileSync(join(phone.dir, "saved.db"), "x".repeat(9000))
+  const page = openSavedThreads({ ...mac, device: phone.start() })
+  // The first call finds the damage.
+  for (let call = 0; call < 2; call += 1) {
+    await page.saveList(mac.info, [mac.row], Date.now())
+  }
+  expect((await page.readList())?.rows).toHaveLength(1)
 })

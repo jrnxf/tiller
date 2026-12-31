@@ -104,11 +104,18 @@ export function testPhone(dir = newDir()): TestPhone {
     }
   }
 
+  const remove = (file: string) => {
+    for (const end of ["", "-wal", "-shm"]) {
+      rmSync(join(dir, `${file}${end}`), { force: true })
+    }
+  }
+
   return {
     dir,
     start: (over) => ({
       ...sqliteDevice({
         openOutbox: () => open("outbox.db"),
+        removeOutbox: () => remove("outbox.db"),
         // On a phone this one answers later.
         async openSaved() {
           await later()
@@ -120,11 +127,7 @@ export function testPhone(dir = newDir()): TestPhone {
             close: () => later().then(() => db.close()),
           }
         },
-        removeSaved() {
-          for (const end of ["", "-wal", "-shm"]) {
-            rmSync(join(dir, `saved.db${end}`), { force: true })
-          }
-        },
+        removeSaved: () => remove("saved.db"),
         onHide: () => () => undefined,
       }),
       ...over,
