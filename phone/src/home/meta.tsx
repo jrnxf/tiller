@@ -47,12 +47,27 @@ function colorsOf(hue: number) {
   return made
 }
 
-/** The two letters of a repository on its own color. */
-export const RepoMark = memo(function RepoMark({ label }: { label: string }) {
+/** The two letters of a repository on its own color. `large`: in a list. */
+export const RepoMark = memo(function RepoMark({
+  label,
+  large = false,
+}: {
+  label: string
+  large?: boolean
+}) {
   const { back, text } = colorsOf(markHue(label))
   return (
-    <View style={[styles.mark, { backgroundColor: back }]}>
-      <Text allowFontScaling={false} style={[styles.letters, { color: text }]}>
+    <View
+      style={[
+        styles.mark,
+        large && styles.largeMark,
+        { backgroundColor: back },
+      ]}
+    >
+      <Text
+        allowFontScaling={false}
+        style={[styles.letters, large && styles.largeLetters, { color: text }]}
+      >
         {markLetters(label)}
       </Text>
     </View>
@@ -163,6 +178,8 @@ const styles = StyleSheet.create({
     lineHeight: 10,
     letterSpacing: -0.2,
   },
+  largeMark: { width: 18, height: 18, marginLeft: 0 },
+  largeLetters: { fontSize: 9.5, lineHeight: 13 },
   machine: { flexShrink: 0, maxWidth: "45%" },
   place: { flex: 1 },
   live: { flexDirection: "row", alignItems: "center", gap: 5 },

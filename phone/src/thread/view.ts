@@ -30,8 +30,26 @@ import { useEffect, useMemo, useState } from "react"
 
 import { useClockValue } from "../home/clock"
 import { readsOf } from "../machines/client"
+import { draftKey } from "./drafts"
 
 import type { OpenMachine } from "../machines/store"
+
+let primedLog: { key: string; log: ThreadLog } | null = null
+
+/**
+ * The log of a thread that the app just started. Its screen takes it, so the
+ * first frame has the thread.
+ */
+export const primedLogs = {
+  give(machine: string, thread: string, log: ThreadLog) {
+    primedLog = { key: draftKey(machine, thread), log }
+  },
+  of: (machine: string, thread: string) =>
+    primedLog?.key === draftKey(machine, thread) ? primedLog.log : null,
+  drop(machine: string, thread: string) {
+    if (primedLog?.key === draftKey(machine, thread)) primedLog = null
+  },
+}
 
 /** The clock of the runner, each second while a turn runs. */
 function useRunnerNow(
@@ -92,7 +110,13 @@ export function useThreadView(
         reads.history(id, before, signal, turns),
     }
   })
-  const { log, connection, earlier, inStepAt } = useThreadLog(source, history)
+  const [primed] = useState(() => primedLogs.of(machine.key, id))
+  useEffect(() => primedLogs.drop(machine.key, id), [machine.key, id])
+  const { log, connection, earlier, inStepAt } = useThreadLog(
+    source,
+    history,
+    primed,
+  )
   const placed = useMemo(
     () =>
       sending.filter(
@@ -154,7 +178,8 @@ export function useThreadView(
     card: useMemo(() => openCardOf(log.entries), [log.entries]),
     title,
     provider: start?.provider ?? summary?.provider ?? null,
-    isReady: log.live || log.entries.length > 0,
+    // The first message of a new thread shows before its log is here.
+    isReady: log.live || log.entries.length > 0 || early !== undefined,
     now,
   }
 }

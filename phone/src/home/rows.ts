@@ -297,7 +297,7 @@ export function homeItems({
               ? "No threads yet."
               : "No threads to show.",
             text: machines.some(({ isOff }) => !isOff)
-              ? "Start one on your machine."
+              ? "Start one here, or on your Mac."
               : "",
           },
     )

@@ -64,6 +64,15 @@ export default function Layout() {
                 title: "Details",
               }}
             />
+            <Stack.Screen
+              name="new-thread"
+              options={{
+                presentation: "formSheet",
+                sheetAllowedDetents: [1],
+                sheetGrabberVisible: true,
+                headerShown: false,
+              }}
+            />
             <Stack.Screen name="pair/index" options={{ title: "" }} />
             {/* No modal: a link that opens over a modal would be one too, with no
           way back. */}

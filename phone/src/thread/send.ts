@@ -13,7 +13,7 @@ import {
 import { NotSentError } from "@shared/machine/machine-fetch"
 import { useSyncExternalStore } from "react"
 
-import type { Command } from "@jrnxf/tiller/chat/protocol"
+import type { Command, FolderBranch } from "@jrnxf/tiller/chat/protocol"
 
 import type { OpenMachine } from "../machines/store"
 
@@ -26,15 +26,18 @@ export type Failure = {
   code: string | null
   /** It never left the phone, so the machine cannot have it. */
   isUnsent: boolean
+  /** The branch of the folder now, of a new thread that did not start. */
+  branch?: FolderBranch | null
 } | null
 
 export async function sendCommandTo(
   machine: OpenMachine,
   name: string,
   command: Command,
+  limitMs = COMMAND_LIMIT_MS,
 ): Promise<Failure> {
   const stop = new AbortController()
-  const timer = setTimeout(() => stop.abort(), COMMAND_LIMIT_MS)
+  const timer = setTimeout(() => stop.abort(), limitMs)
   try {
     const receipt = await sendThreadCommand(
       machine.fetch,
@@ -48,6 +51,9 @@ export async function sendCommandTo(
           reason: receipt.reason.message,
           code: receipt.reason.code,
           isUnsent: false,
+          ...(receipt.reason.branch === undefined
+            ? {}
+            : { branch: receipt.reason.branch }),
         }
   } catch (error) {
     if (error instanceof NotSentError) {

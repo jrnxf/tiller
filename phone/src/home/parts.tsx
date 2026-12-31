@@ -11,6 +11,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated"
 
+import { Button } from "../ui/button"
 import { Icon } from "../ui/icon"
 import { PressRow } from "../ui/press"
 import { Text } from "../ui/text"
@@ -87,7 +88,13 @@ export function More({
   )
 }
 
-export function None({ item }: { item: Of<"none"> }) {
+export function None({
+  item,
+  onStart,
+}: {
+  item: Of<"none">
+  onStart: () => void
+}) {
   const { height } = useWindowDimensions()
   return (
     <View style={[styles.none, { paddingTop: height * 0.18 }]}>
@@ -98,6 +105,16 @@ export function None({ item }: { item: Of<"none"> }) {
         <Text look="note" tone="mutedFg" style={styles.center}>
           {item.text}
         </Text>
+      )}
+      {item.text === "" ? null : (
+        <View style={styles.start}>
+          <Button
+            id="new-thread"
+            label="New thread"
+            look="primary"
+            onPress={onStart}
+          />
+        </View>
       )}
     </View>
   )
@@ -182,6 +199,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.screen,
   },
   none: { alignItems: "center", gap: 6, paddingHorizontal: 32 },
+  start: { marginTop: 12 },
   center: { textAlign: "center" },
   leaving: { height: 0 },
   over: { position: "absolute", top: 0, left: 0, right: 0 },

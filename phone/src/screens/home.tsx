@@ -216,6 +216,7 @@ export function Home() {
       }),
     [router],
   )
+  const openNew = useCallback(() => router.push("/new-thread"), [router])
   const openMachines = useCallback(() => router.push("/machines"), [router])
 
   const renderItem = useCallback(
@@ -255,12 +256,12 @@ export function Home() {
             />
           )
         case "none":
-          return <None item={item} />
+          return <None item={item} onStart={openNew} />
         case "skeleton":
           return null
       }
     },
-    [openMachines, openThread],
+    [openMachines, openNew, openThread],
   )
 
   return (
@@ -301,6 +302,17 @@ export function Home() {
           ],
         }}
       />
+      <Stack.Toolbar>
+        <Stack.Toolbar.SearchBarSlot />
+        <Stack.Toolbar.Spacer />
+        <Stack.Toolbar.Button
+          accessibilityLabel="New thread"
+          icon="square.and.pencil"
+          variant="prominent"
+          tintColor={color.primary}
+          onPress={openNew}
+        />
+      </Stack.Toolbar>
       <AnimatedLegendList
         // A list that starts with its rows places each one before it shows.
         key={isWaiting ? "skeleton" : "threads"}
