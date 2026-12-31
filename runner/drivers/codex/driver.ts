@@ -248,6 +248,8 @@ type Ask = {
   answered: boolean
   /** The answer that went to Codex, once one did. */
   sent?: unknown
+  /** Aborts when Codex takes an approval back. */
+  withdrawn?: AbortController
 }
 
 /** An approval of a sub-agent. */
@@ -255,7 +257,6 @@ type AgentAsk = Ask & {
   /** The thread of the sub-agent, and its turn. */
   threadId: string
   turnId: string
-  /** Aborts when Codex takes the request back. */
   withdrawn: AbortController
 }
 
@@ -1317,11 +1318,13 @@ export function makeCodexDriver(
         : null
     const asked = approvalAsk(method, params, map.lookup, own)
     const turn = turnFor(p, asked?.turnId ?? turnIdOf(params))
+    const withdrawn = new AbortController()
     const ask: Ask = {
       proc: p,
       id,
       cancel: { decision: "cancel" },
       answered: false,
+      withdrawn,
     }
     if (turn === null || asked === null) {
       log(`runner: declined Codex ${method}, which names no turn that runs`)
@@ -1336,10 +1339,11 @@ export function makeCodexDriver(
     let decision: string = "cancel"
     let note = ""
     try {
-      const reply = await sink.approval(turn.id, asked.ask)
+      const reply = await sink.approval(turn.id, asked.ask, withdrawn.signal)
       decision = decisionOf(reply, asked.ask.options ?? [])
       note = reply.note?.trim() ?? ""
     } catch (error) {
+      if (withdrawn.signal.aborted) return
       // The card closed with no answer, as at the end of the turn. A refused
       // ask never reached the owner: a decline lets the turn go on, where a
       // cancel would stop it, and the line tells the owner why.
@@ -1526,15 +1530,16 @@ export function makeCodexDriver(
     if (decision === "cancel" && !turn.finished) halt(turn)
   }
 
-  // Codex takes back an approval of a sub-agent when that sub-agent ends, for
-  // example when the main agent interrupts it. The card then closes.
+  // Codex takes back an approval when the work that needs it ends first, for
+  // example when the main agent interrupts a sub-agent. The card then closes.
   function withdraw(p: Proc, params: unknown) {
     const one = resolvedNotice.safeParse(params)
     if (!one.success) return
-    const ask = p.agentAsks.get(one.data.requestId)
-    if (ask === undefined || ask.answered) return
-    ask.answered = true
     const turn = turnOn(p)
+    const { requestId: id } = one.data
+    const ask = p.agentAsks.get(id) ?? turn?.asks.get(id)
+    if (ask?.withdrawn === undefined || ask.answered) return
+    ask.answered = true
     if (turn?.asks.get(ask.id) === ask) turn.asks.delete(ask.id)
     ask.withdrawn.abort()
   }

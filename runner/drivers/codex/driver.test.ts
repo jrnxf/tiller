@@ -875,6 +875,43 @@ test("the card of a sub-agent that ended stays open", async () => {
   expect(result.status).toBe("success")
 })
 
+// Bug: Codex takes back an approval of the main agent, as when it ends the
+// script that asked. The card stays, and no answer has an effect.
+test("the card of a command that Codex gave up stays open", async () => {
+  const record = heldCards()
+  let taken: () => void = () => {}
+  const steered = new Promise<void>((resolve) => (taken = resolve))
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [...heldCommand("t1"), commandApproval("t1")]),
+      {
+        method: "turn/steer",
+        result: { turnId: "t1" },
+        after: [
+          note("serverRequest/resolved", { threadId: thread, requestId: 50 }),
+          ...answer("t1", "Done.").slice(1),
+        ],
+      },
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "steer.read") taken()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Fetch it."))
+  const { withdrawn } = await record.card("curl")
+  await driver.steer("turn-1", draft("d2", "Never mind."))
+  await steered
+  const { result } = await record.ended("turn-1")
+  expect(withdrawn?.aborted).toBe(true)
+  // The turn goes on: only "Deny and stop" ends it.
+  expect(result.status).toBe("success")
+})
+
 // Bug: a tool of an MCP server that needs an approval, or a wish for more
 // permissions, is declined for a sub-agent, and only the log says so.
 test.each([
