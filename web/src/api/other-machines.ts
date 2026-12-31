@@ -29,11 +29,7 @@ import {
   type Outbox,
   type SavedThreads,
 } from "@jrnxf/tiller/chat/client"
-import {
-  ACCESS_REFUSAL,
-  PROTOCOL_VERSION,
-  PROTOCOL_VERSION_HEADER,
-} from "@jrnxf/tiller/chat/protocol"
+import { bearerFetch, machineFetch } from "@shared/machine/machine-fetch"
 import * as React from "react"
 import { z } from "zod"
 
@@ -47,10 +43,6 @@ import type { RemoteLink } from "../../../desktop/contract"
 export const HOME = "runner"
 
 const STORE_KEY = "tiller-machines"
-/** A runner id that was right this long ago is right for the next write. */
-const SURE_MS = 5000
-/** A machine that is on says who it is in this time. */
-const ASK_MS = 5000
 
 const recordSchema = z.object({
   origin: z.string(),
@@ -92,6 +84,8 @@ export type OtherMachine = {
   saved: SavedThreads | null
 }
 
+export { REPLACED, saysSignedOut } from "@shared/machine/machine-fetch"
+
 type PairedMachine = OtherMachine & { outbox: Outbox; saved: SavedThreads }
 
 type Held = {
@@ -107,10 +101,6 @@ export const machineKey = (runner: string) => `runner:${runner}`
 
 /** The source is a machine that the owner added, not the one of the page. */
 export const isOther = (key: string) => key.startsWith(machineKey(""))
-
-/** The words for an address that another runner took. */
-export const REPLACED =
-  "Another machine answers at this address now. Pair this one again at its new address, or remove it."
 
 function readRecords(): MachineRecord[] {
   try {
@@ -193,139 +183,15 @@ function change(
   sync()
 }
 
-const refusal = (status: number, code: string, message: string) =>
-  new Response(JSON.stringify({ code, message }), {
-    status,
-    headers: { "content-type": "application/json" },
-  })
-
-const signedOut = () =>
-  refusal(
-    401,
-    ACCESS_REFUSAL.signinRequired,
-    "That machine does not know this device any more. Pair again.",
-  )
-
-const wrong = () => refusal(410, "machine_replaced", REPLACED)
-
-/** One request with a bearer. Nothing else in the app sends one. */
-export function withBearer(
-  origin: string,
-  credential: string,
-  input: string,
-  init: RequestInit = {},
-): Promise<Response> {
-  // A bearer goes to its own machine, whatever the caller asks for.
-  if (new URL(input).origin !== origin) {
-    return Promise.reject(new TypeError("This is the URL of another machine."))
-  }
-  const headers = new Headers(init.headers)
-  headers.set("Authorization", `Bearer ${credential}`)
-  return doorFetch(input, {
-    ...init,
-    headers,
-    credentials: "omit",
-    redirect: "error",
-    referrerPolicy: "no-referrer",
-  })
-}
-
-async function codeOf(response: Response): Promise<unknown> {
-  const body: unknown = await response
-    .clone()
-    .json()
-    .catch(() => null)
-  return typeof body === "object" && body !== null && "code" in body
-    ? body.code
-    : null
-}
-
-/** The machine itself says that it does not know this device any more. */
-export const saysSignedOut = async (response: Response): Promise<boolean> =>
-  response.status === 401 &&
-  (await codeOf(response)) === ACCESS_REFUSAL.signinRequired
-
-/** The `fetch` of one machine. `runner`: the only one that gets a request. */
-export function machineFetch({
-  origin,
-  runner,
-  credential,
-  stop,
-  onSignedOut,
-  onReplaced,
-  onName = () => undefined,
-}: {
-  origin: string
-  runner: string
-  credential: string
-  stop: AbortSignal
-  onSignedOut: () => void
-  onReplaced: () => void
-  onName?: (name: string) => void
-}): Fetch {
-  let sureAt = Number.NEGATIVE_INFINITY
-  /** Aborts what runs when another runner answers. */
-  const other = new AbortController()
-
-  async function send(input: string, init: RequestInit): Promise<Response> {
-    const response = await withBearer(origin, credential, input, {
-      ...init,
-      signal: AbortSignal.any([
-        stop,
-        other.signal,
-        ...(init.signal ? [init.signal] : []),
-      ]),
-    })
-    if (await saysSignedOut(response)) {
-      onSignedOut()
-      return response
-    }
-    if (response.ok && new URL(input).pathname === "/v1/info") {
-      const info: unknown = await response
-        .clone()
-        .json()
-        .catch(() => null)
-      if (typeof info !== "object" || info === null || !("id" in info)) {
-        return response
-      }
-      if (info.id !== runner) {
-        other.abort()
-        onReplaced()
-        return wrong()
-      }
-      sureAt = Date.now()
-      if ("name" in info && typeof info.name === "string") onName(info.name)
-    }
-    return response
-  }
-
-  return async (input, init = {}) => {
-    if (stop.aborted) return signedOut()
-    if (other.signal.aborted) return wrong()
-    const method = init.method ?? "GET"
-    const reads = method === "GET" || method === "HEAD"
-    // The clock can also go back.
-    if (!reads && Math.abs(Date.now() - sureAt) >= SURE_MS) {
-      const limit = AbortSignal.timeout(ASK_MS)
-      const info = await send(`${origin}/v1/info`, {
-        headers: { [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION) },
-        cache: "no-store",
-        signal: init.signal ? AbortSignal.any([init.signal, limit]) : limit,
-      })
-      if (!info.ok) return info
-      if (sureAt === Number.NEGATIVE_INFINITY) {
-        return refusal(502, "machine_unknown", "The machine gave no id.")
-      }
-    }
-    return send(input, init)
-  }
-}
+/** One request of the page with a bearer. */
+export const withBearer = bearerFetch(doorFetch)
 
 function openMachine(record: MachineRecord, credential: string): Held {
   const { origin, runner } = record
   const key = machineKey(runner)
   const stop = new AbortController()
   const fetch = machineFetch({
+    send: doorFetch,
     origin,
     runner,
     credential,

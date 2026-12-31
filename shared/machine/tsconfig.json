@@ -1,0 +1,11 @@
+{
+  // The requests of an app to a machine. The web app and the phone app read
+  // them, so this folder has the types of fetch and its streams.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["bun"]
+  },
+  "files": [],
+  "include": ["./**/*"]
+}

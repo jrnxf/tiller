@@ -7,6 +7,8 @@ import { Field } from "@base-ui/react/field"
 // The page reads it, removes it from the URL and the history at once, and
 // sends it in the body of a POST. The runner answers with an `HttpOnly` cookie,
 // so no script of the page ever holds the credential.
+import { PAIR_PATH } from "@shared/access/pairing-code"
+import { typedCode } from "@shared/machine/pairing-link"
 import * as React from "react"
 
 import { api, ApiRequestError } from "@/api/client"
@@ -15,9 +17,6 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 
 import type { RedeemAnswer } from "@jrnxf/tiller/chat/protocol"
-
-/** The path of the pairing link: `https://<machine>/pair#<code>`. */
-export const PAIR_PATH = "/pair"
 
 /**
  * The name of this device, from its user agent: "Safari on iPhone", "Chrome
@@ -74,12 +73,6 @@ export function thisDeviceName(): string {
     standalone,
     touch: navigator.maxTouchPoints > 1,
   })
-}
-
-/** The code in a typed value, or in the fragment of a pasted link. */
-export function typedCode(value: string): string {
-  const hash = value.lastIndexOf("#")
-  return (hash === -1 ? value : value.slice(hash + 1)).trim()
 }
 
 function errorLine(error: unknown): string {
