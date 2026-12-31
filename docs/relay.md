@@ -13,7 +13,12 @@ A runner makes three signed requests: its list of push tokens, one push, and "re
 - The hosts of Apple and the app are constants in the code. A runner says only `sandbox` or `production`.
 - The relay does not read a push, and does not keep it. It writes no log.
 
-For each machine it keeps the push tokens, the counts of the day and the time of its last list. All of it goes when the person turns the relay off, or after 90 days with no runner.
+For each machine it keeps the push tokens, the counts of the day and the time of its last list. The tokens go at once when the person turns the relay off, and the rest goes 10m later. After 90 days with no runner, all of it goes.
+
+Two others can see more than that:
+
+- **Cloudflare** runs the relay, so it can see what the relay sees: the network address of the runner, the push tokens and each push. It can also bring back the rows of the last 30 days, and the publisher can ask for that ([point in time recovery](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#pitr-point-in-time-recovery-api)). So a removed token is gone for good after 30 days.
+- **Apple** gets each push, as with a key of your own. The text of an alert is encrypted. The counts of a Live Activity, the id of the runner and the id of the first thread that needs you are not.
 
 ## Limits
 
