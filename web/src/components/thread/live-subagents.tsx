@@ -205,18 +205,22 @@ const LINE = 30
  * got a new message has two end lines. With no room, the text above jumped
  * up by that much in the last frame. It opens with the rows, so it adds no
  * move of its own. Most turns with two or more need none.
+ *
+ * It closes with the time and the curve of a row that opens, and stays at 0px
+ * after that. A room that left in one frame made the page shorter before the
+ * row made it taller, and the view took that for a reader who scrolls up.
  */
 export function EndRoom({
   subagents,
 }: {
   subagents: readonly ThreadSubagent[]
 }) {
+  // As the rows: a room in the first draw of the turn shows at once.
+  const [first] = React.useState(subagents.length > 0)
+  if (subagents.length === 0) return null
   const lines = subagents.reduce((sum, { endLines }) => sum + endLines, 0)
   const rows = subagents.length * ROW + 2
-  const room = subagents.length === 0 ? 0 : LINE * (lines + 1) - rows
-  // As the rows: a room in the first draw of the turn shows at once.
-  const [first] = React.useState(room > 0)
-  if (room <= 0) return null
+  const room = Math.max(0, LINE * (lines + 1) - rows)
   return (
     <div
       aria-hidden

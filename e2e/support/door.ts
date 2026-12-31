@@ -24,7 +24,8 @@ import type { Command, Entry } from "@jrnxf/tiller/chat/protocol"
 
 /**
  * What the agent does in a turn, and in the turn that goes on after a restart
- * of the runner. A `hold` step stands still until `release()` or a stop.
+ * of the runner. A `hold` step stands still until `release()` or a stop. One
+ * with a name in `until` waits for `release(name)`.
  */
 export type DoorScript = {
   start: FakeStep[]
@@ -53,8 +54,11 @@ export type DoorRunner = {
   start(text: string, folder?: string): Promise<string>
   /** The log of a thread, as the runner holds it now. */
   log(thread: string): Promise<LoggedEvent[]>
-  /** Lets each `hold` step go on: the one that stands now, and later ones. */
-  release(): Promise<void>
+  /**
+   * Lets each `hold` step go on: the one that stands now, and later ones. With
+   * a name, only those with that name.
+   */
+  release(name?: string): Promise<void>
   /**
    * Stops the runner and starts it again on the same data and port. An open
    * stream of the page ends in the middle, and Bun prints an ECONNRESET of
@@ -82,6 +86,9 @@ export type DoorRunner = {
   /** Holds `data/` and `logs/` of the runner. The stop removes it. */
   folder: string
 }
+
+/** The file that ends the holds with no name. */
+const RELEASED = "released"
 
 /** The text step number `step`, whole. */
 export function textStep(step: number, text: string): FakeStep[] {
@@ -183,12 +190,14 @@ async function freePort(): Promise<number> {
 
 /**
  * One turn of the fake agent, which ends well, or with the error `failed`.
- * `until` ends its holds.
+ * The file `released` in `folder` ends its holds, or the one that a hold names.
  */
-function turn(steps: FakeStep[], until: string, failed?: string): FakeTurn {
+function turn(steps: FakeStep[], folder: string, failed?: string): FakeTurn {
   return {
     steps: steps.map((step) =>
-      step.kind === "hold" ? { ...step, until } : step,
+      step.kind === "hold"
+        ? { ...step, until: join(folder, step.until ?? RELEASED) }
+        : step,
     ),
     result:
       failed === undefined
@@ -203,15 +212,15 @@ function turn(steps: FakeStep[], until: string, failed?: string): FakeTurn {
 }
 
 /** Writes the script and the home folder of a runner in `folder`. */
-async function writeSetup(folder: string, script: DoorScript, until: string) {
+async function writeSetup(folder: string, script: DoorScript) {
   await writeFile(
     join(folder, "script.json"),
     JSON.stringify({
-      start: turn(script.start, until),
-      resume: turn(script.resume, until),
+      start: turn(script.start, folder),
+      resume: turn(script.resume, folder),
       messages: (script.messages ?? []).map(({ has, steps, failed }) => ({
         has,
-        turn: turn(steps, until, failed),
+        turn: turn(steps, folder, failed),
       })),
     }),
   )
@@ -329,8 +338,7 @@ export async function startDoorRunner(
     cleanups.push(() => front.stop(true))
     const origin = `https://localhost:${front.port}`
 
-    const released = join(folder, "released")
-    await writeSetup(folder, script, released)
+    await writeSetup(folder, script)
     let child = startRunner(folder, below)
     const stopRunner = async (word = "stop") => {
       if (child.exitCode === null) {
@@ -408,7 +416,7 @@ export async function startDoorRunner(
       },
       log: async (thread) =>
         readLog(await send("GET", `/v1/threads/${thread}/events`)),
-      release: () => writeFile(released, ""),
+      release: (name = RELEASED) => writeFile(join(folder, name), ""),
       folder,
       socket,
       restart: async (away, { crash } = { crash: false }) => {
