@@ -16,8 +16,10 @@ import {
 import { afterEach, expect, spyOn, test } from "bun:test"
 import {
   chmodSync,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -28,6 +30,7 @@ import { homedir, networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { SESSION_COOKIE } from "../../shared/access/session"
+import { runPhone } from "../access/cli"
 import { startRunner } from "../core/core"
 import { makeFakeDriver, stoppedResult } from "../drivers/fake"
 import { markableTempdir } from "../repositories/markable-temp"
@@ -120,6 +123,7 @@ function setup(tailscale: FindTailscale = () => null) {
   return {
     core,
     port,
+    path: () => server.path,
     socket,
     door,
     call,
@@ -1089,7 +1093,8 @@ test("another program holds the port, and the door says that it is on", async ()
 // The bug: Settings showed the address of Tailscale as the public address, and
 // Tailscale forwarded nothing there.
 test("Tailscale made no rule, and the phone access is on at its address", async () => {
-  const name = "mac.tail1234.ts.net"
+  // No DNS server knows this name, so nothing answers there.
+  const name = "mac.tail1234.invalid"
   const origin = `https://${name}`
   const bin = mkdtempSync(join(tmpdir(), "runner-tailscale-"))
   cleanups.push(() => rmSync(bin, { recursive: true, force: true }))
@@ -1143,6 +1148,13 @@ esac
   const served = await serve(true)
   expect(served.problem).toBeNull()
   expect(served.door).toMatchObject({ on: true, origin, state: "on" })
+
+  // The rule went away outside of tiller, and the stored address is dead.
+  copyFileSync(join(bin, "none"), join(bin, "now"))
+  const print = () => undefined
+  await runPhone(["off"], { socket: h.path(), print })
+  await runPhone(["on"], { socket: h.path(), print })
+  expect(readFileSync(join(bin, "now"), "utf8")).toContain(name)
 
   // The rule stays, so the address does too.
   install(false)

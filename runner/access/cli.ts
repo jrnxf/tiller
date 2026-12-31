@@ -6,8 +6,9 @@
 //   code goes to the terminal of the owner and nowhere else: no log.
 // - `tiller-runner phone on|off|status` turns the door on or off, and says
 //   whether its public address reaches this runner. `phone on` with no address
-//   lets Tailscale give one: the runner makes the rule of Tailscale Serve. An
-//   address that the owner gave before stays.
+//   lets Tailscale give one: the runner makes the rule of Tailscale Serve. It
+//   makes the rule again when the stored address lost it. An address that the
+//   owner gave before stays.
 // - `tiller-runner device list|remove <id>` lists the paired devices, and ends
 //   the access of one. The socket never gives a credential, so none can show.
 // - `tiller-runner home …` names the one other machine whose page may read this
@@ -63,8 +64,11 @@ const UNKNOWN_ANSWER =
  */
 const ANSWER_MS = 15_000
 
-/** The runner reads Tailscale, changes it and reads it again. */
-const SERVE_ANSWER_MS = 45_000
+/**
+ * The runner reads Tailscale, asks the address, reads again, changes the rule
+ * and reads it. Each step has a limit, and 50s is their sum.
+ */
+const SERVE_ANSWER_MS = 60_000
 
 /** The JSON answer of the runner, or the sentence that says what failed. */
 async function ask(
@@ -86,8 +90,10 @@ async function ask(
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(answerMs),
     })
-  } catch {
-    return `No runner answers at ${socket}. Start the runner first.`
+  } catch (error) {
+    return error instanceof Error && error.name === "TimeoutError"
+      ? `The runner did not answer in ${answerMs / 1000}s. Try again.`
+      : `No runner answers at ${socket}. Start the runner first.`
   }
   const value: unknown = await response.json().catch(() => null)
   if (response.ok) return { value }
@@ -286,6 +292,13 @@ export async function runPhone(
     typeof said === "string" ? null : doorTailscaleSchema.safeParse(said.value)
   if (!tailscale?.success) return 0
   const { data } = tailscale
+  const turnsOn =
+    body !== "status" && body.on === true && body.origin === undefined
+  if (turnsOn && data.state === "ready" && data.origin === origin) {
+    // The stored address is the one of Tailscale, and its rule is gone.
+    const served = await phoneOnTailscale(undefined, deps.socket, print)
+    return served === null ? 1 : runPhone(["status"], deps)
+  }
   if (data.command !== null) {
     print(`Tailscale can serve it at ${data.origin}. Run: ${data.command}`)
   } else if (data.state === "serving" && data.origin === origin) {
