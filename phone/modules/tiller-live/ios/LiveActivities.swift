@@ -18,6 +18,8 @@ final class LiveActivities {
   var onStartToken: (() -> Void)?
   private var startToken: Data?
   private var followed: Set<String> = []
+  /// The last token that went to the machine of each activity, and when.
+  private var said: [String: (token: String, at: Date)] = [:]
 
   /// iOS gives a token that did not change only in `pushToStartToken`.
   var start: String? { (startToken ?? MachineActivity.pushToStartToken)?.hex }
@@ -62,13 +64,13 @@ final class LiveActivities {
   private func settle(_ activity: MachineActivity) {
     guard activity.activityState == .active || activity.activityState == .stale else { return }
     inBackground("tiller.live.settle") {
-      if await Self.isStray(activity) { await activity.end(nil, dismissalPolicy: .immediate) }
+      if await self.isStray(activity) { await activity.end(nil, dismissalPolicy: .immediate) }
     }
   }
 
   /// True when its machine does not hold this activity open. The request goes
   /// out after the activity came, so the answer always knows a new one.
-  private static func isStray(_ activity: MachineActivity) async -> Bool {
+  private func isStray(_ activity: MachineActivity) async -> Bool {
     let about = activity.attributes
     // A closed Keychain says nothing about the machines.
     guard let found = try? Vault.find(about.runner) as Vault.Machine?? else { return false }
@@ -78,12 +80,18 @@ final class LiveActivities {
       if Task.isCancelled { return false }
       let reply: Door.Reply
       if let token = activity.pushToken?.hex {
-        reply = await door.send("PUT", path(about), body: try? JSONEncoder().encode(["token": token]))
+        // At a start of the app, iOS tells of a known token again and the
+        // JavaScript checks too. One request says it all.
+        if let last = said[activity.id], last.token == token, last.at.timeIntervalSinceNow > -5 { return false }
+        said[activity.id] = (token, .now)
+        reply = await door.send("PUT", Self.path(about), body: try? JSONEncoder().encode(["token": token]))
       } else {
         reply = await door.send("GET", "/v1/push")
       }
       switch reply {
-      case .noAnswer: continue
+      case .noAnswer:
+        said[activity.id] = nil
+        continue
       case .refused: return reply.isSignedOut
       case .ok(let data):
         guard let state = try? JSONDecoder().decode(PushState.self, from: data) else { return false }
