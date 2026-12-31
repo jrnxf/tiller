@@ -906,8 +906,11 @@ test.each([
 })
 
 // Bug: a stop with the cards of two sub-agents open ends the wrong one: the one
-// of an earlier turn runs on, and the one of this turn ends. A stop of a turn
-// that opened only for a card never ends it.
+// of an earlier turn runs on, and the one of this turn ends. "Deny and stop" on
+// one card leaves the turn at work, and a stop of a turn that opened only for a
+// card never ends it. An ask that comes before Codex names the turn gets the
+// card of the main agent. An ask that comes during the stop says that a
+// sub-agent was declined, also for one that the stop ends.
 test("a stop ends the wrong sub-agent that waits for the owner", async () => {
   const record = heldCards()
   const { driver } = make(
@@ -918,38 +921,51 @@ test("a stop ends the wrong sub-agent that waits for the owner", async () => {
         ...agentStarted("t1", "early"),
         turnCompleted("t1"),
       ]),
-      startTurn("t2", [
-        turnStarted("t2"),
-        ...agentStarted("t2", "late"),
-        agentAsks(51, "early", "touch /early"),
-        agentAsks(52, "late", "touch /late"),
-      ]),
-      agentName("/root/early"),
-      agentName("/root/late"),
-      decided(51, "decline"),
-      decided(52, "cancel", [
-        agentTurn("turn/completed", "late", "interrupted"),
-      ]),
+      { method: "turn/start", send: [agentAsks(51, "early", "touch /early")] },
       {
-        ...interruptTurn("t2"),
+        ...agentName("/root/early"),
         after: [
-          turnCompleted("t2", "interrupted"),
-          agentAsks(53, "early", "touch /again"),
+          turnStarted("t2"),
+          ...agentStarted("t2", "late"),
+          agentAsks(52, "late", "touch /late"),
         ],
       },
+      agentName("/root/late"),
+      decided(52, "cancel"),
+      decided(51, "decline"),
+      {
+        ...interruptTurn("t2"),
+        after: [agentAsks(53, "late", "touch /ended")],
+      },
+      { method: "turn/interrupt", result: {} },
+      agentName("/root/late"),
+      decided(53, "cancel", [agentAsks(54, "early", "touch /declined")]),
+      agentName("/root/early"),
+      decided(54, "decline", [
+        agentTurn("turn/completed", "late", "interrupted"),
+        turnCompleted("t2", "interrupted"),
+        agentAsks(55, "early", "touch /again"),
+      ]),
       { method: "turn/interrupt", result: {} },
       agentName("/root/early"),
-      decided(53, "cancel"),
+      decided(55, "cancel"),
     ],
     record.sink,
   )
   await driver.start("turn-1", draft("d1", "Give it to an agent."))
   await record.ended("turn-1")
-  await driver.start("turn-2", draft("d2", "Give it to another."))
-  await record.card("touch /early")
-  await record.card("touch /late")
-  await driver.stop("turn-2")
+  void driver.start("turn-2", draft("d2", "Give it to another."))
+  const early = await record.card("touch /early")
+  expect(early.turn).toBe("turn-2")
+  expect(early.ask.question).toContain("sub-agent `early`")
+  const late = await record.card("touch /late")
+  late.answer({ option: "cancel" })
   const again = await record.card("touch /again")
+  expect(
+    record
+      .eventsOf("turn-2")
+      .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
+  ).toEqual([expect.stringContaining("touch /declined")])
   expect(again.turn).not.toBe("turn-2")
   await driver.stop(again.turn)
   const { result } = await record.ended(again.turn)
