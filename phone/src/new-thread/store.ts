@@ -123,12 +123,14 @@ export function createNewThread({
 
   const picksOf = (machine: string) => state.machines[machine] ?? NO_PICKS
 
+  const isDraft = (command: ThreadCreate) =>
+    drafts.read(WORDS).text.trim() === command.message.text
+
   /** A thread that started: its words are not a draft now. */
   function done(command: ThreadCreate, more: Partial<NewThreadState> = {}) {
-    if (drafts.read(WORDS).text.trim() === command.message.text) {
-      drafts.write(WORDS, { text: "" })
-    }
+    if (isDraft(command)) drafts.write(WORDS, { text: "" })
     change({ kept: null, branch: null, error: null, ...more })
+    return command
   }
 
   return {
@@ -158,13 +160,19 @@ export function createNewThread({
       if (state.error !== error) change({ error })
     },
 
-    /** The machine has the thread of a Send whose answer did not come. */
+    /**
+     * The machine has the thread of a Send whose answer did not come. Gives
+     * its command, or null when the owner writes another message by now: that
+     * draft stays, with the branch that the owner picked.
+     */
     landed(machine: string, has: (thread: string) => boolean) {
       const { kept, isSending } = state
       if (kept === null || isSending || kept.machine !== machine) return null
       if (!has(kept.command.thread)) return null
-      done(kept.command)
-      return kept.command
+      if (isDraft(kept.command)) return done(kept.command)
+      const { branch } = state
+      change({ kept: null, branch: branch?.isPicked === true ? branch : null })
+      return null
     },
 
     /**
@@ -214,16 +222,23 @@ export function createNewThread({
         done(command, { isSending: false })
         return { is: "started", command }
       }
+      // The machine may have it from an earlier try. Then only its own refusal,
+      // with a code, says that it does not: no connection and a lost pairing
+      // say nothing of that try.
+      const isUnsure =
+        failure.code === NO_ANSWER || (wasUnsure && failure.code === null)
       // A refusal is an answer: this thread does not start, and the runner
       // keeps the refusal for this id.
-      const isAnswer = failure.code !== NO_ANSWER && !failure.isUnsent
-      const isUnsure = failure.code === NO_ANSWER || wasUnsure
+      const isAnswer = !isUnsure && !failure.isUnsent
+      const why =
+        failure.code === NO_ANSWER
+          ? `No answer from ${name}.`
+          : sentence(failure.reason)
       change({
         isSending: false,
-        error:
-          isAnswer || !isUnsure
-            ? notStarted(failure.reason)
-            : `No answer from ${name}. It may have started. Send again: that makes no second thread.`,
+        error: isUnsure
+          ? `${why} It may have started. Send again: that makes no second thread.`
+          : notStarted(failure.reason),
         ...(isAnswer
           ? { kept: null, branch }
           : { kept: { machine: machine.key, command, isUnsure } }),
@@ -233,5 +248,7 @@ export function createNewThread({
   }
 }
 
+const sentence = (words: string) => (/[.!?]$/.test(words) ? words : `${words}.`)
+
 export const notStarted = (reason: string) =>
-  `Not started. ${/[.!?]$/.test(reason) ? reason : `${reason}.`} Your text is kept.`
+  `Not started. ${sentence(reason)} Your text is kept.`

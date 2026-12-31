@@ -23,6 +23,7 @@ import {
   repositoryItems,
   sendStep,
   setupOf,
+  SourceError,
   trustedFolders,
   type BranchPick,
   type RepositoryItem,
@@ -99,8 +100,11 @@ function useChosenMachine() {
       ),
     [facts, lists, now],
   )
-  const threadsOf = (key: string) =>
-    lists.find((one) => one.key === key)?.threads
+  // An empty list that did not load yet says nothing.
+  const threadsOf = (key: string) => {
+    const list = lists.find((one) => one.key === key)
+    return list?.source?.loaded === true ? list.threads : undefined
+  }
   const machine =
     all.find(({ key }) => key === picked) ?? firstMachine(all, threadsOf)
   const open = useSyncExternalStore(
@@ -163,8 +167,9 @@ export function useNewThread() {
     items.offered[0] ??
     (isKnown ? NO_FOLDER : null)
   // A thread that comes in the list must not move the choice under the finger.
+  // "No project" here means that there is none yet, so the first one can come.
   const hold = useEffectEvent((at: string) => {
-    if (item === null || own !== null) return
+    if (item === null || item.none === true || own !== null) return
     newThread.pick(at, {
       folder: item.folder,
       repository: item.repository,
@@ -273,6 +278,8 @@ export function useNewThread() {
   // --- Send ---------------------------------------------------------------------
 
   const isHere = useRef(true)
+  // Two presses can come before the next draw.
+  const isGoing = useRef(false)
   const sentHere = useRef(false)
   useEffect(() => {
     isHere.current = true
@@ -310,16 +317,27 @@ export function useNewThread() {
     if (folder === null) return { branch: null, pick }
     const isPicked = state.branch?.isPicked === true || picks.worktree === true
     if (branch !== undefined) return chipPlace(branch, pick, isPicked)
+    // The way to start when git gives no branch. The machine asks for none.
+    if (state.branch?.isPicked === true && !pick.worktree) {
+      return chipPlace(null, pick, true)
+    }
     const before = newThread.state()
     setReading(true)
     try {
       const now = await readBranch(to, folder)
+      // The sheet closed: nothing goes, and the draft stays.
+      if (!isHere.current) return null
       if (newThread.state() === before && drafts.read(WORDS).text === words) {
         return chipPlace(now, branchPickOf(now, wants), isPicked)
       }
       newThread.fail("The message changed before it went. Send it again.")
-    } catch {
-      newThread.fail(notStarted(`${name} did not give the branch.`))
+    } catch (error) {
+      if (!isHere.current) return null
+      const wayOut =
+        error instanceof SourceError
+          ? " Pick “This checkout” to start there, or send it again."
+          : ""
+      newThread.fail(notStarted(`${name} did not give the branch.${wayOut}`))
     } finally {
       setReading(false)
     }
@@ -328,6 +346,16 @@ export function useNewThread() {
   }
 
   async function send() {
+    if (isGoing.current) return
+    isGoing.current = true
+    try {
+      await start()
+    } finally {
+      isGoing.current = false
+    }
+  }
+
+  async function start() {
     if (!canSend || open === null || provider === undefined) return
     haptic("snap")
     const words = drafts.read(WORDS).text
@@ -370,7 +398,7 @@ export function useNewThread() {
 
   // The thread of a lost answer comes in the list of its machine.
   const lands = useEffectEvent((seen: typeof listed) => {
-    if (open === null || state.kept === null || state.isSending) return
+    if (open === null || state.kept === null) return
     const command = newThread.landed(
       open.key,
       (id) => seen?.some(({ summary }) => summary.id === id) === true,
@@ -379,7 +407,10 @@ export function useNewThread() {
     setOpening(command.message.text)
     void finish(open, command)
   })
-  useEffect(() => lands(listed), [listed])
+  // It can also come while the next Send of it runs. Then this waits.
+  useEffect(() => {
+    if (!isBusy) lands(listed)
+  }, [listed, isBusy])
 
   return {
     machines: all,
@@ -389,6 +420,8 @@ export function useNewThread() {
     /** The rows and the picks are on their way. */
     isCold: said.value === undefined && !said.isFailed && !isOff,
     branch,
+    /** The machine answers, but it gives no branch. */
+    isBranchFailed: branch === undefined && saidBranch.isFailed,
     pick,
     provider: provider ?? null,
     reads: open === null ? null : readsOf(open),
