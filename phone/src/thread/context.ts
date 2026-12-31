@@ -1,14 +1,11 @@
 import { createContext, use, useState } from "react"
 
+import { STILL_MS } from "../home/guard"
+
 import type { ThreadRow } from "@jrnxf/tiller/chat/client"
-import type { Command } from "@jrnxf/tiller/chat/protocol"
 
 import type { HomeMachine } from "../home/rows"
 import type { MachineReads } from "../machines/client"
-import type { Failure } from "./send"
-
-/** How long a card must stand still before a button of it answers. */
-const STILL_MS = 500
 
 /**
  * New text can move a card under a finger that is on its way down. So a card
@@ -32,16 +29,17 @@ export function createStill(now: () => number = Date.now): Still {
 
 /** The door from the composer to the open question. */
 export type Asking = {
-  /** Gives the words to the question. */
-  say(text: string): void
+  /** Gives the words to the question. False when it does not take them. */
+  say(text: string): boolean
   /** The question that listens. The answer ends it. */
-  listen(answer: (text: string) => void): () => void
+  listen(answer: (text: string) => boolean): () => void
 }
 
 export function createAsking(): Asking {
-  let answer: ((text: string) => void) | null = null
+  let answer: ((text: string) => boolean) | null = null
   return {
-    say: (text) => answer?.(text),
+    // The list takes a card that is far from the screen away.
+    say: (text) => answer?.(text) ?? false,
     listen: (next) => {
       answer = next
       return () => {
@@ -55,6 +53,8 @@ export function createAsking(): Asking {
 export type ThreadParts = {
   machine: HomeMachine
   thread: string
+  /** When its state began, to know one failure from the next. */
+  since: number
   reads: MachineReads
   /** The threads of the machine by id, for the cards of child threads. */
   summaries: ReadonlyMap<string, ThreadRow>
@@ -68,7 +68,6 @@ export type ThreadParts = {
   /** The open question takes the words of the composer as its answer. */
   asking: Asking
   openThread: (id: string) => void
-  run: (command: Command) => Promise<Failure>
   /** Puts the words of a stopped message in the composer. */
   edit: (message: string) => void
 }

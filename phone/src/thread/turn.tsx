@@ -20,17 +20,17 @@ import {
   SquareTerminal,
   X,
 } from "lucide-react-native"
-import { Fragment, memo, useState, type ReactNode } from "react"
+import { Fragment, memo, type ReactNode } from "react"
 import { StyleSheet, View } from "react-native"
 
 import { useClockValue } from "../home/clock"
 import { Button } from "../ui/button"
 import { ErrorLine } from "../ui/error-line"
-import { haptic } from "../ui/haptics"
 import { Icon } from "../ui/icon"
 import { Press } from "../ui/press"
 import { font, Text } from "../ui/text"
 import { color, radius, space } from "../ui/theme"
+import { useAnswer } from "./card"
 import { ChildChatCard, ChildStepRow, NoticeRow } from "./child"
 import { useKept, useThreadParts } from "./context"
 import { QuietLine, SystemLine } from "./lines"
@@ -276,6 +276,8 @@ export const TurnView = memo(function TurnView({
   )
 })
 
+const RETRY = { type: "turn.retry" } as const
+
 /** Why a turn ended with no answer. Retry starts its last message again. */
 function EndLine({
   icon,
@@ -286,23 +288,10 @@ function EndLine({
   text: string
   hasRetry: boolean
 }) {
-  const { run, thread } = useThreadParts()
-  const [state, setState] = useState<"rest" | "busy" | { error: string }>(
-    "rest",
-  )
+  const { since } = useThreadParts()
+  // The one Retry of this failure, on Home and here.
+  const { isOut, failed, send } = useAnswer(RETRY, since)
   const isFailed = icon === "failed"
-  async function retry() {
-    setState("busy")
-    const failure = await run({
-      type: "turn.retry",
-      id: crypto.randomUUID(),
-      thread,
-    })
-    // A retry that went starts a turn, and this line is history then.
-    if (failure === null) return
-    haptic("failed")
-    setState({ error: failure.reason })
-  }
   return (
     <View style={styles.endLine}>
       <View style={styles.endWords}>
@@ -328,12 +317,12 @@ function EndLine({
             id="retry-thread"
             label="Retry"
             card
-            busy={state === "busy"}
-            onPress={() => void retry()}
+            busy={isOut}
+            onPress={() => send(RETRY)}
           />
         </View>
       ) : null}
-      {typeof state === "object" ? <ErrorLine>{state.error}</ErrorLine> : null}
+      {failed === null ? null : <ErrorLine>{failed}</ErrorLine>}
     </View>
   )
 }

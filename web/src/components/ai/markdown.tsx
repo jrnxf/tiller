@@ -168,7 +168,6 @@ function MarkdownLink({
 // component checks the address instead.
 const none: Plugins = []
 
-// The schemes a link may use: the list of react-markdown. Streamdown's
 // The link above opens the page itself, so streamdown's link dialog is off.
 const noLinkDialog = { enabled: false }
 

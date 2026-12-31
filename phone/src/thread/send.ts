@@ -84,6 +84,28 @@ export const againOf = (message: Outgoing): Outgoing =>
     ? { ...message, state: "sending", reason: null, code: null }
     : retryOutgoing(message)
 
+/**
+ * A message after a try that failed. Null: it never left the phone, so its
+ * words can go back to the field. `before` is the message before the try. The
+ * machine may have it from an earlier try, and then only its own answer, with
+ * a code, says that it does not.
+ */
+export function refusalOf(
+  before: Outgoing,
+  { reason, code, isUnsent }: NonNullable<Failure>,
+): Outgoing | null {
+  const isUnsure = before.code === NO_ANSWER && code === null
+  if (isUnsent && !isUnsure) return null
+  return {
+    ...before,
+    state: "refused",
+    reason: isUnsure
+      ? `${reason} The machine may have this already. Try again: that is safe.`
+      : reason,
+    code: isUnsure ? NO_ANSWER : code,
+  }
+}
+
 // --- The messages on their way ------------------------------------------------
 
 const NONE: readonly Outgoing[] = []
