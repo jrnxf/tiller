@@ -185,7 +185,16 @@ function appConfig(owner: unknown, folder: unknown, reviewer: string) {
         asking(at(at(folder, "_default"), all)) ??
         DEFAULT_APPROVAL_MODE
       const by = given("approvals_reviewer") ?? reviewer
-      const off = switches.filter((key) => given(key) === false)
+      // `default_tools_enabled` turns each tool on, also one with such a hint.
+      // Then the tools of the app go off, unless the owner turned them on.
+      const turnsOn =
+        hintSwitches.some((key) => given(key) === false) &&
+        at(theirs, "default_tools_enabled") === true &&
+        at(mine, "default_tools_enabled") !== true
+      const off = switches.filter(
+        (key) =>
+          given(key) === false || (turnsOn && key === "default_tools_enabled"),
+      )
       // `enabled` of a tool wins over each switch of its app. A hint switch
       // must still hold for a destructive tool that the folder turns on.
       const isOff = (tool: unknown) =>

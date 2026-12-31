@@ -1974,6 +1974,27 @@ test("a folder removes a question of an app below the name of a plugin", async (
   })
 })
 
+// Bug: the owner turns off the destructive or the open-world tools of an app,
+// and `default_tools_enabled` of a folder turned them on again.
+test("a folder turns on the tools of an app that the owner turned off", async () => {
+  const on = { default_tools_enabled: true }
+  const opened = await sentConfig(
+    {
+      apps: {
+        _default: { open_world_enabled: false },
+        mail: { destructive_enabled: false },
+        chat: { ...on, destructive_enabled: false },
+      },
+    },
+    { apps: { mail: on, notes: on, chat: on } },
+  )
+  const apps = "params.config.apps"
+  expect(opened).toHaveProperty(`${apps}.mail.default_tools_enabled`, false)
+  expect(opened).toHaveProperty(`${apps}.notes.default_tools_enabled`, false)
+  // The owner turned these on.
+  expect(opened).not.toHaveProperty(`${apps}.chat.default_tools_enabled`)
+})
+
 // Bug: with a config file that Codex cannot read, each turn ended with "Codex
 // config/read failed (-32603)." and named no file. The message of Codex can
 // quote a value of the file, and that value can be a secret.
