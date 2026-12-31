@@ -13,7 +13,8 @@ export function Meter({
   label: string
   cap?: number
   className?: string
-  tone?: "neutral" | "live"
+  /** `attn`: the value is near its end. */
+  tone?: "neutral" | "live" | "attn"
 }) {
   return (
     <span
@@ -30,7 +31,9 @@ export function Meter({
       <span
         className={cn(
           "absolute inset-y-0 left-0 rounded-full",
-          tone === "live" ? "bg-live-dot" : "bg-foreground/70",
+          tone === "neutral" && "bg-foreground/70",
+          tone === "live" && "bg-live-dot",
+          tone === "attn" && "bg-attn-dot",
         )}
         style={{ width: `${Math.min(100, value)}%` }}
       />

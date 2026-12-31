@@ -78,7 +78,7 @@ export function usePageActs(
             toast.add({
               title:
                 automation.kind === "reminder"
-                  ? "The push goes out now"
+                  ? "The alert goes out now"
                   : "The run starts now",
               description: name,
               timeout: 4000,

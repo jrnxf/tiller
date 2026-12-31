@@ -387,7 +387,7 @@ function AutomationCard(card: CardProps) {
         : "The question is in the thread of the run."
       : shown.state === "paused"
         ? "No run starts while it is paused."
-        : "You get a push when a run waits on you.")
+        : "You get an alert when a run waits on you.")
   return (
     <ReceiptFrame loading={loading}>
       <ReceiptHead
@@ -492,10 +492,10 @@ function ReminderCard(card: CardProps) {
   })
   const where =
     shown.thread === null
-      ? "A push"
+      ? "An alert"
       : shown.thread === automations.threadId
-        ? "A line here, and a push"
-        : "A line in another thread, and a push"
+        ? "A line here, and an alert"
+        : "A line in another thread, and an alert"
   return (
     <ReminderFrame loading={loading}>
       <ReminderHead

@@ -23,7 +23,7 @@ Wave 3. Spec: [automations](../spec.md), sections 5.12 and 5.15.
 
 1. The card of an `automation.link` entry in the thread view, as the approved mock "Receipt": a head (icon, name, state), then one labelled line for each fact: When, Next, Result, Mode, Runs on. The Next line is the heaviest, with its zone, then the two later times in a quieter weight.
 2. The actions on the right of the footer: Delete, Pause, Edit. Edit opens a small editor that leads with the sentence field.
-3. The reminder card: smaller, two facts, "A line here, and a push" and "No model runs".
+3. The reminder card: smaller, two facts, "A line here, and an alert" and "No model runs".
 4. A change: the new card strikes out the old value, and the earlier card of the same automation folds to one line that points at the new state.
 5. The states: paused (with Resume), deleted (one quiet line with Undo), waits on you.
 6. The card reads the live state from the service, and falls back to the fields of the entry.

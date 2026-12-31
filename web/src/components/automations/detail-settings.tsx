@@ -106,7 +106,7 @@ export function Sentence({ facts }: { facts: DetailFacts }) {
   if (kind === "reminder") {
     return (
       <p className={SENTENCE}>
-        {rule}tiller sends you a push
+        {rule}tiller sends you an alert
         {thread !== null && <> and puts a line in {named ?? "its thread"}</>}.
         No model runs.
       </p>
@@ -260,12 +260,14 @@ export function SettingsList({
         <Setting
           label="Where"
           sub={
-            thread !== null && link !== null ? "A line, and a push" : undefined
+            thread !== null && link !== null
+              ? "A line, and an alert"
+              : undefined
           }
         >
           {thread === null
-            ? "A push"
-            : (link ?? "A line in its thread, and a push")}
+            ? "An alert"
+            : (link ?? "A line in its thread, and an alert")}
         </Setting>
       ) : (
         <>
