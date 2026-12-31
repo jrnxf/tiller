@@ -91,6 +91,7 @@ function phone() {
           isHere: false,
           seenAt: null,
           isSwiped: false,
+          isUpdated: false,
           saidLostAt: says.saidLostAt,
           bootedAt: 1,
         }),

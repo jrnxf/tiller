@@ -49,7 +49,7 @@ The simulator takes no push of a Live Activity. With `bun run dev:phone --live`,
 2. Give it `start Please deploy the site`. The new counts come 5s after the push, so you can close the app first. `--alert-after 10` gives more time.
 3. To see old counts, use `--stale-after 30`. The runner says 15m. iOS marks an activity as old after 2m at the earliest.
 4. To see a machine with no work, use `--empty`.
-5. To see an activity come back, delete the app while one shows, install it, open it, and allow the alerts. The pairing is still there, and a new activity comes after 10s. For a restart of the phone, close the app, end the activity with a swipe, and set the time `at` in `Library/Application Support/live-activities.json` of the app to 0. The simulator has the start time of the Mac, so its own restart does not count.
+5. To see an activity come back, delete the app while one shows, install it, open it, and allow the alerts. The pairing is still there, and a new activity comes after 10s. An install over the old app does the same. For a restart of the phone, close the app, end the activity with a swipe, and set the time `at` in `Library/Application Support/live-activities.json` of the app to 0. The simulator has the start time of the Mac, so its own restart does not count.
 
 A short banner shows for each push. A Release build has none of this code. A push from Apple needs a real iPhone and a real push key.
 

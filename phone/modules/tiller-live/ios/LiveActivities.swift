@@ -88,6 +88,7 @@ final class LiveActivities {
       },
       "seenAt": seen?.at.milliseconds,
       "isSwiped": seen?.isSwiped ?? false,
+      "isUpdated": seen.map { $0.app != Bundle.main.bundlePath } ?? false,
       "saidLostAt": traces.lost[runner]?.milliseconds,
       "bootedAt": Traces.bootedAt?.milliseconds,
     ]

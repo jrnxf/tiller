@@ -14,6 +14,9 @@ struct Traces: Codable {
     var at: Date
     /// The owner took it away, or nothing else explains its absence.
     var isSwiped: Bool
+    /// Where the app was then. Each install and each update gives it another
+    /// place, and takes its activities away.
+    var app = Bundle.main.bundlePath
   }
 
   /// By the id of the activity.
