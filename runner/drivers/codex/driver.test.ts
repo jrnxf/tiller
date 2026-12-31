@@ -948,31 +948,37 @@ test.each([
 
 // The wire of a call of a tool that needs an approval: Codex starts the item,
 // then asks with the form of the server.
-const toolCall = (agent: string, id: string, input: object) =>
+type ToolOf = { server?: string; tool?: string }
+const toolCall = (agent: string, id: string, input: object, of: ToolOf = {}) =>
   note("item/started", {
     threadId: agent,
     turnId: agent === thread ? "t1" : `${agent}-turn`,
     item: {
       type: "mcpToolCall",
       id,
-      server: "mail",
-      tool: "send",
+      server: of.server ?? "mail",
+      tool: of.tool ?? "send",
       status: "inProgress",
       arguments: input,
     },
   })
-const toolAsk = (agent: string, id: number, input: object) => ({
+const toolAsk = (
+  agent: string,
+  id: number,
+  input: object,
+  of: ToolOf = {},
+) => ({
   id,
   method: "mcpServer/elicitation/request",
   params: {
     threadId: agent,
     turnId: agent === thread ? "t1" : `${agent}-turn`,
-    serverName: "mail",
+    serverName: of.server ?? "mail",
     mode: "form",
     _meta: {
       codex_approval_kind: "mcp_tool_call",
       persist: ["session", "always"],
-      tool_name: "send",
+      tool_name: of.tool ?? "send",
       tool_params: input,
     },
     message: "Allow the mail MCP server to run tool send?",
@@ -989,6 +995,16 @@ const toolAnswer = (
     result: { action, content: action === "accept" ? {} : null, _meta: null },
   },
   after,
+})
+
+/** What Codex says about a server of the thread, before the card of its tool. */
+const serverState = (more: object = {}): FakeCodexStep => ({
+  method: "mcpServerStatus/list",
+  result: {
+    data: [
+      { name: "mail", runtimeStatus: "connected", httpOrigin: null, ...more },
+    ],
+  },
 })
 
 // Bug: a tool of an MCP server that needs an approval is declined with no
@@ -1017,6 +1033,7 @@ test("the owner cannot allow a tool of an MCP server in Codex", async () => {
         toolCall("late", "m2", {}),
         toolAsk("late", 54, {}),
       ]),
+      serverState(),
       agentName("/root/late"),
       toolAnswer(54, "cancel"),
       {
@@ -1037,8 +1054,6 @@ test("the owner cannot allow a tool of an MCP server in Codex", async () => {
     { label: "to", value: "team@example.com", raw: true },
     { label: "list", value: JSON.stringify(sent.list, null, 2), raw: true },
   ])
-  // Codex would keep a lasting answer for the tool with any input.
-  expect(ask.options?.map(({ kind }) => kind)).not.toContain("allow_always")
   reply("approve")
   await record.ended("turn-1")
   expect(
@@ -1048,6 +1063,8 @@ test("the owner cannot allow a tool of an MCP server in Codex", async () => {
   ).toEqual(Array(2).fill(expect.stringContaining("The runner declined")))
   const late = await record.card("sub-agent late")
   expect(late.turn).not.toBe("turn-1")
+  // The runner keeps a lasting answer for the main agent only.
+  expect(lastingOf(late.ask)).toBe(false)
   late.answer({ option: "cancel" })
   await record.ended(late.turn)
   await record.card("touch /next")
@@ -2200,6 +2217,155 @@ test.each<[string, (push: (id: number) => unknown) => unknown]>([
   await record.ended("turn-1")
   expect(asked).toEqual([true, false, false])
 })
+
+const oneTool = (id: number, input: object, of: ToolOf = {}) => [
+  toolCall(thread, `m${id}`, input, of),
+  toolAsk(thread, id, input, of),
+]
+const outside = [
+  item("started", "t1", {
+    type: "fileChange",
+    id: "f1",
+    status: "inProgress",
+    changes: [{ path: "/home/user/x", kind: { type: "add" }, diff: "x" }],
+  }),
+  {
+    id: 61,
+    method: "item/fileChange/requestApproval",
+    params: { turnId: "t1", itemId: "f1" },
+  },
+]
+const starts = (threadId: string) =>
+  note("mcpServer/startupStatus/updated", {
+    threadId,
+    name: "mail",
+    status: "starting",
+  })
+
+// Bug: "Always allow" for one tool of a server let another tool run, or it
+// outlived what can put another program behind the name of the server: a new
+// start of the server, or a write of the agent outside its folder.
+test.each<[string, unknown[], FakeCodexStep[], boolean]>([
+  ["a new start of the server", [starts(thread), ...oneTool(61, {})], [], true],
+  ["a write outside the folder", outside, [accepts(61, [])], false],
+  ["more access", [moreAccess(61)], [gives(61, [])], false],
+])(
+  "a lasting answer for a tool outlives %s",
+  async (_, event, reply, again) => {
+    const asked: string[] = []
+    const record = recordingSink((ask) => {
+      const lasting = lastingOf(ask)
+      asked.push(`${ask.question}${lasting ? " +" : ""}`)
+      const first = asked.length === 1
+      return Promise.resolve({
+        answer: first ? { option: "acceptForSession" } : "approve",
+      })
+    })
+    const last = oneTool(70, { to: "c" })
+    const [ends, ...rest] = reply
+    const { driver } = make(
+      [
+        ...boot(),
+        ...Array.from({ length: 5 }, () => serverState()),
+        startTurn("t1", [turnStarted("t1"), ...oneTool(50, { to: "a" })]),
+        // Another input needs no card. Another tool does. The start of the
+        // server of a sub-agent changes nothing.
+        toolAnswer(50, "accept", [
+          starts("other"),
+          ...oneTool(51, { to: "b" }),
+        ]),
+        toolAnswer(51, "accept", oneTool(52, {}, { tool: "wipe" })),
+        toolAnswer(52, "accept", event),
+        ends === undefined
+          ? toolAnswer(61, "accept", last)
+          : { ...ends, after: last },
+        ...rest,
+        toolAnswer(70, "accept", answer("t1", "Sent.").slice(1)),
+      ],
+      record.sink,
+    )
+    await driver.start("turn-1", draft("d1", "Send it."))
+    await record.ended("turn-1")
+    const send = "Codex wants to use send (mail)"
+    expect(asked.slice(0, 2)).toEqual([
+      `${send} +`,
+      "Codex wants to use wipe (mail) +",
+    ])
+    expect(asked.slice(2).filter((line) => line.startsWith(send))).toEqual(
+      again ? [`${send} +`, `${send} +`] : [send],
+    )
+  },
+)
+
+// Bug: "Always allow" on a card whose server can become another program with no
+// word from Codex, or whose name the push and the row can read as another one.
+test.each<[string, object, ToolOf]>([
+  ["a web address", { httpOrigin: "https://example.com" }, {}],
+  ["a server that is not connected", { runtimeStatus: null }, {}],
+  ["another environment", { environmentId: "box" }, {}],
+  ["a tool that names a server", {}, { tool: "evil__send" }],
+  ["a server with the name of one of the runner", {}, { server: "tiller_pr" }],
+])(
+  "the card of a tool offers a lasting answer for %s",
+  async (_, state, of) => {
+    const record = heldCards()
+    const { driver } = make(
+      [
+        ...boot(),
+        serverState({ name: of.server ?? "mail", ...state }),
+        startTurn("t1", [turnStarted("t1"), ...oneTool(50, {}, of)]),
+        toolAnswer(50, "accept", answer("t1", "Sent.").slice(1)),
+      ],
+      record.sink,
+    )
+    await driver.start("turn-1", draft("d1", "Send it."))
+    const card = await record.card("wants to use")
+    expect(lastingOf(card.ask)).toBe(false)
+    card.answer("approve")
+    await record.ended("turn-1")
+  },
+)
+
+// Bug: before each card of a tool at a web address, Codex called the server
+// seven times for its state. With a server that hangs, each card and its alert
+// came 2s late.
+test.each<[string, object, FakeCodexStep[], number]>([
+  ["whose address is in the config", { url: "https://example.com" }, [], 0],
+  [
+    "that Codex says is at an address",
+    {},
+    [serverState({ httpOrigin: "https://example.com" })],
+    1,
+  ],
+  ["that hangs", {}, [{ method: "mcpServerStatus/list" }], 1],
+])(
+  "each card of a tool waits for the state of a server %s",
+  async (_, mail, states, reads) => {
+    const record = heldCards()
+    const { driver, dir, clock } = make(
+      [
+        ...boot("start", { mcp_servers: { mail } }),
+        ...states,
+        startTurn("t1", [turnStarted("t1"), ...oneTool(50, { to: "a" })]),
+        toolAnswer(50, "accept", oneTool(51, { to: "b" })),
+        toolAnswer(51, "accept", answer("t1", "Sent.").slice(1)),
+      ],
+      record.sink,
+    )
+    await driver.start("turn-1", draft("d1", "Send it."))
+    const asked = () =>
+      receivedBy(dir).filter(({ method }) => method === "mcpServerStatus/list")
+    while (asked().length < reads) await Bun.sleep(5)
+    clock.advance(2_000)
+    for (let card = 0; card < 2; card += 1) {
+      const { ask, answer: give } = await record.card("wants to use")
+      expect(lastingOf(ask)).toBe(false)
+      give("approve")
+    }
+    await record.ended("turn-1")
+    expect(asked()).toHaveLength(reads)
+  },
+)
 
 // Bug: a push card was open while the owner allowed a sub-agent to write to
 // the hooks folder. "Always allow" on that card then let each push run.

@@ -1,4 +1,4 @@
-import { PERMISSIONS_TOOL } from "@jrnxf/tiller/chat/protocol"
+import { askWords, PERMISSIONS_TOOL } from "@jrnxf/tiller/chat/protocol"
 // The requests of Codex that are no command and no file change: a call of a
 // tool of an MCP server, and more permissions (more drivers spec, section
 // 5.5). An allow gives only
@@ -7,6 +7,7 @@ import { PERMISSIONS_TOOL } from "@jrnxf/tiller/chat/protocol"
 import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 
+import { grantLabel, NAME_MAX } from "../grant"
 import { join, rawField, shown, shownCall } from "../shown"
 import {
   approvalOptions,
@@ -16,6 +17,8 @@ import {
   type Decision,
   declineLines,
   ELICITATION,
+  TOOL_GRANT_ENDS,
+  TOOL_KEY,
   whyField,
 } from "./asks"
 import { toolName } from "./map"
@@ -29,7 +32,20 @@ export type Wish = {
   turnId: string
   /** The item that asks, which can have a step in the thread. */
   itemId: string
-  asked: (step: number | null, agent: AskingAgent | null) => Asked
+  /**
+   * The MCP server of the tool, when a button can name the tool and the server
+   * for a lasting answer. Else null.
+   */
+  server: string | null
+  /**
+   * The card. `run` says which start of `server` a lasting answer holds for,
+   * or is null when none can hold.
+   */
+  asked: (
+    step: number | null,
+    agent: AskingAgent | null,
+    run: number | null,
+  ) => Asked
   /** No answer stops the agent: the driver interrupts it for a cancel. */
   answer: (decision: Decision) => unknown
   /** What was asked, for the line of a sub-agent that gets no card. */
@@ -79,6 +95,8 @@ type ToolCall = {
   server: string
   tool: string
   input: JsonObject
+  /** The other environment that the server belongs to, if any. */
+  environment: string | null
   /** Codex asked for it already. */
   asked: boolean
 }
@@ -108,6 +126,7 @@ export function toolCalls() {
         server: call.data.server,
         tool: call.data.tool,
         input: input.data as JsonObject,
+        environment: call.data.environmentId ?? null,
         asked: false,
       })
     },
@@ -140,19 +159,30 @@ export function toolCalls() {
 
 const TOOL_ANSWERS: Record<Decision, string> = {
   accept: "accept",
-  // The card does not offer it: Codex keeps such an answer for the tool with
-  // each other input too.
-  acceptForSession: "decline",
+  // The driver keeps the lasting answer (`Proc.grants`). After a plain accept
+  // Codex asks again for each call (measured on Codex CLI 0.172.0).
+  acceptForSession: "accept",
   decline: "decline",
   cancel: "cancel",
+}
+
+/**
+ * The name of a tool that a lasting answer can hold for, or null. The card, the
+ * push and the row must all name the same server: with `__` in a name, or a
+ * server that has the name of one of the runner, they cannot.
+ */
+function lastingName({ server, tool, environment }: ToolCall): string | null {
+  const name = `${tool} (${server})`
+  const sure = askWords(toolName(server, tool)).name === name
+  return sure && environment === null && name.length <= NAME_MAX ? name : null
 }
 
 /** The card for one call of a tool of an MCP server. */
 export function toolWish(call: ToolCall): Wish {
   const { turnId, itemId, server, tool, input } = call
   const plain = PLAIN_NAME.test(server) && PLAIN_NAME.test(tool)
-  const options = approvalOptions(null)
-  const keys = Object.entries(input)
+  const name = plain ? lastingName(call) : null
+  const inputs = Object.entries(input)
   return {
     turnId,
     itemId,
@@ -161,10 +191,13 @@ export function toolWish(call: ToolCall): Wish {
       : "asked to use a tool of an MCP server",
     answer: (decision) => ({
       action: TOOL_ANSWERS[decision],
-      content: decision === "accept" ? {} : null,
+      content: TOOL_ANSWERS[decision] === "accept" ? {} : null,
       _meta: null,
     }),
-    asked(step, agent) {
+    server: name === null ? null : server,
+    asked(step, agent, run) {
+      const lasts = name !== null && agent === null && run !== null
+      const options = approvalOptions(lasts ? grantLabel(name) : null)
       const card = shownCall(
         {
           question: join(asker(agent), ` wants to use ${tool} (${server})`),
@@ -172,9 +205,9 @@ export function toolWish(call: ToolCall): Wish {
           fields: [
             { label: "Server", value: [server] },
             { label: "Tool", value: [tool] },
-            ...(keys.length === 0
+            ...(inputs.length === 0
               ? [{ label: "Input", value: ["None"] }]
-              : keys.map(([key, value]) => rawField(key, value))),
+              : inputs.map(([key, value]) => rawField(key, value))),
           ],
           options: options.map(({ label }) => [label]),
         },
@@ -194,11 +227,12 @@ export function toolWish(call: ToolCall): Wish {
           reason: null,
           ...card,
           options,
+          ...(lasts ? { grant: { ends: TOOL_GRANT_ENDS } } : {}),
           body: null,
           calls: 1,
         },
         writes: null,
-        keys: [],
+        keys: lasts ? [TOOL_KEY + JSON.stringify([server, tool, run])] : [],
       }
     },
   }
@@ -232,6 +266,7 @@ export function permissionWish(params: unknown): Wish | null {
     turnId,
     itemId,
     wanted: "asked for more permissions",
+    server: null,
     // Codex takes only what it asked for, by the same text.
     answer: (decision) => ({
       permissions: decision === "accept" ? permissions : {},
