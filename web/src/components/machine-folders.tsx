@@ -14,6 +14,7 @@ import {
   useMachineFolders,
   useRemoveMachineFolder,
   useTrustMachineFolder,
+  useTrustRuns,
   type MachineFolder,
 } from "@/api/machine-folders"
 import { HOME, useOtherMachines } from "@/api/other-machines"
@@ -42,6 +43,7 @@ import {
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -331,11 +333,12 @@ function FolderDialog({
   content: React.ComponentProps<typeof DialogContent> & { "data-slot": string }
 }) {
   const trust = useTrustMachineFolder(form.machine, form.name)
+  const runs = useTrustRuns(form.machine)
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (next || !trust.isPending) onOpenChange(next)
+        if (next || !runs()) onOpenChange(next)
       }}
       onOpenChangeComplete={(now) => {
         // The form keeps its reason while it fades out.
@@ -346,6 +349,7 @@ function FolderDialog({
         <FolderForm
           {...form}
           trust={trust}
+          runs={runs}
           onDone={() => onOpenChange(false)}
         />
       </DialogContent>
@@ -362,10 +366,12 @@ function FolderForm({
   lead,
   start = "",
   trust,
+  runs,
   onDone,
   onTrusted,
 }: Omit<FolderFormProps, "machine"> & {
   trust: ReturnType<typeof useTrustMachineFolder>
+  runs: () => boolean
 }) {
   const [text, setText] = React.useState(start)
   const path = text.trim()
@@ -380,7 +386,7 @@ function FolderForm({
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault()
-        if (!ready) return
+        if (!ready || runs()) return
         trust.mutate(path, {
           onSuccess: (row) => {
             onTrusted(row, path)
@@ -422,14 +428,12 @@ function FolderForm({
       </Field.Root>
       <FormNote error={trust.error} off={off} />
       <DialogFooter>
-        <Button
-          type="button"
-          variant="outline"
+        <DialogClose
           disabled={trust.isPending}
-          onClick={onDone}
+          render={<Button variant="outline" />}
         >
           Cancel
-        </Button>
+        </DialogClose>
         <Button type="submit" disabled={!ready}>
           {trust.isPending && <Spinner />}
           {start === "" ? "Trust and add" : "Trust"}

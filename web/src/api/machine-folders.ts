@@ -81,9 +81,11 @@ function useMachineWrite<Input, Answer>(
   machine: string,
   name: string,
   write: (client: ProtocolClient, input: Input) => Promise<Answer>,
+  mutationKey?: readonly unknown[],
 ) {
   const queries = useQueryClient()
   return useMutation({
+    ...(mutationKey && { mutationKey }),
     mutationFn: async (input: Input) => {
       const noAnswer = `${name} did not answer. Try again when it is back.`
       const client = await machineClient(machine)
@@ -117,11 +119,26 @@ function useMachineWrite<Input, Answer>(
   })
 }
 
+const trustKey = (machine: string) => ["trust-machine-folder", machine]
+
 /** Adds a folder of the machine by its path, with the mark. */
 export const useTrustMachineFolder = (machine: string, name: string) =>
-  useMachineWrite(machine, name, (client, folder: string) =>
-    client.addRepository(folder, true),
+  useMachineWrite(
+    machine,
+    name,
+    (client, folder: string) => client.addRepository(folder, true),
+    trustKey(machine),
   )
+
+/**
+ * Says at the call if an add runs on the machine. `isPending` says it only
+ * after the next render, and a key pressed before that render reads the old
+ * value.
+ */
+export function useTrustRuns(machine: string): () => boolean {
+  const queries = useQueryClient()
+  return () => queries.isMutating({ mutationKey: trustKey(machine) }) > 0
+}
 
 /** Takes a folder off the list of the machine, with its mark. */
 export const useRemoveMachineFolder = (machine: string, name: string) =>
