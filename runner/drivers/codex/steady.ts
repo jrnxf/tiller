@@ -54,7 +54,8 @@ function holdsCommand(command: string): boolean {
  * A push to a local repository runs the hooks of that repository, so no
  * remote may be a path that the agent can write.
  *
- * `env` holds the variables of the command (`holdsEnvironment`).
+ * `env` holds the variables of the command (`holdsEnvironment`). Each git call
+ * gets them too, so it reads the config that the command will read.
  */
 export async function holdsGrant(
   folder: string,
@@ -69,12 +70,13 @@ export async function holdsGrant(
     if (found === null || found === "none" || found.top !== folder) return false
     const modules = submodulePaths(folder, found.gitDir)
     if (modules === null || modules.length > 0) return false
-    if (!(await holdsNoKey(folder, SUBMODULE_KEYS))) return false
+    if (!(await holdsNoKey(folder, SUBMODULE_KEYS, env))) return false
     if (!(await holdsConfig(folder, env))) return false
-    if (!(await holdsNoInnerRemote(folder, GIT.test(command)))) return false
+    if (!(await holdsNoInnerRemote(folder, GIT.test(command), env)))
+      return false
     // Git 2.54 runs a hook of the config beside those of the hooks folder.
-    if (!(await holdsNoKey(folder, HOOK_LIST))) return false
-    const named = await hooksPath(folder)
+    if (!(await holdsNoKey(folder, HOOK_LIST, env))) return false
+    const named = await hooksPath(folder, env)
     if (!named.read) return false
     if (named.path !== null && !isAbsolute(named.path)) return false
     const hooks = named.path ?? join(found.common, "hooks")
@@ -96,8 +98,12 @@ const SUBMODULE_KEYS = [
  * True when the config, the global one too, holds no key that `list` finds.
  * Git then ends with the code 1.
  */
-async function holdsNoKey(folder: string, list: readonly string[]) {
-  return (await git(folder, list)).code === 1
+async function holdsNoKey(
+  folder: string,
+  list: readonly string[],
+  env: NodeJS.ProcessEnv,
+) {
+  return (await git(folder, list, { env })).code === 1
 }
 
 /** The config keys that name a remote, or give its address in place. */
@@ -121,10 +127,11 @@ const REMOTE_LINE = /^([^\t]+)\t(.*) \((?:fetch|push)\)(?: \[.*\])?$/
 async function holdsNoInnerRemote(
   folder: string,
   origin: boolean,
+  env: NodeJS.ProcessEnv,
 ): Promise<boolean> {
   const names = new Set<string>()
   const addresses: string[] = []
-  const list = await textOf(folder, ["remote", "-v"])
+  const list = await textOf(folder, ["remote", "-v"], env)
   if (list.code !== 0) return false
   for (const line of list.text.split("\n")) {
     if (line === "") continue
@@ -134,14 +141,14 @@ async function holdsNoInnerRemote(
     addresses.push(address)
   }
   if (origin && !names.has("origin")) return false
-  const targets = await textOf(folder, TARGET_KEYS)
+  const targets = await textOf(folder, TARGET_KEYS, env)
   if (targets.code !== 0 && targets.code !== 1) return false
   for (const entry of targets.text.split("\0")) {
     const target = entry.slice(entry.indexOf("\n") + 1)
     if (target !== "" && !names.has(target)) addresses.push(target)
   }
   return addresses.every((address) => {
-    const path = localPath(address, homedir())
+    const path = localPath(address, env["HOME"] || homedir())
     if (path === false) return false
     // `.` is the checkout itself, whose hooks the rule reads.
     return (
@@ -217,7 +224,7 @@ async function holdsConfig(
 async function textOf(
   folder: string,
   args: readonly string[],
-  env: NodeJS.ProcessEnv = {},
+  env: NodeJS.ProcessEnv,
 ) {
   const decoder = new TextDecoder("utf-8", { fatal: true })
   let text = ""

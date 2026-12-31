@@ -13,14 +13,21 @@ import { holdsGrant } from "./steady"
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "steady-")))
 
-function git(folder: string, ...args: string[]) {
-  const who = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
-  const run = Bun.spawnSync(["git", "-C", folder, ...who, ...args])
-  if (!run.success) throw new Error(run.stderr.toString())
+// No test reads the git config of the person who runs it.
+const HOME = {
+  HOME: root,
+  XDG_CONFIG_HOME: undefined,
+  GIT_CONFIG_GLOBAL: undefined,
+  GIT_CONFIG_NOSYSTEM: "1",
 }
 
-// No test reads the git config of the person who runs it.
-const HOME = { HOME: root }
+function git(folder: string, ...args: string[]) {
+  const who = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
+  const run = Bun.spawnSync(["git", "-C", folder, ...who, ...args], {
+    env: { ...process.env, ...HOME },
+  })
+  if (!run.success) throw new Error(run.stderr.toString())
+}
 
 const PUSH = "git push origin main"
 
@@ -231,6 +238,15 @@ test.each<[string, boolean, (own: string, home: string) => object]>([
     },
   ],
   [
+    "a git config that names a hooks folder in the work tree",
+    false,
+    (_own, home) => {
+      const config = "[core]\nhooksPath = .githooks"
+      writeFileSync(join(home, ".gitconfig"), config)
+      return {}
+    },
+  ],
+  [
     "a git config that includes a file of the work tree",
     false,
     (own, home) => {
@@ -258,6 +274,6 @@ test.each<[string, boolean, (own: string, home: string) => object]>([
 ])("a lasting Codex grant holds with %s", async (_, holds, envOf) => {
   const own = repository()
   const home = mkdtempSync(join(root, "home-"))
-  const env = { HOME: home, ...envOf(own, home) }
+  const env = { ...HOME, HOME: home, ...envOf(own, home) }
   expect(await holdsGrant(own, PUSH, env)).toBe(holds)
 })

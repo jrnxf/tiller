@@ -40,13 +40,28 @@ const folders: string[] = []
 const drivers: { dispose(): Promise<void> }[] = []
 
 // Each driver reads the owner's Codex config (`ownerUntrusts`). The tests
-// give it a throwaway `CODEX_HOME`, never the real `~/.codex`.
+// give it a throwaway `CODEX_HOME`, never the real `~/.codex`. The check of a
+// lasting grant reads the git config, so git gets a throwaway home too.
 const codexHome = mkdtempSync(join(tmpdir(), "codex-home-"))
-const savedCodexHome = process.env["CODEX_HOME"]
-process.env["CODEX_HOME"] = codexHome
+const testEnv = {
+  CODEX_HOME: codexHome,
+  HOME: codexHome,
+  XDG_CONFIG_HOME: undefined,
+  GIT_CONFIG_GLOBAL: undefined,
+  GIT_CONFIG_NOSYSTEM: "1",
+}
+const savedEnv = Object.keys(testEnv).map(
+  (key) => [key, process.env[key]] as const,
+)
+function setEnv(entries: Iterable<readonly [string, string | undefined]>) {
+  for (const [key, value] of entries) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+}
+setEnv(Object.entries(testEnv))
 afterAll(() => {
-  if (savedCodexHome === undefined) delete process.env["CODEX_HOME"]
-  else process.env["CODEX_HOME"] = savedCodexHome
+  setEnv(savedEnv)
   rmSync(codexHome, { recursive: true, force: true })
 })
 
@@ -2026,13 +2041,10 @@ test("a Codex thread keeps the owner's untrusted mark for its folder, matched as
       expect(level).toBe("untrusted")
     }
   } finally {
-    for (const [key, value] of [
+    setEnv([
       ["CODEX_HOME", saved.codex],
       ["HOME", saved.home],
-    ] as const) {
-      if (value === undefined) delete process.env[key]
-      else process.env[key] = value
-    }
+    ])
   }
   // A mark that the owner writes after the first start counts at the next
   // start, as Codex reads its config again then.
