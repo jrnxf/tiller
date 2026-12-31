@@ -587,6 +587,62 @@ test("a command outlives a Codex that dies during the stop", async () => {
   expect(running).toEqual([false, false])
 })
 
+// Bug: the runner declines a command of a sub-agent, and nothing in the thread
+// says so. A sub-agent can also ask after its turn ended: then the next turn
+// says it. A long command must not show the half of a secret at its cut.
+test("the owner never learns that a sub-agent got no approval", async () => {
+  const name = "TILLER_TEST_API_KEY"
+  const secret = "demo-9f8e7d6c5b4a3210"
+  const asks = (id: number, text: string) => {
+    const ask = commandApproval("a1", id)
+    const command = `/bin/zsh -lc '${text}'`
+    return { ...ask, params: { ...ask.params, threadId: "agent", command } }
+  }
+  const declined = (id: number): FakeCodexStep => ({
+    reply: { id, result: { decision: "decline" } },
+  })
+  const long = `echo ${"x".repeat(170)} ${secret} end`
+  const record = recordingSink()
+  let both: () => void = () => {}
+  const answered = new Promise<void>((resolve) => (both = resolve))
+  let count = 0
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [turnStarted("t1"), asks(51, long)]),
+      {
+        ...declined(51),
+        after: [...answer("t1", "Done.").slice(1), asks(52, "touch /later")],
+      },
+      declined(52),
+      startTurn("t2", answer("t2", "Hi.")),
+    ],
+    record.sink,
+    {
+      log(text) {
+        if (text.includes("names no turn that runs") && ++count === 2) both()
+      },
+    },
+  )
+  const saidIn = (turn: string) =>
+    record
+      .eventsOf(turn)
+      .flatMap((event) => (event.type === "tool.result" ? event.output : []))
+  process.env[name] = secret
+  try {
+    await driver.start("turn-1", draft("d1", "Give it to an agent."))
+    await record.ended("turn-1")
+    await answered
+    await driver.start("turn-2", draft("d2", "Go on."))
+    await record.ended("turn-2")
+  } finally {
+    delete process.env[name]
+  }
+  expect(saidIn("turn-1")).toEqual([expect.stringContaining("echo xxx")])
+  expect(saidIn("turn-1").join()).not.toContain("demo-")
+  expect(saidIn("turn-2")).toEqual([expect.stringContaining("touch /later")])
+})
+
 // Bug: a sub-agent runs on after "stopped" and starts its next command, as
 // Codex interrupts only the turn of its parent. One that starts in the moment
 // of the stop must end too. A sub-agent of an earlier turn stays.

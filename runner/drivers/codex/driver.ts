@@ -39,7 +39,9 @@ import { covers, realFolder } from "../../repositories/path"
 import { servedKey, servedTools } from "../../tools/tool"
 import { endProcessGroup } from "../claude/process"
 import { liveOutputSink } from "../live-output"
+import { hideSecrets, secretForms, secretsOf } from "../scrub"
 import {
+  agentLine,
   approvalAsk,
   askedCommand,
   decisionOf,
@@ -891,6 +893,8 @@ export function makeCodexDriver(
   // The count of the runner lines, for an id of each that is unique in the
   // thread.
   let notices = 0
+  // The lines about sub-agents that came while no turn ran (`tellAgentAsk`).
+  const missed: string[] = []
 
   function save() {
     if (threadId !== null) {
@@ -1230,13 +1234,34 @@ export function makeCodexDriver(
   // A line for the owner in the turn, and in the log of the runner.
   function notice(turn: Turn | null, toolUseId: string, line: string) {
     log(`runner: ${line}`)
-    if (turn !== null && !turn.finished) {
-      notices += 1
-      emit(
-        turn,
-        map.notice("Codex", `${turn.id}:${toolUseId}:runner:${notices}`, line),
-      )
-    }
+    if (turn !== null && !turn.finished) show(turn, toolUseId, line)
+  }
+
+  function show(turn: Turn, toolUseId: string, line: string) {
+    notices += 1
+    emit(
+      turn,
+      map.notice("Codex", `${turn.id}:${toolUseId}:runner:${notices}`, line),
+    )
+  }
+
+  // Each sub-agent of Codex is a thread of its own, with turns of its own.
+  function ofAgent(p: Proc, params: unknown): boolean {
+    const from = (params as { threadId?: unknown } | undefined)?.threadId
+    return typeof from === "string" && from !== p.threadId
+  }
+
+  // Tells the owner that a sub-agent got no approval: in the turn that runs,
+  // or else in the next one, as a sub-agent can outlive its turn.
+  function tellAgentAsk(p: Proc, id: string, params: unknown) {
+    const turn = turnOn(p)
+    // The stop of the owner ends the sub-agent too.
+    if (turn?.stopped === true) return
+    const line = agentLine(params, (text) =>
+      hideSecrets(text, secretForms(secretsOf(process.env))),
+    )
+    if (turn === null) missed.push(line)
+    else show(turn, id, line)
   }
 
   /**
@@ -1274,6 +1299,7 @@ export function makeCodexDriver(
     }
     if (turn === null || asked === null) {
       log(`runner: declined Codex ${method}, which names no turn that runs`)
+      if (ofAgent(p, params)) tellAgentAsk(p, String(id), params)
       return respond(null, ask, { decision: "decline" })
     }
     if (turn.stopped) return respond(null, ask, ask.cancel)
@@ -1682,6 +1708,7 @@ export function makeCodexDriver(
           resumed: known,
         })
       }
+      for (const line of missed.splice(0)) show(turn, "agent", line)
       const { model, effort, mode } = turn.options
       const applied = p.applied
       const preset = presetOf(mode, config.holdsData?.() === true)
