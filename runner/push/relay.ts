@@ -59,6 +59,15 @@ const savedSchema = z.object({
 })
 type Saved = z.infer<typeof savedSchema>
 
+/**
+ * What a problem holds back. An update of a Live Activity has priority 5, and
+ * the relay stops these before an alert.
+ */
+type Part = "list" | "push" | "update"
+
+/** The limits that are lower for an update. */
+const UPDATE_LIMITS = new Set<RelayRefusalCode | null>(["day", "minute"])
+
 /** A refusal of the relay that can end within the next minutes. */
 const ENDS_SOON = new Set<RelayRefusalCode>(["apple", "busy", "minute"])
 
@@ -136,7 +145,7 @@ export function openRelay(options: {
   let saved = base === null ? null : load(file)
   /** What the relay has: the slots, and the list that made them. */
   let known: { slots: Set<string>; list: string; at: number } | null = null
-  let fault: (Problem & { of: "list" | "push" }) | null = null
+  let fault: (Problem & { of: Part }) | null = null
   const stop = new AbortController()
   const running = new Set<Promise<unknown>>()
 
@@ -240,8 +249,8 @@ export function openRelay(options: {
     console.log("The relay removed this machine.")
   }
 
-  /** The limit that holds each push now, or null. */
-  const limitOf = (of: "list" | "push") =>
+  /** The limit that holds this part now, or null. */
+  const limitOf = (of: Part) =>
     fault !== null && fault.of === of && (fault.until ?? 0) > now()
       ? fault
       : null
@@ -274,14 +283,23 @@ export function openRelay(options: {
       )
     }
     const slot = await slotOf(token)
+    const isUpdate = request.priority === 5
     for (let tries = 0; ; tries += 1) {
       if (stop.signal.aborted) return failed("the runner stops", true)
-      const limit = limitOf("push")
+      const limit = limitOf("push") ?? (isUpdate ? limitOf("update") : null)
       if (limit !== null) return outcomeOf(limit)
       const isKnown = () => tries === 0 && known?.slots.has(slot) === true
       if (!isKnown()) {
         const problem = await inTurn(async () => (isKnown() ? null : put()))
         if (problem !== null) return outcomeOf(problem)
+        // Without this, the relay refuses it, and Settings says that no alert
+        // goes out.
+        if (known?.slots.has(slot) !== true) {
+          return failed(
+            `The relay takes ${RELAY_TOKENS} push tokens of a machine, and this one is not one of them`,
+            false,
+          )
+        }
       }
       if (saved?.on !== true) return failed("the relay is off", false)
       const answer = await call("POST", "/push", { ...push, slot })
@@ -289,7 +307,9 @@ export function openRelay(options: {
         const { problem } = answer
         const isLost = problem.code === "token" || problem.code === "machine"
         if (isLost && tries === 0) continue
-        fault = { ...problem, of: "push" }
+        const of =
+          isUpdate && UPDATE_LIMITS.has(problem.code) ? "update" : "push"
+        fault = { ...problem, of }
         // The stop cut it off, so it can have come.
         return stop.signal.aborted
           ? failed("the runner stopped", false)
@@ -297,7 +317,8 @@ export function openRelay(options: {
       }
       const outcome = relayOutcomeSchema.safeParse(answer.value)
       if (!outcome.success) return failed(NO_ANSWER, false)
-      fault = null
+      // An alert that goes out does not end the limit of the updates.
+      if (isUpdate || limitOf("update") === null) fault = null
       // The relay forgot the token too. The phone can bring it back.
       if (outcome.data.state === "gone") known?.slots.delete(slot)
       return outcome.data
@@ -318,7 +339,11 @@ export function openRelay(options: {
         fault:
           saved === null || fault === null || isOver
             ? null
-            : { message: fault.message, until: fault.until },
+            : {
+                message: fault.message,
+                until: fault.until,
+                alertsGoOut: fault.of === "update",
+              },
       }
     },
     turnOn: () =>

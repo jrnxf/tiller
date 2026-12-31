@@ -156,6 +156,8 @@ export const appleRelayStateSchema = z.object({
       message: z.string(),
       /** When a limit ends, in ms, or null. */
       until: z.number().nullable(),
+      /** True when only the updates of the Lock Screen stopped. */
+      alertsGoOut: z.boolean(),
     })
     .nullable(),
 })

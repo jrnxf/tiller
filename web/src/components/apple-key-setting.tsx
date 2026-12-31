@@ -288,7 +288,14 @@ function relayLine(
   if (fault === null) {
     return { line: "On. You need no key from Apple.", problem: false }
   }
-  const { message, until } = fault
+  const { alertsGoOut, message, until } = fault
+  if (alertsGoOut) {
+    const wait = shortAge(Math.max((until ?? now) - now, 0))
+    return {
+      line: `${message} They start again in ${wait}. Alerts still go out.`,
+      problem: false,
+    }
+  }
   const next =
     until === null
       ? "Alerts do not go out now."

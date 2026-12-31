@@ -287,17 +287,20 @@ export function startPush(options: PushOptions): Push {
     isStopped: () => stopped,
   })
 
-  /** The subscriptions of the devices whose credential still works. */
-  function working(): PushSubscriptionRow[] {
-    const rows = core.push.list()
-    if (rows.length === 0) return rows
-    // A credential that ended takes no push: a lost phone goes quiet too.
-    const devices = new Set(
+  /** A credential that ended takes no push: a lost phone goes quiet too. */
+  const workingDevices = () =>
+    new Set(
       core.access
         .devices()
         .filter(({ expired }) => !expired)
         .map(({ id }) => id),
     )
+
+  /** The subscriptions of the devices whose credential still works. */
+  function working(): PushSubscriptionRow[] {
+    const rows = core.push.list()
+    if (rows.length === 0) return rows
+    const devices = workingDevices()
     return rows.filter(({ device }) => devices.has(device))
   }
 
@@ -308,11 +311,11 @@ export function startPush(options: PushOptions): Push {
    */
   function relayTokens(): RelayToken[] {
     if (hasKey()) return []
+    const devices = workingDevices()
     const phones = working()
       .filter((row) => row.kind === "apple")
       .filter(isStoreApp)
       .toSorted((a, b) => b.madeAt - a.madeAt)
-    const devices = new Set(phones.map(({ device }) => device))
     const lives = core.live
       .list()
       .filter((row) => devices.has(row.device) && isStoreApp(row))
