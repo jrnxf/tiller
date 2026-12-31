@@ -50,9 +50,9 @@ Read on 2026-12-30.
 | The Expo push service has no Live Activity | [Expo](https://docs.expo.dev/push-notifications/sending-notifications/) |
 | In `expo-notifications`, the background task runs for a tap on an alert button on Android only | [Expo](https://docs.expo.dev/versions/latest/sdk/notifications/) |
 
-### 2.3 Not proven
+### 2.3 The four open points
 
-The [proof](issues/01-the-proof.md) settles these before a screen is built. Section 2.4 gets its results.
+The [proof](issues/01-the-proof.md) ran before a screen was built. Section 2.4 has its results.
 
 1. The extension opens an encrypted alert in an Expo app.
 2. A button of an alert sends its answer with the app closed.
@@ -61,7 +61,23 @@ The [proof](issues/01-the-proof.md) settles these before a screen is built. Sect
 
 ### 2.4 Results of the proof
 
-Not run yet.
+Run on 2026-12-31 in an iPhone simulator with iOS 27.2, on Expo SDK 58.1.5, against a test runner and with no Apple push key.
+
+| Check | Result | Evidence |
+|---|---|---|
+| 1. The encrypted alert opens | The code passes. The start of the extension by iOS is not proven | The function of the extension ran in the app: the alert showed the title, the command, Approve and Deny. With a wrong key it showed "A thread needs you" and no button. A push of the simulator never starts an extension |
+| 2. An answer with the app closed | Pass, for Approve and Deny | The runner recorded `approved` and `denied` while the app had no process |
+| 3. A live stream in Expo | Pass | The list and the log of a thread showed new events after the open. Hermes needs stand-ins for `toSorted`, `crypto.randomUUID` and `MessageChannel` |
+| 4. A web page signed in, inside the app | Pass | The credential goes into the cookie store of the web view |
+
+Not proven until the owner adds an Apple push key and uses a real iPhone:
+
+- iOS starts the extension for a push.
+- The buttons of an alert on a locked phone, with Face ID.
+- A refresh of the widget from the extension. The same call from the answer of a closed app works.
+- An update of a Live Activity by a push. An update from the app works in the simulator.
+
+Two rules come from the proof. The phone adds the buttons, so the push itself names no category. The key of an alert is base64url, because a `+` in a link becomes a space.
 
 ## 3. Decisions of the owner
 

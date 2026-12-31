@@ -80,7 +80,7 @@ export function rowOf(
   }
 }
 
-/** The label of the act that starts one now. A reminder sends a push. */
+/** The label of the act that starts one now. A reminder sends an alert. */
 export const runLabel = ({ kind }: Automation): string =>
   kind === "reminder" ? "Send now" : "Run now"
 
@@ -93,7 +93,7 @@ export function runOff(automation: Automation): string | null {
   if (run === null) return null
   if (run.startedAt !== null) return "A run works now."
   return automation.kind === "reminder"
-    ? "A push is on its way."
+    ? "An alert is on its way."
     : "A run is on its way to its machine."
 }
 

@@ -1,6 +1,6 @@
 # The proof
 
-Status: open.
+Status: done on 2026-12-31. The results are in section 2.4 of the spec. Three points need an Apple push key and a real iPhone.
 
 Wave 1. Spec: [the native phone app](../spec.md).
 

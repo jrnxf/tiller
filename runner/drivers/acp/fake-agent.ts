@@ -125,8 +125,16 @@ function readUsed(path: string): Set<number> {
   }
 }
 
+// The value `deep:60000` goes out as that many nested objects. A script cannot
+// hold them, as `JSON.stringify` throws at such a depth.
 function print(message: unknown) {
-  console.log(JSON.stringify({ jsonrpc: "2.0", ...(message as object) }))
+  const json = JSON.stringify({ jsonrpc: "2.0", ...(message as object) })
+  console.log(
+    json.replace(/"deep:(\d+)"/g, (_, levels: string) => {
+      const count = Number(levels)
+      return `${'{"a":'.repeat(count)}1${"}".repeat(count)}`
+    }),
+  )
 }
 
 // The prompts that have no answer yet, and the file that shows them.
