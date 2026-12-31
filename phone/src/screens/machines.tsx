@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { Alert, Linking, ScrollView, StyleSheet, View } from "react-native"
 
 import { pairing } from "../machines"
+import { machines } from "../machines"
 import { useMachineViews, type MachineView } from "../machines/use-machines"
 import { Button } from "../ui/button"
 import { cardRow, CardRow, RowCard } from "../ui/card"
@@ -28,12 +29,26 @@ const dots: Record<MachineState, ColorName> = {
 
 const THERE = "Remove it there too: Settings, then Phone."
 
-function confirmRemove({ name, state }: MachineView, remove: () => void) {
+/** The messages and new threads on this phone that the machine did not get. */
+function lostWords(key: string): string[] {
+  const machine = machines.open().find((one) => one.key === key)
+  const count = machine?.outbox.snapshot().rows.length ?? 0
+  if (count === 0) return []
+  return [
+    count === 1
+      ? "1 message that waits for it will be deleted."
+      : `${count} messages that wait for it will be deleted.`,
+  ]
+}
+
+function confirmRemove({ key, name, state }: MachineView, remove: () => void) {
   const gone = `This phone can no longer open its threads. Its threads stay on ${name}.`
   const listed = `${name} does not answer now, so this phone stays in its list. ${THERE}`
   Alert.alert(
     `Remove ${name}?`,
-    state === "away" ? `${gone}\n\n${listed}` : gone,
+    [gone, ...lostWords(key), ...(state === "away" ? [listed] : [])].join(
+      "\n\n",
+    ),
     [
       { text: "Cancel", style: "cancel" },
       { text: "Remove", style: "destructive", onPress: remove },
