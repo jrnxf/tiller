@@ -14,15 +14,18 @@ import type { McpServers } from "./schema"
 const DEFAULT_APPROVAL_MODE = "auto"
 
 /**
- * The modes that a folder can pick. Each one asks for each call that `auto`
- * asks for (measured with each set of tool hints). `approve` never asks.
+ * The modes, from the one that never asks to the one that always asks. Each
+ * one asks for each call that the mode before it asks for (measured with each
+ * set of tool hints).
  */
-const askingModes = new Set<unknown>([
-  DEFAULT_APPROVAL_MODE,
-  "writes",
-  "prompt",
-])
-const asking = (mode: unknown) => (askingModes.has(mode) ? mode : undefined)
+const modes: unknown[] = ["approve", DEFAULT_APPROVAL_MODE, "writes", "prompt"]
+/** A mode that a folder can pick. */
+const asking = (mode: unknown) => (modes.indexOf(mode) > 0 ? mode : undefined)
+/** A mode that this file does not know counts as `prompt`. */
+const strictest = (all: unknown[]) =>
+  all.every((mode) => modes.includes(mode))
+    ? modes.findLast((mode) => all.includes(mode))
+    : "prompt"
 
 /**
  * The entry for a mode: the one of the owner, or else the one of the folder
@@ -211,17 +214,54 @@ function appConfig(owner: unknown, folder: unknown, reviewer: string) {
       const isOff = (tool: unknown) =>
         off.some((key) => toolSwitches.includes(key)) ||
         (off.length > 0 && at(tool, "enabled") === true)
+      // Codex knows a tool by its name and by its title, and an entry for the
+      // name hides the one for the title and the one of the link. The config
+      // does not say which are the same tool. So a tool that only the folder
+      // names gets the strictest values that the owner gave below this app.
+      const valuesOf = (table: string, key: string) =>
+        keysOf(at(mine, table))
+          .map((name) => at(at(at(mine, table), name), key) ?? undefined)
+          .filter((value) => value !== undefined)
+      const below = [
+        ...valuesOf("links", all),
+        ...valuesOf("tools", "approval_mode"),
+      ]
+      const hidesOff = valuesOf("tools", "enabled").includes(false)
+      const toolBy = ["links", "tools"].some((table) =>
+        valuesOf(table, "approvals_reviewer").includes("user"),
+      )
+        ? "user"
+        : by
+      const toolEntry = (name: string) => {
+        const tool = at(at(mine, "tools"), name)
+        const own = at(at(theirs, "tools"), name)
+        const named = at(own, "approval_mode")
+        const isNamed = Boolean(below[0] ?? mode ?? named)
+        const off = isOff(own) || (tool === undefined && hidesOff)
+        return {
+          ...(isNamed && {
+            approval_mode:
+              at(tool, "approval_mode") ??
+              strictest([...below, mode ?? asking(named) ?? rest]),
+          }),
+          ...((at(tool, "enabled") ?? !off) === false && { enabled: false }),
+          approvals_reviewer: at(tool, "approvals_reviewer") ?? toolBy,
+        }
+      }
+      const linkEntry = (name: string) => {
+        const link = at(at(mine, "links"), name)
+        const named = at(at(at(theirs, "links"), name), all)
+        return {
+          ...modeEntry(all, at(link, all) ?? mode, named, rest),
+          approvals_reviewer: at(link, "approvals_reviewer") ?? by,
+        }
+      }
       const entries = (
         table: string,
-        entry: (one: unknown, own: unknown) => Record<string, unknown>,
+        entry: (name: string) => Record<string, unknown>,
       ) =>
         Object.fromEntries(
-          keysOf(at(theirs, table)).map((name) => {
-            const one = at(at(mine, table), name)
-            const answers = at(one, "approvals_reviewer") ?? by
-            const own = at(at(theirs, table), name)
-            return [name, { ...entry(one, own), approvals_reviewer: answers }]
-          }),
+          keysOf(at(theirs, table)).map((name) => [name, entry(name)]),
         )
       return [
         app,
@@ -230,20 +270,8 @@ function appConfig(owner: unknown, folder: unknown, reviewer: string) {
           approvals_reviewer: by,
           ...Object.fromEntries(off.map((key) => [key, false])),
           ...(app !== "_default" && {
-            tools: entries("tools", (tool, own) => ({
-              ...modeEntry(
-                "approval_mode",
-                at(tool, "approval_mode") ?? mode,
-                at(own, "approval_mode"),
-                rest,
-              ),
-              ...((at(tool, "enabled") ?? !isOff(own)) === false && {
-                enabled: false,
-              }),
-            })),
-            links: entries("links", (link, own) =>
-              modeEntry(all, at(link, all) ?? mode, at(own, all), rest),
-            ),
+            tools: entries("tools", toolEntry),
+            links: entries("links", linkEntry),
           }),
         },
       ]

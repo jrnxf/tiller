@@ -2021,6 +2021,43 @@ test("a folder sets the mode of a server after the runner read its file", async 
   })
 })
 
+// Bug: the owner asks for each call of a link, or of a tool by its title, or
+// turns a tool off by its title. A folder that names the same tool by its name
+// hid that entry, and the tool ran with no question or came back.
+test("a folder names a tool that the owner limits by its title or its link", async () => {
+  const all = "default_tools_approval_mode"
+  const send = { approval_mode: "auto", enabled: true }
+  const opened = await sentConfig(
+    {
+      apps: {
+        mail: { [all]: "approve", links: { one: { [all]: "prompt" } } },
+        chat: { tools: { Send: { approval_mode: "writes" }, chat_read: {} } },
+        notes: { tools: { Send: { enabled: false } } },
+      },
+    },
+    {
+      apps: {
+        mail: { tools: { mail_send: send } },
+        chat: { tools: { chat_send: send } },
+        notes: { tools: { notes_send: send, Send: send } },
+      },
+    },
+  )
+  const sent = "params.config.apps"
+  const user = { approvals_reviewer: "user" }
+  expect(opened).toHaveProperty(`${sent}.mail.tools`, {
+    mail_send: { approval_mode: "prompt", ...user },
+  })
+  expect(opened).toHaveProperty(`${sent}.chat.tools`, {
+    chat_send: { approval_mode: "writes", ...user },
+  })
+  const off = { approval_mode: "auto", enabled: false, ...user }
+  expect(opened).toHaveProperty(`${sent}.notes.tools`, {
+    notes_send: off,
+    Send: off,
+  })
+})
+
 // Bug: with a config file that Codex cannot read, each turn ended with "Codex
 // config/read failed (-32603)." and named no file. The message of Codex can
 // quote a value of the file, and that value can be a secret.
