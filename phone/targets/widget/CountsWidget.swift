@@ -119,6 +119,7 @@ private struct TopRow: View {
     }
     .foregroundStyle(Tone.mutedFg)
     .lineLimit(1)
+    .minimumScaleFactor(0.7)
   }
 }
 
@@ -147,7 +148,7 @@ private struct FaceText: View {
   }
 
   @ViewBuilder private var sub: some View {
-    if let text = face.sub { Text(text).geist(.medium, 13).foregroundStyle(Tone.mutedFg) }
+    if let text = face.sub { Text(text).geist(.medium, 13).foregroundStyle(Tone.mutedFg).lineLimit(2) }
   }
 
   private func tones(_ kind: Face.Kind) -> Tone {
@@ -169,13 +170,28 @@ private struct Medium: View {
       TopRow(time: face.time)
       Spacer(minLength: 4)
       HStack(alignment: .bottom, spacing: 22) {
-        FaceText(face: face, isOld: entry.isOld)
-          .frame(maxWidth: rows.isEmpty ? .infinity : nil, alignment: .leading)
+        // The names of silent machines are long, and the rows need the width.
+        AtMost(width: rows.isEmpty ? .infinity : 118) { FaceText(face: face, isOld: entry.isOld) }
           .layoutPriority(1)
         if !rows.isEmpty { MachineRows(rows: rows, isOld: entry.isOld) }
       }
     }
     .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+  }
+}
+
+/// As wide as its one view, up to `width`. A frame would always take `width`.
+private struct AtMost: Layout {
+  let width: CGFloat
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    guard let view = subviews.first else { return .zero }
+    let own = view.sizeThatFits(.unspecified).width
+    return view.sizeThatFits(ProposedViewSize(width: min(own, width), height: proposal.height))
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
   }
 }
 
@@ -222,6 +238,7 @@ private struct MachineRow: View {
     }
     .geist(.medium, 13)
     .lineLimit(1)
+    .minimumScaleFactor(0.75)
     .frame(minHeight: 30)
     .accessibilityElement(children: .combine)
   }
