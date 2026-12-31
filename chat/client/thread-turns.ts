@@ -273,8 +273,15 @@ export type ReminderLine = {
   shownAt: number | null
 }
 
-/** What a closed card leaves in its turn: a line, or an answered question. */
-export type ThreadAnswer = ThreadLine | AnsweredQuestion
+/** What a closed card leaves in its turn. */
+export type ThreadAnswer = {
+  /** The place of the answer in the log. */
+  place: number
+  row: ThreadLine | AnsweredQuestion
+  /** The last text and the last step before the answer, as for a steer. */
+  after: number | null
+  afterStep: number | null
+}
 
 export type ThreadTurn = {
   /** The turn id of the runner. */
@@ -397,7 +404,7 @@ export type ThreadTurn = {
    */
   receipts: AutomationReceipt[]
   /**
-   * The line of each answered card of the turn, in the order of the cards
+   * What each answered card of the turn left, at the place of its answer
    * (spec 5.4). An open card has none: it shows as a card.
    */
   answers: ThreadAnswer[]
@@ -843,6 +850,8 @@ function refusalLines(entries: readonly ThreadEntry[]): ThreadLine[] {
 
 /** The last answer of an approval: its state, and the option it chose. */
 type ApprovalAnswer = {
+  /** The place of the first answer: `not_used` can follow it. */
+  seq: number
   state: string
   option: string | null
   /** What the owner wrote with the answer. */
@@ -858,11 +867,12 @@ function approvalStates(
   all: readonly ThreadEntry[],
 ): Map<string, ApprovalAnswer> {
   const updates = new Map<string, ApprovalAnswer>()
-  for (const { event, at } of all) {
+  for (const { event, seq, at } of all) {
     if (!isApprovalUpdateEvent(event)) continue
     const option = field(event, "option")
     const note = field(event, "note")
     updates.set(event.id, {
+      seq: updates.get(event.id)?.seq ?? seq,
       state: event.state,
       option: typeof option === "string" ? option : null,
       note: typeof note === "string" && note.trim() !== "" ? note.trim() : null,
@@ -935,13 +945,15 @@ function answerLines(
   turn: readonly ThreadEntry[],
   updates: ReadonlyMap<string, ApprovalAnswer>,
   questions: ReadonlyMap<string, QuestionCard>,
+  /** The place of the first update of each question. */
+  questionEnds: ReadonlyMap<unknown, number>,
   /** The ids of the questions that an earlier turn showed. */
   shown: Set<string>,
   /** The call of this tool use id, or undefined for a call with no step. */
   callOf: (toolUseId: string) => StreamStep | undefined,
   folder: string | null,
-): ThreadAnswer[] {
-  return turn.flatMap(({ event, at }): ThreadAnswer[] => {
+): Pick<ThreadAnswer, "place" | "row">[] {
+  return turn.flatMap(({ event, seq, at }) => {
     if (event.type === "question") {
       const id = field(event, "id")
       const card = typeof id === "string" ? questions.get(id) : undefined
@@ -950,13 +962,15 @@ function answerLines(
       shown.add(card.event.id)
       const closed = closedQuestionOf(card)
       if (closed === null) return []
-      return [closed.kind === "question" ? closed : { ...closed, at }]
+      const row = closed.kind === "question" ? closed : { ...closed, at }
+      return [{ place: questionEnds.get(card.event.id) ?? seq, row }]
     }
     // The runner denied it with no card, so the row says all there is.
     if (event.type === "approval.refused") {
       const title = String(field(event, "title") ?? "")
       const reason = String(field(event, "reason") ?? "")
-      return [{ kind: "denied", text: `Denied: ${title} · ${reason}`, at }]
+      const text = `Denied: ${title} · ${reason}`
+      return [{ place: seq, row: { kind: "denied" as const, text, at } }]
     }
     if (!isApprovalEvent(event)) return []
     const answer = updates.get(event.id)
@@ -974,7 +988,7 @@ function answerLines(
     const line = (
       kind: ThreadLine["kind"],
       ...facts: (string | null)[]
-    ): ThreadLine[] => {
+    ): Pick<ThreadAnswer, "place" | "row">[] => {
       const foot = [
         answer.note === null ? null : `Your note: ${answer.note}`,
         ...facts,
@@ -990,10 +1004,13 @@ function answerLines(
             : null
       return [
         {
-          kind,
-          text: kept ? KEPT_PLANNING : `${head}${lasting}: ${asked}`,
-          at: answer.at,
-          ...(detail === null ? {} : { detail }),
+          place: answer.seq,
+          row: {
+            kind,
+            text: kept ? KEPT_PLANNING : `${head}${lasting}: ${asked}`,
+            at: answer.at,
+            ...(detail === null ? {} : { detail }),
+          },
         },
       ]
     }
@@ -1520,6 +1537,12 @@ export function threadTurns(
       card,
     ]),
   )
+  const questionEnds = new Map<unknown, number>()
+  for (const { event, seq } of log.entries) {
+    if ((event.type as string) !== "question.update") continue
+    const id = field(event, "id")
+    if (!questionEnds.has(id)) questionEnds.set(id, seq)
+  }
   const shownQuestions = new Set<string>()
   // The AskUserQuestion call of each question: its card shows it, so no
   // step row repeats it.
@@ -1799,15 +1822,6 @@ export function threadTurns(
       limit,
       stopped,
     ].filter((line): line is ThreadLine => line !== null)
-    const answers = answerLines(
-      entries,
-      updates,
-      questions,
-      shownQuestions,
-      // The call of a subagent is no step of `main`, so look in all steps.
-      (toolUseId) => view?.steps.find((s) => s.toolUseId === toolUseId),
-      folder,
-    )
     // The text of the failed line comes from the newest `result` that the
     // runner did not defer, the newest-result rule of the fold.
     const final = entries.findLast(
@@ -1836,6 +1850,20 @@ export function threadTurns(
             },
           )
     const texts = [...notes, ...(answerStep === null ? [] : [answerStep])]
+    const starts = stepStarts(entries)
+    const answers = answerLines(
+      entries,
+      updates,
+      questions,
+      questionEnds,
+      shownQuestions,
+      // The call of a subagent is no step of `main`, so look in all steps.
+      (toolUseId) => view?.steps.find((s) => s.toolUseId === toolUseId),
+      folder,
+    ).map((answer) => ({
+      ...answer,
+      ...placeAfter(starts, texts, answer.place),
+    }))
     const turn: ThreadTurn = {
       id,
       origin: entries.some((e) => isTaskStart(e.event)) ? "task" : null,
@@ -1843,7 +1871,7 @@ export function threadTurns(
       steers: steersOf(entries, { texts, running }),
       clears: entries.flatMap(({ event, seq, at }) =>
         (event.type as string) === "context.clear"
-          ? [{ place: seq, at, ...placeAfter(stepStarts(entries), texts, seq) }]
+          ? [{ place: seq, at, ...placeAfter(starts, texts, seq) }]
           : [],
       ),
       shown: (view?.shown ?? []).map((one) => shownOf(one, texts)),
