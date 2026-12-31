@@ -1538,6 +1538,33 @@ describe("threadTurns", () => {
       null,
     ])
 
+    // A branch before the message after a failed turn: a retry there would
+    // send the old message again in place of the new one, and the thread
+    // itself did not fail.
+    const branch = state(
+      play([
+        {
+          turn: null,
+          at: 5 * s,
+          body: {
+            type: "thread.start",
+            runner: "runner-1",
+            place: {},
+            provider: "claude",
+            model: "claude-opus-5-5",
+            permissionMode: "default",
+            branchOf: { thread: crypto.randomUUID(), entry: 4, copied: 3 },
+          },
+        },
+        { turn: "a", at: 0, body: message("Fix it") },
+        { turn: "a", at: 1 * s, body: failed({ errors: ["No result."] }) },
+      ]),
+      "idle",
+    )
+    const old = threadTurns({ log: branch, now: 9 * s, clock })
+    expect(old[0]?.failed?.retry).toBe(false)
+    expect(threadStatus(branch, old)).toEqual({ kind: "done" })
+
     // Bug: the card of a sub-agent took Retry away from the turn that failed,
     // and "Stopped" from the turn that the owner stopped.
     const card: Line[] = [

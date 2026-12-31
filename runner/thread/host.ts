@@ -24,6 +24,7 @@ import {
   type AutomationLinkEvent,
   type AutomationNoteEvent,
   type AutomationQuietEvent,
+  type BranchOf,
   type ChatShowEvent,
   type GitDraft,
   type Command,
@@ -617,6 +618,8 @@ export type ThreadFacts = {
   firstAt: number | null
   /** The automation that sent the first message. */
   startedBy?: { id: string; name: string }
+  /** The thread that it is a branch of. */
+  branchOf?: BranchOf
   /** The place in the list, for `placeOf`. */
   listPlace: PlaceFold
   /** The last `seq` of the log, or 0. */
@@ -737,8 +740,8 @@ type Facts = {
   /** The time of the entry that archived the thread. Null: not archived. */
   archivedAt: number | null
   parent?: string
-  /** The thread is a branch: it uses a folder that is there already. */
-  branched: boolean
+  /** Of a branch, which uses a folder that is there already. Null: no branch. */
+  branchOf: BranchOf | null
   /** The last entry that a branch copied from its first thread, or 0. */
   copied: number
   /** The automation that sent the first message. Null: another sender. */
@@ -855,8 +858,8 @@ function emptyFacts(): Facts {
     provider: "",
     place: {},
     written: null,
-    branched: false,
     copied: 0,
+    branchOf: null,
     askedWork: false,
     turnsDone: 0,
     archived: false,
@@ -955,8 +958,8 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       facts.title = event.title
       facts.parent = event.parent
       if (event.branchOf !== undefined) {
-        facts.branched = true
         facts.copied = event.branchOf.copied
+        facts.branchOf = event.branchOf
         // The owner made the thread, not the automation of the first one.
         facts.origin = null
       }
@@ -1615,7 +1618,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   // then counts as removed, and an unarchive makes it.
   worktreeMade ||=
     ownWorktree !== null &&
-    (facts.branched ||
+    (facts.branchOf !== null ||
       facts.lastRunStart !== undefined ||
       (log?.entries ?? []).some(
         (entry) =>
@@ -1906,7 +1909,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     if (ownWorktree.removedAt !== null) return worktreeGone(ownWorktree)
     // Only the first run makes the worktree. Later, a missing folder was
     // removed, and a new branch from the old base would hide that.
-    if (facts.branched || facts.lastRunStart !== undefined) {
+    if (facts.branchOf !== null || facts.lastRunStart !== undefined) {
       return existsSync(ownWorktree.folder) ? null : worktreeGone(ownWorktree)
     }
     const row = ownWorktree
@@ -4865,6 +4868,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
               name: facts.origin.name,
             },
           }),
+      ...(facts.branchOf === null ? {} : { branchOf: facts.branchOf }),
       listPlace: facts.listPlace,
       seq: facts.seq,
       workSeq: facts.workSeq,

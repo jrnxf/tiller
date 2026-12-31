@@ -79,6 +79,7 @@ function stepStart(step: number, parentToolUseId?: string) {
 
 function cost(queryCostUsd: number, totalCostUsd: number) {
   return {
+    seq: totalCostUsd,
     event: {
       type: "cost",
       queryCostUsd,

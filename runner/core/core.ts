@@ -793,6 +793,7 @@ export function startRunner(options: RunnerOptions): Runner {
       model: facts.model,
       ...(facts.parent === undefined ? {} : { parent: facts.parent }),
       ...(facts.startedBy === undefined ? {} : { startedBy: facts.startedBy }),
+      ...(facts.branchOf === undefined ? {} : { branchOf: facts.branchOf }),
       ...(turn === null ? {} : { turn }),
       firstAt: facts.firstAt,
       // The push of a host stop reads its age from `lastAt`.

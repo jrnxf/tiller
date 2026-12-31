@@ -10,6 +10,7 @@ import {
   EXIT_PLAN_TOOL,
   askedWords,
   causeOf,
+  copiedOf,
   descriptionOf,
   foldTurn,
   changedPaths,
@@ -19,6 +20,7 @@ import {
   reminderEventSchema,
   steerEventSchema,
   cutEndOf,
+  isCopied,
   isCutWork,
   isTimedWork,
   replayQuestions,
@@ -323,6 +325,13 @@ export type ThreadTurn = {
   /** When each of `messages` came, in their order. */
   sentAt: (number | null)[]
   /**
+   * The `seq` of each of `messages` that a thread can branch from, in their
+   * order. Null for a message with no exact point (`branchable`).
+   */
+  branchAt: (number | null)[]
+  /** The thread is a branch, and the turn is of its first thread. */
+  copied: boolean
+  /**
    * The messages of the turn that an agent or the watch sent (spec 5.8), in
    * order. A notice starts its turn and never steers, so it comes before
    * each message of the owner in the turn.
@@ -464,6 +473,11 @@ export type ThreadTurnsInput = {
    * last page lands.
    */
   placeFolder?: string | null
+  /**
+   * The last `seq` that a branch copied, from the summary, for a tail that
+   * holds no `thread.start` yet.
+   */
+  copied?: number
 }
 
 const emptyRun: RunView["steps"] = []
@@ -1633,8 +1647,15 @@ export function threadTurns(
     ([id, entries]) => !tail || id === NO_TURN || startsTurn(entries[0]),
   )
   // The turn that a retry starts again. A silent turn after it changes
-  // nothing about the thread.
-  const lastIndex = grouped.findLastIndex(([, own]) => !isSilentTurn(own))
+  // nothing about the thread. A turn that a branch copied is of the first
+  // thread: the owner went back before a message to write another one, so the
+  // turn before it offers no retry here.
+  const copied = Math.max(input.copied ?? 0, copiedOf(log.entries))
+  const isOld = (own: readonly ThreadEntry[]) =>
+    own.every((entry) => isCopied({ copied }, entry))
+  const lastIndex = grouped.findLastIndex(
+    ([, own]) => !isSilentTurn(own) && !isOld(own),
+  )
   const shared =
     cache === undefined ? "" : sharedKey(log.entries[0], updates, questions)
   // A log from before `task.ended` names no task. A tail can hold the turn
@@ -1669,6 +1690,7 @@ export function threadTurns(
       cancel === null ? null : entryAfter(log.entries, cancel),
       usesNow ? now : null,
       markerOf(entries, index),
+      isOld(entries),
     ]
   }
   const seen = new Set<string>()
@@ -1867,9 +1889,9 @@ export function threadTurns(
     const turnEnd = foldAt(folded, now)
     const refusals = refusalLines(entries)
     const limit = limitLine(turnEnd, (ms) => clock(ms, now), endedAt)
-    const sent = entries.flatMap(({ event, at }) =>
+    const sent = entries.flatMap(({ event, at, seq }) =>
       isUserMessage(event) && noticeFromOf(event) === null
-        ? [{ event, at }]
+        ? [{ event, at, seq }]
         : [],
     )
     const notices = entries.flatMap(({ event, at }): ThreadNotice[] => {
@@ -1982,6 +2004,10 @@ export function threadTurns(
       marker: markerOf(entries, index),
       messages: sent.map((entry) => entry.event),
       sentAt: sent.map((entry) => entry.at),
+      branchAt: sent.map(({ event, seq }) =>
+        event.branchable === true ? seq : null,
+      ),
+      copied: isOld(entries),
       notices,
       calls,
       steps,
@@ -2334,6 +2360,8 @@ export function threadStatus(
   const last = turns.findLast(
     ({ id }) => !isSilentTurn(log.entries.filter(({ turn }) => turn === id)),
   )
+  // A branch did nothing yet: the end of a copied turn is of its first thread.
+  if (last?.copied === true) return { kind: "done" }
   const limited = last?.lines.some((line) => line.kind === "limit") === true
   if (last?.failed != null || (last?.cut?.action === "retry" && !limited)) {
     return { kind: "failed" }

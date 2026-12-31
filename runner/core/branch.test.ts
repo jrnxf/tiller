@@ -260,6 +260,8 @@ test("a branch changes its first thread, or shows the old work as its own news a
     lastAt: 9_000,
     newsSeq: 0,
     seenSeq: at.seq - 1,
+    // A page that holds only a tail of the log knows the first thread too.
+    branchOf: { thread: first, entry: at.seq, copied: at.seq - 1 },
   })
   expect(it.summary(first)?.spent).toEqual({ usd: 3, steps: 0 })
   expect(row?.spent).toEqual({ usd: null, steps: 0 })

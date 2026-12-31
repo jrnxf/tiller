@@ -5,6 +5,7 @@
 import { z } from "zod"
 
 import {
+  branchOfSchema,
   sessionInfoSchema,
   sessionStateSchema,
   threadPlaceSchema,
@@ -483,6 +484,12 @@ export const threadSummarySchema = z.looseObject({
    * started leaves it out, and so does an older runner.
    */
   startedBy: startedBySchema.optional(),
+  /**
+   * The thread that this one is a branch of, from its `thread.start`. A view
+   * that holds only a tail of the log, and a row of the list, know it from
+   * here. An older runner leaves it out.
+   */
+  branchOf: branchOfSchema.optional(),
   /** The active turn to name in `turn.cancel`. Absent when idle. */
   turn: z.string().optional(),
   /** The `at` of the first entry of the log, or null for a log with no entry. */
