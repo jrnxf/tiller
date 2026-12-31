@@ -13,6 +13,7 @@ const password = "swordfish-91-swordfish"
 
 afterEach(() => {
   delete process.env["LIVE_TEST_TOKEN"]
+  delete process.env["LIVE_TEST_KEY"]
 })
 
 /** A call on a clock that the test moves, and what a page shows of it. */
@@ -224,8 +225,9 @@ test("no part of a secret shows in the live output", () => {
 })
 
 /** The final output that the store gets for what a command printed. */
-function stored(output: string, token = secret) {
+function stored(output: string, token = secret, other = "") {
   process.env["LIVE_TEST_TOKEN"] = token
+  process.env["LIVE_TEST_KEY"] = other
   const record = recordingSink()
   const timers = { set: () => null, clear() {} }
   const call = { step: 1, toolUseId: "c1", isError: false } as const
@@ -244,7 +246,7 @@ function stored(output: string, token = secret) {
 // Bug: the live output hid a key of the environment, and the end of the
 // command then put the key in the thread and in the store.
 test("no secret shows in the final output", () => {
-  const rows: [string, string, string, string?][] = [
+  const rows: [string, string, string, string?, string?][] = [
     [
       "as it is",
       `KEY=${secret}\n\u001b[1mPORT\u001b[m=4\n`,
@@ -256,6 +258,20 @@ test("no secret shows in the final output", () => {
       "https://me:[redacted]@example.com/a",
     ],
     [
+      "that starts with another secret, with a color in it",
+      "\u001b[31mdemo-id-4471\u001b[m.q8Zr2LmWx7TvPk\nend",
+      "\u001b[31m[redacted]\nend",
+      "demo-id-4471.q8Zr2LmWx7TvPk",
+      "demo-id-4471",
+    ],
+    [
+      "that overlaps another secret, with a color in it",
+      "a-birch-4471\u001b[m-oak-9182 b",
+      "[redacted] b",
+      "birch-4471-oak-9182",
+      "a-birch-4471",
+    ],
+    [
       "with colors in it",
       "KEY=hunter2/\u001b[31mhunter2\u001b(B\u001b[m-hunter2\nend",
       "KEY=[redacted]\nend",
@@ -263,7 +279,7 @@ test("no secret shows in the final output", () => {
     [
       "with colors, under a progress line",
       "hunter2/\u001b[31mhunter2-hunter2\r50%\nend",
-      "50%\nend",
+      "[redacted]\r50%\nend",
     ],
     [
       "with colors, in JSON",
@@ -287,8 +303,8 @@ test("no secret shows in the final output", () => {
       "a [redacted]\n[… 9 KB omitted …]\n[redacted] b",
     ],
   ]
-  for (const [name, output, clean, token] of rows) {
-    expect(stored(output, token), name).toBe(clean)
+  for (const [name, output, clean, token, other] of rows) {
+    expect(stored(output, token, other), name).toBe(clean)
   }
 })
 

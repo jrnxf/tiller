@@ -5,11 +5,11 @@
 // The color and cursor sequences of a terminal (CSI), its titles (OSC), and
 // its character sets: `tput sgr0` writes `ESC ( B`. A title ends at its line:
 // one with no end must not hide the lines after it.
-const sequences =
+export const sequences =
   // oxlint-disable-next-line no-control-regex -- these are the characters to remove
   /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b\r\n]*(?:\u0007|\u001b\\)?|[ -/]+[0-~]|[@-Z\\^_])/g
 // oxlint-disable-next-line no-control-regex -- these are the characters to remove
-const controls = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
+export const controls = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
 
 // A sequence that has no end yet.
 // oxlint-disable-next-line no-control-regex -- these are the characters to find

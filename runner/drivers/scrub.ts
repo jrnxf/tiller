@@ -2,7 +2,7 @@
 // a thread, which the owner can share: the output of a command, live
 // (`live-output.ts`) and final (`hideSecrets`), the stderr tail of an ACP
 // agent, and the failure of Claude Code. The agent keeps its own text.
-import { plainText } from "@jrnxf/tiller/chat/protocol"
+import { controls, plainText, sequences } from "@jrnxf/tiller/chat/protocol"
 
 /**
  * A name of an environment key that holds a secret, as `GEMINI_API_KEY`.
@@ -58,6 +58,17 @@ export function scrubSecrets(
 /** A part of a text, from `start` up to `end`. */
 type Span = { start: number; end: number }
 
+/** Where a pattern matches in a text. */
+function matchSpans(text: string, pattern: RegExp): Span[] {
+  const spans: Span[] = []
+  // A replace is faster than `matchAll` for many short matches.
+  text.replaceAll(pattern, (match: string, start: number) => {
+    spans.push({ start, end: start + match.length })
+    return ""
+  })
+  return spans
+}
+
 /**
  * Where complete secrets stand in a text, in order. Secrets that overlap
  * give one span: `ab-cd-ab` stands two times in `ab-cd-ab-cd-ab`, and a
@@ -80,36 +91,55 @@ export function secretSpans(text: string, secrets: readonly string[]): Span[] {
       start = text.indexOf(secret, end)
     }
   }
+  return merged(found)
+}
+
+/** The spans in order, with one span for those that overlap. */
+function merged(found: readonly Span[]): Span[] {
   const spans: Span[] = []
-  for (const span of found.toSorted((a, b) => a.start - b.start)) {
+  for (const { start, end } of found.toSorted((a, b) => a.start - b.start)) {
     const before = spans.at(-1)
-    if (before !== undefined && span.start < before.end) {
-      before.end = Math.max(before.end, span.end)
+    if (before !== undefined && start < before.end) {
+      before.end = Math.max(before.end, end)
     } else {
-      spans.push(span)
+      spans.push({ start, end })
     }
   }
   return spans
 }
 
-/** As `scrubSecrets`, for the values of `secretsOf`. */
-export function scrubValues(text: string, secrets: readonly string[]): string {
+/**
+ * Where the URLs of a text name a user. A password goes and its user name
+ * stays. A user part with no password can be a token, as
+ * `https://<token>@host`, so all of it goes.
+ */
+function urlSpans(text: string): Span[] {
+  const spans: Span[] = []
+  if (!text.includes("://")) return spans
+  for (const match of text.matchAll(urlUser)) {
+    const [whole, user = "", password] = match
+    if (password === undefined && plainUsers.has(user)) continue
+    const start = match.index + (password === undefined ? 0 : user.length + 1)
+    const end = match.index + whole.length - 1
+    if (start < end) spans.push({ start, end })
+  }
+  return spans
+}
+
+function hideSpans(text: string, spans: readonly Span[]): string {
   let clean = ""
   let from = 0
-  for (const { start, end } of secretSpans(text, secrets)) {
+  for (const { start, end } of spans) {
     clean += `${text.slice(from, start)}[redacted]`
     from = end
   }
-  clean += text.slice(from)
-  // A password goes and its user name stays. A user part with no password
-  // can be a token, as `https://<token>@host`, so all of it goes.
-  return clean.replaceAll(urlUser, (_, user: string, password?: string) =>
-    password !== undefined
-      ? `${user}:[redacted]@`
-      : plainUsers.has(user)
-        ? `${user}@`
-        : "[redacted]@",
-  )
+  return clean + text.slice(from)
+}
+
+/** As `scrubSecrets`, for the values of `secretsOf`. */
+export function scrubValues(text: string, secrets: readonly string[]): string {
+  const clean = hideSpans(text, secretSpans(text, secrets))
+  return hideSpans(clean, urlSpans(clean))
 }
 
 /**
@@ -176,54 +206,158 @@ function pieceEnd(text: string, secrets: readonly string[]): number {
 const agentCut =
   /^\.\.\.(?:output truncated\.\.\.\n\nFull output saved to: [^\n]*)?\n\n|\n\[… [^\]\n]* omitted …\]\n|\n\.\.\.\n(?=<\/persisted-output>)/g
 
-/** Removes the part of a secret that stands at each cut of an agent. */
-function hideCutPieces(text: string, secrets: readonly string[]): string {
-  let clean = ""
+/**
+ * The parts of secrets that stand at each cut of an agent. `cut` says that the
+ * start of the text is a cut too.
+ */
+function cutSpans(
+  text: string,
+  secrets: readonly string[],
+  cut: boolean,
+): Span[] {
+  const marks = matchSpans(text, agentCut)
+  if (cut) marks.unshift({ start: 0, end: 0 })
+  if (marks.length === 0) return []
+  const spans: Span[] = []
   let from = 0
-  for (const { index, 0: mark } of text.matchAll(agentCut)) {
-    const before = text.slice(from, index)
-    const start = pieceAt(before, secrets, PIECE_CHARS)
-    clean += before.slice(0, start)
-    if (start < before.length) clean += "[redacted]"
-    clean += mark
-    from = index + mark.length
-    const rest = pieceEnd(text.slice(from), secrets)
-    if (rest > 0) clean += "[redacted]"
-    from += rest
+  for (const { start, end } of marks) {
+    const piece = pieceAt(text.slice(from, start), secrets, PIECE_CHARS)
+    if (from + piece < start) spans.push({ start: from + piece, end: start })
+    const rest = pieceEnd(text.slice(end), secrets)
+    if (rest > 0) spans.push({ start: end, end: end + rest })
+    from = end
   }
-  return clean + text.slice(from)
+  return spans
 }
 
-// A character of the terminal codes that `plainText` takes out, or the JSON
-// escape of one.
-// oxlint-disable-next-line no-control-regex -- these are the characters to find
-const codes = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]|\\u001b/i
+const terminalCodes = new RegExp(
+  `(?:${sequences.source}|${controls.source})+`,
+  "g",
+)
+
+/**
+ * A text with some gaps taken out, and the way back to the whole text. Each
+ * list of spans is in order with no overlap, as `merged` gives it, so one walk
+ * over the gaps is enough.
+ */
+function without(text: string, gaps: readonly Span[]) {
+  let plain = ""
+  let from = 0
+  // The length of the plain text in front of each gap.
+  const lengths = gaps.map(({ start, end }) => {
+    plain += text.slice(from, start)
+    from = end
+    return plain.length
+  })
+  plain += text.slice(from)
+  return {
+    plain,
+    /** Spans of the plain text, in the text. */
+    back(spans: readonly Span[]): Span[] {
+      let next = 0
+      const place = (at: number) => {
+        while (next < gaps.length && (lengths[next] ?? 0) <= at) next += 1
+        return at + (gaps[next - 1]?.end ?? 0) - (lengths[next - 1] ?? 0)
+      }
+      return spans.map(({ start, end }) => ({
+        start: place(start),
+        end: place(end - 1) + 1,
+      }))
+    },
+    /** Spans of the text that take all of a gap or nothing of it. */
+    whole(spans: readonly Span[]): Span[] {
+      let next = 0
+      // The gap around a place, or null when the place cuts no gap.
+      const around = (at: number) => {
+        while (next < gaps.length && (gaps[next]?.end ?? 0) <= at) next += 1
+        const gap = gaps[next]
+        return gap !== undefined && gap.start < at ? gap : null
+      }
+      return spans.map(({ start, end }) => ({
+        start: around(start)?.start ?? start,
+        end: around(end)?.end ?? end,
+      }))
+    },
+  }
+}
+
+/** The part of each line that a progress line wrote over, as `plainText`. */
+function overwritten(text: string): Span[] {
+  const spans: Span[] = []
+  let start = 0
+  for (const line of text.split("\n")) {
+    let end = line.length
+    while (line[end - 1] === "\r") end -= 1
+    const last = line.slice(0, end).lastIndexOf("\r") + 1
+    if (last > 0) spans.push({ start, end: start + last })
+    start += line.length + 1
+  }
+  return spans
+}
+
+/**
+ * Where a secret of more lines stands in the text that a terminal ends with. A
+ * progress line can stand between two lines of the secret, under the later one.
+ */
+function lastStateSpans(text: string, secrets: readonly string[]): Span[] {
+  const lines = secrets.filter((secret) => secret.includes("\n"))
+  if (lines.length === 0 || !text.includes("\r")) return []
+  const last = plainText(text)
+  if (!lines.some((secret) => last.includes(secret))) return []
+  const codes = without(text, matchSpans(text, sequences))
+  const states = without(codes.plain, overwritten(codes.plain))
+  const plain = without(states.plain, matchSpans(states.plain, controls))
+  return codes.back(states.back(plain.back(secretSpans(plain.plain, lines))))
+}
+
+// The JSON escape of a control character becomes that character. Zeros take
+// its place in front of it, so each place in the text stays. A zero is a
+// control character too, so one of no meaning becomes only zeros.
+const decoded = (text: string) =>
+  text.includes("\\u00")
+    ? text
+        .replaceAll(/\\u001b/gi, "\0\0\0\0\0\u001b")
+        .replaceAll("\\u0007", "\0\0\0\0\0\u0007")
+        .replaceAll(
+          /\\u00(?:0[0-8b-f]|1[\da-f]|7f|[89][\da-f])/gi,
+          "\0\0\0\0\0\0",
+        )
+    : text
+
+/**
+ * What `find` finds in the text as it is, and in the text with no terminal
+ * codes. Both look at the same text, so what one finds never hides a part of
+ * what the other must find. A carriage return is a code here, so each state of
+ * a progress line counts.
+ */
+function findSpans(text: string, find: (text: string) => Span[]): Span[] {
+  const gaps = matchSpans(text, terminalCodes)
+  if (gaps.length === 0) return find(text)
+  const { plain, back, whole } = without(text, gaps)
+  // The text as it is counts too: a code can take the first letter of a
+  // secret. Half of a code would take the characters after it, so it goes too.
+  return [...whole(merged(find(text))), ...back(merged(find(plain)))]
+}
 
 /**
  * The final output of a command with no secret in it. `secrets` comes from
  * `secretForms`. `cut` says that the start of the output is gone, so it can
  * start inside a secret of more lines.
  *
- * An output with no secret stays as it is. Terminal codes can split a secret,
- * and then the reader still sees all of it. Such an output becomes its plain
- * text, as a command shows live.
+ * Only the secrets change, and the codes inside one go with it.
  */
 export function hideSecrets(
   text: string,
   secrets: readonly string[],
   cut = false,
 ): string {
-  const start = cut ? pieceEnd(text, secrets) : 0
-  const whole = start > 0 ? `[redacted]${text.slice(start)}` : text
-  // First the text as it came: a code can take the first letter of a secret.
-  const raw = hideCutPieces(scrubValues(whole, secrets), secrets)
-  if (!codes.test(raw)) return raw
-  const decoded = raw.replaceAll(/\\u001b/gi, "\u001b")
-  const plain = plainText(decoded)
-  const hidden = scrubValues(plain, secrets)
-  if (hidden !== plain) return hidden
-  // A progress line keeps only its last state in the plain text. A split
-  // secret in a state before it is still in the output.
-  const states = plainText(decoded.replaceAll("\r", ""))
-  return scrubValues(states, secrets) === states ? raw : hidden
+  const shown = decoded(text)
+  const spans = findSpans(shown, (one) => [
+    ...secretSpans(one, secrets),
+    ...cutSpans(one, secrets, cut),
+  ])
+  const last = lastStateSpans(shown, secrets)
+  const clean = hideSpans(text, merged([...spans, ...last]))
+  if (!clean.includes("@")) return clean
+  return hideSpans(clean, merged(findSpans(decoded(clean), urlSpans)))
 }
