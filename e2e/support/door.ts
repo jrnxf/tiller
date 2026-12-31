@@ -127,12 +127,14 @@ export async function makeCertificate(folder: string) {
 /**
  * The HTTPS front of the door. `to` gives the port of the door. Each request
  * waits for `answers`. `port` is the port of the front: 0 takes a free one.
+ * `name` takes the place of the name of the machine.
  */
 function startFront(
   tls: { cert: Bun.BunFile; key: Bun.BunFile },
   to: () => number,
   answers: () => Promise<void>,
   port = 0,
+  name?: string,
 ) {
   return Bun.serve({
     hostname: "127.0.0.1",
@@ -147,8 +149,9 @@ function startFront(
       const headers = new Headers(request.headers)
       headers.set("host", `localhost:${server.port}`)
       await answers()
+      const isNamed = name !== undefined && url.pathname === "/v1/info"
       try {
-        return await fetch(
+        const answer = await fetch(
           `http://127.0.0.1:${to()}${url.pathname}${url.search}`,
           {
             method: request.method,
@@ -156,10 +159,13 @@ function startFront(
             body: request.body,
             redirect: "manual",
             // The bytes go on as the door sent them, with their encoding.
-            decompress: false,
+            decompress: isNamed,
             signal: request.signal,
           },
         )
+        if (!isNamed || !answer.ok) return answer
+        const info = (await answer.json()) as object
+        return Response.json({ ...info, name })
       } catch {
         // No door is there while the runner restarts.
         return new Response(null, { status: 502 })
@@ -292,10 +298,13 @@ async function readLog(response: Response): Promise<LoggedEvent[]> {
   }
 }
 
-/** `below`: a command that starts the runner as its child, as `strace` does. */
+/**
+ * `below`: a command that starts the runner as its child, as `strace` does.
+ * `name`: what the door says in place of the name of this computer.
+ */
 export async function startDoorRunner(
   script: DoorScript,
-  { below = [] }: { below?: readonly string[] } = {},
+  { below = [], name }: { below?: readonly string[]; name?: string } = {},
 ): Promise<DoorRunner> {
   // Short: the path of a socket has at most 103 bytes.
   const folder = await mkdtemp(join(tmpdir(), "door-"))
@@ -324,6 +333,7 @@ export async function startDoorRunner(
         () => port,
         () => answers,
         at,
+        name,
       )
     let front = open()
     cleanups.push(() => front.stop(true))
@@ -359,8 +369,10 @@ export async function startDoorRunner(
       if (response.ok) return response
       throw new Error(`${method} ${path}: ${await response.text()}`)
     }
-    const request = async (method: string, path: string, body?: unknown) =>
-      (await (await send(method, path, body)).json()) as unknown
+    const request = async (method: string, path: string, body?: unknown) => {
+      const answer = await send(method, path, body)
+      return answer.status === 204 ? null : ((await answer.json()) as unknown)
+    }
 
     const openDoor = async () =>
       (await request("PATCH", "/v1/door", { on: true, port, origin })) as {

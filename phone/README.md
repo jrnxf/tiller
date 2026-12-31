@@ -1,0 +1,40 @@
+# The phone app
+
+The native iPhone app of tiller. It uses Expo and Expo Router. The plan is in `docs/specs/phone-app/`.
+
+## Build
+
+You need Xcode, Node and CocoaPods. With Nix: `nix shell nixpkgs#nodejs nixpkgs#cocoapods`.
+
+```sh
+bun install
+cd phone
+bunx expo prebuild --platform ios
+xcodebuild -workspace ios/tiller.xcworkspace -scheme tiller -configuration Debug \
+  -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+  -derivedDataPath ../.derived build
+xcrun simctl install booted ../.derived/Build/Products/Debug-iphonesimulator/tiller.app
+```
+
+`ios/` and `.derived/` stay out of git. Run `prebuild` and the build again after a change in `app.json`, in `modules/` or in a package with native code. For any other change, Metro is enough.
+
+## Run and pair
+
+1. Start Metro in `phone/`: `bunx expo start --port 8081`.
+2. Start a test runner at the root: `bun run build`, then `bun run dev:phone`. It prints a command and a link.
+3. Run the command, so the simulator trusts the runner. Then open the link: `xcrun simctl openurl booted '<link>'`.
+4. Select Pair. One link works one time. Type `link` in the runner for a new one.
+
+The runner also takes `away`, `back`, `devices`, `forget` and `quit`. Use `--name Studio` for a second machine.
+
+## Test
+
+`bun preflight` at the root runs the types, the lint and the unit tests of this folder. It needs no Mac. No automated check starts the app itself.
+
+## Rules
+
+- No code outside `phone/` imports from it. Lint checks this.
+- `phone/` has its own React, because React Native takes one exact version.
+- Hermes has no `crypto`, `MessageChannel` or `toSorted`. `src/polyfills.ts` adds what the shared code needs.
+- Send each request to a machine through `src/machines/`. Lint refuses the global `fetch`.
+- Take colors, sizes and motion from `src/ui/theme.ts`. Give each command an id in `src/commands.ts`.
