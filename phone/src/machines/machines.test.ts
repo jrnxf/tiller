@@ -120,7 +120,7 @@ test("a code that worked goes out again when the pairing is gone", async () => {
   expect(await pairing.pair(target)).toMatchObject({ ok: true })
   expect(sent.filter((one) => one.startsWith("POST"))).toHaveLength(1)
   isRemoved = true
-  await machines.at(STUDIO)?.fetch(`${STUDIO}/v1/threads`)
+  await machines.open()[0]?.fetch(`${STUDIO}/v1/threads`)
   expect(await pairing.pair(target)).toMatchObject({ problem: { why: "code" } })
 })
 

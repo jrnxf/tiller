@@ -122,7 +122,9 @@ function MachineCard({ machine }: { machine: MachineView }) {
     // The alert before it said this already for a machine that was away.
     if (ended || !wasListed || state === "away") return
     Alert.alert(
-      `${name} did not answer`,
+      state === "replaced"
+        ? `${name} is not at that address`
+        : `${name} did not answer`,
       `This phone has no key for ${name} any more, but it stays in the list of ${name}. ${THERE}`,
     )
   }
