@@ -50,11 +50,13 @@ public class AnswerSubscriber: ExpoAppDelegateSubscriber, NotificationDelegate {
   private static func give(_ choice: String, to alert: UNNotificationContent) async {
     let runner = alert.userInfo["runner"] as? String ?? ""
     let machine = Vault.machine(runner)
+    let isWhole = await showsWhole()
     // The ids come from the box again, and never from the open part of the
     // push. The owner approves only the text that is in that same box.
     guard let machine, let door = Door(machine),
       let box = AlertBox(of: alert.userInfo, key: machine.alertKey),
-      let (thread, approval) = box.asks, box.body == alert.body
+      let (thread, approval) = box.asks, box.body == alert.body,
+      choice == "deny" || isWhole
     else { return await sayNotArrived(alert) }
     let about: [String: Any] = ["runner": runner, "thread": thread, "approval": approval, "answer": choice]
     tell?(about.merging(["state": "sending"]) { $1 })
@@ -65,6 +67,15 @@ public class AnswerSubscriber: ExpoAppDelegateSubscriber, NotificationDelegate {
     await clear(approval, of: runner, key: machine.alertKey)
     // One thread less needs the owner.
     WidgetCenter.shared.reloadAllTimelines()
+  }
+
+  /// The settings can change after the alert came, and only the app reads the
+  /// size of the text from a source that Apple promises.
+  @MainActor
+  private static func showsWhole() async -> Bool {
+    let settings = await UNUserNotificationCenter.current().notificationSettings()
+    return settings.showPreviewsSetting != .never
+      && AlertBox.showsWhole(at: UIApplication.shared.preferredContentSizeCategory)
   }
 
   /// An alert can come twice, and the other one must not ask again.
@@ -95,8 +106,8 @@ public class AnswerSubscriber: ExpoAppDelegateSubscriber, NotificationDelegate {
   #if DEBUG
   /// The simulator never starts the extension. So a push of `simctl push` that
   /// holds `"rehearse": <seconds>` comes to the open app, which does the work of
-  /// the extension and gives the alert again after that time. The first banner
-  /// stays closed: it is what the owner sees when a box does not open.
+  /// the extension and gives the alert after that time. Then the closed push
+  /// goes away, as with the extension.
   public func willPresent(
     _ notification: UNNotification, completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) -> Bool {
@@ -106,10 +117,16 @@ public class AnswerSubscriber: ExpoAppDelegateSubscriber, NotificationDelegate {
     else { return false }
     content.userInfo["rehearse"] = nil
     let key = (content.userInfo["runner"] as? String).flatMap(Vault.machine)?.alertKey
-    let opened = AlertBox(of: content.userInfo, key: key)?.content(from: content) ?? content
-    let later = UNTimeIntervalNotificationTrigger(timeInterval: max(seconds, 1), repeats: false)
-    UNUserNotificationCenter.current().add(
-      UNNotificationRequest(identifier: "rehearse-\(UUID().uuidString)", content: opened, trigger: later))
+    let center = UNUserNotificationCenter.current()
+    Task { @MainActor in
+      let previews = await center.notificationSettings().showPreviewsSetting
+      let opened = AlertBox(of: content.userInfo, key: key)?.content(from: content, previews: previews) ?? content
+      let later = UNTimeIntervalNotificationTrigger(timeInterval: max(seconds, 1), repeats: false)
+      try? await center.add(
+        UNNotificationRequest(identifier: "rehearse-\(UUID().uuidString)", content: opened, trigger: later))
+      try? await Task.sleep(for: .seconds(1))
+      center.removeDeliveredNotifications(withIdentifiers: [notification.request.identifier])
+    }
     return false
   }
   #endif

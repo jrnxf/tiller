@@ -12,12 +12,15 @@ import {
   modelPick,
   noticeFromOf,
   optionCommand,
+  outboxRowOf,
   outgoingLanded,
   removeCommand,
+  retryOutgoing,
   sendCommand,
   sendHowOf,
   sendPlace,
   steerQueuedCommand,
+  type OutboxAnswer,
   type Outgoing,
 } from "@jrnxf/tiller/chat/client"
 import {
@@ -37,14 +40,9 @@ import {
 import { STILL_MS } from "../home/guard"
 import { haptic } from "../ui/haptics"
 import { draftKey, drafts } from "./drafts"
-import {
-  againOf,
-  NO_ANSWER,
-  outgoing,
-  refusalOf,
-  sendCommandTo,
-  type Failure,
-} from "./send"
+import { NO_ANSWER, outgoing, sendCommandTo, type Failure } from "./send"
+import { isOnItsWay } from "./view"
+import { wordsAfter } from "./words-after"
 
 import type { OpenMachine } from "../machines/store"
 import type { ThreadView } from "./view"
@@ -63,22 +61,17 @@ export type QueueRow = {
 }
 
 /**
- * The words that come back stand before the ones in the field. After a second
- * press they are there already.
+ * The words can stay after the connection is back. So they name what did not
+ * happen, as an approval does.
  */
-export const wordsAfter = (words: string, kept: string) =>
-  kept.trim() === ""
-    ? words
-    : kept === words || kept.startsWith(`${words}\n\n`)
-      ? kept
-      : `${words}\n\n${kept}`
+const notDone = (what: string, { reason, isUnsent }: NonNullable<Failure>) =>
+  isUnsent ? `${what} ${reason}` : reason
 
 export function useCompose({
   machine,
   name,
   thread,
-  view: { log, turns, state },
-  sending,
+  view: { log, turns, state, sending },
   isOff,
   asking,
   onSend,
@@ -87,7 +80,6 @@ export function useCompose({
   name: string
   thread: string
   view: ThreadView
-  sending: readonly Outgoing[]
   isOff: boolean
   /**
    * The open question takes the words. False: it does not take them now. Null
@@ -106,6 +98,11 @@ export function useCompose({
   const giveBack = (words: string) =>
     setText(wordsAfter(words, drafts.read(key).text))
   const [error, setError] = useState<string | null>(null)
+  // A stop that failed says so only while its turn runs.
+  const [unstopped, setUnstopped] = useState<{
+    turn: string
+    words: string
+  } | null>(null)
   const run = (command: Command) => sendCommandTo(machine, name, command)
 
   // A message that the stream returned goes from the list for good. A queued
@@ -118,39 +115,60 @@ export function useCompose({
     outgoing.change(key, (all) => all.filter((one) => !landed.includes(one)))
   })
 
-  /** `before`: the message before this try. */
-  async function dispatch(message: Outgoing, before = message) {
+  /** Shows a message as on its way until `go` has the answer. */
+  async function dispatch(message: Outgoing, go: () => Promise<OutboxAnswer>) {
     const { draft } = message.command
-    const sent: Outgoing = {
-      ...message,
-      place: isOff ? undefined : sendPlace(state, message.command.how),
-    }
     outgoing.change(key, (all) => [
       ...all.filter((one) => one.command.draft.id !== draft.id),
-      sent,
+      {
+        ...message,
+        state: "sending",
+        reason: null,
+        code: null,
+        place: isOff ? undefined : sendPlace(state, message.command.how),
+      },
     ])
-    const failure = await run(sent.command)
-    const refused =
-      failure === null
-        ? null
-        : refusalOf({ ...sent, code: before.code ?? null }, failure)
-    if (failure !== null) haptic("failed")
-    if (failure !== null && refused === null) {
+    let answer: OutboxAnswer
+    try {
+      answer = await go()
+    } catch (failure) {
+      // This phone keeps nothing for the machine any more.
       drop(draft.id)
       giveBack(draft.text)
-      setError(`Not sent. ${failure.reason}`)
-      return
+      return fail(failure)
     }
+    if (answer.state === "refused") haptic("failed")
     // The stream can return the message before its receipt. Then it left the
     // list already, and nothing brings it back.
     outgoing.change(key, (all) =>
-      all.map((one) =>
-        one.command.draft.id !== draft.id
-          ? one
-          : (refused ?? { ...one, state: "accepted" }),
-      ),
+      all.map((one) => {
+        if (one.command.draft.id !== draft.id) return one
+        switch (answer.state) {
+          case "accepted":
+            return { ...one, state: "accepted" }
+          case "waiting":
+            return { ...one, state: "held" }
+          case "refused": {
+            const { message: reason, code } = answer.reason
+            return { ...one, state: "refused", reason, code }
+          }
+        }
+      }),
     )
   }
+  function fail(failure: unknown) {
+    haptic("failed")
+    setError(
+      failure instanceof Error
+        ? failure.message
+        : "It did not work. Try again.",
+    )
+  }
+  const { outbox, runner } = machine
+  const send = (message: Outgoing) =>
+    void dispatch(message, () =>
+      outbox.send({ kind: "command", command: message.command }, runner),
+    )
   const drop = (id: string) =>
     outgoing.change(key, (all) =>
       all.filter((one) => one.command.draft.id !== id),
@@ -182,6 +200,11 @@ export function useCompose({
     setError(null)
   }
 
+  /** The owner opened the keyboard again, so the next letters are theirs. */
+  function focus() {
+    closedAt.current = -Infinity
+  }
+
   function submit(how: SendHow) {
     // The store and not the last draw: a second press finds an empty field.
     const words = drafts.read(key).text
@@ -208,7 +231,7 @@ export function useCompose({
     closedAt.current = leftAt.current
     setError(null)
     haptic("snap")
-    void dispatch({
+    send({
       command: sendCommand(thread, draft, how),
       state: "sending",
       reason: null,
@@ -235,16 +258,18 @@ export function useCompose({
       : stopTurn?.running === true
         ? stopTurn.id
         : ""
-  const cancelled = (failure: Failure) => {
-    setError(failure?.reason ?? null)
-    if (failure !== null) haptic("failed")
+  const cancelled = (id: string, failure: Failure) => {
+    if (failure !== null) {
+      setUnstopped({ turn: id, words: notDone("Not stopped.", failure) })
+      haptic("failed")
+    }
     setStopNext(null)
     setStopping(false)
   }
   const cancel = useEffectEvent((id: string) => {
     const out: Promise<Failure> =
       id === "" ? Promise.resolve(null) : run(cancelCommand(thread, id))
-    void out.then(cancelled)
+    void out.then((failure) => cancelled(id, failure))
   })
   useEffect(() => {
     if (stopId !== null) cancel(stopId)
@@ -255,8 +280,11 @@ export function useCompose({
     if (turn === null || Date.now() - leftAt.current < STILL_MS) return
     setStopping(true)
     setError(null)
+    setUnstopped(null)
     if (!isEarlyTurn(turn)) {
-      return void run(cancelCommand(thread, turn)).then(cancelled)
+      return void run(cancelCommand(thread, turn)).then((failure) =>
+        cancelled(turn, failure),
+      )
     }
     // The machine does not know the turn yet: the stop goes once it does.
     setStopNext(
@@ -288,7 +316,7 @@ export function useCompose({
     const failure = await run(optionCommand(thread, option, value))
     if (failure === null) return
     setSent((all) => (all[option] === value ? without(all, [option]) : all))
-    setError(failure.reason)
+    setError(notDone("Not changed.", failure))
     haptic("failed")
   }
 
@@ -326,8 +354,9 @@ export function useCompose({
         isWaiting: false,
       }
     })
-    for (const { command, place, state: at } of sending) {
-      if (place !== "queue" || at === "refused") continue
+    for (const one of sending) {
+      const { command, place } = one
+      if (place !== "queue" || !isOnItsWay(one)) continue
       // The machine gives it this id, so its row stays.
       if (rows.some(({ id }) => id === command.id)) continue
       rows.push({
@@ -346,32 +375,38 @@ export function useCompose({
     // A question takes the words also while the turn takes no message.
     asking !== null
       ? { how: "auto", label: "Send answer" }
-      : controls.send !== null
-        ? {
-            how: sendHowOf(controls.send),
-            label:
-              controls.send === "queue"
-                ? "Queue"
-                : controls.send === "steer"
-                  ? "Steer"
-                  : "Send",
-          }
-        : controls.sendNow
-          ? { how: "interrupt", label: "Send now" }
-          : null
+      : // No one knows what the agent does when the message arrives.
+        isOff && !controls.off
+        ? { how: "auto", label: "Send" }
+        : controls.send !== null
+          ? {
+              how: sendHowOf(controls.send),
+              label:
+                controls.send === "queue"
+                  ? "Queue"
+                  : controls.send === "steer"
+                    ? "Steer"
+                    : "Send",
+            }
+          : controls.sendNow
+            ? { how: "interrupt", label: "Send now" }
+            : null
 
   return {
     text,
     type,
+    focus,
     isEmpty,
-    error,
+    error:
+      error ??
+      (unstopped !== null && unstopped.turn === turn ? unstopped.words : null),
     setError,
     controls,
     primary,
     submit,
     /** The other ways to send while a turn runs. */
     ways:
-      asking !== null || !controls.busy
+      asking !== null || isOff || !controls.busy
         ? []
         : [
             ...(controls.send === "steer"
@@ -433,14 +468,31 @@ export function useCompose({
     },
     retry(message: Outgoing) {
       // A second press finds the message on its way.
-      if (!outgoing.of(key).includes(message)) return
-      void dispatch(againOf(message), message)
+      if (message.state !== "refused") return
+      const row = outboxRowOf(outbox.snapshot().rows, message)
+      if (row === undefined) return send(retryOutgoing(message))
+      void dispatch(message, () => outbox.retry(row.id))
     },
-    /** Takes a message that did not go back to the field. */
-    takeBack(message: Outgoing) {
-      if (!outgoing.of(key).includes(message)) return
-      drop(message.command.draft.id)
-      giveBack(message.command.draft.text)
+    /** Takes a message that waits, or that was refused, back to the field. */
+    async takeBack(message: Outgoing) {
+      const { draft } = message.command
+      const row = outboxRowOf(outbox.snapshot().rows, message)
+      try {
+        if (row !== undefined) {
+          // False: it left in the meantime, or a second press came first.
+          const isBack = await (row.state === "refused"
+            ? outbox.remove(row.id)
+            : outbox.takeBack(row.id))
+          if (!isBack) return
+        } else if (
+          !outgoing.of(key).some((one) => one.command.draft.id === draft.id)
+        )
+          return
+      } catch (failure) {
+        return fail(failure)
+      }
+      drop(draft.id)
+      giveBack(draft.text)
     },
   }
 }

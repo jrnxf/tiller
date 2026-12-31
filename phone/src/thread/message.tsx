@@ -68,6 +68,7 @@ export function OwnerMessage({
   at,
   isEditable = false,
   isWaiting = false,
+  foot,
 }: {
   message: ThreadTurn["messages"][number]
   at: number | null
@@ -75,8 +76,9 @@ export function OwnerMessage({
   isEditable?: boolean
   /** The agent has not read it yet. */
   isWaiting?: boolean
+  /** In place of the copy and the time. */
+  foot?: ReactNode
 }) {
-  const { edit } = useThreadParts()
   const device = deviceOf(message)
   const files = message.attachments ?? []
   const notes = message.notes ?? []
@@ -114,24 +116,33 @@ export function OwnerMessage({
           </View>
         </View>
       )}
-      <Foot
-        own
-        text={message.text}
-        at={at}
-        start={
-          isEditable && message.text !== "" ? (
-            <Press
-              testID="edit-message"
-              accessibilityLabel="Edit the message"
-              hitSlop={14}
-              onPress={() => edit(message.text)}
-            >
-              <Icon as={Pencil} size={14} />
-            </Press>
-          ) : null
-        }
-      />
+      {foot ?? (
+        <Foot
+          own
+          text={message.text}
+          at={at}
+          start={
+            isEditable && message.text !== "" ? (
+              <EditButton text={message.text} />
+            ) : null
+          }
+        />
+      )}
     </View>
+  )
+}
+
+function EditButton({ text }: { text: string }) {
+  const { edit } = useThreadParts()
+  return (
+    <Press
+      testID="edit-message"
+      accessibilityLabel="Edit the message"
+      hitSlop={14}
+      onPress={() => edit(text)}
+    >
+      <Icon as={Pencil} size={14} />
+    </Press>
   )
 }
 

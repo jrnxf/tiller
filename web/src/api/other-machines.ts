@@ -36,6 +36,7 @@ import { z } from "zod"
 import { APP_ORIGIN, REMOTE_BRIDGE_PATH } from "../../../desktop/contract"
 import { atDoor } from "../lib/shell"
 import { doorFetch } from "./door-fetch"
+import { savedDevice } from "./saved-device"
 
 import type { RemoteLink } from "../../../desktop/contract"
 
@@ -220,10 +221,10 @@ function openMachine(record: MachineRecord, credential: string): Held {
       origin,
       runner,
       fetch,
-      outbox: openOutbox({ base: origin, fetch }),
+      outbox: openOutbox({ device: savedDevice, base: origin, fetch }),
       // Another tab that ends the machine changes the records, and this page
       // follows them.
-      saved: openSavedThreads({ base: origin }),
+      saved: openSavedThreads({ device: savedDevice, base: origin }),
     },
     credential,
     stop,
@@ -363,8 +364,8 @@ const noFetch: Fetch = () => Promise.reject(new TypeError("No machine."))
 /** Drops what an older machine at this address left on the device. */
 async function wipe(origin: string) {
   await clearCopies({
-    outbox: openOutbox({ base: origin, fetch: noFetch }),
-    saved: openSavedThreads({ base: origin }),
+    outbox: openOutbox({ device: savedDevice, base: origin, fetch: noFetch }),
+    saved: openSavedThreads({ device: savedDevice, base: origin }),
   })
 }
 
@@ -392,7 +393,7 @@ export async function keepMachine(record: MachineRecord): Promise<boolean> {
           (origin) => origin !== record.origin,
         )
   for (const origin of from) {
-    await soon(openSavedThreads({ base: origin }).clear())
+    await soon(openSavedThreads({ device: savedDevice, base: origin }).clear())
   }
   const kept = write([
     ...readRecords().filter((one) => !old.some((o) => o.runner === one.runner)),

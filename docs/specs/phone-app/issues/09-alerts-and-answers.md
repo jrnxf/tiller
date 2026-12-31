@@ -1,6 +1,6 @@
 # Alerts and answers
 
-Status: the code is written. The check in the simulator is open. The start of the extension by iOS needs a real iPhone and a real push key.
+Status: built and checked in the simulator. The start of the extension by iOS needs a real iPhone and a real push key.
 
 Wave 8. Spec: [the native phone app](../spec.md).
 

@@ -1,12 +1,14 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router"
 import { useEffect } from "react"
-import { AppState, useColorScheme } from "react-native"
+import { Alert, AppState, useColorScheme } from "react-native"
 import { GestureHandlerRootView } from "react-native-gesture-handler"
 import { KeyboardProvider } from "react-native-keyboard-controller"
 
 import live from "../../modules/tiller-live"
 import { useAlertTap } from "../alerts"
 import { alerts, machines, threads } from "../machines"
+import { outboxLoss } from "../machines/device"
+import { outgoing } from "../thread/send"
 import { font } from "../ui/text"
 import { color } from "../ui/theme"
 
@@ -39,15 +41,49 @@ function useFollow() {
   }, [])
 }
 
+/** A machine that left takes its messages out of the memory of the app too. */
+function useLeft() {
+  useEffect(
+    () =>
+      machines.subscribe(() =>
+        outgoing.keepOnly(machines.open().map(({ key }) => key)),
+      ),
+    [],
+  )
+}
+
+/** A message that waited can be gone, and only the owner knows its words. */
+function useOutboxLoss() {
+  useEffect(() => {
+    const tell = () => {
+      if (AppState.currentState !== "active" || !outboxLoss.take()) return
+      Alert.alert(
+        "Messages that waited can be lost",
+        "The file that kept them on this phone was damaged. Look in your threads, and send again what is not there.",
+      )
+    }
+    tell()
+    const stop = outboxLoss.subscribe(tell)
+    const listener = AppState.addEventListener("change", tell)
+    return () => {
+      stop()
+      listener.remove()
+    }
+  }, [])
+}
+
 export default function Layout() {
   useFollow()
+  useLeft()
+  useOutboxLoss()
   useAlertTap()
   // The native bars take light or dark from this theme. The colors of the app
   // come from ui/theme.ts.
   const theme = useColorScheme() === "dark" ? DarkTheme : DefaultTheme
   return (
     <GestureHandlerRootView>
-      <KeyboardProvider>
+      {/* A preload of the keyboard holds the first screen for about 0.2s. */}
+      <KeyboardProvider preload={false}>
         <ThemeProvider value={theme}>
           <Stack
             screenOptions={{

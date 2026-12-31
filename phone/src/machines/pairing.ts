@@ -38,6 +38,8 @@ export type PairProblem = {
     /** The machine stopped after it got the code, so the code can be used. */
     | "lost"
     | "keychain"
+    /** What waits for an older machine at the address did not go. */
+    | "old-messages"
   machine: string
 }
 
@@ -177,6 +179,9 @@ export function createPairing({
     if (same !== undefined && (await answersAt(same))) {
       return giveBack(no("here", info.name))
     }
+    if (!(await machines.clean({ runner: info.id, url: origin }))) {
+      return giveBack(no("old-messages", info.name))
+    }
     try {
       machines.keep({
         url: origin,
@@ -271,7 +276,7 @@ export function createPairing({
           answer !== null &&
           (answer.status === 204 || (await saysSignedOut(answer)))
       }
-      machines.drop(runner)
+      await machines.drop(runner)
       return ended
     },
   }

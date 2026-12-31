@@ -38,6 +38,8 @@ export function createTeller({
       while (machines.open().includes(machine)) {
         const body = await wanted(machine)
         if (body === null || told.get(machine) === body) return
+        // With no answer, nobody knows whether the machine took it.
+        told.delete(machine)
         const answer = await machine.fetch(`${machine.url}${path}`, {
           method: body === "" ? "DELETE" : "PUT",
           headers: { "content-type": "application/json" },

@@ -1,4 +1,5 @@
 import {
+  outboxRowOf,
   outgoingLanded,
   pendingLine,
   repositoryLabel,
@@ -8,7 +9,9 @@ import {
   type EarlierTurns,
   type ListThread,
   type OpenCard,
+  type OutboxRow,
   type Outgoing,
+  type SavedLog,
   type ThreadItem as TurnItem,
   type ThreadRow,
 } from "@jrnxf/tiller/chat/client"
@@ -45,13 +48,18 @@ import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { useFrontThread } from "../alerts"
 import { useSlowNow } from "../home/clock"
 import { askMark } from "../home/guard"
-import { homeMachine, type HomeMachine, type ThreadItem } from "../home/rows"
+import {
+  copyText,
+  homeMachine,
+  type HomeMachine,
+  type ThreadItem,
+} from "../home/rows"
 import { machines, threads } from "../machines"
 import { pairingOf, readsOf } from "../machines/client"
 import { machineKey, type OpenMachine } from "../machines/store"
 import { useMachines } from "../machines/use-machines"
 import { ApprovalCard } from "../thread/approval"
-import { useCompose, wordsAfter } from "../thread/compose"
+import { useCompose } from "../thread/compose"
 import { Composer, type FieldRef } from "../thread/composer"
 import {
   createAsking,
@@ -71,10 +79,11 @@ import {
   UnsentRow,
 } from "../thread/parts"
 import { QuestionCard } from "../thread/question"
-import { useOutgoing } from "../thread/send"
 import { TurnView } from "../thread/turn"
-import { primedLogs, useThreadView } from "../thread/view"
+import { isOnItsWay, primedLogs, useThreadView } from "../thread/view"
+import { wordsAfter } from "../thread/words-after"
 import { BAR, color, space, usePlainColors } from "../ui/theme"
+import { FirstMessage, useWaitingThread, WaitingThread } from "./waiting-thread"
 
 import type { LegendListRef } from "@legendapp/list/react-native"
 
@@ -84,7 +93,12 @@ const COMPOSER = 132
 type Row =
   | { kind: "earlier"; key: string; earlier: EarlierTurns }
   | { kind: "turn"; key: string; item: TurnItem; isLast: boolean }
-  | { kind: "unsent"; key: string; message: Outgoing }
+  | {
+      kind: "unsent"
+      key: string
+      message: Outgoing
+      row: OutboxRow | undefined
+    }
   | { kind: "card"; key: string; card: OpenCard }
 
 /** The machine and the list row of the thread, as Home shows them. */
@@ -98,12 +112,7 @@ function useListed(key: string, id: string) {
     () =>
       fact === undefined
         ? null
-        : homeMachine(
-            fact,
-            list?.source,
-            threads.of(key)?.heardAt(key) ?? null,
-            now,
-          ),
+        : homeMachine(fact, list?.source, threads.readAt(key), now),
     [fact, list?.source, key, now],
   )
   const all = list?.threads.all
@@ -133,6 +142,12 @@ export function Thread() {
     machines.open().find((one) => one.key === key),
   )
   const [tries, setTries] = useState(0)
+  // A thread that waits on this phone keeps its screen until the thread is
+  // ready to take its place.
+  const unmade = useWaitingThread(key, id)
+  const [isUnmade, setUnmade] = useState(false)
+  const [made, setMade] = useState(() => primedLogs.messageOf(key, id))
+  if (!isUnmade && unmade?.isStarted === false) setUnmade(true)
   const { top } = useSafeAreaInsets()
   if (listed.machine === null || open === undefined) {
     return (
@@ -148,8 +163,21 @@ export function Thread() {
       </View>
     )
   }
+  if (isUnmade) {
+    return (
+      <WaitingThread
+        one={unmade}
+        machine={listed.machine}
+        bar={top + BAR}
+        onMade={(message) => {
+          setMade(message)
+          setUnmade(false)
+        }}
+      />
+    )
+  }
   return (
-    <OpenThread
+    <ReadThread
       key={`${pairingOf(open)}:${id}:${tries}`}
       id={id}
       open={open}
@@ -162,8 +190,51 @@ export function Thread() {
           : seenSeqOf(listed.listed.summary, listed.marks)
       }
       now={listed.now}
+      made={made}
       onReload={() => setTries((count) => count + 1)}
     />
+  )
+}
+
+type OpenThreadProps = {
+  id: string
+  open: OpenMachine
+  machine: HomeMachine
+  listed: ListThread | null
+  summaries: ReadonlyMap<string, ThreadRow>
+  seenSeq: number
+  now: number
+  /** The copy of the thread on this phone. */
+  saved: SavedLog | null
+  /** The message that just started it, which was on the screen before. */
+  made: Outgoing["command"] | null
+  onReload: () => void
+}
+
+/** Reads the saved copy first, so the thread starts with it. */
+function ReadThread(props: Omit<OpenThreadProps, "saved">) {
+  const { id, open, made } = props
+  const [saved, setSaved] = useState<SavedLog | null | undefined>(() =>
+    primedLogs.of(open.key, id) === null ? undefined : null,
+  )
+  useEffect(() => {
+    if (saved !== undefined) return
+    let isHere = true
+    const show = (log: SavedLog | null) => {
+      if (isHere) setSaved(log)
+    }
+    open.saved.read(id).then(show, () => show(null))
+    return () => {
+      isHere = false
+    }
+  }, [saved, open, id])
+  const { top } = useSafeAreaInsets()
+  if (saved !== undefined) return <OpenThread {...props} saved={saved} />
+  return (
+    <View style={[styles.screen, { paddingTop: top + BAR }]}>
+      <Stack.Screen options={{ headerShown: true, title: "" }} />
+      {made === null ? <ThreadSkeleton /> : <FirstMessage command={made} />}
+    </View>
   )
 }
 
@@ -175,22 +246,14 @@ function OpenThread({
   summaries,
   seenSeq,
   now,
+  saved,
+  made,
   onReload,
-}: {
-  id: string
-  open: OpenMachine
-  machine: HomeMachine
-  listed: ListThread | null
-  summaries: ReadonlyMap<string, ThreadRow>
-  seenSeq: number
-  now: number
-  onReload: () => void
-}) {
+}: OpenThreadProps) {
   const router = useRouter()
   const insets = useSafeAreaInsets()
   const key = draftKey(open.key, id)
   const summary = listed?.summary ?? null
-  const sending = useOutgoing(key)
   const children = useMemo(
     () =>
       new Set(
@@ -200,8 +263,9 @@ function OpenThread({
       ),
     [summaries, id],
   )
-  const view = useThreadView(open, id, summary, sending, children)
+  const view = useThreadView(open, id, summary, children, saved, machine.isOff)
   const { log, items, card, connection, earlier, status, title, isReady } = view
+  const { sending, inStepAt } = view
   const isOff = machine.isOff
   const since = summary?.stateSince ?? log.entries.at(-1)?.seq ?? 0
 
@@ -249,10 +313,14 @@ function OpenThread({
   const [isAtEnd, setAtEnd] = useState(true)
   // A thread that the app just started has one turn, so nothing scrolls first.
   const [isPlaced, setPlaced] = useState(
-    () => primedLogs.of(open.key, id) !== null,
+    () => made === null && primedLogs.of(open.key, id) !== null,
   )
 
   const asks = askMark(card)
+  const waiting = useSyncExternalStore(
+    open.outbox.subscribe,
+    open.outbox.snapshot,
+  )
   const rows = useMemo((): Row[] => {
     const last = items.at(-1)
     return [
@@ -269,18 +337,19 @@ function OpenThread({
         .filter(
           (one) =>
             !outgoingLanded(one, log.entries, log.state) &&
-            (one.state === "refused" || one.place === undefined),
+            (!isOnItsWay(one) || one.place === undefined),
         )
         .map((message) => ({
           kind: "unsent" as const,
           key: `unsent:${message.command.draft.id}`,
           message,
+          row: outboxRowOf(waiting.rows, message),
         })),
       ...(card === null
         ? []
         : [{ kind: "card" as const, key: `card:${card.id}`, card }]),
     ]
-  }, [items, earlier, sending, log.entries, log.state, card])
+  }, [items, earlier, sending, waiting, log.entries, log.state, card])
 
   const showEnd = useCallback(() => {
     // The list goes to the end while the keyboard goes: the owner reads now.
@@ -419,7 +488,6 @@ function OpenThread({
     name: machine.name,
     thread: id,
     view,
-    sending,
     isOff,
     asking: card?.kind === "question" ? asking.say : null,
     onSend: showEnd,
@@ -442,8 +510,10 @@ function OpenThread({
           <View style={styles.turn}>
             <UnsentRow
               message={row.message}
+              row={row.row}
+              machine={machine.name}
               onRetry={() => retry(row.message)}
-              onRemove={() => takeBack(row.message)}
+              onRemove={() => void takeBack(row.message)}
             />
           </View>
         )
@@ -528,7 +598,11 @@ function OpenThread({
             pointerEvents="none"
             style={[styles.over, { top: bar, backgroundColor: color.bg }]}
           >
-            <ThreadSkeleton />
+            {made === null ? (
+              <ThreadSkeleton />
+            ) : (
+              <FirstMessage command={made} />
+            )}
           </View>
         ) : null}
         <View style={[styles.bar, { height: bar }]} />
@@ -560,7 +634,7 @@ function OpenThread({
             >
               {isOff ? (
                 <OffLine
-                  text={`${machine.offWords} You read its last state.`}
+                  text={`${machine.isAway ? `No connection to ${machine.name}.` : machine.offWords}${copyText(inStepAt, "the", now)}`}
                 />
               ) : null}
               {pending === null ? null : <OffLine text={pending} />}

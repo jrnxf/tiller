@@ -1,6 +1,6 @@
 # The web pages
 
-Status: the code is written. The check in the simulator is open.
+Status: the code is written, and each check in the simulator passes. The check on a real iPhone is open.
 
 Wave 9. Spec: [the native phone app](../spec.md).
 

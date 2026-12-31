@@ -5,18 +5,23 @@ import live from "../../modules/tiller-live"
 import pages from "../../modules/tiller-page"
 import vault from "../../modules/tiller-vault"
 import { createAlerts } from "./alerts"
+import { createCopies } from "./copies"
+import { phoneDevice } from "./device"
 import { network } from "./network"
 import { createPairing } from "./pairing"
 import { onToken, phoneAlerts } from "./phone-alerts"
 import { createMachines } from "./store"
 import { appThreads } from "./threads"
+import { waitingThreads } from "./waiting"
 
 export const machines = createMachines({
   vault,
   send: network,
-  forget: (runner) => void pages.clear(runner).catch(() => undefined),
+  forget: (runner) => pages.clear(runner).catch(() => undefined),
+  copies: createCopies(phoneDevice),
 })
-export const threads = appThreads(machines)
+export const threads = appThreads(machines, phoneDevice)
+export const waiting = waitingThreads(machines)
 export const pairing = createPairing({
   machines,
   send: network,

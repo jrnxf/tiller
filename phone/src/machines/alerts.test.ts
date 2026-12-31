@@ -8,6 +8,8 @@ import { expect, test } from "bun:test"
 
 import { targetOf } from "../alerts/target"
 import { createAlerts, type Permission } from "./alerts"
+import { createCopies } from "./copies"
+import { testPhone } from "./phone.fixtures"
 import { createMachines } from "./store"
 
 const TOKEN = "ab".repeat(32)
@@ -26,14 +28,18 @@ function phone() {
     start: null as string | null,
     liveChecks: 0,
   }
+  /** It does what the phone asks, and its answer does not arrive. */
+  const mute = new Set<string>()
+  const files = testPhone()
   const start = () => {
     const machines = createMachines({
+      copies: createCopies(files.start()),
       vault: {
         all: () => [...items.values()],
         save: (runner, value) => void items.set(runner, value),
         remove: (runner) => void items.delete(runner),
       },
-      forget: () => undefined,
+      forget: async () => undefined,
       send: async (input, init) => {
         const { hostname, pathname } = new URL(input)
         const runner = hostname.split(".")[0] ?? ""
@@ -50,6 +56,7 @@ function phone() {
           const body: unknown = JSON.parse(String(init?.body))
           held.set(runner, applePushSubscribeSchema.parse(body))
         }
+        if (mute.has(runner)) throw new TypeError("The network request failed.")
         return Response.json({
           publicKey: "key",
           subscription: null,
@@ -87,7 +94,7 @@ function phone() {
       credential: `bearer-of-${runner}`,
     })
   }
-  return { held, live, off, says, start, machines, alerts }
+  return { held, live, off, mute, says, start, machines, alerts }
 }
 
 // The bug: the owner turns the alerts of a machine off while it sleeps, and it
@@ -106,6 +113,23 @@ test("a switch off reaches a machine that was away, and no other machine", async
   off.delete("studio")
   await tick()
   expect([...held]).toEqual([["laptop", laptop]])
+})
+
+// The bug: the machine takes the alerts, its answer gets lost, and the owner
+// turns the switch off again. The app thinks that the machine heard nothing.
+test("a switch off goes to a machine whose last answer got lost", async () => {
+  const { held, mute, machines, alerts } = phone()
+  machines.setAlerts("studio", false)
+  alerts.check()
+  await tick()
+  mute.add("studio")
+  machines.setAlerts("studio", true)
+  await tick()
+  expect(held.has("studio")).toBe(true)
+  machines.setAlerts("studio", false)
+  mute.delete("studio")
+  await tick()
+  expect(held.has("studio")).toBe(false)
 })
 
 // The bug: Apple gives the phone another token, or a machine lost its store,
@@ -160,7 +184,7 @@ test("the phone ends the activity of a machine that is off itself", async () => 
   await tick()
   expect([...live.keys()]).toEqual(["laptop"])
   const checks = says.liveChecks
-  machines.drop("laptop")
+  await machines.drop("laptop")
   expect(says.liveChecks).toBe(checks + 1)
 })
 

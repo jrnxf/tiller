@@ -1,0 +1,19 @@
+diff --git a/build/SQLiteDatabase.js b/build/SQLiteDatabase.js
+index 95045b9678438c81ec39df8ad60b0ade385b50fd..77d5edc61569df8fa948037549f9ff19d6eac481 100644
+--- a/build/SQLiteDatabase.js
++++ b/build/SQLiteDatabase.js
+@@ -413,7 +413,13 @@ import { createDatabasePath } from './pathUtils';
+  */ export const defaultDatabaseDirectory = ExpoSQLite.defaultDatabaseDirectory;
+ /**
+  * The pre-bundled SQLite extensions.
+- */ export const bundledExtensions = ExpoSQLite.bundledExtensions;
++ */ // Read at first use: with no sqlite-vec in the app, iOS searches every loaded
++// bundle for it, which held each start of the app for about 2s in the simulator.
++export const bundledExtensions = {
++    get 'sqlite-vec'() {
++        return ExpoSQLite.bundledExtensions['sqlite-vec'];
++    },
++};
+ /**
+  * Open a database.
+  *

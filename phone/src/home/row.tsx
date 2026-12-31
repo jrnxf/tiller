@@ -3,6 +3,7 @@ import {
   inTurn,
   isQuiet,
   isSnoozed,
+  repositoryLabel,
   taskMark,
   titleOf,
   type OwnerLabel,
@@ -159,7 +160,7 @@ export const ThreadRow = memo(function ThreadRow({
           >
             <MetaLine
               machine={machine}
-              thread={thread}
+              label={repositoryLabel(summary.place)}
               end={<RowStatus item={item} />}
             />
             <Text
