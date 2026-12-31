@@ -26,6 +26,8 @@ export type Work = {
   agents: Map<string, AgentTurn>
   /** The commands that run: the item id and the thread id. */
   commands: Map<string, string>
+  /** The item id of each command that started, also of one that ended. */
+  items: Set<string>
 }
 
 export const isIdle = (work: Work) =>
@@ -48,6 +50,7 @@ export function makeWorkLog() {
       ending: false,
       agents: new Map(),
       commands: new Map(),
+      items: new Set(),
     }
     works.set(turn, work)
     return work
@@ -101,6 +104,7 @@ export function makeWorkLog() {
     if (root === undefined) return null
     const work = of(root)
     work.commands.set(item.id, threadId)
+    work.items.add(item.id)
     return work
   }
 

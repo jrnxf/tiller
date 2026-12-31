@@ -51,7 +51,7 @@ import {
   SECRET_LINE,
   UNFIT_QUESTION_LINE,
 } from "./asks"
-import { endCommands } from "./commands"
+import { endCommands, endLeftovers } from "./commands"
 import {
   codexServerName,
   makeCodexMap,
@@ -83,6 +83,8 @@ import type { ThreadSettings } from "../../thread/host"
 const defaultIdleMs = 120_000
 const defaultStopGraceMs = 5_000
 const defaultStartupMs = 60_000
+/** The longest time for the leftovers of a turn when Codex must end too. */
+const leftoverMs = 1_000
 const ENDED_EARLIER_LINE =
   "Codex did not stop the turn, so the runner ended Codex. What an earlier turn left running in the background ended too."
 /** The time between two looks at the sub-agents that a stop interrupted. */
@@ -715,6 +717,12 @@ export function makeCodexDriver(
     if (own !== null && p.work.runs(p.work.of(own))) {
       notice(turn, "stop", ENDED_EARLIER_LINE)
     }
+    if (own !== null) {
+      const end = Date.now() + leftoverMs
+      await endLeftovers(p.work.of(own).items, () => Date.now() > end).catch(
+        (error) => log(`runner: ${messageOf(error)}`),
+      )
+    }
     await kill(p)
   }
 
@@ -744,10 +752,13 @@ export function makeCodexDriver(
   async function endWork(p: Proc, work: Work, over: () => boolean) {
     work.ending = true
     try {
-      while (!isIdle(work) && !over()) {
+      do {
         if (work.agents.size > 0) await Bun.sleep(lookMs)
-        else await endCommandsOf(p, work, over)
-      }
+        else {
+          if (work.commands.size > 0) await endCommandsOf(p, work, over)
+          await endLeftovers(work.items, over)
+        }
+      } while (!isIdle(work) && !over())
     } catch (error) {
       // A Codex with no such call. Its commands end with it, and the next
       // turn resumes the thread in a new process.
@@ -847,7 +858,7 @@ export function makeCodexDriver(
     }
     // A stop did this already.
     if (!turn.stopped) cut(p, work)
-    if (isIdle(work)) {
+    if (isIdle(work) && work.items.size === 0) {
       complete(turn, codex)
       return
     }

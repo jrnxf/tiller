@@ -7,10 +7,22 @@
 // own (`setsid`) runs on, so the runner ends that one itself. Codex gives no
 // process id for a terminal (`osPid` is null), so the process tree tells which
 // processes were under the shells that ended.
+//
+// A shell that ended by itself is in no tree any more, and a child that it left
+// in the background can run on: Codex ends the group of such a shell only as
+// it reports the end, 40 to 150ms later, and not after an interrupt. Codex
+// gives each command the id of its item in `CODEX_TOOL_CALL_ID`, and a child
+// inherits it. So the environment of a process proves which command started
+// it. macOS hides the environment of an Apple binary such as /bin/sleep, so
+// such a child is not found there.
 
-import { processTable, sameStart, type Row } from "../claude/process"
+import { readdir } from "node:fs/promises"
+
+import { systemTool } from "../../system/tools"
+import { processTable, psEnv, sameStart, type Row } from "../claude/process"
 
 const lookMs = 50
+const mark = "CODEX_TOOL_CALL_ID="
 
 /** The rows under the processes `roots`, at any depth, without the roots. */
 function under(rows: readonly Row[], roots: ReadonlySet<number>): Row[] {
@@ -60,13 +72,75 @@ export async function endCommands(
     const gone = shells.filter((row) => !runs(row)).map((row) => row.pid)
     const left = under(before, new Set(gone)).filter(runs)
     if (gone.length >= ended && left.length === 0) return
-    for (const row of left) {
-      try {
-        process.kill(row.pid, "SIGKILL")
-      } catch {
-        // It ended already.
-      }
+    end(left)
+    await Bun.sleep(lookMs)
+  }
+}
+
+function end(rows: readonly Row[]) {
+  for (const row of rows) {
+    try {
+      process.kill(row.pid, "SIGKILL")
+    } catch {
+      // It ended already.
     }
+  }
+}
+
+/** The processes that a command of `items` started, by their environment. */
+async function markedBy(items: ReadonlySet<string>): Promise<Set<number>> {
+  const found = new Set<number>()
+  if (process.platform === "linux") {
+    const names = (await readdir("/proc")).filter((name) => /^\d+$/.test(name))
+    await Promise.all(
+      names.map(async (name) => {
+        // The process ended, or it is of another user.
+        const text = await Bun.file(`/proc/${name}/environ`)
+          .text()
+          .catch(() => "")
+        const one = text.split("\0").find((line) => line.startsWith(mark))
+        if (one !== undefined && items.has(one.slice(mark.length))) {
+          found.add(Number(name))
+        }
+      }),
+    )
+    return found
+  }
+  const ps = Bun.spawn(
+    [systemTool("ps"), "-A", "-E", "-ww", "-o", "pid=,command="],
+    { stdout: "pipe", stderr: "ignore", env: psEnv() },
+  )
+  for (const line of (await new Response(ps.stdout).text()).split("\n")) {
+    const words = line.trim().split(/\s+/)
+    const one = words.find((word) => word.startsWith(mark))
+    if (one !== undefined && items.has(one.slice(mark.length))) {
+      found.add(Number(words[0]))
+    }
+  }
+  return found
+}
+
+/**
+ * Ends each process that the commands `items` left behind, and resolves when
+ * they are gone. The commands themselves must have ended. It touches only a
+ * process that carries the id of one of them, and the processes under it.
+ */
+export async function endLeftovers(
+  items: ReadonlySet<string>,
+  over: () => boolean,
+): Promise<void> {
+  if (items.size === 0) return
+  while (!over()) {
+    const marked = await markedBy(items)
+    if (marked.size === 0) return
+    // The table comes after the marks, and a zombie is not in it.
+    const rows = await processTable()
+    const left = [
+      ...rows.filter((row) => marked.has(row.pid)),
+      ...under(rows, marked),
+    ]
+    if (left.length === 0) return
+    end(left)
     await Bun.sleep(lookMs)
   }
 }
