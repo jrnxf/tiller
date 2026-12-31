@@ -1,6 +1,6 @@
 # The detail pass
 
-Status: part 1 built. Of part 2, the small faults of the list, the header and the shared parts are built (PR 1259), points 1 to 5, 7 and 18 (PR 1263), and the open note of a file that leaves the review (PR 1264). A rename with an open note, also with an edit in the same step (point 20), now keeps the line. Points 6, 19 and 21 to 25 stay. The rest waits for the drawer answer. See "What is left".
+Status: part 1 built. Of part 2, the small faults of the list, the header and the shared parts are built (PR 1259), points 1 to 5, 7 and 18 (PR 1263), and the open note of a file that leaves the review (PR 1264). A rename keeps the line of the reader, with an open note (point 20) and without one (point 25). Points 6, 19 and 21 to 24 stay. The rest waits for the drawer answer. See "What is left".
 
 Wave 5. Spec: [the review screen](../spec.md), sections 3.10, 3.11 and 7. Depends on: issues 05 to 09.
 
@@ -77,7 +77,10 @@ The points keep their numbers. Each value is the distance that the line moved, i
 | A rename, a commit and an edit at the top, with an open note | 22 to 2,730px | 0.5px | The same. |
 | The field of a note on a blank line, when its file leaves the list (1440px) | 24px | 0px | A blank line had no row for its copy, so the sentence added one. |
 | The note sheet of a phone at a rename | Slid in again, 235px | It stands | The new box opened a new sheet with its motion. |
+| 25. A rename of the file that the reader has open, with no note | 5,548px at 390px. At 1440px 2,686px unified and 2,296px split, and another file came into view | 0 to 0.5px | The list has the new path before its diff comes, so the page had no rows for a moment and the browser cut the scroll. On the desktop the view also stayed at the old place in the order. Now a file keeps its box through a rename, and the box keeps its last rows until the file has an answer to draw. |
 | No line near the view stays | Plain rows for 1 or 2 frames | None | The part of the diff in view was found from the lines that stay, and there were none. |
+
+Point 25 in more detail. The old rows stay while the new diff is on its way, and also when it fails: the file then says so, with "Try again". It takes no viewed mark until its own rows are here. The field of an open note no longer leaves the page in the step of a rename. The focus on a line stays. A selection of text stays too, but on the desktop the browser can lose it when the file goes to another place in the order. With 95 renames in one step the line moved 0.5px at most. One case is left: in split view in WebKit on Linux, the line moves 20px when a new file comes at the old path and a changed row stands exactly at the top edge.
 
 Point 1 was 137px in the first check, and point 4 was 198px. Their exact files are not known, so the cases above were made again.
 
@@ -105,7 +108,6 @@ For the scroll and anchor code:
 22. When the agent copies a block to a place below it and changes the first one, a note goes to the wrong copy. It was so before this work.
 23. The words of a comment keep their order, also across a quote. A right-to-left sentence with a quote in a line with no mark of a comment, for example in a Python docstring, still splits at the quote. The review does not know the language of a file, so `//` in Python also starts a comment here.
 24. In `url(//x.co/שלום) } /* אב "גד" הו */` the `//` counts as the start of a comment (`code-text.tsx`, `STRING_OR_COMMENT`), so parts of the line change places. An idea, not tested: start no comment at a `//` right after a `(`.
-25. On a phone, a rename moves the line of a reader who writes no note: 5,548px at 390px, in a file of 200 lines with long lines. It was so before this work. A guess at the cause: with no open note, the page keeps no rows until the diff of the new path comes. An idea: keep the last rows of the open file, as for a note.
 
 After the drawer answer: look again at the frame, its motion, its focus, and which part takes a letter key while the drawer is collapsed.
 
