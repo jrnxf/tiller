@@ -46,7 +46,7 @@ export function pollWords(
   /** The name of the runner that reads GitHub, or null. */
   name: string | null,
 ): string {
-  const catchUp = kind === "run" ? "run" : "push"
+  const catchUp = kind === "run" ? "run" : "alert"
   return `${name ?? "The machine that you choose"} checks GitHub every 60s. While ${name === null ? "it" : macInSentence(name)} sleeps, nothing starts. One catch-up ${catchUp} follows when it wakes.`
 }
 
@@ -87,17 +87,18 @@ export function summaryOf(
   ]
   if (kind === "reminder") {
     const text = values.prompt.trim()
+    const as = text === "" ? "" : " as an alert"
     return [
       ...when,
       { text: ", tiller sends you " },
       text === ""
-        ? { text: "a push", field: "prompt" }
+        ? { text: "an alert", field: "prompt" }
         : { text: `“${text}”`, field: "prompt" },
       {
         text:
           names.thread === null
-            ? " as a push. "
-            : ` as a push, and adds a line to ${names.thread}. `,
+            ? `${as}. `
+            : `${as}, and adds a line to ${names.thread}. `,
       },
       ...(values.schedule.start === "event"
         ? [

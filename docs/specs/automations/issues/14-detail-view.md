@@ -14,7 +14,7 @@ Status: built in PR 1086. Changed from the plan:
 - Clear asks first, because nothing brings a note back. Delete does not ask, because Undo works for 30 days.
 - A link to a deleted automation opens the view with Undo and its history. The service answered 404 before, so `GET /v1/automations/:id` and its `/runs` now give a deleted one to a device for 30 days.
 - `threadOpens` in the history says whether the thread of a run still opens. A refused run has a thread id with no thread, and the owner can delete a thread.
-- A reminder has "Pushes" in place of "Runs", "Send now" in place of "Run now", its text, and no settings of a run and no note.
+- A reminder has "Alerts" in place of "Runs", "Send now" in place of "Run now", its text, and no settings of a run and no note.
 - The times are on the clock of the automation, as on the receipt. The head of the history names the zone when it is not the zone of the device.
 - The history loads 50 rows, and a button loads the older ones.
 - On the phone the settings and the prompt open in a sheet, and Edit is in the menu with Delete. The buttons are 44px, and the mock had 40px.

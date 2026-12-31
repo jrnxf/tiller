@@ -103,8 +103,10 @@ async function readMemory(): Promise<Memory | null> {
 /** The volume of a folder. A folder that no thread made yet: of its parent. */
 async function volume(folder: string): Promise<Disk> {
   try {
-    const { bavail, blocks, bsize } = await statfs(folder)
-    return { free: bavail * bsize, total: blocks * bsize }
+    // The blocks count in `frsize`, as `df` reads them. `bsize` is the best size
+    // of a read, and on a FUSE disk it can be larger.
+    const { bavail, blocks, frsize } = await statfs(folder)
+    return { free: bavail * frsize, total: blocks * frsize }
   } catch (error) {
     const parent = dirname(folder)
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
@@ -113,8 +115,18 @@ async function volume(folder: string): Promise<Disk> {
   }
 }
 
+/**
+ * Of the volumes of the folders, the one with less room. It waits for each of
+ * them, also when one fails: an answer before the end of a read that hangs
+ * would let the next call start one more. With one that failed, the volume with
+ * less room is not known.
+ */
 async function readDisk(folders: readonly string[]): Promise<Disk | null> {
-  const disks = await Promise.all(folders.map(volume))
+  const reads = await Promise.allSettled(folders.map(volume))
+  const disks = reads.flatMap((read) =>
+    read.status === "fulfilled" ? [read.value] : [],
+  )
+  if (disks.length < reads.length) return null
   const [least] = disks.toSorted((a, b) => a.free - b.free)
   return least === undefined || least.total === 0 ? null : least
 }
@@ -122,8 +134,9 @@ async function readDisk(folders: readonly string[]): Promise<Disk | null> {
 /**
  * Bounds a read. A call waits at most `limitMs`, then gives undefined, as it
  * does for a read that failed. A call during a read joins it. So a dead
- * network disk holds one thread of the pool that the runner reads files with,
- * and not one more for each call.
+ * network disk holds one thread of the pool that the runner reads files with
+ * for each folder on it, and not one more for each call. For that, `read` ends
+ * only when each part of it has ended.
  */
 export function bounded<T>(
   read: () => Promise<T | null>,

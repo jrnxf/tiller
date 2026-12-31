@@ -6,7 +6,7 @@ import { cutTurnLine } from "@jrnxf/tiller/chat/client"
 import type { Automation } from "@jrnxf/tiller/chat/protocol"
 
 export type FailureNames = {
-  /** A reminder sends a push, and it has no run. */
+  /** A reminder sends an alert, and it has no run. */
   kind: Automation["kind"]
   /** The Mac of the automation: "This Mac". */
   runner: string

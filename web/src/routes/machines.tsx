@@ -1,14 +1,15 @@
 // The Machines section of the settings dialog (desktop shell spec 5.13), in
 // the shell: a card for This Mac and one for each machine added over SSH,
 // with its live threads or the state of its connection. "Add over SSH" adds
-// a machine (spec 5.26). No runner gives the numbers of its machine (load,
-// memory, disk), so no card shows them.
+// a machine (spec 5.26). A machine that answers shows its live runs, its load,
+// its memory and its disk, from its runner (issue 24).
 import { type ListThread, titleOf } from "@jrnxf/tiller/chat/client"
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
   ChevronRightIcon,
   EllipsisIcon,
+  HourglassIcon,
   LaptopIcon,
   RotateCwIcon,
   ServerIcon,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { HOME, machineKey } from "@/api/other-machines"
 import { protocolInfoQuery } from "@/api/protocol-source"
 import {
   appVersionQuery,
@@ -27,6 +29,7 @@ import {
 } from "@/api/remote-machines"
 import { hostName } from "@/api/shell-machines"
 import { useThreadListSnapshot } from "@/app/thread-list"
+import { MachineNumbersRow } from "@/components/machines/machine-numbers"
 import {
   machineNotices,
   serviceNote,
@@ -168,16 +171,19 @@ function CardHead({
   )
 }
 
-/** One thread of a machine that works. */
+/** One thread of a machine with an open turn: it works, or it waits for you. */
 function RunLine({
   thread,
   title,
+  waiting,
   mark,
   machine,
 }: {
   /** The id of the thread. */
   thread: string
   title: string
+  /** The turn waits for an answer of the owner. */
+  waiting: boolean
   mark: { label: string; repository: string | undefined } | null
   /** The key of the machine that runs it. */
   machine: string
@@ -189,10 +195,14 @@ function RunLine({
       data-slot="machine-run"
       className="flex h-9 min-w-0 items-center gap-2.5 rounded-md px-2 outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50"
     >
-      <span
-        aria-hidden
-        className="size-2.5 shrink-0 animate-spin-slow status-ring rounded-full text-live motion-reduce:animate-none"
-      />
+      {waiting ? (
+        <HourglassIcon aria-hidden className="size-2.5 shrink-0 text-attn" />
+      ) : (
+        <span
+          aria-hidden
+          className="size-2.5 shrink-0 animate-spin-slow status-ring rounded-full text-live motion-reduce:animate-none"
+        />
+      )}
       {mark !== null && (
         <RepoMark
           label={mark.label}
@@ -202,17 +212,29 @@ function RunLine({
       )}
       <span className="min-w-0 flex-1 truncate text-ui">{title}</span>
       {/* The summary has no start of the turn, so no time shows. */}
-      <span className="shrink-0 meta-size text-live">Working</span>
+      <span
+        className={cn(
+          "shrink-0 meta-size",
+          waiting ? "text-attn" : "text-live",
+        )}
+      >
+        {waiting ? "Waiting" : "Working"}
+      </span>
     </Link>
   )
 }
 
 // --- This Mac ---------------------------------------------------------------
 
-/** The threads of this Mac that work now. */
+/**
+ * The threads of this Mac with an open turn. The runner counts the same ones
+ * for "Live runs", also a turn that waits for an approval.
+ */
 function macThreads(threads: readonly ListThread[]): ListThread[] {
   return threads.filter(
-    (thread) => thread.place === "mac" && thread.summary.state === "running",
+    ({ place, summary }) =>
+      place === "mac" &&
+      (summary.state === "running" || summary.state === "waiting"),
   )
 }
 
@@ -220,7 +242,7 @@ export function ThisMacCard() {
   const runner = useRunnerView()
   const { data: info } = useQuery(protocolInfoQuery)
   const snapshot = useThreadListSnapshot()
-  const working = macThreads(snapshot.threads)
+  const live = macThreads(snapshot.threads)
   const on = runner.state === "ok"
   return (
     <section data-machine="mac" className={machineBox.card}>
@@ -235,11 +257,12 @@ export function ThisMacCard() {
         }
         state={<StatePill on={on} label={on ? "Online" : "Offline"} />}
       />
-      {working.length === 0 ? (
+      {on && <MachineNumbersRow machine={HOME} />}
+      {live.length === 0 ? (
         <NoRuns />
       ) : (
         <div className={machineBox.runs}>
-          {working.map((thread) => {
+          {live.map((thread) => {
             const label =
               thread.summary.place.repository ??
               thread.summary.place.folder ??
@@ -249,6 +272,7 @@ export function ThisMacCard() {
                 key={thread.summary.id}
                 thread={thread.summary.id}
                 title={titleOf(thread.summary)}
+                waiting={thread.summary.state === "waiting"}
                 machine={thread.source}
                 mark={
                   label === ""
@@ -482,6 +506,9 @@ export function RemoteMachineCard({
           </DropdownMenu>
         }
       />
+      {link?.state === "up" && link.runnerId !== null && (
+        <MachineNumbersRow machine={machineKey(link.runnerId)} />
+      )}
       {fault !== null && (
         <NoticeRow
           tone="bad"

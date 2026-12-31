@@ -1,0 +1,283 @@
+// The card of an ACP permission request: the facts of the call, so the owner
+// sees what an Approve allows. The title is the agent's own words, so the raw
+// input and the content of the call always show too. ACP fixes no form for
+// the raw input: each key that the card has no word for shows as it is.
+import { ENTRY_MAX_BYTES, eventBytes } from "@jrnxf/tiller/chat/protocol"
+
+import { AskRefused, type ApprovalAsk } from "../../queue/types"
+import { unwritableCall, writable } from "../../thread/cut"
+import {
+  changeFields,
+  flat,
+  isText,
+  nameOf,
+  partsOf,
+  rawField,
+  short,
+  shownCall,
+  textOf,
+  valueOf,
+} from "../shown"
+import { toolView } from "./map"
+
+import type {
+  PermissionOption,
+  ToolCallContent,
+  ToolCallUpdate,
+} from "@agentclientprotocol/sdk"
+import type { ApprovalOptionKind } from "@jrnxf/tiller/chat/protocol"
+
+import type { Field } from "../shown"
+
+// The keys of a raw input that repeat a part of the call that ACP names. A
+// row goes away only when its value is the same as the one that shows. Under
+// another key the same value can mean another thing, so that row stays.
+const PATH_KEYS = [
+  "file_path",
+  "filePath",
+  "filepath",
+  "path",
+  "abs_path",
+  "absolute_path",
+]
+const OLD_KEYS = ["old_string", "oldString", "old_text", "oldText"]
+const NEW_KEYS = ["new_string", "newString", "new_text", "newText", "content"]
+const TITLE_KEYS = ["title", "description"]
+
+/** The label of an option that the agent gave no name. */
+const kindLabels: Record<ApprovalOptionKind, string> = {
+  allow_once: "Allow",
+  allow_always: "Always allow",
+  reject_once: "Deny",
+  reject_always: "Always deny",
+}
+
+/** The kinds of call whose location is a file. */
+const fileKinds = new Set(["read", "edit", "delete"])
+
+/**
+ * The longest name that the card reads in one of its short places: a title,
+ * a label or the name of the tool. A longer one is cut there in any case, and
+ * a title of 30 MB took the runner 5s for each read of it.
+ */
+const NAME_MAX = 10_000
+const clip = (text: string) =>
+  text.length > NAME_MAX ? `${text.slice(0, NAME_MAX)} (cut)` : text
+
+/** True when `show`, a short place of the card, takes the text with no cut. */
+const fits = (text: string, show: typeof flat) =>
+  text.length <= NAME_MAX && textOf(show(text)) === textOf(partsOf(text))
+
+/** The title with no backticks around it: an agent can write a command so. */
+function bare(title: string): string {
+  return title.length > 2 && title.startsWith("`") && title.endsWith("`")
+    ? title.slice(1, -1).trim()
+    : title
+}
+
+/** The row of a content item that is not a change to a file. */
+function contentField(one: Exclude<ToolCallContent, { type: "diff" }>): Field {
+  if (one.type === "terminal") {
+    return { label: "Terminal", value: nameOf(one.terminalId) }
+  }
+  if (one.type === "session") {
+    return { label: "Session", value: nameOf(one.sessionId) }
+  }
+  const block = one.content
+  switch (block.type) {
+    case "text":
+      return { label: "Details", value: valueOf(block.text) }
+    case "resource_link":
+      return { label: "Link", value: nameOf(block.uri) }
+    case "resource":
+      return "text" in block.resource
+        ? { label: "Details", value: valueOf(block.resource.text) }
+        : { label: "Not shown", value: nameOf(block.resource.uri) }
+    default:
+      return { label: "Not shown", value: nameOf(block.mimeType) }
+  }
+}
+
+/** The question and the fields of a call, whole. */
+function textsOf(agent: string, call: ToolCallUpdate, lost: number) {
+  const title = (call.title ?? "").trim()
+  const said = bare(title)
+  // The place of the title shows all of it, and it has one line.
+  const whole = fits(title, flat) && !/[\n\t]/.test(said)
+  const { rawInput: raw, content = [], kind } = call
+  const object = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+  const input = new Map(object ? Object.entries(raw) : [])
+
+  const items = content ?? []
+  const diffs = items.filter((one) => one.type === "diff")
+  const changed = new Set(diffs.map((one) => one.path))
+  const located = new Set((call.locations ?? []).map((one) => one.path))
+  const drop = (keys: readonly string[], shows: (value: string) => boolean) => {
+    for (const key of keys) {
+      const value = input.get(key)
+      if (isText(value) && shows(value)) input.delete(key)
+    }
+  }
+  drop(PATH_KEYS, (path) => changed.has(path) || located.has(path))
+  drop(OLD_KEYS, (text) => diffs.some((one) => one.oldText === text))
+  drop(NEW_KEYS, (text) => diffs.some((one) => one.newText === text))
+  if (whole) drop(TITLE_KEYS, (text) => text === title || text === said)
+
+  let command: string | null = null
+  const given = input.get("command")
+  if (kind === "execute" && isText(given) && given.trim() !== "") {
+    command = given
+    input.delete("command")
+  }
+  // A title that is the command: one of the two shows. The command stays when
+  // it has lines, or when it is too long for the place of the title.
+  const repeats = command !== null && command.trim() === said
+  if (repeats && whole) command = null
+
+  // The texts that show already. A text of the content has no name of its
+  // own, so the same text in another row takes nothing away.
+  const shown = new Set([said, title, command ?? "", ...input.values()])
+  const others = items.filter((one) => one.type !== "diff")
+  const details = others.filter(
+    (one) =>
+      one.type !== "content" ||
+      one.content.type !== "text" ||
+      !(one.content.text.trim() === "" || shown.has(one.content.text)),
+  )
+
+  const paths = [...located].filter(
+    (path) => !changed.has(path) && !(whole && path === said),
+  )
+  const noun = fileKinds.has(kind ?? "") ? "File" : "Path"
+  const { name } = toolView(call)
+  const fields: Field[] = [
+    ...(call.name && call.name !== name
+      ? [{ label: "Tool", value: nameOf(call.name) }]
+      : []),
+    ...(lost > 0
+      ? [
+          {
+            label: "Not shown",
+            value: [
+              lost === 1
+                ? "1 part of the call that this app cannot read"
+                : `${lost} parts of the call that this app cannot read`,
+            ],
+          },
+        ]
+      : []),
+    // A title that is cut above shows whole here.
+    ...(repeats || fits(title, flat)
+      ? []
+      : [{ label: "Title", value: valueOf(title) }]),
+    ...(paths.length === 0
+      ? []
+      : [
+          {
+            label: paths.length === 1 ? noun : `${noun}s`,
+            value: nameOf(paths),
+          },
+        ]),
+    ...[...input].map(([key, value]) => rawField(key, value)),
+    ...(object || raw === undefined || raw === null
+      ? []
+      : [{ label: "Input", value: valueOf(raw) }]),
+    ...details.map(contentField),
+    ...diffs.flatMap(({ path, oldText, newText }, index) => {
+      const mark = diffs.length === 1 ? "" : ` ${index + 1}`
+      return [
+        // One change under a title that is its path.
+        ...(whole && path === said && diffs.length === 1
+          ? []
+          : [{ label: `File${mark}`, value: nameOf(path) }]),
+        ...changeFields(oldText ?? "", newText, mark),
+      ]
+    }),
+    ...(command === null
+      ? []
+      : [{ label: "Command", value: valueOf(command) }]),
+  ]
+  const question =
+    title === ""
+      ? `${agent} asks for permission.`
+      : !repeats
+        ? title
+        : whole
+          ? said
+          : `${agent} wants to run a command.`
+  return { question: flat(clip(question)), fields }
+}
+
+/**
+ * The approval of an ACP call, with the answers of the agent. It throws
+ * `AskRefused` for a call that the card cannot show: the driver then rejects
+ * the call, and a line tells the owner why.
+ */
+export function approvalAsk(
+  agent: string,
+  asked: { step: number | null; call: ToolCallUpdate; lost: number },
+  offered: readonly PermissionOption[],
+): ApprovalAsk {
+  const { step, call, lost } = asked
+  const { name, input } = toolView(call)
+  const toolName = textOf(short(clip(name)))
+  // Before the card: a very deep value makes each later step slow, or throws.
+  if (!writable({ input: call.rawInput })) {
+    throw new AskRefused(unwritableCall(toolName))
+  }
+  let ask: ApprovalAsk
+  try {
+    const { question, fields } = textsOf(agent, call, lost)
+    const names = offered.map(({ name, kind }) =>
+      name.trim() === "" ? kindLabels[kind] : name,
+    )
+    const labels = names.map((name) => short(clip(name)))
+    // What an "always" allows is in its label, so a cut label shows whole.
+    const long = names.flatMap((name, index) =>
+      fits(name, short)
+        ? []
+        : [{ label: `Option ${index + 1}`, value: partsOf(name) }],
+    )
+    ask = {
+      step,
+      toolName,
+      toolUseId: call.toolCallId,
+      reason: null,
+      ...shownCall(
+        {
+          question,
+          effect: [],
+          fields: [...long, ...fields],
+          ...(offered.length > 0 ? { options: labels } : {}),
+        },
+        input,
+      ),
+      body: null,
+      calls: 1,
+      ...(offered.length > 0
+        ? {
+            options: offered.map(({ optionId, kind }, index) => ({
+              id: optionId,
+              label: textOf(labels[index] ?? []),
+              kind,
+            })),
+          }
+        : {}),
+    }
+  } catch {
+    throw new AskRefused(
+      `The runner denied this ${toolName} call, and the owner did not see it: the runner could not make its card.`,
+    )
+  }
+  // The ids and the answers of the agent stay whole, so only they can still
+  // take the card over the limit, where the host would cut it with no mark.
+  if (eventBytes(ask) > ENTRY_MAX_BYTES - ID_BYTES) {
+    throw new AskRefused(
+      `The runner denied this ${toolName} call, and the owner did not see it: its answers are too long for a card.`,
+    )
+  }
+  return ask
+}
+
+/** The room for the type, the id and the state that the host adds. */
+const ID_BYTES = 256

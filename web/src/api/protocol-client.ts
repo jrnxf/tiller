@@ -47,6 +47,8 @@ import {
   type GitCommandApproval,
   type GitCommandList,
   type HistoryPage,
+  machineNumbersSchema,
+  type MachineNumbers,
   type PlanLimits,
   type ProviderInfo,
   type Repository,
@@ -86,6 +88,11 @@ export type ProtocolClient = {
    * when the source has no such path.
    */
   limits(): Promise<PlanLimits[]>
+  /**
+   * How busy the machine of the source is now (`GET /v1/machine`, thread
+   * protocol 5.31). Null: the runner is too old to say.
+   */
+  machine(signal?: AbortSignal): Promise<MachineNumbers | null>
   /**
    * The repository list of the runner, with its trust marks
    * (`GET /v1/repositories`). Null for a source with no list: an older
@@ -405,6 +412,18 @@ export function makeProtocolClient(
     },
     providers: () => readProviders(request),
     limits: () => readLimits(request),
+    async machine(signal) {
+      const response = await request(
+        "/v1/machine",
+        signal === undefined ? {} : { signal },
+      )
+      if (response.status === 404) {
+        await response.body?.cancel()
+        return null
+      }
+      if (!response.ok) throw await failure(response)
+      return machineNumbersSchema.parse(await response.json())
+    },
     repositories: () => readRepositories(request),
     addRepository: (folder, trust) => addRepository(request, folder, trust),
     removeRepository: (id) => removeRepository(request, id),
