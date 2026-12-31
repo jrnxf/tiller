@@ -42,6 +42,7 @@ import {
 } from "react-native-keyboard-controller"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 
+import { useFrontThread } from "../alerts"
 import { useSlowNow } from "../home/clock"
 import { askMark } from "../home/guard"
 import { homeMachine, type HomeMachine, type ThreadItem } from "../home/rows"
@@ -319,6 +320,7 @@ function OpenThread({
   // --- What the owner saw -------------------------------------------------------
 
   const isFront = useIsFocused()
+  useFrontThread(machine.runner, id, isFront)
   const lastSeq = summary?.seq ?? null
   const saw = useEffectEvent(() => {
     if (AppState.currentState !== "active") return

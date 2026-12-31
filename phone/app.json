@@ -14,6 +14,8 @@
         "ITSAppUsesNonExemptEncryption": false
       },
       "entitlements": {
+        "aps-environment": "development",
+        "com.apple.developer.usernotifications.time-sensitive": true,
         "keychain-access-groups": [
           "$(AppIdentifierPrefix)co.jrnxf.tiller.phone.shared"
         ]
@@ -21,6 +23,8 @@
     },
     "plugins": [
       "expo-router",
+      "expo-notifications",
+      "@bacons/apple-targets",
       [
         "expo-camera",
         {

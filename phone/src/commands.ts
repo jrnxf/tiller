@@ -15,6 +15,7 @@ export type CommandId =
   | "edit-queued"
   | "fold-turn"
   | "home-menu"
+  | "machine-alerts"
   | "message-field"
   | "new-thread"
   | "open-child-thread"

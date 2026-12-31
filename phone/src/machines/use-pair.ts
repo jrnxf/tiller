@@ -2,7 +2,7 @@ import { useRouter } from "expo-router"
 import { useEffect, useRef, useState } from "react"
 
 import { haptic } from "../ui/haptics"
-import { pairing } from "./index"
+import { alerts, pairing } from "./index"
 
 import type { PairProblem, PairTarget } from "./pairing"
 
@@ -34,6 +34,8 @@ export function usePair(hasNext: () => boolean = () => false) {
     async pair(target: PairTarget) {
       setStep({ is: "busy", host: new URL(target.origin).host })
       const answer = await pairing.pair(target)
+      // iOS shows its question one time, and only here the owner knows why.
+      if (answer.ok) void alerts.ask()
       if (!isHere.current) return
       if (answer.ok) {
         haptic("done")

@@ -4,7 +4,8 @@ import { AppState, useColorScheme } from "react-native"
 import { GestureHandlerRootView } from "react-native-gesture-handler"
 import { KeyboardProvider } from "react-native-keyboard-controller"
 
-import { machines, threads } from "../machines"
+import { useAlertTap } from "../alerts"
+import { alerts, machines, threads } from "../machines"
 import { font } from "../ui/text"
 import { color } from "../ui/theme"
 
@@ -19,6 +20,8 @@ function useFollow() {
       if (state !== "active") return
       machines.wake()
       threads.follow()
+      // The owner can change the permission in Settings.
+      alerts.check()
     }
     look(AppState.currentState)
     const listener = AppState.addEventListener("change", look)
@@ -31,6 +34,7 @@ function useFollow() {
 
 export default function Layout() {
   useFollow()
+  useAlertTap()
   // The native bars take light or dark from this theme. The colors of the app
   // come from ui/theme.ts.
   const theme = useColorScheme() === "dark" ? DarkTheme : DefaultTheme

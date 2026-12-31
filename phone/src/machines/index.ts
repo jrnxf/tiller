@@ -2,8 +2,10 @@
 import { modelName } from "expo-device"
 
 import vault from "../../modules/tiller-vault"
+import { createAlerts } from "./alerts"
 import { network } from "./network"
 import { createPairing } from "./pairing"
+import { onToken, phoneAlerts } from "./phone-alerts"
 import { createMachines } from "./store"
 import { appThreads } from "./threads"
 
@@ -15,3 +17,6 @@ export const pairing = createPairing({
   // iOS gives the name that the owner chose only to an app with a permit.
   phoneName: modelName ?? "iPhone",
 })
+
+export const alerts = createAlerts({ machines, phone: phoneAlerts })
+onToken(alerts.check)

@@ -1,10 +1,21 @@
 import { Stack, useRouter } from "expo-router"
 import { Monitor } from "lucide-react-native"
 import { useEffect, useState } from "react"
-import { Alert, Linking, ScrollView, StyleSheet, View } from "react-native"
+import {
+  Alert,
+  Linking,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  View,
+} from "react-native"
 
-import { pairing } from "../machines"
-import { useMachineViews, type MachineView } from "../machines/use-machines"
+import { alerts, machines, pairing } from "../machines"
+import {
+  useAlertsState,
+  useMachineViews,
+  type MachineView,
+} from "../machines/use-machines"
 import { Button } from "../ui/button"
 import { cardRow, CardRow, RowCard } from "../ui/card"
 import { Icon } from "../ui/icon"
@@ -13,6 +24,7 @@ import { Ring } from "../ui/ring"
 import { Text } from "../ui/text"
 import { color, space } from "../ui/theme"
 
+import type { CommandId } from "../commands"
 import type { MachineState } from "../machines/words"
 import type { ColorName } from "../ui/tokens"
 
@@ -29,16 +41,12 @@ const dots: Record<MachineState, ColorName> = {
 const THERE = "Remove it there too: Settings, then Phone."
 
 function confirmRemove({ name, state }: MachineView, remove: () => void) {
-  const gone = `This phone can no longer open its threads. Its threads stay on ${name}.`
-  const listed = `${name} does not answer now, so this phone stays in its list. ${THERE}`
-  Alert.alert(
-    `Remove ${name}?`,
-    state === "away" ? `${gone}\n\n${listed}` : gone,
-    [
-      { text: "Cancel", style: "cancel" },
-      { text: "Remove", style: "destructive", onPress: remove },
-    ],
-  )
+  const gone = `This phone can no longer open its threads, and ${name} sends it no alert. Its threads stay on ${name}.`
+  const listed = `This phone can no longer open its threads. ${name} does not answer now, so this phone stays in its list and can still get its alerts, with no text. ${THERE}`
+  Alert.alert(`Remove ${name}?`, state === "away" ? listed : gone, [
+    { text: "Cancel", style: "cancel" },
+    { text: "Remove", style: "destructive", onPress: remove },
+  ])
 }
 
 /** What the owner does about a machine that the app cannot use. */
@@ -106,6 +114,56 @@ function Note({
   )
 }
 
+/** The switch of the alerts of a machine, and why none comes. */
+function AlertsRow({ machine }: { machine: MachineView }) {
+  const { name, runner } = machine
+  const { permission, trouble } = useAlertsState()
+  const isOff = permission === "off"
+  const isOn = machine.alerts && permission === "on"
+  const why = isOn ? trouble.get(runner) : undefined
+  const note = isOff
+    ? "Alerts are off for tiller in iOS Settings."
+    : why === "no-key"
+      ? `${name} has no Apple push key. Add it on ${name}: Settings, then Phone.`
+      : why === "refused"
+        ? `${name} did not take this phone for alerts. Update tiller on ${name}.`
+        : null
+
+  function turn(on: boolean) {
+    machines.setAlerts(runner, on)
+    if (on) void alerts.ask()
+  }
+
+  return (
+    <CardRow style={styles.alerts}>
+      <View style={styles.alertsLine}>
+        <View style={styles.names}>
+          <Text look="rowTitle">Alerts</Text>
+          {note === null ? null : (
+            <Text look="step" tone="mutedFg">
+              {note}
+            </Text>
+          )}
+        </View>
+        <Switch
+          testID={"machine-alerts" satisfies CommandId}
+          accessibilityLabel={`Alerts of ${name}`}
+          value={isOn}
+          disabled={isOff || permission === null}
+          onValueChange={turn}
+        />
+      </View>
+      {isOff ? (
+        <Button
+          id="open-settings"
+          label="Open Settings"
+          onPress={() => void Linking.openSettings()}
+        />
+      ) : null}
+    </CardRow>
+  )
+}
+
 function MachineCard({ machine }: { machine: MachineView }) {
   const [isLeaving, setLeaving] = useState(false)
   const { name, runner, state, words } = machine
@@ -145,9 +203,9 @@ function MachineCard({ machine }: { machine: MachineView }) {
           </View>
         </View>
       </CardRow>
-      {state === "connected" ||
-      state === "connecting" ||
-      state === "away" ? null : (
+      {state === "connected" || state === "connecting" || state === "away" ? (
+        <AlertsRow machine={machine} />
+      ) : (
         <Fix machine={machine} />
       )}
       <PressRow
@@ -210,6 +268,13 @@ const styles = StyleSheet.create({
   state: { flexDirection: "row", alignItems: "center", gap: 6 },
   dot: { width: 7, height: 7, borderRadius: 4 },
   words: { flex: 1 },
+  alerts: {
+    flexDirection: "column",
+    alignItems: "stretch",
+    justifyContent: "center",
+    gap: 10,
+  },
+  alertsLine: { flexDirection: "row", alignItems: "center", gap: 10 },
   note: {
     flexDirection: "column",
     alignItems: "flex-start",

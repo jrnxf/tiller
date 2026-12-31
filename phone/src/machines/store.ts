@@ -1,5 +1,6 @@
 // The machines of this phone: what the Keychain holds of each one, and the
-// `fetch` of each one. No file outside `phone/src/machines` sees a credential.
+// `fetch` of each one. No file outside `phone/src/machines` sees a credential
+// or the key of the alerts.
 //
 // A 401 `signin_required` ends the requests of that machine at once, and its
 // credential leaves the Keychain. The machine stays in the list, so that the
@@ -27,11 +28,21 @@ const recordSchema = z.object({
   device: z.string(),
   /** Null: that machine does not know this phone any more. */
   credential: z.string().nullable(),
+  /** The owner wants its alerts on this phone. */
+  alerts: z.boolean().default(true),
+  /**
+   * What opens the text of its alerts: 32 bytes in base64url. Each machine has
+   * its own. Null: none was made since the pairing or the last switch off.
+   */
+  alertKey: z.string().nullable().default(null),
 })
 export type MachineRecord = z.infer<typeof recordSchema>
 
+/** What a pairing gives. */
+export type PairedMachine = Omit<MachineRecord, "alerts" | "alertKey">
+
 /** A machine as a screen sees it. */
-export type MachineFacts = Omit<MachineRecord, "credential"> & {
+export type MachineFacts = Omit<MachineRecord, "credential" | "alertKey"> & {
   /** The key of its source in the thread list. */
   key: string
   /** That machine does not know this phone: the owner must pair again. */
@@ -57,7 +68,15 @@ export type Machines = {
   /** Reads the Keychain again after a start on a locked phone. */
   wake(): void
   /** Keeps a pairing in place of an older one. It throws when it cannot. */
-  keep(record: MachineRecord): void
+  keep(paired: PairedMachine): void
+  /** The switch of its alerts. Off also drops the key that opens them. */
+  setAlerts(runner: string, on: boolean): void
+  /**
+   * The key that opens the alerts of a machine. It makes one when there is
+   * none. Null when the Keychain does not keep it: the extension reads the
+   * key there, so an alert with another key would never open.
+   */
+  alertKey(runner: string): string | null
   /** Drops all that this phone has of a machine. */
   drop(runner: string): void
 }
@@ -73,6 +92,15 @@ function parse(value: string): MachineRecord | null {
     // An item of another build. The owner pairs again.
     return null
   }
+}
+
+/** 32 random bytes in base64url with no padding. */
+function newAlertKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32))
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "")
 }
 
 export function createMachines({
@@ -145,7 +173,7 @@ export function createMachines({
   }
 
   function tell() {
-    facts = records.map(({ credential, ...record }) => ({
+    facts = records.map(({ credential, alertKey: _, ...record }) => ({
       ...record,
       key: machineKey(record.runner),
       signedOut: credential === null,
@@ -188,8 +216,11 @@ export function createMachines({
       return () => listeners.delete(listener)
     },
     wake,
-    keep(record) {
+    keep(paired) {
       wake()
+      const old = records.find((one) => one.runner === paired.runner)
+      // The machine knows a new device, so the old key opens nothing more.
+      const record = { ...paired, alerts: old?.alerts ?? true, alertKey: null }
       vault.save(record.runner, JSON.stringify(record))
       // One address has one runner: an older one there is gone.
       const gone = records.filter(
@@ -209,6 +240,27 @@ export function createMachines({
         ),
         record,
       ])
+    },
+    setAlerts(runner, on) {
+      change(runner, on ? { alerts: true } : { alerts: false, alertKey: null })
+    },
+    alertKey(runner) {
+      const record = records.find((one) => one.runner === runner)
+      if (record === undefined || record.alertKey !== null) {
+        return record?.alertKey ?? null
+      }
+      const alertKey = newAlertKey()
+      try {
+        vault.save(runner, JSON.stringify({ ...record, alertKey }))
+      } catch {
+        return null
+      }
+      set(
+        records.map((one) =>
+          one.runner === runner ? { ...one, alertKey } : one,
+        ),
+      )
+      return alertKey
     },
     drop(runner) {
       vault.remove(runner)

@@ -59,6 +59,8 @@ export type Answers = {
   of(key: string): AnswerState | null
   /** False when it sends nothing: an answer is on its way or arrived. */
   send(asked: Asked, fetch: Fetch): boolean
+  /** The state of an answer that an alert sent for the same request. */
+  heard(asked: Asked, state: AnswerState["state"]): void
 }
 
 const ANY: { answers: [{ labels: [string] }] } = { answers: [{ labels: [""] }] }
@@ -190,6 +192,23 @@ export function createAnswers({
       set(key, { state: "sending", choice })
       void run(key, id, asked, fetch)
       return true
+    },
+    heard(asked, state) {
+      const key = askedKey(asked)
+      // The request has its answer, so a later failure says nothing new.
+      if (states.get(key)?.state === "sent") return
+      const choice = choiceOf(asked.command)
+      set(
+        key,
+        state === "failed"
+          ? {
+              state,
+              choice,
+              words:
+                "The answer from the alert did not arrive. Answer again: that is safe.",
+            }
+          : { state, choice },
+      )
     },
   }
 }

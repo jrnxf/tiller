@@ -3,7 +3,7 @@ import { expect, test } from "bun:test"
 
 import { readAppLink, readTarget } from "./link"
 import { createPairing } from "./pairing"
-import { createMachines, type MachineRecord } from "./store"
+import { createMachines, type PairedMachine } from "./store"
 
 import type { Fetch } from "@jrnxf/tiller/chat/client"
 
@@ -11,7 +11,7 @@ const STUDIO = "https://studio.example.com"
 const LAPTOP = "https://laptop.example.com"
 const CODE = "K7M2-9QXA-P4TB"
 
-const record = (url: string, runner: string): MachineRecord => ({
+const record = (url: string, runner: string): PairedMachine => ({
   url,
   runner,
   name: runner,
@@ -22,7 +22,7 @@ const record = (url: string, runner: string): MachineRecord => ({
 /** A phone with these machines, and what goes out of it. */
 function phone(
   answer: (request: string) => Response | null,
-  kept: MachineRecord[] = [],
+  kept: PairedMachine[] = [],
 ) {
   const items = new Map(kept.map((one) => [one.runner, JSON.stringify(one)]))
   const sent: string[] = []

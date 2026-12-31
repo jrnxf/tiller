@@ -27,9 +27,31 @@ xcrun simctl install booted ../.derived/Build/Products/Debug-iphonesimulator/til
 
 The runner also takes `away`, `back`, `devices`, `forget` and `quit`. Use `--name Studio` for a second machine.
 
+## Alerts
+
+The test runner has a throwaway push key, and `scripts/dev-apple.ts` stands in for Apple. It gives each alert of the runner to the simulator with `xcrun simctl push`. No request goes to Apple. The runner takes `no-key` and `key`, for the note of a machine with no push key.
+
+The simulator never starts the extension that opens an alert. So a Debug build that is in front does that work itself:
+
+1. Start a thread with the word `deploy`. It asks for an approval.
+2. Close the app in the next 5s. `--alert-after 10` gives more time.
+3. The alert comes with its text and its buttons.
+
+An alert that comes while the app is not in front stays closed: "A thread needs you", with no button. It is what the owner sees when a text does not open. A Release build has none of this code.
+
+The start of the extension by iOS needs a real iPhone and a real push key.
+
 ## Test
 
 `bun preflight` at the root runs the types, the lint and the unit tests of this folder. It needs no Mac. No automated check starts the app itself.
+
+After a change in `modules/tiller-alerts/ios/AlertBox.swift` or in the box of the runner, run this check on a Mac, in `phone/`. The code of the extension opens the alert that the runner sealed:
+
+```sh
+swiftc -swift-version 5 -o ../.derived/alert-check \
+  modules/tiller-alerts/ios/AlertBox.swift modules/tiller-alerts/check/main.swift
+../.derived/alert-check ../shared/notify/apple-push.fixture.json
+```
 
 ## Rules
 
@@ -38,6 +60,9 @@ The runner also takes `away`, `back`, `devices`, `forget` and `quit`. Use `--nam
 - Hermes has no `crypto`, `MessageChannel` or `toSorted`. `src/polyfills.ts` adds what the shared code needs.
 - Send each request to a machine through `src/machines/`. Lint refuses the global `fetch`, and `expo/fetch` in any other file.
 - `modules/tiller-network` gives the app a cache with no disk. Without it, an attachment stays on the phone after the owner removes its machine.
+- `targets/notify/` is the extension that opens an alert. Its `Vault.swift` and `AlertBox.swift` are links to the files in `modules/`, so the app and the extension run the same code. Edit the files in `modules/`.
+- Swift sends the answer of an alert (`modules/tiller-alerts`), because the JavaScript may not run then. `src/alerts/` only opens the thread and tells the cards.
+- The app reads its Apple environment from its own signature (`src/machines/phone-alerts.ts`). Never guess it: a token works in one environment only.
 - An agent wrote the text of a thread, so do not trust it. Open its links with `src/thread/links.ts` only. A web view that shows its content gets no network, no credential and no `onMessage`.
 - `metro.config.js` copies Mermaid to `src/thread/generated/`. Git ignores that folder.
 - Judge a scroll in a Release build only. More than half of the work of a Debug build is React's own checks.

@@ -1,12 +1,15 @@
 import { useEffect, useState, useSyncExternalStore } from "react"
 
-import { machines, threads } from "./index"
+import { alerts, machines, threads } from "./index"
 import { machineState, stateWords, type MachineState } from "./words"
 
 import type { MachineFacts } from "./store"
 
 export const useMachines = (): readonly MachineFacts[] =>
   useSyncExternalStore(machines.subscribe, machines.all)
+
+export const useAlertsState = () =>
+  useSyncExternalStore(alerts.subscribe, alerts.state)
 
 export type MachineView = MachineFacts & { state: MachineState; words: string }
 
