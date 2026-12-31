@@ -69,6 +69,7 @@ import {
   type KeyRow,
 } from "@/lib/keys"
 import { ChatTakesLetters } from "@/lib/new-thread-key"
+import { keepAskingForOwner, whenOwnerInFront } from "@/lib/owner-here"
 import { reviewFocus, useThreadChanged } from "@/lib/review-entry"
 import { useReviewRoute } from "@/lib/review-route"
 import { atDoor, shell } from "@/lib/shell"
@@ -219,7 +220,9 @@ function useWindowFocused(): boolean {
 /**
  * The owner saw the open thread of this Mac up to its last entry: the view
  * is open, the window has the focus and the last entry is in view
- * (protocol 5.16). A window in the background writes no mark. The store
+ * (protocol 5.16). A window in the background writes no mark. The window of
+ * the Mac app also waits until the owner is at the Mac: a mark with nobody
+ * there keeps the push from the phone. A browser cannot tell. The store
  * writes to the source at most once each 2s for each thread.
  */
 function useMarkSeen(thread: string | undefined) {
@@ -234,13 +237,23 @@ function useMarkSeen(thread: string | undefined) {
       ? undefined
       : snapshot.threads.find((row) => row.summary.id === thread)
   const seq = open?.summary.seq
+  const reads = focused && atEnd
   React.useEffect(() => {
-    if (thread === undefined || seq === undefined) return
-    if (!focused || !atEnd) return
-    list.markSeen(thread).catch(() => {
-      // The local mark is kept. Only a source write can fail.
-    })
-  }, [list, seq, thread, focused, atEnd])
+    if (shell === undefined || !reads) return undefined
+    return keepAskingForOwner(shell)
+  }, [reads])
+  React.useEffect(() => {
+    if (thread === undefined || seq === undefined) return undefined
+    if (!reads) return undefined
+    const mark = () => {
+      list.markSeen(thread).catch(() => {
+        // The local mark is kept. Only a source write can fail.
+      })
+    }
+    if (shell !== undefined) return whenOwnerInFront(shell, mark)
+    mark()
+    return undefined
+  }, [list, seq, thread, reads])
 }
 
 /**

@@ -12,6 +12,7 @@ import {
 } from "@jrnxf/tiller/chat/client"
 
 import { appThreadList } from "../api/thread-sources"
+import { ownerInFront } from "./owner-here"
 import {
   DEFAULT_WINDOW_SETTINGS,
   windowSettings,
@@ -22,8 +23,8 @@ import type { ShellApi } from "../../../desktop/contract"
 
 /** Where the owner is now. */
 export type AlertPlace = {
-  /** The window has the focus: the app is in front. */
-  focused: boolean
+  /** The app is in front, and the owner is at the Mac (./owner-here.ts). */
+  front: boolean
   /** The id of the thread that the window shows, or null. */
   openThread: string | null
 }
@@ -32,7 +33,7 @@ export type AlertPlace = {
  * Whether an alert shows (spec 5.18), by the two Mac switches of Settings
  * (issue 10). With the defaults of 2026-12-20, a thread that starts to need
  * you alerts unless the owner reads it now, and a turn end alerts only when
- * the app is not in front.
+ * the app is not in front. An app in front of nobody is not in front.
  */
 export function shouldAlert(
   alert: ThreadAlert,
@@ -44,10 +45,10 @@ export function shouldAlert(
 ): boolean {
   if (alert.kind === "turn-end") {
     if (settings.alertTurnEnd === "never") return false
-    return settings.alertTurnEnd === "always" || !place.focused
+    return settings.alertTurnEnd === "always" || !place.front
   }
   if (!settings.alertNeedsYou) return false
-  return !(place.focused && place.openThread === alert.thread)
+  return !(place.front && place.openThread === alert.thread)
 }
 
 const THREAD_PATH = /^\/threads\/([^/]+)\/?$/
@@ -76,26 +77,27 @@ export function followAlerts(
   list: ThreadList,
   shell: AlertShell,
   window: {
-    place(): AlertPlace
+    place(): Promise<AlertPlace>
     go(path: string): void
     /** The Mac alert switches of Settings, read at each alert. */
     settings?(): Pick<WindowSettings, "alertNeedsYou" | "alertTurnEnd">
   },
 ): () => void {
   const watch = makeAlertWatch()
+  const show = async (alerts: readonly ThreadAlert[]) => {
+    const place = await window.place()
+    const settings = window.settings?.()
+    for (const alert of alerts) {
+      if (!shouldAlert(alert, place, settings)) continue
+      const { thread, title, line } = alert
+      shell.notify({ thread, title, line }).catch(warn("no alert"))
+    }
+  }
   let sent: string | null = null
   const update = () => {
     const snapshot = list.snapshot()
     const alerts = watch(snapshot)
-    if (alerts.length > 0) {
-      const place = window.place()
-      const settings = window.settings?.()
-      for (const alert of alerts) {
-        if (!shouldAlert(alert, place, settings)) continue
-        const { thread, title, line } = alert
-        shell.notify({ thread, title, line }).catch(warn("no alert"))
-      }
-    }
+    if (alerts.length > 0) show(alerts).catch(warn("no alert"))
     const needsYou = needsYouOf(snapshot)
     const key = JSON.stringify(needsYou)
     if (key === sent) return
@@ -113,17 +115,18 @@ export function followAlerts(
 
 /** Starts the alerts of the window, with the router of the app. */
 export function startShellAlerts(
-  shell: AlertShell,
+  shell: AlertShell & Pick<ShellApi, "isOwnerHere">,
   router: {
     state: { location: { pathname: string } }
     navigate(options: { href: string }): Promise<void>
   },
 ): void {
   followAlerts(appThreadList(), shell, {
-    place: () => ({
-      focused: document.hasFocus(),
-      openThread: threadOfPath(router.state.location.pathname),
-    }),
+    place: async () => {
+      // The thread that the window shows when the alert comes.
+      const openThread = threadOfPath(router.state.location.pathname)
+      return { front: await ownerInFront(shell), openThread }
+    },
     settings: windowSettings,
     go: (path) => {
       router.navigate({ href: path }).catch(warn("no path"))

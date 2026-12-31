@@ -228,7 +228,7 @@ function MacAlertSettings() {
       <SettingRow
         data-slot="alert-turn-end"
         title="Alert on this Mac when a turn ends"
-        description="In the background: only while you use another app."
+        description="In the background: only while you use another app or are away."
       >
         <ChoiceControl
           label="Alert on this Mac when a turn ends"
