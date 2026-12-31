@@ -597,8 +597,20 @@ describe("the Claude driver", () => {
       own("hook.check.event", "pre-push")
       expect(await push("acceptEdits")).toEqual([])
       expect(await push("auto")).toEqual([])
-      const elsewhere = { command: `git -C ${cwd} push`, cwd, mode: "auto" }
-      expect(await run(elsewhere)).toEqual([])
+      // A push in another form gets no button. A command with no push does.
+      for (const [command, offers] of [
+        [`git -C ${cwd} push`, false],
+        ["git push --recurse-submodules=on-demand", false],
+        ["timeout 60 git push origin main", false],
+        ["timeout 60 git stash push", true],
+        ["git commit -m push", true],
+      ] as const) {
+        const card = await run({ command, cwd, mode: "auto" })
+        expect({ command, offers: card?.length !== 0 }).toEqual({
+          command,
+          offers,
+        })
+      }
       expect(await push("default")).toEqual(buttons)
 
       // In Ask, the owner sees each edit, so the new grant holds until Claude
