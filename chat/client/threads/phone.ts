@@ -94,13 +94,18 @@ const OPEN: OwnerAction = {
 }
 
 /**
- * The actions of a card (spec 5.12): "Approve" and "Open" for an approval,
- * one button for each choice of a question, "Ask to fix #33" and "Open" for
- * a failed check, "Retry" and "Open" for a failed run, and "Open" for a
- * thread that waits with no open card.
+ * The actions of a card (spec 5.12): "Open" for an approval and for a thread
+ * that waits, one button for each choice of a question, "Ask to fix #33" and
+ * "Open" for a failed check, and "Retry" and "Open" for a failed run.
  */
 export function phoneCardActions(owner: OwnerLabel): OwnerAction[] {
-  if (owner.case === "question") return owner.actions
+  if (
+    owner.case === "question" ||
+    owner.case === "approval" ||
+    owner.case === "waiting"
+  ) {
+    return owner.actions
+  }
   const first = owner.actions.find(
     (action) => action.primary && action.kind !== "open",
   )

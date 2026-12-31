@@ -38,6 +38,7 @@ test("a request fits only when one short line shows all of it", () => {
   const fits: [AskedCall, string][] = [
     [claude("git push"), "claude"],
     [claude(long), "claude"],
+    [claude("git push", { grant: { ends: "With this thread." } }), "claude"],
     [
       claude("ls", { input: { command: "ls", run_in_background: false } }),
       "claude",
@@ -75,6 +76,12 @@ test("a request fits only when one short line shows all of it", () => {
     [
       "a reason of Claude Code",
       claude("ls", { fields: [{ label: "Why", value: "A way out" }, row] }),
+    ],
+    [
+      "another folder of Claude Code",
+      claude("git push", {
+        grant: { ends: "With this thread.", folder: "~/other" },
+      }),
     ],
     ["another folder", codex("rm -r build", { cwd: "/home/user" }), "codex"],
     ["a network host", codex("curl a", { host: "example.com" }), "codex"],

@@ -172,19 +172,32 @@ function bytesOfTable({ old, next, scores }: Table): number {
   return bytes
 }
 
-/** Drops the oldest tables while there are too many, or too many lines. */
+/**
+ * Drops the oldest tables while there are too many. While there are too many
+ * lines, drops the lines and the scores of the oldest ones. The pairs that a
+ * table found are small and stay, so the list still names them.
+ */
 function dropTables() {
   const sizes = [...tables].map(([key, table]) => ({
     key,
+    table,
     bytes: bytesOfTable(table),
   }))
+  const last = sizes.at(-1)?.key
   let count = sizes.length
   let bytes = sizes.reduce((sum, one) => sum + one.bytes, 0)
   for (const one of sizes) {
     // The last one is the table of this read.
-    if (count <= 1 || (count <= TABLES && bytes <= TABLES_BYTES)) return
-    tables.delete(one.key)
-    count -= 1
+    if (one.key === last || (count <= TABLES && bytes <= TABLES_BYTES)) return
+    if (count > TABLES) {
+      tables.delete(one.key)
+      count -= 1
+    } else {
+      one.table.old = new Map()
+      one.table.next = new Map()
+      one.table.scored = ""
+      one.table.scores = new Map()
+    }
     bytes -= one.bytes
   }
 }

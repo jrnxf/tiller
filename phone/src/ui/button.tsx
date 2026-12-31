@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { StyleSheet, View, type ColorValue } from "react-native"
 
 import { Press } from "./press"
@@ -31,6 +31,7 @@ const looks = (from: Record<ColorName, ColorValue>) => ({
 export function Button({
   id,
   label,
+  children = label,
   onPress,
   onPressIn,
   onPressOut,
@@ -44,6 +45,8 @@ export function Button({
 }: {
   id: CommandId
   label: string
+  /** The label with marks in it, in place of the plain one. */
+  children?: ReactNode
   onPress: () => void
   onPressIn?: () => void
   onPressOut?: () => void
@@ -87,7 +90,7 @@ export function Button({
           isSlow && styles.hidden,
         ]}
       >
-        {label}
+        {children}
       </Text>
       {isSlow ? (
         <View style={styles.ring}>

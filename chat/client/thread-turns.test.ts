@@ -807,6 +807,30 @@ describe("threadTurns", () => {
     ])
   })
 
+  // Bug: the runner denies a request with no card, and the owner sees nothing.
+  test("a request that the runner denied by itself leaves a line", () => {
+    const log = play([
+      { turn: "a", at: 0, body: message("Test it") },
+      { turn: "a", at: 0, body: runStart() },
+      {
+        turn: "a",
+        at: 1 * s,
+        body: {
+          type: "approval.refused",
+          title: "Run tests",
+          reason: "The agent sent no details",
+        },
+      },
+    ])
+    expect(threadTurns({ log, now: 3 * s, clock })[0]?.answers).toEqual([
+      {
+        kind: "denied",
+        text: "Denied: Run tests · The agent sent no details",
+        at: 1 * s,
+      },
+    ])
+  })
+
   // A trust rule: the line names an option only when the approval offers it
   // and its kind fits the state, so a stray or forged id reads as a plain
   // answer, never as a lasting grant.

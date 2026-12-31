@@ -140,27 +140,40 @@ const said = () =>
       : [],
   )
 
+const AUTOMATION = "00000000-0000-4000-8000-0000000000a1"
+
+/** The runner gives the window a due reminder. */
+function remind(run: string): void {
+  const reminder: ReminderAlert = {
+    run,
+    automation: AUTOMATION,
+    thread: null,
+    title: "Bank",
+    body: "Call the bank.",
+  }
+  for (const response of reminders) {
+    response.write(sse(REMINDER_EVENT, reminder))
+  }
+}
+
+/** Whether the owner was in front, by each report of a shown reminder. */
+function fronts(run: string): boolean[] {
+  return runner.requests.flatMap(({ path, body }) => {
+    if (path !== `/v1/alerts/${run}`) return []
+    const { front } = JSON.parse(body) as { front?: boolean }
+    return front === undefined ? [] : [front]
+  })
+}
+
 // "My reminder came to nobody while the Mac app was open", and "it came two
 // times after the runner restarted".
 test("a reminder alerts once, and the runner hears that it showed", async () => {
   await expect.poll(() => reminders.size).toBe(1)
   const before = (await alerts()).length
-  const reminder: ReminderAlert = {
-    run: "run-1",
-    automation: "00000000-0000-4000-8000-0000000000a1",
-    thread: null,
-    title: "Bank",
-    body: "Call the bank.",
-  }
-  const send = () => {
-    for (const response of reminders) {
-      response.write(sse(REMINDER_EVENT, reminder))
-    }
-  }
-  send()
+  remind("run-1")
   await expect.poll(said).toEqual(["claim", "shown"])
   // The runner did not hear it, so it asks again.
-  send()
+  remind("run-1")
   await expect.poll(said).toEqual(["claim", "shown", "shown"])
   expect((await alerts()).slice(before)).toEqual(["Bank: Call the bank."])
   await app.evaluate(() => {
@@ -170,7 +183,55 @@ test("a reminder alerts once, and the runner hears that it showed", async () => 
       .at(-1)
       ?.emit("click")
   })
-  await page.waitForURL(`app://app/automations/${reminder.automation}`)
+  await page.waitForURL(`app://app/automations/${AUTOMATION}`)
+  await app.evaluate(() => {
+    ;(
+      globalThis as unknown as { shownAlerts: Electron.Notification[] }
+    ).shownAlerts.length = 0
+  })
+})
+
+// "I left the Mac with tiller in front, a reminder came, and my phone stayed
+// quiet." The runner sends no push for a reminder that the window reports as
+// `front`. The idle time and the lock are a stand-in: a Linux machine in CI
+// has neither, and a Mac would give those of the person at it.
+test("a reminder on a Mac that the owner left does not count as seen", async () => {
+  const mac = (idle: number, state: "unlocked" | "locked" | "broken") =>
+    app.evaluate(
+      ({ powerMonitor }, now) => {
+        powerMonitor.getSystemIdleState = (threshold) => {
+          if (now.state === "broken") throw new Error("No answer.")
+          if (now.state === "locked") return "locked"
+          return now.idle >= threshold ? "idle" : "active"
+        }
+      },
+      { idle, state },
+    )
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true })
+  await expect.poll(() => reminders.size).toBe(1)
+
+  await mac(119, "unlocked")
+  remind("here")
+  await expect.poll(() => fronts("here")).toEqual([true])
+  await mac(0, "locked")
+  remind("locked")
+  await expect.poll(() => fronts("locked")).toEqual([false])
+  await mac(0, "broken")
+  remind("broken")
+  await expect.poll(() => fronts("broken")).toEqual([false])
+  await mac(120, "unlocked")
+  remind("left")
+  await expect.poll(() => fronts("left")).toEqual([false])
+  // The runner lost that report and asks again, when the owner is back.
+  await mac(0, "unlocked")
+  remind("left")
+  await expect.poll(() => fronts("left")).toEqual([false, false])
+  // The Mac shows each one, also while nobody is there.
+  expect(await alerts()).toHaveLength(4)
+
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false })
+  await cdp.detach()
   await app.evaluate(() => {
     ;(
       globalThis as unknown as { shownAlerts: Electron.Notification[] }

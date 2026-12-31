@@ -2,6 +2,7 @@
 // (more drivers spec, section 5.5). The shapes come from
 // `codex app-server generate-ts`, Codex CLI 0.167.1. Each answer that the
 // owner did not give is a decline or a cancel, never an accept.
+import { formatDuration } from "@jrnxf/tiller/chat/client/duration"
 import { jsonSchema, questionItemsSchema } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
@@ -60,12 +61,22 @@ export function approvalOptions(session: string | null): ApprovalOption[] {
   ]
 }
 
-// Codex keeps a session grant in its process, and the driver keeps that
-// process 2m after the last turn (driver.ts). The line is a fact of the
-// card, not a line of the effect: the effect box scrolls, and a long
-// command would hide the line below its fold.
-export const SESSION_LINE =
-  "A session grant lasts until the Codex process ends (2m after the last turn, or a runner restart), across turns."
+/** How long the driver keeps the Codex process after the last turn. */
+export const defaultIdleMs = 120_000
+const IDLE = formatDuration(defaultIdleMs / 1000)
+
+/**
+ * When "Always allow" of a command ends. Codex keeps the grant in its
+ * process, and the driver ends that process some time after the last turn. A
+ * new session, a turn with other tools and a stop that hangs end it before
+ * that.
+ */
+export const GRANT_ENDS = `Always allow ends ${IDLE} after the last turn of this thread, or sooner if Codex or the runner restarts.`
+
+// The same end for the other cards. The line is a fact of the card, not a
+// line of the effect: the effect box scrolls, and a long command would hide
+// the line below its fold.
+export const SESSION_LINE = `A session grant lasts until the Codex process ends (${IDLE} after the last turn, or a runner restart), across turns.`
 
 const decisions: Partial<Record<string, Decision>> = {
   accept: "accept",
@@ -243,6 +254,14 @@ function commandSession(command: string | null, more: unknown) {
   return name === null ? null : [grantLabel(name)]
 }
 
+/** The command that a command approval asks for, or null. */
+export function askedCommand(params: unknown): string | null {
+  const one = commandApproval.safeParse(params)
+  return one.success && typeof one.data.command === "string"
+    ? innerCommand(one.data.command)
+    : null
+}
+
 /** A request that the card shows, or one that the runner declines. */
 export type Asked =
   | { turnId: string; ask: ApprovalAsk }
@@ -253,12 +272,17 @@ export type Asked =
  * Codex turn that asks. The title says what Codex wants, and Codex's
  * reason is the "Why" field. Each value from the model shows its control
  * characters. A kind that the card cannot show is declined with a line.
- * Null when the request does not fit its shape.
+ * Null when the request does not fit its shape. `own` is the folder of the
+ * thread when a lasting grant of this command holds there (`holdsGrant`), else null. A
+ * command gets the lasting answer only in that folder, by the same text:
+ * Codex keeps the grant for the text of the folder, so a link or a folder
+ * that the agent moves would take it to another repository.
  */
 export function approvalAsk(
   method: string,
   params: unknown,
   lookup: ItemLookup,
+  own: string | null,
 ): Asked | null {
   if (method === "item/commandExecution/requestApproval") {
     const one = commandApproval.safeParse(params)
@@ -311,7 +335,7 @@ export function approvalAsk(
       ...(host === null ? {} : { host }),
       ...(more ? { additionalPermissions: more } : {}),
     }
-    const session =
+    const lasting =
       host === null
         ? commandSession(command, more)
         : namesWhole(
@@ -319,6 +343,11 @@ export function approvalAsk(
             host,
             "` for the rest of the session",
           )
+    const grant =
+      host === null && lasting !== null && own !== null && cwd === own
+        ? { ends: GRANT_ENDS }
+        : null
+    const session = host === null && grant === null ? null : lasting
     const texts = shown({
       question:
         command !== null
@@ -327,7 +356,8 @@ export function approvalAsk(
             ? join("Codex wants network access to `", short(host), "`.")
             : ["Codex wants to run a command."],
       effect: lines([
-        cwd ? flat(`In ${cwd}`) : null,
+        // A grant is only for the folder of the thread, so it needs no line.
+        cwd && grant === null ? flat(`In ${cwd}`) : null,
         command === null ? null : line(`$ ${command}`),
         networkApprovalContext
           ? flat(
@@ -339,7 +369,7 @@ export function approvalAsk(
         ...(more
           ? [{ label: "Also", value: ["It also asks for more permissions."] }]
           : []),
-        ...sessionFields(reason, session),
+        ...(grant === null ? sessionFields(reason, session) : whyField(reason)),
       ],
       session,
     })
@@ -352,6 +382,7 @@ export function approvalAsk(
         input,
         reason: null,
         ...texts,
+        ...(grant === null ? {} : { grant }),
         body: null,
         calls: 1,
       },

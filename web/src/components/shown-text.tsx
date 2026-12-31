@@ -3,12 +3,7 @@
 // empty lines or spaces, comes as its own piece of the event, so the app draws the chip and model text cannot fake one.
 // The approval card, the rows of the list and the phone cards share it, so
 // a chip looks the same in each place.
-import {
-  blankName,
-  holdsHidden,
-  textPartSchema,
-  type TextPart,
-} from "@jrnxf/tiller/chat/protocol"
+import { chipTexts, drawableParts, type Chip } from "@shared/thread/shown-parts"
 import * as React from "react"
 
 import {
@@ -17,26 +12,6 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
-
-type Chip = Exclude<TextPart, string>
-
-/** The words of a chip: on it, for a screen reader, and in its explanation. */
-function chipTexts(chip: Chip) {
-  if ("hidden" in chip) {
-    const name = `U+${chip.hidden.toString(16).toUpperCase().padStart(4, "0")}`
-    return {
-      name,
-      label: `Hidden character ${name}`,
-      why: `A hidden character, ${name}. The text holds it, but it shows nothing or changes how the text reads.`,
-    }
-  }
-  const name = blankName(chip)
-  return {
-    name,
-    label: name,
-    why: `The text holds ${name} here. The card shows this mark in their place.`,
-  }
-}
 
 // The look of a chip. It is inline with a line height of 1, so its border
 // does not change the height of the line, and a ring (not an outline) marks
@@ -51,6 +26,12 @@ const chipClass =
 const chipTone = {
   page: "border-attn/50 bg-attn-soft text-attn",
   filled: "border-current/45 bg-transparent text-current",
+}
+
+/** The words and the look of the chip of a code point, for a line of code. */
+export function hiddenChip(hidden: number) {
+  const { name, label } = chipTexts({ hidden })
+  return { name, label, className: cn(chipClass, chipTone.page) }
 }
 
 /**
@@ -125,18 +106,6 @@ function HiddenChip({
 }
 
 /**
- * A piece that the card can draw: text with no hidden character in it, or a
- * chip. A text piece that holds one would draw it raw, so the
- * list shows the text form, with its escapes, instead.
- */
-function drawable(part: unknown): part is TextPart {
-  // The rules of the protocol, so the card, the schema and the runner's
-  // splitter cannot drift.
-  if (!textPartSchema.safeParse(part).success) return false
-  return typeof part !== "string" || !holdsHidden(part)
-}
-
-/**
  * A text of a card or a row: its pieces, with each hidden character as a
  * chip, when the event sends them, or else its text as it is. An older
  * runner sends no pieces, and its text holds each escape as text, such as
@@ -160,10 +129,11 @@ export function ShownText({
   /** True on a filled control, as a primary button: the chip takes its text color. */
   filled?: boolean
 }) {
-  if (!Array.isArray(parts) || !parts.every(drawable)) return text
+  const pieces = drawableParts(parts)
+  if (pieces === null) return text
   return (
     <span data-slot="shown-text">
-      {parts.map((part, index) =>
+      {pieces.map((part, index) =>
         typeof part === "string" ? (
           // The pieces of one text never move, so their place is their key.
           <React.Fragment key={index}>{part}</React.Fragment>

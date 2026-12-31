@@ -11,27 +11,22 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { BandSide } from "./full-list"
 import { ShownText } from "./shown-text"
 
-// The bug: a thread row showed a hidden character of an option label as the
-// text `⟨U+202E⟩`, so model text could write the same words in a label and
-// pass them off as a hidden character.
+// The bug: a thread row showed a hidden character of the question as the text
+// `⟨U+202E⟩`, so model text could write the same words and pass them off as a
+// hidden character.
 test("a thread row shows a hidden character as a chip that model text cannot fake", () => {
   const event = {
     type: "approval",
     id: "a1",
     toolName: "Bash",
-    question: "Codex wants to run `ls ⟨U+202E⟩x`.",
+    question: "Codex wants to run `ls ⟨U+202E⟩x⟨U+200B⟩`.",
     effect: "",
     fields: [],
     calls: 1,
     state: "pending",
-    options: [
-      { id: "allow", label: "Allow ⟨U+202E⟩x", kind: "allow_once" },
-      { id: "deny", label: "Deny ⟨U+202E⟩", kind: "reject_once" },
-    ],
     parts: {
-      question: ["Codex wants to run `ls ", { hidden: 0x202e }, "x`."],
       // Model text that writes the escape is a string piece.
-      options: [["Allow ", { hidden: 0x202e }, "x"], ["Deny ⟨U+202E⟩"]],
+      question: ["Codex wants to run `ls ", { hidden: 0x202e }, "x⟨U+200B⟩`."],
     },
   } as unknown as OpenCardEntry["event"]
   const now = Date.UTC(2026, 11, 20, 12)
@@ -64,21 +59,11 @@ test("a thread row shows a hidden character as a chip that model text cannot fak
     <BandSide thread={thread} band={band} onOpen={() => {}} />,
   )
 
-  // The question and the first label each draw one chip.
+  // The real character draws a chip. The written escape stays plain text.
   const chips = html.match(/data-slot="hidden-char"/g) ?? []
-  expect(chips).toHaveLength(2)
-  expect(html).not.toContain("Allow ⟨U+202E⟩x")
-  // The name that a screen reader reads from a button: a chip by its label,
-  // with a space after it, so the label does not run into the next word.
-  const buttons = html.match(/<button[^>]*>.*?<\/button>/g) ?? []
-  const names = buttons.map((button) =>
-    button
-      .replaceAll(/<span[^>]*aria-label="([^"]*)"[^>]*>[^<]*<\/span>/g, "$1")
-      .replaceAll(/<[^>]+>/g, ""),
-  )
-  expect(names).toEqual(["Allow Hidden character U+202E x", "Deny ⟨U+202E⟩"])
-  // The written escape stays plain text, with no chip.
-  expect(buttons[1]).not.toContain('data-slot="hidden-char"')
+  expect(chips).toHaveLength(1)
+  expect(html).not.toContain("ls ⟨U+202E⟩x")
+  expect(html).toContain("x⟨U+200B⟩`.")
 })
 
 // The bug: a text piece that held a raw hidden character passed the check

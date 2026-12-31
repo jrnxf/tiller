@@ -114,6 +114,7 @@ import {
   type ThreadPopoverHandle,
 } from "@/components/thread-popover"
 import { WaitingThreads } from "@/components/thread/waiting-threads"
+import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1841,18 +1842,38 @@ export function ThinSidebar({
           ) : items.length === 0 ? (
             slots.quiet !== true &&
             // The drafts are in the list, so it is not empty.
-            (needsOnly || strip.length > 0 || !hasDrafts) && (
-              <p
+            (needsOnly ? (
+              <div
                 data-slot="sidebar-empty"
-                className="px-2.5 py-1 text-xs text-muted-foreground"
+                className="flex flex-col items-center gap-2.5 py-7"
               >
-                {needsOnly
-                  ? "Nothing needs you. To leave this filter, press the Needs you button below."
-                  : strip.length > 0
-                    ? "No open threads."
-                    : "No threads yet."}
-              </p>
-            )
+                <p className="text-xs text-muted-foreground">
+                  Nothing needs you
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-command="show-all-threads"
+                  onClick={() => {
+                    // The button goes with the filter, so the list takes the
+                    // focus first.
+                    navRef.current?.focus({ preventScroll: true })
+                    onNeedsOnly(false)
+                  }}
+                >
+                  Show all threads
+                </Button>
+              </div>
+            ) : (
+              (strip.length > 0 || !hasDrafts) && (
+                <p
+                  data-slot="sidebar-empty"
+                  className="px-2.5 py-1 text-xs text-muted-foreground"
+                >
+                  {strip.length > 0 ? "No open threads." : "No threads yet."}
+                </p>
+              )
+            ))
           ) : (
             // No margin over the list: with a start over the top of the nav,
             // the first measure of the first row moves the scroll.

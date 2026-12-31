@@ -2,6 +2,8 @@ import { WifiOff } from "lucide-react-native"
 // What an approval card and a question card share: the box, the one answer,
 // and the buttons that give it.
 import {
+  createContext,
+  use,
   useLayoutEffect,
   useRef,
   useSyncExternalStore,
@@ -37,7 +39,10 @@ const leave = new Keyframe({
   .duration(motion.cardLeave.ms)
   .reduceMotion(ReduceMotion.System)
 
-/** The one answer of a card. `since`: when the thread began to wait. */
+/**
+ * The one answer of a card. `since`: the `seq` of an approval, or when the
+ * thread began to wait.
+ */
 export function useAnswer(request: AnswerCommand, since: number) {
   const { machine, thread } = useThreadParts()
   const key = askedKey({ machine, thread, since, command: request })
@@ -59,6 +64,9 @@ export function useAnswer(request: AnswerCommand, since: number) {
   }
 }
 
+/** What the card around a button asks now. */
+const Asks = createContext("")
+
 /** `asks`: what the card asks and offers. A change of it closes the guard. */
 export function CardBox({
   asks,
@@ -75,7 +83,7 @@ export function CardBox({
       onLayout={() => still.moved()}
       style={styles.card}
     >
-      {children}
+      <Asks value={asks}>{children}</Asks>
     </Animated.View>
   )
 }
@@ -103,8 +111,9 @@ export function CardError({ children }: { children: string | null }) {
 
 /**
  * The handlers of a press that answers for the owner. The start of the touch
- * decides: the card must stand still by then, and what it asked then is what
- * goes out.
+ * decides: the card must stand still by then, and what the button said then is
+ * what goes out. At the end the card must still ask the same, because an
+ * approval can take another command under the same id.
  */
 export function useGuarded<T>(
   still: Still,
@@ -112,12 +121,15 @@ export function useGuarded<T>(
   give: (value: T) => void,
 ) {
   /** `undefined`: no touch, as with VoiceOver, which finds the button itself. */
-  const touched = useRef<{ value: T } | null | undefined>(undefined)
+  const touched = useRef<{ value: T; asks: string } | null | undefined>(
+    undefined,
+  )
+  const asks = use(Asks)
   const end = useRef<ReturnType<typeof setTimeout>>(undefined)
   return {
     onPressIn() {
       clearTimeout(end.current)
-      touched.current = still.isOpen() ? { value } : null
+      touched.current = still.isOpen() ? { value, asks } : null
     },
     // The press can come right after this.
     onPressOut() {
@@ -128,8 +140,11 @@ export function useGuarded<T>(
     onPress() {
       const at = touched.current
       touched.current = undefined
-      const given = at === undefined && still.isOpen() ? { value } : at
-      if (given) give(given.value)
+      if (at === undefined) {
+        if (still.isOpen()) give(value)
+      } else if (at !== null && at.asks === asks) {
+        give(at.value)
+      }
     },
   }
 }
@@ -137,6 +152,7 @@ export function useGuarded<T>(
 export function AnswerButton<T>({
   id = "answer-thread",
   label,
+  children,
   value,
   primary = false,
   busy = false,
@@ -145,6 +161,8 @@ export function AnswerButton<T>({
 }: {
   id?: CommandId
   label: string
+  /** The label with marks in it, in place of the plain one. */
+  children?: ReactNode
   value: T
   primary?: boolean
   busy?: boolean
@@ -162,7 +180,9 @@ export function AnswerButton<T>({
       busy={busy}
       disabled={disabled}
       {...press}
-    />
+    >
+      {children}
+    </Button>
   )
 }
 

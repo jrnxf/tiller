@@ -248,12 +248,22 @@ export function rawField(key: string, value: unknown, mark = ""): Field {
  */
 const INDENTED_LEVELS = 16
 
-/** A value of the input. An empty text shows as `""`, not as nothing. */
+const fits = (json: string) => Buffer.byteLength(json) <= ENTRY_MAX_BYTES
+
+/**
+ * A value of the input. An empty text shows as `""`, not as nothing. The
+ * JSON has indentation only when it still fits a card with it: the spaces of
+ * a long value would push more of it out of the card.
+ */
 export function valueOf(value: unknown): TextPart[] {
   if (value === "") return ['""']
   if (isText(value)) return partsOf(value, true)
-  const indent = tooDeep(value, INDENTED_LEVELS) ? 0 : 2
-  return partsOf(JSON.stringify(value, null, indent) ?? String(value), true)
+  const compact = JSON.stringify(value) ?? String(value)
+  if (!fits(compact) || tooDeep(value, INDENTED_LEVELS)) {
+    return partsOf(compact, true)
+  }
+  const indented = JSON.stringify(value, null, 2) ?? compact
+  return partsOf(fits(indented) ? indented : compact, true)
 }
 
 /** A path, a URL or a list of hosts: a line break in one shows as a chip. */

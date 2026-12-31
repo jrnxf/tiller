@@ -43,7 +43,11 @@ export type AnswerCommand =
 export type Asked = {
   machine: { key: string; name: string; url: string }
   thread: string
-  /** When its state began. A later failure is another request. */
+  /**
+   * What tells two requests with the same name apart: the `seq` of an approval
+   * card, because an approval can come again with the same id and another
+   * command, and the time when a run failed.
+   */
   since: number
   command: AnswerCommand
   /** It says no to an approval, so its words must not say "Approve". */
@@ -59,23 +63,18 @@ export type Answers = {
 
 const ANY: { answers: [{ labels: [string] }] } = { answers: [{ labels: [""] }] }
 
-function requestKey(thread: string, command: AnswerCommand): string {
-  // The key names the request and not the answer, so the parts that Home does
-  // not send make no difference.
-  switch (command.type) {
-    case "approval.answer":
-      return rowCommandKey(thread, { ...command, answer: "approve" })
-    case "question.answer":
-      return rowCommandKey(thread, { ...command, answer: ANY })
-    case "turn.retry":
-      return rowCommandKey(thread, command)
-  }
-}
-
 /** The key of a request. Each answer of the same request shares it. */
 export function askedKey({ machine, thread, since, command }: Asked): string {
-  const key = `${machine.key}|${requestKey(thread, command)}`
-  return command.type === "turn.retry" ? `${key}:${since}` : key
+  switch (command.type) {
+    case "approval.answer":
+      return `${machine.key}|${thread}:approval:${command.approval}:${since}`
+    case "turn.retry":
+      return `${machine.key}|${rowCommandKey(thread, command)}:${since}`
+    // The key names the request and not the answer, so the parts that Home
+    // does not send make no difference.
+    case "question.answer":
+      return `${machine.key}|${rowCommandKey(thread, { ...command, answer: ANY })}`
+  }
 }
 
 /** The name of one answer, to know the button that sent it. */

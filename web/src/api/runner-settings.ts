@@ -16,6 +16,7 @@ import {
   type RunnerSettings,
   type RunnerSettingsPatch,
 } from "@jrnxf/tiller/chat/protocol"
+import { sendTo } from "@shared/machine/send-to"
 import {
   queryOptions,
   useQuery,
@@ -24,6 +25,7 @@ import {
 } from "@tanstack/react-query"
 import * as React from "react"
 
+import { HOME, otherMachines } from "./other-machines"
 import { FAKE_BASE, fakeSource, toBridge } from "./thread-sources"
 import { shell } from "@/lib/shell"
 
@@ -54,11 +56,21 @@ export const appRunnerSettingsPath: RunnerSettingsPath = shell
       )
     : noRunnerSettingsPath
 
-const runnerSettingsKey = ["runner-settings"] as const
+/**
+ * The settings path of a machine, by the key of its source. Only the Mac app
+ * reaches the socket of a machine that the owner added over SSH.
+ */
+function settingsPathOf(machine: string): RunnerSettingsPath {
+  if (machine === HOME) return appRunnerSettingsPath
+  const other = shell === undefined ? null : otherMachines.at(machine)
+  return other === null
+    ? noRunnerSettingsPath
+    : runnerSettingsPath(runnerRequest(sendTo(other.origin, other.fetch)))
+}
 
-export function runnerSettingsQuery(path: RunnerSettingsPath) {
+export function runnerSettingsQuery(path: RunnerSettingsPath, machine = HOME) {
   return queryOptions({
-    queryKey: runnerSettingsKey,
+    queryKey: ["runner-settings", machine],
     queryFn: () => path.read(),
   })
 }
@@ -72,12 +84,14 @@ export async function changeRunnerSettings(
   client: QueryClient,
   path: RunnerSettingsPath,
   patch: RunnerSettingsPatch,
+  machine = HOME,
 ): Promise<void> {
-  const held = client.getQueryData<RunnerSettings | null>(runnerSettingsKey)
+  const { queryKey } = runnerSettingsQuery(path, machine)
+  const held = client.getQueryData(queryKey)
   if (held === undefined || held === null) return
   // A read that runs now could land after the write, with the old values.
-  await client.cancelQueries({ queryKey: runnerSettingsKey })
-  client.setQueryData(runnerSettingsKey, await path.write(patch))
+  await client.cancelQueries({ queryKey })
+  client.setQueryData(queryKey, await path.write(patch))
 }
 
 export type RunnerSettingsView = {
@@ -101,11 +115,14 @@ export type RunnerSettingsView = {
   change(patch: RunnerSettingsPatch): Promise<void>
 }
 
-/** The settings of the runner of the app, for the screens. */
-export function useRunnerSettings(): RunnerSettingsView {
+/**
+ * The settings of a runner, for the screens: the one of the app, or the one of
+ * a machine that the owner added over SSH.
+ */
+export function useRunnerSettings(machine = HOME): RunnerSettingsView {
   const client = useQueryClient()
   const { data, errorUpdatedAt, refetch } = useQuery({
-    ...runnerSettingsQuery(appRunnerSettingsPath),
+    ...runnerSettingsQuery(settingsPathOf(machine), machine),
     enabled: readsMacRunner,
   })
   const retry = React.useCallback(() => {
@@ -113,8 +130,8 @@ export function useRunnerSettings(): RunnerSettingsView {
   }, [refetch])
   const change = React.useCallback(
     (patch: RunnerSettingsPatch) =>
-      changeRunnerSettings(client, appRunnerSettingsPath, patch),
-    [client],
+      changeRunnerSettings(client, settingsPathOf(machine), patch, machine),
+    [client, machine],
   )
   // A refetch with no data sets the status back to pending, so `isError`
   // goes false while a retry runs, and the rows would swap the error line

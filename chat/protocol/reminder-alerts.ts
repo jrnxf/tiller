@@ -31,7 +31,7 @@ export type ReminderAlert = z.infer<typeof reminderAlertSchema>
  * - claim: it wants to show the alert. It shows none until the runner answers
  *   that the alert is its own.
  * - shown: the system showed the alert. `front`: the owner had the window in
- *   front.
+ *   front and was at the computer, so a phone needs no push.
  * - failed: the system refused the alert.
  */
 export const alertReportSchema = z.discriminatedUnion("state", [

@@ -217,6 +217,7 @@ A device credential can already send a message to an agent, and the agent runs c
 | Pairing a new device, removing another device | No. Socket only |
 | Removing the device that asks | Yes |
 | The path of the own folder of a chat with no project, and the count of its files | Yes |
+| A new folder with its trust mark, `POST /v1/repositories` ([decision 0026](../../decisions/0026-a-paired-device-may-add-a-folder.md)) | Only while "Paired devices may add folders" is on. The switch is off at first and changes on the socket only |
 | A change of settings, the commands of a repository, the files of a folder | No at first. A task opens each one with its own check |
 
 ### 5.4 The web UI from the runner
@@ -276,7 +277,7 @@ A web app belongs to one origin, and each machine has its own origin. Three opti
 - The limits and their defaults stay. The owner changes them in Settings of that machine.
 - A rule keeps its IANA time zone. The zone of the machine plays no part.
 - A reminder sends a push and adds a line with no model, as today. It fires only while its machine is awake.
-- The open Mac app is a way for a reminder too. Its window follows `GET /v1/alerts/events` on the socket of each runner that the app reads, and answers on `POST /v1/alerts/:run`. A window claims a reminder before it shows it, so two windows of one computer give one alert. The runner counts it as sent only when the window says that the alert showed. The phone gets no push when the owner had that window in front.
+- The open Mac app is a way for a reminder too. Its window follows `GET /v1/alerts/events` on the socket of each runner that the app reads, and answers on `POST /v1/alerts/:run`. A window claims a reminder before it shows it, so two windows of one computer give one alert. The runner counts it as sent only when the window says that the alert showed. The phone gets no push when the owner had that window in front, used that Mac in the last 2 minutes, and its screen is not locked. The shell answers the last two (`isOwnerHere`). With no answer the phone gets the push.
 - A reminder that nobody saw is `failed`, also when its line is in the thread. It stays for 24h, and a window or a phone that comes later gets it. The history then says that it was sent. Only the newest fire at a time waits, so an app that opens shows one alert. Each fire of an event waits, because its words are its own.
 - Each automation lives on the machine that runs it. The Automations page joins the machines. A change needs that machine, or waits in the outbox. A pause that waits does not stop a run that starts before the pause arrives, and the page says so.
 - A machine added over SSH that holds an active automation gets a runner service (runner spec 5.20), so the clock survives a reboot. A Mac, or a Linux host where linger cannot be turned on, keeps the plain process, and the app says that its automations stop at a reboot. This is the case that decision 0020 names as its own reversal.

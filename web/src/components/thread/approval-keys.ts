@@ -1,3 +1,5 @@
+// When an approval card takes an answer.
+//
 // The keys of the approval card (desktop shell spec 5.16): ⌘↵ approves once
 // and ⌘⌫ denies. A key must never answer a card that the owner did not read,
 // so a press does only what a click on the button would do now, and only on a
@@ -14,6 +16,41 @@ import { isLinkTarget, isTextTarget, openLayer } from "@/lib/shortcut"
  * its own prompts for the same time (`security.dialog_enable_delay`).
  */
 export const SETTLE_MS = 1000
+
+/**
+ * How long a card stands before a click on it allows anything. A card can take
+ * the place of another one under the pointer. A deny counts at once.
+ */
+export const ALLOW_DELAY_MS = 500
+
+/**
+ * When the page first showed each card, by its mark. It outlives the card, so
+ * a card that comes back into view takes a click at once.
+ */
+const firstShown = new Map<string, number>()
+
+/** Whether a click at the time `at` allows, on a card shown since `shown`. */
+export function allowCounts(shown: number | undefined, at: number): boolean {
+  return shown !== undefined && at - shown >= ALLOW_DELAY_MS
+}
+
+/**
+ * Says for a click on an answer that allows if it counts. `mark` names the
+ * card and its content.
+ */
+export function useAllowDelay(
+  mark: string,
+): (click: React.MouseEvent) => boolean {
+  React.useLayoutEffect(() => {
+    if (firstShown.has(mark)) return
+    // A hidden page draws no frame, so the time starts when the owner is back.
+    const frame = requestAnimationFrame(() => {
+      firstShown.set(mark, performance.now())
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [mark])
+  return (click) => allowCounts(firstShown.get(mark), click.timeStamp)
+}
 
 /** How often the card looks if it still shows. */
 const LOOK_MS = 100
