@@ -1410,11 +1410,11 @@ test.each([
       "Codex could not read your config, /home/user/.codex/config.toml. Line 12, column 31: missing comma between key-value pairs, expected `,`.",
   },
   {
-    name: "a value of a wrong kind",
+    name: "a value of a wrong kind below a secret key",
     message:
-      'invalid configuration: invalid type: string "a secret", expected a map\nin `mcp_servers.x.env`\n',
+      'invalid configuration: invalid type: string "a secret", expected a string\nin `mcp_servers.x.http_headers.Authorization: Bearer a.secret`\n',
     shown:
-      /^Codex could not read your config, \/.+\/config\.toml\. The value of `mcp_servers\.x\.env` is not valid\.$/,
+      /^Codex could not read your config, \/.+\/config\.toml\. The value of `mcp_servers\.x` is not valid\.$/,
   },
   {
     name: "a message that quotes a value at its line",

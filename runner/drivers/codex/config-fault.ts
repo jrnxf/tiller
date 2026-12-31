@@ -11,8 +11,12 @@ const SYNTAX = new RegExp(String.raw`${LAYERS}(/.+):(\d+):(\d+): (.+)$`)
 const CLOSED = new RegExp(
   String.raw`${LAYERS}Failed to read config file (/.+?): (?:([A-Z][A-Za-z ]+) \(os error \d+\)|path .+ is not a file)$`,
 )
-/** The key of a value of a wrong kind, at the end, after the value itself. */
-const KEY = /\nin `([^`\n]+)`\n?$/
+/**
+ * The key of a value of a wrong kind, at the end, after the value itself. Only
+ * its first two names: a key further down, such as one of `http_headers` or
+ * `env`, is a text of the owner, which can be a secret too.
+ */
+const KEY = /\nin `([^`\n.]+(?:\.[^`\n.]+)?)[^`\n]*`\n?$/
 /** More than one character in quotes, which can be a value. */
 const QUOTES = /[`"'][^`"',]{2,}/
 
