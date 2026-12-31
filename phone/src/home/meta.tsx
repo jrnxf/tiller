@@ -48,7 +48,7 @@ function colorsOf(hue: number) {
 }
 
 /** The two letters of a repository on its own color. */
-const RepoMark = memo(function RepoMark({ label }: { label: string }) {
+export const RepoMark = memo(function RepoMark({ label }: { label: string }) {
   const { back, text } = colorsOf(markHue(label))
   return (
     <View style={[styles.mark, { backgroundColor: back }]}>

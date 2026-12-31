@@ -37,6 +37,9 @@ The runner also takes `away`, `back`, `devices`, `forget` and `quit`. Use `--nam
 - `phone/` has its own React, because React Native takes one exact version.
 - Hermes has no `crypto`, `MessageChannel` or `toSorted`. `src/polyfills.ts` adds what the shared code needs.
 - Send each request to a machine through `src/machines/`. Lint refuses the global `fetch`, and `expo/fetch` in any other file.
+- `modules/tiller-network` gives the app a cache with no disk. Without it, an attachment stays on the phone after the owner removes its machine.
+- An agent wrote the text of a thread, so do not trust it. Open its links with `src/thread/links.ts` only. A web view that shows its content gets no network, no credential and no `onMessage`.
+- `metro.config.js` copies Mermaid to `src/thread/generated/`. Git ignores that folder.
 - Judge a scroll in a Release build only. More than half of the work of a Debug build is React's own checks.
 - Two screens on one route share the header. Clear each option that the other one sets, and do not hide the header: a hidden one keeps the search field.
 - Take colors, sizes and motion from `src/ui/theme.ts`. Give each command an id in `src/commands.ts`.

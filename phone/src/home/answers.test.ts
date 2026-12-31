@@ -1,3 +1,4 @@
+import { NotSentError } from "@shared/machine/machine-fetch"
 import { expect, test } from "bun:test"
 
 import { askedKey, createAnswers, type Asked } from "./answers"
@@ -48,6 +49,30 @@ test("An approval that got no answer goes again as the same approval, and two pr
   expect(ids).toHaveLength(2)
   expect(ids[1]).toBe(ids[0])
   expect(answers.of(askedKey(asked))?.state).toBe("sent")
+})
+
+test("An approval with no connection fails, and does not go out when the machine is back.", async () => {
+  let isAway = true
+  let requests = 0
+  const send: Fetch = async (_input, init) => {
+    requests += 1
+    if (isAway) throw new NotSentError("away")
+    const { id } = JSON.parse(String(init?.body)) as { id: string }
+    return Response.json({ command: id, state: "accepted" })
+  }
+  const ended = Promise.withResolvers<string>()
+  const answers = createAnswers({ limitMs: 5, onEnd: ended.resolve })
+
+  answers.send(asked, send)
+  expect(await ended.promise).toBe("failed")
+  isAway = false
+  await Bun.sleep(20)
+
+  expect(requests).toBe(1)
+  expect(answers.of(askedKey(asked))).toMatchObject({
+    state: "failed",
+    words: expect.stringContaining("No connection to Studio"),
+  })
 })
 
 test("A press does not approve a card that just moved under the finger.", () => {

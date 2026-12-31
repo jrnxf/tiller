@@ -23,7 +23,8 @@ const looks = (from: Record<ColorName, ColorValue>) => ({
 })
 
 /**
- * A button. `large`: the main one of a screen, as wide as its column. While it
+ * A button. `large`: the main one of a screen, as wide as its column. `card`:
+ * one of a pair at the end of a card, which share its width. While it
  * is `busy`, it takes no press and keeps its size, and a ring takes the place
  * of the label when the answer needs a moment.
  */
@@ -36,6 +37,7 @@ export function Button({
   minWidth,
   look = "outline",
   large = false,
+  card = false,
   busy = false,
   disabled = false,
   onDark = false,
@@ -49,6 +51,7 @@ export function Button({
   minWidth?: number
   look?: "primary" | "outline" | "plain"
   large?: boolean
+  card?: boolean
   busy?: boolean
   disabled?: boolean
   /** On a screen that is dark in each appearance. */
@@ -70,7 +73,7 @@ export function Button({
       onPressOut={onPressOut}
       style={[
         styles.box,
-        large ? styles.large : styles.small,
+        large ? styles.large : card ? styles.card : styles.small,
         box,
         { minWidth },
         disabled && styles.off,
@@ -127,6 +130,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: radius.card,
+  },
+  card: {
+    flex: 1,
+    minHeight: height.buttonInThread,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
   },
   largeText: { fontSize: 16, lineHeight: 22 },
   off: { opacity: 0.4 },

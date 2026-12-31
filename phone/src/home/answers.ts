@@ -1,5 +1,5 @@
-// The answers that Home sends from a card: Approve, a choice of a question,
-// and Retry. One request gets one answer:
+// The answers of the cards on Home and in a thread: Approve, Deny, a choice of
+// a question, and Retry. One request gets one answer:
 // - While an answer is on its way, and after the runner took it, nothing more
 //   goes out for that request. The card leaves when the runner says so.
 // - After a failure the owner can press again. The same answer goes with the
@@ -13,7 +13,7 @@ import {
   type Fetch,
   type ListCommand,
 } from "@jrnxf/tiller/chat/client"
-import { REFUSAL } from "@jrnxf/tiller/chat/protocol"
+import { REFUSAL, type QuestionReply } from "@jrnxf/tiller/chat/protocol"
 import { NotSentError } from "@shared/machine/machine-fetch"
 
 /** After this time the owner gets the buttons back. */
@@ -24,13 +24,30 @@ export type AnswerState =
   | { state: "sent"; choice: string }
   | { state: "failed"; choice: string; words: string }
 
+/** A thread takes more answers than a card on Home. */
+export type AnswerCommand =
+  | ListCommand
+  | {
+      type: "approval.answer"
+      approval: string
+      answer: "approve" | "deny" | { option: string }
+      note?: string
+    }
+  | {
+      type: "question.answer"
+      question: string
+      answer: "skip" | { answers: QuestionReply[] }
+    }
+
 /** The request that an answer is about. */
 export type Asked = {
   machine: { key: string; name: string; url: string }
   thread: string
   /** When its state began. A later failure is another request. */
   since: number
-  command: ListCommand
+  command: AnswerCommand
+  /** It says no to an approval, so its words must not say "Approve". */
+  denies?: boolean
 }
 
 export type Answers = {
@@ -40,14 +57,29 @@ export type Answers = {
   send(asked: Asked, fetch: Fetch): boolean
 }
 
+const ANY: { answers: [{ labels: [string] }] } = { answers: [{ labels: [""] }] }
+
+function requestKey(thread: string, command: AnswerCommand): string {
+  // The key names the request and not the answer, so the parts that Home does
+  // not send make no difference.
+  switch (command.type) {
+    case "approval.answer":
+      return rowCommandKey(thread, { ...command, answer: "approve" })
+    case "question.answer":
+      return rowCommandKey(thread, { ...command, answer: ANY })
+    case "turn.retry":
+      return rowCommandKey(thread, command)
+  }
+}
+
 /** The key of a request. Each answer of the same request shares it. */
 export function askedKey({ machine, thread, since, command }: Asked): string {
-  const key = `${machine.key}|${rowCommandKey(thread, command)}`
+  const key = `${machine.key}|${requestKey(thread, command)}`
   return command.type === "turn.retry" ? `${key}:${since}` : key
 }
 
 /** The name of one answer, to know the button that sent it. */
-export const choiceOf = (command: ListCommand) => JSON.stringify(command)
+export const choiceOf = (command: AnswerCommand) => JSON.stringify(command)
 
 /** The request has its answer already, so its card is about to leave. */
 const CLOSED: ReadonlySet<string> = new Set([
@@ -78,7 +110,7 @@ export function createAnswers({
   }
 
   async function run(key: string, id: string, asked: Asked, fetch: Fetch) {
-    const { command, machine, thread } = asked
+    const { command, machine, thread, denies = false } = asked
     const choice = choiceOf(command)
     const isApproval = command.type === "approval.answer"
     const stop = new AbortController()
@@ -92,7 +124,11 @@ export function createAnswers({
     }
     const mayHaveIt = () => {
       unsure.set(key, { choice, id })
-      const again = isApproval ? "Approve again" : "Send it again"
+      const again = !isApproval
+        ? "Send it again"
+        : denies
+          ? "Deny again"
+          : "Approve again"
       fail(
         `No answer from ${machine.name}. It may have your answer already. ${again}: that is safe.`,
       )
@@ -128,7 +164,7 @@ export function createAnswers({
       } else if (error instanceof NotSentError && !unsure.has(key)) {
         fail(
           isApproval
-            ? `Not approved. No connection to ${machine.name}. The agent still waits.`
+            ? `${denies ? "Not denied" : "Not approved"}. No connection to ${machine.name}. The agent still waits.`
             : `Not sent. No connection to ${machine.name}.`,
         )
       } else {

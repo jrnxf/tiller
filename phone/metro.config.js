@@ -1,3 +1,4 @@
+const fs = require("node:fs")
 const path = require("node:path")
 
 const { getDefaultConfig } = require("expo/metro-config")
@@ -14,6 +15,20 @@ config.watchFolders = [
   path.join(root, "chat"),
   path.join(root, "shared"),
 ]
+
+// The page of a diagram takes the script of Mermaid as text, so the script goes
+// into the app as a file and not as code. Metro knows a file by the end of its
+// name only, and `.js` is code.
+const generated = path.join(__dirname, "src", "thread", "generated")
+fs.mkdirSync(generated, { recursive: true })
+fs.copyFileSync(
+  path.join(
+    path.dirname(require.resolve("mermaid/package.json")),
+    "dist/mermaid.min.js",
+  ),
+  path.join(generated, "mermaid.txt"),
+)
+config.resolver.assetExts = [...config.resolver.assetExts, "txt"]
 
 config.resolver.resolveRequest = (context, name, platform) => {
   // Metro does not resolve a package by its own name, so the chat doors of the

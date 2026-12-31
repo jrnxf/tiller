@@ -1,6 +1,6 @@
 # Thread
 
-Status: open.
+Status: done on 2026-12-31, except the parts that need a later task: a message that waits for a connection (the saved copy), and a file or a photo in a message. Colors in code, math and a larger view of a diagram are not here yet. No one measured the scroll on a real iPhone.
 
 Wave 5. Spec: [the native phone app](../spec.md).
 

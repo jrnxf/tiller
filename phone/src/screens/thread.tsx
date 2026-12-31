@@ -1,26 +1,598 @@
-import { titleOf } from "@jrnxf/tiller/chat/client"
-import { Stack, useLocalSearchParams } from "expo-router"
-import { useSyncExternalStore } from "react"
+import {
+  outgoingLanded,
+  pendingLine,
+  repositoryLabel,
+  runningTurnStart,
+  seenSeqOf,
+  titleOf,
+  type EarlierTurns,
+  type ListThread,
+  type OpenCard,
+  type Outgoing,
+  type ThreadItem as TurnItem,
+  type ThreadRow,
+} from "@jrnxf/tiller/chat/client"
+// One thread: its conversation, its open card and its composer.
+import {
+  KeyboardAwareLegendList,
+  useKeyboardChatComposerInset,
+  useKeyboardScrollToEnd,
+} from "@legendapp/list/keyboard"
+import {
+  Stack,
+  useIsFocused,
+  useLocalSearchParams,
+  useRouter,
+} from "expo-router"
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentRef,
+} from "react"
+import { AppState, StyleSheet, View } from "react-native"
+import {
+  KeyboardEvents,
+  KeyboardGestureArea,
+  KeyboardStickyView,
+} from "react-native-keyboard-controller"
+import { useSafeAreaInsets } from "react-native-safe-area-context"
 
-import { threads } from "../machines"
-import { machineKey } from "../machines/store"
+import { useSlowNow } from "../home/clock"
+import { homeMachine, type HomeMachine, type ThreadItem } from "../home/rows"
+import { machines, threads } from "../machines"
+import { readsOf } from "../machines/client"
+import { machineKey, type OpenMachine } from "../machines/store"
+import { useMachines } from "../machines/use-machines"
+import { ApprovalCard } from "../thread/approval"
+import { useCompose, wordsAfter } from "../thread/compose"
+import { Composer, type FieldRef } from "../thread/composer"
+import {
+  createAsking,
+  createStill,
+  ThreadPartsProvider,
+  type ThreadParts,
+} from "../thread/context"
+import { details } from "../thread/details"
+import { draftKey, drafts } from "../thread/drafts"
+import { HeaderTitle, menuOf, stateWords } from "../thread/header"
+import {
+  EarlierRow,
+  Latest,
+  NoThread,
+  OffLine,
+  ThreadSkeleton,
+  UnsentRow,
+} from "../thread/parts"
+import { QuestionCard } from "../thread/question"
+import { sendCommandTo, useOutgoing } from "../thread/send"
+import { TurnView } from "../thread/turn"
+import { useThreadView } from "../thread/view"
+import { color, space, usePlainColors } from "../ui/theme"
 
-/** The thread itself comes with the next task. Now only its title is here. */
+import type { LegendListRef } from "@legendapp/list/react-native"
+
+/** The bar and the space under it. */
+const BAR = 53
+/** The composer with one line of text, before it gives its own height. */
+const COMPOSER = 132
+
+type Row =
+  | { kind: "earlier"; key: string; earlier: EarlierTurns }
+  | { kind: "turn"; key: string; item: TurnItem; isLast: boolean }
+  | { kind: "unsent"; key: string; message: Outgoing }
+  | { kind: "card"; key: string; card: OpenCard }
+
+/** The machine and the list row of the thread, as Home shows them. */
+function useListed(key: string, id: string) {
+  const facts = useMachines()
+  const lists = useSyncExternalStore(threads.subscribe, threads.snapshot)
+  const now = useSlowNow(5000)
+  const list = lists.find((one) => one.key === key)
+  const fact = facts.find((one) => one.key === key)
+  const machine = useMemo(
+    () =>
+      fact === undefined
+        ? null
+        : homeMachine(
+            fact,
+            list?.source,
+            threads.of(key)?.heardAt(key) ?? null,
+            now,
+          ),
+    [fact, list?.source, key, now],
+  )
+  const all = list?.threads.all
+  return {
+    machine,
+    now,
+    marks: list?.threads.marks,
+    listed: all?.find(({ summary }) => summary.id === id) ?? null,
+    summaries: useMemo(
+      () =>
+        new Map<string, ThreadRow>(
+          (all ?? []).map(({ summary }) => [summary.id, summary]),
+        ),
+      [all],
+    ),
+  }
+}
+
 export function Thread() {
-  const { machine, id } = useLocalSearchParams<{
+  const { machine: runner, id } = useLocalSearchParams<{
     machine: string
     id: string
   }>()
-  const lists = useSyncExternalStore(threads.subscribe, threads.snapshot)
-  const thread = lists
-    .find(({ key }) => key === machineKey(machine))
-    ?.threads.all.find(({ summary }) => summary.id === id)
+  const key = machineKey(runner)
+  const listed = useListed(key, id)
+  // A machine that is paired again is a new one, with a new credential.
+  const open = useSyncExternalStore(machines.subscribe, () =>
+    machines.open().find((one) => one.key === key),
+  )
+  const [tries, setTries] = useState(0)
+  const { top } = useSafeAreaInsets()
+  if (listed.machine === null || open === undefined) {
+    return (
+      <View style={[styles.screen, { paddingTop: top + BAR }]}>
+        <Stack.Screen options={{ headerShown: true, title: "" }} />
+        <NoThread
+          title="No connection to this machine"
+          text={
+            listed.machine?.offWords ?? "This phone is not paired to it now."
+          }
+          onRetry={null}
+        />
+      </View>
+    )
+  }
   return (
-    <Stack.Screen
-      options={{
-        headerShown: true,
-        title: thread === undefined ? "" : titleOf(thread.summary),
-      }}
+    <OpenThread
+      key={`${key}:${id}:${tries}`}
+      id={id}
+      open={open}
+      machine={listed.machine}
+      listed={listed.listed}
+      summaries={listed.summaries}
+      seenSeq={
+        listed.listed === null || listed.marks === undefined
+          ? 0
+          : seenSeqOf(listed.listed.summary, listed.marks)
+      }
+      now={listed.now}
+      onReload={() => setTries((count) => count + 1)}
     />
   )
 }
+
+function OpenThread({
+  id,
+  open,
+  machine,
+  listed,
+  summaries,
+  seenSeq,
+  now,
+  onReload,
+}: {
+  id: string
+  open: OpenMachine
+  machine: HomeMachine
+  listed: ListThread | null
+  summaries: ReadonlyMap<string, ThreadRow>
+  seenSeq: number
+  now: number
+  onReload: () => void
+}) {
+  const router = useRouter()
+  const insets = useSafeAreaInsets()
+  const key = draftKey(open.key, id)
+  const summary = listed?.summary ?? null
+  const sending = useOutgoing(key)
+  const children = useMemo(
+    () =>
+      new Set(
+        [...summaries.values()]
+          .filter(({ parent }) => parent === id)
+          .map((one) => one.id),
+      ),
+    [summaries, id],
+  )
+  const view = useThreadView(open, id, summary, sending, children)
+  const { log, items, card, connection, earlier, status, title, isReady } = view
+  const isOff = machine.isOff
+
+  // --- The parts of the turns -------------------------------------------------
+
+  const field = useRef<FieldRef>(null)
+  const reads = readsOf(open)
+  const [kept] = useState(() => ({
+    opened: new Map<string, unknown>(),
+    still: createStill(),
+    asking: createAsking(),
+  }))
+  const { still, asking } = kept
+  const parts = useMemo(
+    (): ThreadParts => ({
+      ...kept,
+      machine,
+      thread: id,
+      reads,
+      summaries,
+      openThread: (thread) =>
+        router.push({
+          pathname: "/thread/[machine]/[id]",
+          params: { machine: machine.runner, id: thread },
+        }),
+      run: (command) => sendCommandTo(open, machine.name, command),
+      edit: (message) => {
+        drafts.write(key, { text: wordsAfter(message, drafts.read(key).text) })
+        field.current?.focus()
+      },
+    }),
+    [kept, machine, id, reads, summaries, router, open, key],
+  )
+
+  // --- The list ---------------------------------------------------------------
+
+  const list = useRef<LegendListRef>(null)
+  const dock = useRef<ComponentRef<typeof View>>(null)
+  const [first] = useState(COMPOSER + insets.bottom)
+  const { contentInsetEndAdjustment, onComposerLayout } =
+    useKeyboardChatComposerInset(list, dock, first)
+  const { freeze, scrollMessageToEnd } = useKeyboardScrollToEnd({
+    listRef: list,
+  })
+  const [isAtEnd, setAtEnd] = useState(true)
+  const [isPlaced, setPlaced] = useState(false)
+
+  const cardId = card?.id ?? null
+  const rows = useMemo((): Row[] => {
+    const last = items.at(-1)
+    return [
+      ...(earlier === null
+        ? []
+        : [{ kind: "earlier" as const, key: "earlier", earlier }]),
+      ...items.map(({ key: itemKey, item }) => ({
+        kind: "turn" as const,
+        key: itemKey,
+        item,
+        isLast: item === last?.item,
+      })),
+      ...sending
+        .filter(
+          (one) =>
+            !outgoingLanded(one, log.entries, log.state) &&
+            (one.state === "refused" || one.place === undefined),
+        )
+        .map((message) => ({
+          kind: "unsent" as const,
+          key: `unsent:${message.command.draft.id}`,
+          message,
+        })),
+      ...(card === null
+        ? []
+        : [{ kind: "card" as const, key: `card:${card.id}`, card }]),
+    ]
+  }, [items, earlier, sending, log.entries, log.state, card])
+
+  const showEnd = useCallback(() => {
+    // The list goes to the end while the keyboard goes: the owner reads now.
+    // The new message is in the list in the next frame.
+    requestAnimationFrame(
+      () => void scrollMessageToEnd({ animated: true, closeKeyboard: true }),
+    )
+  }, [scrollMessageToEnd])
+
+  // A card under the finger moves with the text above it and the keyboard.
+  useEffect(() => still.moved(cardId), [still, cardId])
+  useEffect(() => {
+    const events = (["keyboardWillShow", "keyboardWillHide"] as const).map(
+      (name) => KeyboardEvents.addListener(name, () => still.moved()),
+    )
+    return () => {
+      for (const event of events) event.remove()
+    }
+  }, [still])
+
+  // --- What the owner saw -------------------------------------------------------
+
+  const isFront = useIsFocused()
+  const lastSeq = summary?.seq ?? null
+  const saw = useEffectEvent(() => {
+    if (AppState.currentState !== "active") return
+    void threads
+      .of(open.key)
+      ?.markSeen(id)
+      .catch(() => undefined)
+  })
+  useEffect(() => {
+    if (isAtEnd && isFront && isPlaced && lastSeq !== null) saw()
+  }, [isAtEnd, isFront, isPlaced, lastSeq])
+
+  // --- The bar ------------------------------------------------------------------
+
+  const running = useMemo(() => runningTurnStart(log.entries), [log.entries])
+  const { text: state, tone, isWorking } = stateWords(status, card, isOff)
+  const place = summary === null ? null : repositoryLabel(summary.place)
+  const name = title === "" && summary !== null ? titleOf(summary) : title
+  const item = useMemo(
+    (): ThreadItem | null =>
+      listed === null
+        ? null
+        : {
+            kind: "row",
+            key: `${machine.key}:${id}`,
+            section: "active",
+            machine,
+            thread: listed,
+            openCard: card,
+            seenSeq,
+            isLast: true,
+          },
+    [listed, machine, id, card, seenSeq],
+  )
+  const facts = useMemo(
+    () => ({ machine: machine.name, summary, log }),
+    [machine.name, summary, log],
+  )
+  useEffect(() => {
+    if (isFront) details.give(facts)
+  })
+  const isKnown = isReady || summary !== null
+  const slowMinute = Math.floor(now / 60_000) * 60_000
+  const options = useMemo(
+    () => ({
+      headerShown: true,
+      title: "",
+      // oxlint-disable-next-line react/no-unstable-nested-components -- the header calls it as a function, and it is no component
+      headerTitle: () => (
+        <HeaderTitle
+          title={name}
+          place={place}
+          machine={machine.name}
+          state={isKnown ? state : null}
+          tone={tone}
+          isWorking={isWorking}
+        />
+      ),
+      unstable_headerRightItems: () =>
+        item === null
+          ? []
+          : menuOf(item, slowMinute, {
+              running,
+              details: () =>
+                router.push({
+                  pathname: "/details/[machine]/[id]",
+                  params: { machine: machine.runner, id },
+                }),
+              leave: () => router.back(),
+            }),
+    }),
+    [
+      name,
+      place,
+      machine.name,
+      machine.runner,
+      id,
+      isKnown,
+      state,
+      tone,
+      isWorking,
+      item,
+      slowMinute,
+      running,
+      router,
+    ],
+  )
+  // The owner deleted it: the list has no such thread now.
+  const wasListed = useRef(listed !== null)
+  useEffect(() => {
+    if (listed !== null) wasListed.current = true
+    else if (wasListed.current && isFront && connection === "not_found") {
+      router.back()
+    }
+  }, [listed, isFront, connection, router])
+
+  // --- The composer -------------------------------------------------------------
+
+  const compose = useCompose({
+    machine: open,
+    name: machine.name,
+    thread: id,
+    view,
+    sending,
+    isOff,
+    asking: card?.kind === "question" ? asking.say : null,
+    onSend: showEnd,
+  })
+  const since = summary?.stateSince ?? summary?.seq ?? 0
+  const lastTurn = view.turns.at(-1) ?? null
+  const { retry, takeBack } = compose
+
+  const renderItem = ({ item: row }: { item: Row }) => {
+    switch (row.kind) {
+      case "earlier":
+        return <EarlierRow earlier={row.earlier} />
+      case "turn":
+        return (
+          <View style={styles.turn}>
+            <TurnView item={row.item} isLast={row.isLast} />
+          </View>
+        )
+      case "unsent":
+        return (
+          <View style={styles.turn}>
+            <UnsentRow
+              message={row.message}
+              onRetry={() => retry(row.message)}
+              onRemove={() => takeBack(row.message)}
+            />
+          </View>
+        )
+      case "card":
+        return (
+          <View style={styles.card}>
+            {row.card.kind === "approval" ? (
+              <ApprovalCard
+                key={row.card.id}
+                card={row.card}
+                turn={lastTurn}
+                since={since}
+              />
+            ) : (
+              <QuestionCard key={row.card.id} card={row.card} since={since} />
+            )}
+          </View>
+        )
+    }
+  }
+
+  const bar = insets.top + BAR
+  const fade = usePlainColors()
+  const pending = pendingLine(summary?.pending)
+  const isGone = connection === "not_found"
+  const isFailed = connection === "closed" && !isReady
+  const isShown = isReady && !isGone
+  return (
+    <ThreadPartsProvider value={parts}>
+      <Stack.Screen options={options} />
+      <View style={styles.screen}>
+        {isShown ? (
+          <KeyboardGestureArea
+            interpolator="ios"
+            offset={COMPOSER}
+            style={[styles.area, { marginTop: bar }]}
+          >
+            <KeyboardAwareLegendList
+              ref={list}
+              testID="thread"
+              data={rows}
+              renderItem={renderItem}
+              keyExtractor={(row) => row.key}
+              getItemType={(row) => row.kind}
+              estimatedItemSize={320}
+              drawDistance={600}
+              // The parts of a turn keep state of their own.
+              recycleItems={false}
+              alignItemsAtEnd={false}
+              initialScrollAtEnd
+              maintainScrollAtEnd
+              maintainVisibleContentPosition={{ data: true, size: true }}
+              contentInsetEndAdjustment={contentInsetEndAdjustment}
+              keyboardOffset={insets.bottom - 8}
+              keyboardLiftBehavior="whenAtEnd"
+              freeze={freeze}
+              keyboardDismissMode="interactive"
+              keyboardShouldPersistTaps="handled"
+              contentInsetAdjustmentBehavior="never"
+              automaticallyAdjustsScrollIndicatorInsets={false}
+              onLoad={() => requestAnimationFrame(() => setPlaced(true))}
+              onEndVisible={setAtEnd}
+              onContentSizeChange={() => still.moved()}
+              onStartReached={() => {
+                if (earlier !== null && !earlier.failed) earlier.load()
+              }}
+              onStartReachedThreshold={1}
+              contentContainerStyle={styles.list}
+              style={styles.area}
+            />
+          </KeyboardGestureArea>
+        ) : null}
+        {isGone ? (
+          <NoThread
+            title="This thread is gone"
+            text={`${machine.name} does not have it now.`}
+            onRetry={null}
+          />
+        ) : isFailed || (isOff && !isReady) ? (
+          <NoThread
+            title="The thread did not load"
+            text={isOff ? machine.offWords : null}
+            onRetry={onReload}
+          />
+        ) : !isShown || !isPlaced ? (
+          <View
+            pointerEvents="none"
+            style={[styles.over, { top: bar, backgroundColor: color.bg }]}
+          >
+            <ThreadSkeleton />
+          </View>
+        ) : null}
+        <View style={[styles.bar, { height: bar }]} />
+        {isShown ? (
+          <KeyboardStickyView
+            offset={{ closed: 0, opened: insets.bottom - 8 }}
+            style={styles.dock}
+            pointerEvents="box-none"
+          >
+            {isAtEnd || !isPlaced ? null : (
+              <Latest
+                onPress={() =>
+                  void scrollMessageToEnd({
+                    animated: true,
+                    closeKeyboard: false,
+                  })
+                }
+              />
+            )}
+            <View
+              ref={dock}
+              onLayout={(event) => {
+                onComposerLayout(event)
+                still.moved()
+              }}
+              style={{
+                experimental_backgroundImage: `linear-gradient(to top, ${fade.bg} 72%, ${fade.bg}00)`,
+              }}
+            >
+              {isOff ? (
+                <OffLine
+                  text={`${machine.offWords} You read its last state.`}
+                />
+              ) : null}
+              {pending === null ? null : <OffLine text={pending} />}
+              <Composer
+                compose={compose}
+                reads={reads}
+                provider={view.provider}
+                field={field}
+                placeholder={
+                  card?.kind === "question"
+                    ? "Or type your own answer"
+                    : card?.kind === "approval" && card.plan !== undefined
+                      ? "Or say what to change"
+                      : "Message"
+                }
+                bottom={Math.max(insets.bottom, 12)}
+              />
+            </View>
+          </KeyboardStickyView>
+        ) : null}
+      </View>
+    </ThreadPartsProvider>
+  )
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: color.bg },
+  area: { flex: 1 },
+  bar: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    borderBottomWidth: 1,
+    borderColor: color.border,
+    backgroundColor: color.bg,
+  },
+  over: { position: "absolute", left: 0, right: 0, bottom: 0 },
+  dock: { position: "absolute", left: 0, right: 0, bottom: 0 },
+  list: { paddingTop: 24, paddingBottom: 16 },
+  turn: { paddingHorizontal: space.column, paddingBottom: 20 },
+  // The space over a card is 12, and a turn leaves 20.
+  card: { paddingHorizontal: space.screen, marginTop: -8, paddingBottom: 8 },
+})
