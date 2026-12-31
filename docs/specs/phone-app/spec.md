@@ -128,7 +128,8 @@ phone: Approve --(approval.answer over HTTPS)--> runner
 
 - At the subscribe, the app sends its Apple token and a random 32-byte key of its own through the door. The runner keeps both beside the Web Push subscriptions.
 - The runner encrypts with AES-256-GCM. The send id is the bound data, so a text cannot move to another send.
-- The words come from one function in `shared/notify`. For an approval it gives the command, or says that the command does not fit.
+- The words come from one function in `shared/notify`. Line 1 is the title of the thread. Line 2 is the kind and the place: "Approval · games on Mac". Then comes the command or the question.
+- One rule says when a request fits, for the alert and for the card on Home. It is a shell command of Claude Code or Codex, on one line, with at most 140 characters and no hidden character, and nothing else to know about it. Each other request gets "Open" only, and the alert says why.
 - Approve and Deny ask for an unlock on a locked phone. An unlocked phone asks for no Face ID: iOS has no such option for a button.
 - The answer goes out from Swift, because the JavaScript part may not run with the app closed. A failed answer gives a new alert: "The answer did not arrive. Open the thread."
 - A question alert opens the thread.
