@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils"
 import type { HistoryRow } from "@/api/automation-view"
 
 export type DetailHistoryProps = {
-  /** "Runs", or "Pushes" for a reminder, which has no run. */
+  /** "Runs", or "Alerts" for a reminder, which has no run. */
   title: string
   /** Null: the first page is on its way. */
   rows: readonly HistoryRow[] | null

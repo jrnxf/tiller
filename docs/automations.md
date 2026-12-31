@@ -48,7 +48,7 @@ To start one now, open it and select "Run now". For a reminder, the button is "S
 
 ## When a run needs you
 
-Nobody has to watch a run. When it needs an approval or an answer, you get a push and the automation says "Waits on you". Open the thread and answer there.
+Nobody has to watch a run. When it needs an approval or an answer, you get an alert and the automation says "Waits on you". Open the thread and answer there.
 
 The run waits as long as you need. You get one more push for each 24h that it waits. The times that come due meanwhile are skipped.
 
