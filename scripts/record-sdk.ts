@@ -834,6 +834,7 @@ async function recordThreadList(): Promise<void> {
       log: () => null,
       command: refused,
       hasReceipt: () => false,
+      startsLater: () => false,
     }),
     caller: (thread) =>
       !turn.signal.aborted

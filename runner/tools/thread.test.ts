@@ -23,6 +23,7 @@ import {
 } from "../drivers/fake"
 import { makeTokenRegistry } from "../mcp/registry"
 import { startToolServer, type ToolServer } from "../mcp/server"
+import { StartRefused } from "../queue/types"
 import { markableTempdir } from "../repositories/markable-temp"
 import { openStore, STORE_FILE } from "../store/store"
 import { threadTools } from "./index"
@@ -1081,6 +1082,100 @@ describe("a wait for a thread with a queued message", () => {
     await waitFor(() => tries.get(second) === 1, "the start of the held child")
     ends(second, 1)
     expect((await taken).value).toMatchObject({ timedOut: false })
+  })
+
+  // Bug: "Send now" in a child cut its turn, and the message then started no
+  // turn. The parent got no notice of the cut turn, so it waited for ever.
+  test("a Send now that starts no turn leaves the parent with no notice", async () => {
+    const s = setup()
+    const parent = await ownerThread(s, "default")
+    const notices = (child: string) =>
+      [
+        ...fromThreads(s.runner.log(parent)).map((entry) => entry.event),
+        ...(s.runner.state(parent)?.queued ?? []),
+      ].filter(
+        (one) => (one as { from?: { thread?: string } }).from?.thread === child,
+      ).length
+    const sendNow = async (child: string) => {
+      const sent = await s.runner.command({
+        id: crypto.randomUUID(),
+        thread: child,
+        type: "message.send",
+        draft: { id: crypto.randomUUID(), text: "Now." },
+        how: "interrupt",
+      })
+      expect(sent.state).toBe("accepted")
+      // The host takes the result of the cut turn after the command.
+      await waitFor(
+        () =>
+          (s.runner.log(child) ?? []).some(
+            ({ event }) => event.type === "result",
+          ),
+        "the end of the cut turn",
+      )
+    }
+    const refuseStart = (child: string, error = new Error("It is gone.")) => {
+      const driver = s.drivers.get(child)
+      if (driver === undefined) throw new Error("No driver")
+      const start = driver.start.bind(driver)
+      driver.start = () => Promise.reject(error)
+      return () => (driver.start = start)
+    }
+
+    // The agent program is gone. The turn that starts later has its own.
+    const gone = await startChild(s, parent)
+    const restore = refuseStart(gone)
+    await sendNow(gone)
+    await waitFor(() => notices(gone) === 1, "the notice of the cut turn")
+    restore()
+    s.runner.changeSettings({ paused: true })
+    s.runner.changeSettings({ paused: false })
+    await waitFor(() => s.runner.caller(gone) !== null, "the message starts")
+    expect(notices(gone)).toBe(1)
+    await endTurn(s, gone)
+    await waitFor(() => notices(gone) === 2, "the notice of the next turn")
+
+    // The message starts, so the end of its turn sends the only notice.
+    const goes = await startChild(s, parent)
+    await sendNow(goes)
+    expect(notices(goes)).toBe(0)
+    await endTurn(s, goes)
+    await waitFor(() => notices(goes) === 1, "the notice of the child")
+
+    // The pause holds the message. It can still start, until the owner
+    // removes it, or until its start fails. A folder that lost its trust
+    // empties the queue.
+    const removed = await startChild(s, parent)
+    const fails = await startChild(s, parent)
+    const untrusted = await startChild(s, parent)
+    const starts = await startChild(s, parent)
+    refuseStart(fails)
+    refuseStart(
+      untrusted,
+      new StartRefused({ code: "no_trust", message: "No." }, stoppedResult),
+    )
+    s.runner.changeSettings({ paused: true })
+    for (const child of [removed, fails, untrusted, starts]) {
+      await sendNow(child)
+      expect(notices(child)).toBe(0)
+    }
+    await s.runner.command({
+      id: crypto.randomUUID(),
+      thread: removed,
+      type: "queue.remove",
+      queued: s.runner.state(removed)?.queued[0]?.id ?? "",
+    })
+    await waitFor(() => notices(removed) === 1, "the notice after the remove")
+    s.runner.changeSettings({ paused: false })
+    for (const child of [fails, untrusted]) {
+      await waitFor(() => notices(child) === 1, "the notice after the start")
+    }
+    await waitFor(() => s.runner.caller(starts) !== null, "the held message")
+    expect(notices(starts)).toBe(0)
+    await endTurn(s, starts)
+    await waitFor(() => notices(starts) === 1, "the notice of the held child")
+    for (const child of [goes, removed, fails, untrusted])
+      expect(notices(child)).toBe(1)
   })
 
   // Bug: a failed step opens the thread again with a new host, which lost
