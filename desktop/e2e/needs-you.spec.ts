@@ -1,7 +1,7 @@
 // The hidden Electron check of the "Needs you" filter and the tail streams
 // (desktop shell spec 5.10, issue 07), on the fake runner. Value score: 85.
-// The answer of an approval from a row is the main job of the app, and the
-// cap of the streams keeps the list stream and the commands alive: a sixth
+// The way from a row to its approval is the main job of the app, and the cap
+// of the streams keeps the list stream and the commands alive: a sixth
 // stream blocks them in a browser over HTTP/1.1, with no sign in the window.
 //
 // The fake runner logs each open and close of a thread stream. A tail
@@ -151,40 +151,9 @@ test("an open thread takes one place: 4 tail streams and its own", async () => {
     .toEqual(sorted([w0, ...waiting.slice(2, 5).map((t) => t.id)]))
 })
 
-test("a row answers a second approval and a second failure of its thread", async () => {
+test("a row retries a second failure of its thread", async () => {
   await start()
   await page.keyboard.press("ControlOrMeta+Shift+L")
-  const band = row(w0).locator('[data-slot="band-side"]')
-  const approve = band.getByRole("button", { name: "Approve" })
-  await expect(approve).toBeEnabled()
-  await expect(band.getByRole("button", { name: "Deny" })).toBeEnabled()
-  await approve.click()
-  await expect.poll(() => commands().length).toBe(1)
-  await expect(approve).toHaveCount(0)
-
-  // The thread asks again, in a new turn, with the same buttons.
-  const summary = runner.threads.find(({ id }) => id === w0)
-  if (summary === undefined) throw new Error("No thread w0.")
-  runner.append(w0, {
-    ...approvalLog(summary, "approval-again").at(-1),
-    type: "approval",
-    turnId: "t3",
-  })
-  runner.write({
-    ...summary,
-    state: "waiting",
-    needsYou: true,
-    seq: summary.seq + 1,
-    lastAt: Date.now(),
-  })
-  await expect(approve).toBeEnabled()
-  await expect(band.getByRole("button", { name: "Deny" })).toBeEnabled()
-  await expect(band.locator('[data-slot="owner-receipt"]')).toHaveCount(0)
-  await approve.click()
-  await expect
-    .poll(() => commands().map((c) => c.body.approval))
-    .toEqual(["approval-Waits 0", "approval-again"])
-
   // A retry that fails again: Retry is on for the new failure.
   const failedBand = row(failed.id).locator('[data-slot="band-side"]')
   const retry = failedBand.getByRole("button", { name: "Retry" })
@@ -198,15 +167,23 @@ test("a row answers a second approval and a second failure of its thread", async
   await expect(failedBand.locator('[data-slot="owner-receipt"]')).toHaveCount(0)
 })
 
-test("an approval answers once from the filter, and its row leaves it", async () => {
+// Bug: a list approved a command that it did not show. No row has Approve or
+// Deny, and Open leads to the card with the command.
+test("Open in the filter leads to the approval, and its row leaves after the answer", async () => {
   await start()
   await page.keyboard.press(FILTER_KEY)
   await expect(needsYou()).toHaveAttribute("aria-pressed", "true")
-  const approve = row(w0).getByRole("button", { name: "Approve" })
-  await expect(approve).toBeVisible()
-  await expect(row(w0).getByRole("button", { name: "Deny" })).toBeVisible()
+  await expect(row(w0)).toContainText("Wants to run pr.open")
+  const buttons = row(w0).locator('[data-slot="owner-actions"] button')
+  await expect(buttons).toHaveText(["Open"])
+  await buttons.click()
 
-  await approve.dblclick()
+  await expect(page).toHaveURL(`app://app/threads/${w0}`)
+  const card = page.locator('[data-slot="approval-card"]')
+  await expect(card).toBeInViewport()
+  expect(commands()).toEqual([])
+
+  await card.getByRole("button", { name: "Approve" }).click()
   await expect.poll(() => commands().length).toBe(1)
   expect(commands()[0]).toMatchObject({
     thread: w0,
@@ -216,12 +193,8 @@ test("an approval answers once from the filter, and its row leaves it", async ()
       answer: "approve",
     },
   })
-
-  // The thread runs again: its row leaves the filter, its stream closes.
+  // The thread runs again: its row leaves the filter.
   await expect(row(w0)).toHaveCount(0)
-  await expect.poll(() => runner.openStreams("tail").includes(w0)).toBe(false)
-  // Nothing more went: no second answer from the double click.
-  expect(commands()).toHaveLength(1)
 })
 
 test("a failed thread shows Retry in the filter, and a click retries once", async () => {
@@ -263,6 +236,6 @@ test("a runner with no tail read gets one read with no cursor for each tail", as
   expect(new Set(threads).size).toBe(threads.length)
   await page.keyboard.press(FILTER_KEY)
   await expect(
-    row(waits(2)).getByRole("button", { name: "Approve" }),
-  ).toBeVisible()
+    row(waits(2)).locator('[data-slot="owner-line"]'),
+  ).toHaveAttribute("data-case", "approval")
 })

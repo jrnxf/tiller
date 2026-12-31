@@ -362,7 +362,7 @@ The first case that holds wins:
 
 | Case | Session state | Who | Label | Text (round 12) | Actions |
 |---|---|---|---|---|---|
-| An approval card is open | `waiting` | you | Needs you | The `question` of the approval ("Approve the push and the pull request") | Approve, Deny |
+| An approval card is open | `waiting` | you | Needs you | The `question` of the approval ("Approve the push and the pull request") | Open |
 | A question card is open | `waiting` | you | Needs you | The short form of the question ("Answer: now, or tonight?") | One per choice |
 | The session waits, with no open card | `waiting` | you | Needs you | "Waits for you" | Open |
 | A cut turn waits | `idle`, or `failed` | you | Needs you | The line of the cut turn (section 5.9) | Open |
@@ -411,7 +411,7 @@ The first case that holds wins:
 
 "The turn failed" is the rule of the main table: the state `failed`, or a failed last `result` in the summary. A cut turn that waits never counts as failed (the rule above), and its row comes first. So no row shows "The run failed" or Retry for a cut turn.
 
-A row with no stream can show "Needs you", "Failed", "Agent working" and "Done". It cannot show "Agent fixing", the pull request cases or the answers of a card in place. It shows "Stopped" only when the summary carries both fields above. A summary holds no last `result` today. Until it does, a row with no stream shows a cut turn that waits as "Done", and leaves it out of "Needs you". The state `failed` does not close that gap: a cut turn that waits did not fail. A row that must answer a card in place reads the stream of that thread (section 5.12).
+A row with no stream can show "Needs you", "Failed", "Agent working" and "Done". It cannot show "Agent fixing", the pull request cases or the answers of a card in place. It shows "Stopped" only when the summary carries both fields above. A summary holds no last `result` today. Until it does, a row with no stream shows a cut turn that waits as "Done", and leaves it out of "Needs you". The state `failed` does not close that gap: a cut turn that waits did not fail. A row that shows the text or the choices of a card reads the stream of that thread (section 5.12).
 
 The color: the attention color for `you`, a spinner for `agent` and `ci`, a check mark for `ready`, none for `none`. Rule 5 holds: the rows of the shell read the same function.
 
@@ -483,7 +483,7 @@ The phone is the web UI at phone width (rule 7). This section holds the phone sc
 
 **The home list.** One header row: "Threads", search, and more. Then the groups, in this order. Each thread is in one group only: the list checks the groups in this order, and the first group that holds the thread takes it.
 
-1. **Needs you**, with a count. One card for each thread that counts as "needs you" (section 5.8). The card: its kind ("Approval", "Question", "Check failed", "Failed" or "Waits") with its mark, the agent (when the gap of the agent closes, section 5.14) and the repository label (section 5.2), the age, then the title or the question, then the actions in place: "Approve" and "Open" for an approval, one button for each choice of a question, "Ask to fix #33" and "Open" for a failed check, "Retry" and "Open" for a failed run with no failed check, "Open" for a thread that waits with no open card. The answers in place need the open card, which a summary does not hold. So the home list reads the tail streams of the shared core of the desktop shell: `tail=0`, at most 5 thread streams for each source with the stream of the open thread counted, for the threads in the state `waiting` ([desktop shell spec](../desktop-shell/spec.md), section 5.10, and its issue 07). This spec does not copy that rule.
+1. **Needs you**, with a count. One card for each thread that counts as "needs you" (section 5.8). The card: its kind ("Approval", "Question", "Check failed", "Failed" or "Waits") with its mark, the agent (when the gap of the agent closes, section 5.14) and the repository label (section 5.2), the age, then the title or the question, then the actions in place: "Open" for an approval (its card in the thread shows the whole command), one button for each choice of a question, "Ask to fix #33" and "Open" for a failed check, "Retry" and "Open" for a failed run with no failed check, "Open" for a thread that waits with no open card. The kind and the choices need the open card, which a summary does not hold. So the home list reads the tail streams of the shared core of the desktop shell: `tail=0`, at most 5 thread streams for each source with the stream of the open thread counted, for the threads in the state `waiting` ([desktop shell spec](../desktop-shell/spec.md), section 5.10, and its issue 07). This spec does not copy that rule.
 2. **The other active threads**, with no label. One row for each.
 3. **Working**, **Snoozed** and **Settled**, each with a count. The [thread sections](../thread-sections/spec.md) spec gives the rule (section 4.3) and the order (section 4.10). "Settled" shows 10 rows, then "Show more".
 
@@ -763,7 +763,7 @@ Issue 01 does not wait on the server of the runner (runner question 7.2). Its fa
 2. A browser test sends a message, queues a second one while the turn runs, removes it, and cancels the turn. Each action sends the right command, and the screen changes only when the stream answers.
 3. A browser test answers an approval card in place. The card becomes a system line after `approval.update`.
 4. `ownerOf` gives each case of section 5.8, in its order, in a unit test.
-5. A browser test at 390px wide answers an approval card in place on the phone home list. The card leaves "Needs you" after `approval.update`.
+5. A browser test at 390px wide opens an approval from the phone home list and answers it in the thread. The card leaves "Needs you" after `approval.update`.
 6. Each browser test has a score of 60 or more in its pull request, as `docs/testing.md` asks.
 7. Each part of section 5.14 that is on the wire reads its data from the fake source, not from a constant.
 8. No "Loading..." text shows. No part moves when its data comes.
