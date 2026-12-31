@@ -1,6 +1,6 @@
 # The detail pass
 
-Status: part 1 built. Of part 2, the small faults of the list, the header and the shared parts are built (PR 1259), points 1 to 5, 7 and 18 (PR 1263), and the open note of a file that leaves the review (PR 1264). A rename keeps the line of the reader, with an open note (point 20) and without one (point 25). Points 6, 19, 21 to 24 and 26 to 28 stay. [Issue 12](12-review-drawer.md) did the frame, its motion, its focus and its letter keys. See "What is left".
+Status: part 1 built. Of part 2, the small faults of the list, the header and the shared parts are built (PR 1259), points 1 to 5, 7 and 18 (PR 1263), and the open note of a file that leaves the review (PR 1264). A rename keeps the line of the reader, with an open note (point 20) and without one (point 25). Points 6, 19, 21 to 24 and 26 to 29 stay. [Issue 12](12-review-drawer.md) did the frame, its motion, its focus and its letter keys. See "What is left".
 
 Wave 5. Spec: [the review screen](../spec.md), sections 3.10, 3.11 and 7. Depends on: issues 05 to 09.
 
@@ -120,6 +120,10 @@ From the last review of PR 1293. A fourth point is fixed: a new file no longer t
 26. When the late answer of a renamed file gets no new list, its old rows stay with no message (`isLate` in `web/src/api/review.ts`). On a review that just opened, a skeleton stays, and "Viewed" can be pressed. It is not a small fix: the row needs a time after which it asks again or says why it waits.
 27. When the search for renames takes over 250ms (`LIST_LIMIT_MS` in `runner/thread/renames.ts`), the list names no pair. The line then moves 58.5px in the split view with no wrap. Before PR 1293 it moved 3,338px. A higher limit makes each list slower, so it needs a measure of large folders first.
 28. A swap of two files, and a delete of the old file while the owner reads the copy, still move the line. A slow swap: 41.5px at 1440px, 42px at 390px and 100px in the split view. The copy: about 41px, 82.5px at 390px with no wrap, and 100px in the split view.
+
+From the review of PR 1321:
+
+29. With 10,000 lines, a drag of the edge of the drawer still costs 47 to 54ms of style work in each step. A trace shows about 13 small passes of about 3ms in each step. They come from the code that holds the line at the top and sets the size of the blocks out of view (`use-review-scroll.ts`, `use-skip-out-of-view.ts`): it reads and writes in turn. A change there can break the hold of the line in WebKit, so it needs a piece of work of its own.
 
 ## Why
 

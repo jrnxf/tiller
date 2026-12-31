@@ -75,7 +75,7 @@ The counts that the picks use:
 - The review is a child route of the thread route: `/threads/$threadId/review`, with the search fields `changes` (`uncommitted` or `branch`) and `file` (a path of the list). It keeps `machine` from the thread route. The thread page stays mounted and draws the review in a slot, as it draws the family views, so the stream, the draft files and the outgoing messages stay. A route gives Back and Forward, a link that opens at a file, and the push stack of the phone, with no code of its own for them.
 - **On a wide window it is a drawer at the right side of the app, beside the chat** ([issue 12](issues/12-review-drawer.md)). The thread panel gives it its place, and comes back when it closes. The sidebar keeps its state.
 - A button in the head of the drawer grows it over the whole app: the sidebar and the chat move out of view at the left. The same button takes it back. The address does not say which of the two shows, so a link and Forward open the drawer beside the chat.
-- The drawer is 720px wide at the start. It is never under 480px, and the chat keeps at least 400px. A drag of its edge changes the width, and the browser keeps it. A double click on the edge gives 720px back.
+- The drawer is 720px wide at the start. It is never under 480px, and the chat keeps at least 400px. A drag of its edge changes the width, and the browser keeps it. A double click on the edge gives 720px back, and one click changes nothing.
 - Where the chat and the drawer do not fit (the room beside the sidebar is under 880px), the review opens over the whole app and has no button to take it back.
 - On a phone it covers the screen (section 3.9).
 - **Entries:**

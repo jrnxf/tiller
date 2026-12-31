@@ -23,6 +23,7 @@ Each pick can be undone.
 |---|---|---|
 | 720px at the start, 480px at least, and the chat keeps 400px | A share of the window | The widths of the trial that the owner used |
 | The room is the measured width beside the sidebar. With 880px or more, the drawer stands beside the chat | The window less 120px, as in the trial. It covered most of the chat with no way to reach it | 880px is the least chat and the least drawer |
+| A press on the edge with no drag changes nothing. A kept width under 480px or over the room is never used as it is: the drawer takes the nearest width that fits, and 0 gives 720px | To keep each width that the edge reports | A press gave a width of 0, and the review was gone |
 | With less room, the review opens over the whole app, has no expand button, and Escape closes it. With the sidebar at 256px that is a window under 1136px. With the sidebar hidden it is a window under 880px | To hide the sidebar for the owner. A drawer under 480px | A sidebar that goes by itself is a surprise. Under 480px a line of code wraps in most rows |
 | The rail, the split view and the wrap follow the width of the drawer. At 720px the rail is closed and the rows are unified | The width of the window | The rules of the spec are about the room for the code |
 | The thread panel gives its place to the drawer, stays mounted, and comes back at close | Three columns beside the sidebar | At 1440px the chat would have under 200px |
@@ -48,6 +49,9 @@ Each pick can be undone.
 | Escape in the chat does not touch the drawer | Escape closes it from each place | The owner presses Escape in the chat to stop the agent |
 | Beside the chat the review has no dock. Over the app it has one, with the same composer | A dock in both. A second composer | A message has one field at each time. Words, files and notes go with it |
 | When the owner writes in the chat and grows the review, the dock opens with the caret in the same words | The dock stays folded | The next letter goes to the message |
+| A press of the pointer on the button that grows the review leaves the focus where it is. Tab and Enter on the button work as on each button | The button takes the focus | The next letters of a message went to the keys of the review: `v` marked a file, `n` opened a new thread |
+| The field of an open note is a part of the review, also for the focus and for `mod+shift+e`. An empty note stays open at a press on the button | Each open layer stops the command. An empty note closes, as at each press outside it | The owner makes the review larger to see more code for the note |
+| While the review has the keys, the "Approve" button of the chat hides its key and keeps the room of it | To show a key that does nothing. To take the key out, which makes the button smaller | A hint must be true, and a button must not move |
 | When a review opens over the app from the message field, the focus goes to the diffs | The dock opens over the code | The owner asked for the diffs |
 
 ### Motion and place
@@ -74,7 +78,15 @@ Production build with the fake data, headless Chromium with no GPU, 1440×900, o
 
 - With a diff of a normal size, the first frame of the move comes 77 to 142ms after the press.
 - The wait before the move is the layout of the new width. In a trace of the 10,000 lines, the styles take 64 to 97ms and the layout takes 6 to 30ms.
-- A drag of the edge with the 10,000 lines gives each new width to the page. The slow frames take about 125ms (95th percentile), and the longest one 242ms.
+- A drag of the edge gives each new width to the page. The width is a property that does not inherit, on the few boxes that use it, so a step does not style the whole page. Before, it was a variable on the root. 100 steps of 4px, one or two runs each:
+
+| | Style work in each step, before | After | Frames, 95th percentile, before | After | Longest frame, before | After |
+|---|---|---|---|---|---|---|
+| A diff of a normal size | 29ms | 3ms | 37 to 40ms | 17ms | 53 to 59ms | 17 to 20ms |
+| 200 files | 87ms | 6ms | 133ms | 22ms | 234ms | 34ms |
+| 10,000 lines, in the middle | 96ms | 47 to 54ms | 111 to 121ms | 41 to 47ms | 181 to 252ms | 64 to 132ms |
+
+- What is left at 10,000 lines is point 29 of [issue 10](10-detail-pass.md).
 - The line at the top of the 10,000 lines keeps its place to the pixel through six steps of expand and collapse, with and without wrap, in Chromium and in WebKit on Linux. In a drag of the edge by 200px and back it is at most 0.5px away in Chromium. In WebKit one step in some runs is 13px away, and the next one is right.
 - An open note keeps its words, its caret and its place.
 
@@ -92,12 +104,13 @@ The owner reads the diff and the answer of the agent side by side, and has the w
 
 ## Tests
 
-One browser test changed, none is new. `e2e/review-notes.spec.ts` catches "the words that I write to the agent are lost when I make the review larger, or a message has two fields" (score 74). The motion, the widths and the line at the top were measured by hand.
+One browser test changed, none is new. `e2e/review-notes.spec.ts` catches "the words that I write to the agent are lost when I make the review larger, or a message has two fields" (score 74). It presses the button with the pointer in the middle of a message, because a press can take the focus and a key cannot. The motion, the widths and the line at the top were measured by hand.
 
 ## Files
 
 - `web/src/lib/review-drawer.ts`: the state of the drawer, its width, its moves, and which part takes a key.
 - `web/src/components/review/drawer.tsx`: the drawer, its two buttons and its edge.
+- `web/src/components/review/drawer-sized.tsx`: a box that has the width of the drawer.
 - `web/src/components/review/keep-chat.tsx`: the place in the chat.
 - `web/src/components/review/use-review-scroll.ts`: the line that stays (`holdShape`).
 - `web/src/components/shell.tsx`: the room, the host of the drawer, and the commands.
