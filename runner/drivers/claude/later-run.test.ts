@@ -102,6 +102,8 @@ describe("the deny rules of the places that run code later", () => {
   test("a thread cannot write the git and gh config that a link in their folder names", () => {
     // Bug: `~/.config/gh/config.yml` or `~/.config/git/config` links into a
     // dotfiles checkout, and a thread in that checkout writes the target.
+    // The glob character in the name of a `gh` folder must not refuse the
+    // start of the driver.
     const home = realpathSync(mkdtempSync(join(tmpdir(), "later-run-")))
     try {
       const dotfiles = join(home, "dotfiles")
@@ -109,7 +111,7 @@ describe("the deny rules of the places that run code later", () => {
       const links = [
         [join(home, ".config", "git"), "config"],
         [join(home, ".config", "gh"), "config.yml"],
-        [join(home, "work-gh"), "hosts.yml"],
+        [join(home, "work-g[h]"), "hosts.yml"],
       ] as const
       for (const [folder, name] of links) {
         mkdirSync(folder, { recursive: true })
@@ -117,7 +119,9 @@ describe("the deny rules of the places that run code later", () => {
         symlinkSync(join(dotfiles, name), join(folder, name))
       }
 
-      const rules = denyLaterRun(home, { GH_CONFIG_DIR: join(home, "work-gh") })
+      const rules = denyLaterRun(home, {
+        GH_CONFIG_DIR: join(home, "work-g[h]"),
+      })
 
       expect(
         uncovered(

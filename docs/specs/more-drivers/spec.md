@@ -9,7 +9,7 @@ Everything runs on one Mac, through the runner. This spec needs no hub and no si
 
 ## 1. Objective
 
-Decision [0013](../../decisions/0013-product-scope.md), item 1, says: "Claude and Codex are full drivers. One generic ACP driver covers the others." Each driver runs the provider's own CLI with the sign-in that the CLI holds. The app never reads a token.
+Decision [0013](../../decisions/0013-product-scope.md), item 1, says: "Claude and Codex are full drivers. One generic ACP driver covers the others." Each driver runs the provider's own CLI with the sign-in that the CLI holds. The app never reads the token of a provider.
 
 The spec is a success when all of these are true:
 
@@ -149,7 +149,7 @@ The spec checked T3 Code, Zed, Orca, Claude Code and Codex CLI. "T3 Code source"
 
 ## 4. Rules
 
-1. A driver runs the provider's own CLI with the sign-in that the CLI holds. The app and the runner never read a token, and never start a sign-in. A driver that finds no sign-in fails the turn with a line that names the command to run (for example "Run `codex login` in a terminal.").
+1. A driver runs the provider's own CLI with the sign-in that the CLI holds. The app and the runner never read the token of a provider, and never start a sign-in. A driver that finds no sign-in fails the turn with a line that names the command to run (for example "Run `codex login` in a terminal.").
 2. A thread runs in the provider's own modes (runner rule 5). The runner adds no rules of its own.
 3. Each driver passes `driverContract`. A rule of the contract that a provider cannot keep is a change to the contract in this spec, with its reason (section 5.6).
 4. A driver reads the output of its provider with loose schemas. It skips an item it does not know, and it logs the skip one time per kind for each process.

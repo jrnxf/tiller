@@ -277,11 +277,13 @@ export function denyLaterRun(home = homedir(), env: Env = process.env) {
       join(folder, "hosts.yml"),
     ]),
   ]
-  files.push(...linkable.filter((path) => existsSync(path)))
 
   for (const path of [...files, ...folders].map((path) => resolvePath(path))) {
     if (globAbove(path)) throw new LaterRunPathRefused(path)
   }
+  // After the check: the rule of the folder already holds these paths, so a
+  // glob character in the name of the folder is no reason to refuse them.
+  files.push(...linkable.filter((path) => existsSync(path)))
   return unique([
     ...rulesOf(files, folders),
     ...ANY_DEPTH.map((pattern) => `Edit(//${pattern})`),
