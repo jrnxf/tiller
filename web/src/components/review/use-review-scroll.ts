@@ -73,6 +73,7 @@ export function useReviewScroll({
   scroller,
   order,
   moved,
+  at: pathNow,
   noted,
   filtered,
   layout,
@@ -84,6 +85,8 @@ export function useReviewScroll({
   order: readonly ChangedFile[]
   /** The new path of each old path that has no box now. */
   moved: ReadonlyMap<string, string>
+  /** The path that stands for a path now, also after a second rename. */
+  at: (path: string) => string
   /** The note of the open field, or null. */
   noted: () => OpenNote | null
   /** The rail has a filter. */
@@ -190,19 +193,10 @@ export function useReviewScroll({
     }
   }, [order, moved, filtered, shown, scroller, look])
 
-  /** The room under the last file that a `hold` made, until the next jump. */
-  const endRoom = React.useRef(0)
-  const dropRoom = React.useCallback(() => {
-    if (endRoom.current === 0) return
-    endRoom.current = 0
-    scroller?.style.removeProperty("--end-room")
-  }, [scroller])
-
   const jump = React.useCallback(
     (path: string) => {
       const box = boxes.current.get(path)
       if (scroller === null || box === undefined) return false
-      dropRoom()
       pin.current = path
       goal.current = path
       home.current = null
@@ -212,18 +206,17 @@ export function useReviewScroll({
       landed()
       return true
     },
-    [scroller, look, landed, dropRoom],
+    [scroller, look, landed],
   )
 
   const toStart = React.useCallback(() => {
     if (scroller === null) return
     pin.current = null
     home.current = null
-    dropRoom()
     moveTo(scroller, 0)
     look()
     landed()
-  }, [scroller, look, landed, dropRoom])
+  }, [scroller, look, landed])
 
   React.useEffect(() => {
     if (scroller === null) return
@@ -348,10 +341,10 @@ export function useReviewScroll({
       const note = noted()
       const goes =
         note?.file === path
-          ? (moved.get(note.on.file) ?? note.on.file)
+          ? pathNow(note.on.file)
           : sticks
             ? path
-            : (moved.get(path) ?? path)
+            : pathNow(path)
       const follows =
         goes !== path && after.order.some((one) => one.path === goes)
       const goesSpot = follows ? spotIn(goes, line) : null
@@ -382,16 +375,7 @@ export function useReviewScroll({
               : now.getBoundingClientRect().top - top
         const old = scroller.scrollTop
         if (Math.abs(far) >= 0.5) moveTo(scroller, old + far)
-        let left = far - (scroller.scrollTop - old)
-        // The page ends there: the last file takes the height of the view, so
-        // new lines in a short one make the page no longer. With no line to
-        // hold, the page is shorter now, and its end is the right place.
-        if (left >= 1 && line !== null) {
-          endRoom.current += Math.ceil(left)
-          scroller.style.setProperty("--end-room", `${endRoom.current}px`)
-          moveTo(scroller, old + far)
-          left = far - (scroller.scrollTop - old)
-        }
+        const left = far - (scroller.scrollTop - old)
         rest.current = {
           top: scroller.scrollTop,
           px: Math.abs(left) < 1 ? left : 0,
@@ -439,7 +423,7 @@ export function useReviewScroll({
         const end = scroller.getBoundingClientRect().bottom
         if (row === undefined || from === null || from < edge || from >= end)
           return null
-        const goes = moved.get(note.on.file) ?? note.on.file
+        const goes = pathNow(note.on.file)
         const file = after.order.some((one) => one.path === goes)
           ? goes
           : note.file
@@ -459,7 +443,7 @@ export function useReviewScroll({
         }
       }
     },
-    [scroller, look, sticks, moved, noted],
+    [scroller, look, sticks, moved, pathNow, noted],
   )
 
   const place = React.useCallback((path: string, box: HTMLElement | null) => {

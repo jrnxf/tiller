@@ -1081,7 +1081,7 @@
   container-type: size;
 }
 [data-slot="review-file"][data-last] {
-  min-height: calc(100cqh - 6rem + var(--end-room, 0px));
+  min-height: calc(100cqh - 6rem);
 }
 
 /* The motion of the review (review screen spec 3.10). `data-slides` is on
