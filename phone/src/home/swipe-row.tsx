@@ -15,6 +15,7 @@ import {
   type ReactNode,
 } from "react"
 import { StyleSheet, useWindowDimensions, View } from "react-native"
+import { GestureDetector, useManualGesture } from "react-native-gesture-handler"
 import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from "react-native-gesture-handler/ReanimatedSwipeable"
@@ -194,6 +195,39 @@ function Swipe({
       : { opacity: 1, transform: [{ translateX: -width * swept.value }] },
   )
 
+  /**
+   * The library ends a swipe the same way when the system takes the touch. A
+   * long swipe acts only after both are here: its end, and the last finger that
+   * went up. The two can come in either order.
+   */
+  const isLifted = useRef(false)
+  const waiting = useRef<SwipeAction>(undefined)
+  const actWhenLifted = () => {
+    const action = waiting.current
+    if (action === undefined || !isLifted.current) return
+    waiting.current = undefined
+    act(action)
+  }
+  const touch = useManualGesture({
+    runOnJS: true,
+    onTouchesDown: () => {
+      isLifted.current = false
+      waiting.current = undefined
+    },
+    onTouchesUp: (event) => {
+      if (event.numberOfTouches > 0) return
+      isLifted.current = true
+      actWhenLifted()
+    },
+    onTouchesCancel: () => {
+      isLifted.current = false
+      isFull.current = false
+      if (waiting.current === undefined) return
+      waiting.current = undefined
+      row.current?.close()
+    },
+  })
+
   const setFull = (isNow: boolean) => {
     if (isFull.current === isNow) return
     isFull.current = isNow
@@ -201,56 +235,60 @@ function Swipe({
   }
 
   return (
-    <Animated.View style={away}>
-      <ReanimatedSwipeable
-        ref={row}
-        enabled={actions.length > 0}
-        friction={1}
-        overshootFriction={canAct ? 1 : 8}
-        rightThreshold={panelWidth(actions.length) / 2}
-        dragOffsetFromRight={-12}
-        animationOptions={{ duration: 350, dampingRatio: 1 }}
-        containerStyle={styles.container}
-        onSwipeableOpenStartDrag={() => {
-          hold()
-          onMove()
-        }}
-        onSwipeableCloseStartDrag={hold}
-        onSwipeableWillOpen={() => {
-          release()
-          if (isFull.current && last !== undefined) {
+    <GestureDetector gesture={touch}>
+      <Animated.View style={away}>
+        <ReanimatedSwipeable
+          ref={row}
+          simultaneousWith={touch}
+          enabled={actions.length > 0}
+          friction={1}
+          overshootFriction={canAct ? 1 : 8}
+          rightThreshold={panelWidth(actions.length) / 2}
+          dragOffsetFromRight={-12}
+          animationOptions={{ duration: 350, dampingRatio: 1 }}
+          containerStyle={styles.container}
+          onSwipeableOpenStartDrag={() => {
+            hold()
+            onMove()
+          }}
+          onSwipeableCloseStartDrag={hold}
+          onSwipeableWillOpen={() => {
+            release()
+            if (isFull.current && last !== undefined) {
+              isFull.current = false
+              waiting.current = last
+              actWhenLifted()
+              return
+            }
+            if (isOpen.current) return
+            isOpen.current = true
+            setReach(true)
+            stage.swiped(() => {
+              if (isOpen.current) row.current?.close()
+            })
+          }}
+          onSwipeableWillClose={() => {
+            release()
+            isOpen.current = false
             isFull.current = false
-            act(last)
-            return
-          }
-          if (isOpen.current) return
-          isOpen.current = true
-          setReach(true)
-          stage.swiped(() => {
-            if (isOpen.current) row.current?.close()
-          })
-        }}
-        onSwipeableWillClose={() => {
-          release()
-          isOpen.current = false
-          isFull.current = false
-          setReach(false)
-        }}
-        renderRightActions={(_progress, shift) => (
-          <Actions
-            actions={actions}
-            isHidden={!canReach}
-            shift={shift}
-            fullAt={canAct ? width * FULL : null}
-            onFull={setFull}
-            isShort={isShort}
-            onRun={act}
-          />
-        )}
-      >
-        {children}
-      </ReanimatedSwipeable>
-    </Animated.View>
+            setReach(false)
+          }}
+          renderRightActions={(_progress, shift) => (
+            <Actions
+              actions={actions}
+              isHidden={!canReach}
+              shift={shift}
+              fullAt={canAct ? width * FULL : null}
+              onFull={setFull}
+              isShort={isShort}
+              onRun={act}
+            />
+          )}
+        >
+          {children}
+        </ReanimatedSwipeable>
+      </Animated.View>
+    </GestureDetector>
   )
 }
 
