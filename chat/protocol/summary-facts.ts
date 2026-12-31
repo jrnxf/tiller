@@ -52,6 +52,8 @@ import type {
   StepEndEvent,
   StepStartEvent,
   ToolInputEvent,
+  ToolResultEvent,
+  ToolStartEvent,
 } from "./events"
 import type { ThreadStartEvent } from "./schema"
 import type { UserMessageEvent } from "./session"
@@ -127,6 +129,9 @@ type Segment = { fold: TurnFold; more: TurnMore }
  */
 type Ask = { latest: LatestEvent; asked: string | null }
 
+/** A call that has not ended. `began`: its `tool.start` came. */
+type OpenCall = { latest: LatestEvent; began: boolean }
+
 /** The state of the fold of one log. `summaryFacts` changes it in place. */
 export type SummaryFold = {
   facts: SummaryFacts
@@ -138,6 +143,8 @@ export type SummaryFold = {
   tools: Map<string, string>
   /** Each approval card and question card with no answer yet, by its id. */
   asks: Map<string, Ask>
+  /** Each call of the turn that has not ended, by its step. */
+  calls: Map<number, OpenCall>
   /** The events after the last `result`, in any turn or none. */
   segment: Segment
   /**
@@ -171,6 +178,7 @@ export function emptySummaryFold(): SummaryFold {
     more: new Map(),
     tools: new Map(),
     asks: new Map(),
+    calls: new Map(),
     segment: { fold: EMPTY_TURN_FOLD, more: { resultAt: null } },
     looseEnd: null,
     reply: null,
@@ -558,6 +566,53 @@ function askOf(
     : { ...ask.latest, kind: "answer", state, asked: ask.asked }
 }
 
+/**
+ * The latest event of the calls that have not ended, or `latest` when they
+ * decide nothing. An agent can write several calls in one message and run
+ * them in turn: the row names the newest call that runs, as the live row of
+ * the thread does, and not one that waits behind it. An agent with no
+ * `tool.start` names each call at its input.
+ */
+function callsOf(
+  { calls }: SummaryFold,
+  event: Entry["event"],
+  latest: LatestEvent | null,
+): LatestEvent | null {
+  const running = () =>
+    [...calls.values()].findLast(({ began }) => began)?.latest
+  switch (event.type) {
+    case "tool.input":
+      if (latest === null) return null
+      calls.set((event as ToolInputEvent).step, { latest, began: false })
+      return running() ?? latest
+    case "tool.start": {
+      const call = calls.get((event as ToolStartEvent).step)
+      if (call === undefined) return latest
+      call.began = true
+      return running() ?? latest
+    }
+    case "tool.result": {
+      const { step } = event as ToolResultEvent
+      if (step !== null) calls.delete(step)
+      const other = running()
+      // An Agent call runs as long as its subagent works. The row keeps the
+      // last call of the subagent between two of them.
+      return other?.kind === "tool" && other.tool === "Agent"
+        ? latest
+        : (other ?? latest)
+    }
+    case "step.end":
+      calls.delete((event as StepEndEvent).step)
+      return latest
+    case "result":
+    case "run.start":
+      calls.clear()
+      return latest
+    default:
+      return latest
+  }
+}
+
 function noteMore(more: TurnMore, entry: Entry) {
   const { event } = entry
   if (event.type === "result") more.resultAt = entry.at
@@ -805,7 +860,11 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
     fold.segment = { fold: EMPTY_TURN_FOLD, more: { resultAt: null } }
   }
   noteSpent(fold.spent, event)
-  const own = replyOf(fold, turn, latestOf(event, fold.folder))
+  const own = callsOf(
+    fold,
+    event,
+    replyOf(fold, turn, latestOf(event, fold.folder)),
+  )
   const latest = askOf(fold, event, own) ?? own
   const { usd, steps } = fold.spent
   const spent =

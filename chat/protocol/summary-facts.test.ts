@@ -209,3 +209,40 @@ test("the list holds the newest subagents, and the total counts each one", () =>
   expect(subagents?.list).toHaveLength(SUBAGENTS_MAX)
   expect(subagents?.list[0]?.id).toBe("call-1")
 })
+
+// Bug: Claude wrote two commands in one message and ran the first one. The
+// row of the list named the second one, which only waited.
+test("the row names the command that runs, not the one that waits", () => {
+  const input = (step: number, command: string): Entry["event"] => ({
+    type: "tool.input",
+    step,
+    toolName: "Bash",
+    toolUseId: `call-${step}`,
+    input: { command },
+  })
+  const start = (step: number): Entry["event"] => ({
+    type: "tool.start",
+    step,
+    toolUseId: `call-${step}`,
+  })
+  const result = (step: number): Entry["event"] => ({
+    type: "tool.result",
+    step,
+    toolUseId: `call-${step}`,
+    isError: false,
+    output: "",
+  })
+  const named = (events: Entry["event"][]) => {
+    const { latestEvent } = summaryFactsOf(turnOf(events))
+    return latestEvent?.kind === "tool" ? latestEvent.arg : null
+  }
+  const both = [input(1, "make shop"), start(1), input(2, "make links")]
+  expect(named(both)).toBe("make shop")
+  expect(named([...both, result(1), start(2)])).toBe("make links")
+  // Both run, and the newer one ends first.
+  expect(named([...both, start(2), result(2)])).toBe("make shop")
+  // An agent with no `tool.start` names each call at its input.
+  expect(named([input(1, "make shop"), input(2, "make links")])).toBe(
+    "make links",
+  )
+})

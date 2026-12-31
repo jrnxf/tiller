@@ -234,9 +234,11 @@ export function createEventMapper(options: {
   // not in it: its `claude` ended, so its subagent is gone until a frame
   // names it again.
   const liveAgents = new Set<string>()
-  // The Agent call of each subagent, by its task id. A message to a subagent
-  // that ended starts it again: its task then names the call of the message,
-  // but its steps still name the Agent call.
+  // The call that each subagent hangs under, by its task id. A message to a
+  // subagent that ended starts it again: its task then names the call of the
+  // message, but its steps still name the Agent call. In the same turn they
+  // stay under the Agent call. In a later turn they go under the message, as
+  // this mapper has no Agent call.
   const agentCalls = new Map<string, string>()
   // The Agent call of each call of a subagent, open or ended, so a call of
   // a nested subagent finds the background Agent call above it.
@@ -805,11 +807,20 @@ export function createEventMapper(options: {
     // and results map to steps with that id (M4 8, E6). Its other frames,
     // as the prompt of the subagent, map to nothing. A frame whose parent is
     // no tool call of this run maps to nothing too, so each step of a
-    // subagent hangs under a step that exists.
+    // subagent hangs under a step that exists. The exception is a subagent of
+    // an earlier turn that a message started again: its steps go under that
+    // message. Its frames carry its task id as `agent_id`, which the types of
+    // the SDK leave out (measured on claude 2.1.353).
     if ("parent_tool_use_id" in message && message.parent_tool_use_id) {
-      if (!seen.has(message.parent_tool_use_id)) return out
+      const agent = field(message, "agent_id")
+      const parent = seen.has(message.parent_tool_use_id)
+        ? message.parent_tool_use_id
+        : typeof agent === "string"
+          ? agentCalls.get(agent)
+          : undefined
+      if (parent === undefined) return out
       if (message.type === "assistant") {
-        onSubagentAssistant(message, message.parent_tool_use_id)
+        onSubagentAssistant(message, parent)
       } else if (message.type === "user") {
         onUser(message)
       }
