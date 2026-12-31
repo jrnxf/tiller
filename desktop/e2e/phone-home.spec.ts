@@ -118,8 +118,13 @@ test("a phone card opens its approval, and leaves Needs you after the answer", a
   await expect(approval).toBeInViewport()
   expect(commands()).toEqual([])
 
-  await approval.getByRole("button", { name: "Approve" }).click()
-  await expect.poll(() => commands().length).toBe(1)
+  // The card takes a click once it stood for half a second.
+  await expect(async () => {
+    await approval
+      .getByRole("button", { name: "Approve" })
+      .click({ timeout: 1000 })
+    await expect.poll(() => commands().length, { timeout: 1000 }).toBe(1)
+  }).toPass()
   expect(commands()[0]).toMatchObject({
     thread: first.id,
     body: {

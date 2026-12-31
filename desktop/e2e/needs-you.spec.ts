@@ -183,8 +183,11 @@ test("Open in the filter leads to the approval, and its row leaves after the ans
   await expect(card).toBeInViewport()
   expect(commands()).toEqual([])
 
-  await card.getByRole("button", { name: "Approve" }).click()
-  await expect.poll(() => commands().length).toBe(1)
+  // The card takes a click once it stood for half a second.
+  await expect(async () => {
+    await card.getByRole("button", { name: "Approve" }).click({ timeout: 1000 })
+    await expect.poll(() => commands().length, { timeout: 1000 }).toBe(1)
+  }).toPass()
   expect(commands()[0]).toMatchObject({
     thread: w0,
     body: {
