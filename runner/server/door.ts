@@ -1112,15 +1112,9 @@ export function openDoor(options: DoorOptions): RunnerDoor {
       options.tailscale,
     )
     if (refused !== null) return { door: view(), tailscale, problem: refused }
-    return serial(async () => {
+    const served = await serial(async (): Promise<DoorServe | null> => {
       const { port, origin } = settings
-      if (stopped || port !== asked.port) {
-        return {
-          door: view(),
-          tailscale,
-          problem: because("The local port changed meanwhile. Try again."),
-        }
-      }
+      if (stopped || port !== asked.port) return null
       // An address that the owner gave stays, such as one of their own proxy.
       const door =
         origin === null || origin === tailscale.origin
@@ -1128,6 +1122,15 @@ export function openDoor(options: DoorOptions): RunnerDoor {
           : view()
       return { door, tailscale, problem: null }
     })
+    if (served !== null) return served
+    // The rule leads to a port that the door left, where another program can
+    // listen now.
+    const undone = await stopServing(asked, options.tailscale)
+    return {
+      door: view(),
+      tailscale: undone.tailscale,
+      problem: because("The local port changed meanwhile. Try again."),
+    }
   }
 
   async function stopTailscale(): Promise<DoorServe> {

@@ -7,8 +7,9 @@
 // Tailscale can serve other things of the owner on the same machine. So a rule
 // that is not of the door stays as it is:
 //
-// - A new rule goes on an HTTPS port with no rule. The one exception is a rule
-//   of the door itself, which still names a port that the door had before.
+// - A new rule goes on an HTTPS port with no rule, where no server answers. The
+//   one exception is a rule of the door itself, which still names a port that
+//   the door had before.
 // - The runner removes a rule only after a new read that shows that it still
 //   leads to the door, and only its path `/`.
 // - The exit code of the command proves nothing. Only a new read does.
@@ -187,6 +188,8 @@ const offArgs = (https: number) => [
 async function look(
   { port, origin, oldPorts }: TailscaleDoor,
   command: TailscaleCommand | null,
+  /** The HTTPS ports where a server answers that Tailscale does not know. */
+  taken: readonly number[] = [],
 ): Promise<Look> {
   if (command === null) return nothing("missing")
   const status = statusSchema.safeParse(
@@ -250,8 +253,10 @@ async function look(
   const stored = PORTS.filter((https) => originOf(https) === origin)
   const free =
     stale?.https ??
-    [...stored, ...PORTS].find((https) =>
-      parts.every(({ TCP }) => TCP?.[String(https)] === undefined),
+    [...stored, ...PORTS].find(
+      (https) =>
+        !taken.includes(https) &&
+        parts.every(({ TCP }) => TCP?.[String(https)] === undefined),
     )
   if (free === undefined) return nothing("no_port")
   // On Linux only root changes the config, unless the owner gave it away.
@@ -352,7 +357,8 @@ function refusal(
   const line = said.text
     .split("\n")
     .map((each) => each.replace(/^error: /i, "").trim())
-    .find((each) => each !== "")
+    // After an update, the first line can say that the daemon is older.
+    .find((each) => each !== "" && !each.startsWith("Warning: "))
   return because(
     line === undefined
       ? "Tailscale did not change its rule, and gave no reason."
@@ -379,32 +385,45 @@ export async function startServing(
   find: FindTailscale = findTailscale,
 ): Promise<{ tailscale: DoorTailscale; problem: Problem | null }> {
   const command = find()
-  const { view, next } = await look(door, command)
-  if (next === null) {
-    return { tailscale: view, problem: stateProblem(view.state) }
-  }
-  // The owner can have a proxy of their own under the name of Tailscale. A rule
-  // would take its port, and Tailscale does not know of it.
-  if (
-    door.origin !== null &&
-    door.origin === view.origin &&
-    !next.stale &&
-    (await answers(door.origin))
-  ) {
-    return {
-      tailscale: view,
-      problem: because(
-        `Another server answers at ${door.origin} already, so Tailscale did not take its place.`,
-      ),
+  /** The address of a free port, once nothing answered there. */
+  let quiet: string | null = null
+  const taken: number[] = []
+  for (;;) {
+    const { view, next } = await look(door, command, taken)
+    if (next === null) {
+      return { tailscale: view, problem: stateProblem(view.state) }
     }
-  }
-  const args = onArgs(next.https, door.port)
-  const said = await change(next.command, args)
-  const after = (await look(door, command)).view
-  return {
-    tailscale: after,
-    problem:
-      after.state === "serving" ? null : refusal(said, next.command, args),
+    const { origin } = view
+    // The owner can have a server of their own under the name of Tailscale. A
+    // rule would take its port, and Tailscale does not know of it.
+    if (!next.stale && origin !== null && origin !== quiet) {
+      if (!(await answers(origin))) {
+        // The answer can take some seconds, and another service can take the
+        // port meanwhile. So the change comes right after a new read.
+        quiet = origin
+        continue
+      }
+      if (origin === door.origin) {
+        return {
+          tailscale: view,
+          problem: because(
+            `Another server answers at ${origin} already, so Tailscale did not take its place.`,
+          ),
+        }
+      }
+      taken.push(next.https)
+      continue
+    }
+    const args = onArgs(next.https, door.port)
+    const said = await change(next.command, args)
+    const after = (await look(door, command, taken)).view
+    return {
+      tailscale: after,
+      problem:
+        after.state === "serving"
+          ? null
+          : (stateProblem(after.state) ?? refusal(said, next.command, args)),
+    }
   }
 }
 

@@ -2,7 +2,13 @@
 // command that prints answers in the form of its source. No real Tailscale
 // runs here.
 import { afterEach, expect, test } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  copyFileSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -58,6 +64,8 @@ esac
   )
   return {
     find: () => ({ file, typed: "tailscale" }),
+    /** Another program makes the change. */
+    become: () => copyFileSync(join(folder, "after"), join(folder, "serve")),
     /** The arguments of each change that the runner asked for. */
     changes: () =>
       readFileSync(join(folder, "changes"), "utf8").split("\n").slice(0, -1),
@@ -176,6 +184,26 @@ test("the switch in Settings replaced a site that I serve with Tailscale", async
   )
   expect(refused.problem).not.toBeNull()
   expect(own.changes()).toEqual([])
+  // With no address stored, the door takes the next port.
+  const beside = fake(running, {}, { after: both, change: "become" })
+  await startServing(
+    fresh,
+    (origin) => Promise.resolve(origin === mine.origin),
+    beside.find,
+  )
+  expect(beside.changes()).toEqual(["serve --bg --https=8443 7717"])
+
+  // Another service takes the port while the runner asks the address.
+  const late = fake(running, {}, { after: site })
+  await startServing(
+    fresh,
+    () => {
+      late.become()
+      return Promise.resolve(false)
+    },
+    late.find,
+  )
+  expect(late.changes()).toEqual(["serve --bg --https=8443 7717"])
 })
 
 test("the switch in Settings removed a rule of another service", async () => {
