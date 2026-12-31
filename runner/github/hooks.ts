@@ -11,13 +11,14 @@ import { git, gitFolders, hooksPath } from "./git"
  * not known (`hooksPath`). `top` is the root of the work tree, where a
  * relative `core.hooksPath` starts, and `common` is the shared git folder. An
  * `:(optional)` path with nothing at it gives null too: git takes it as soon
- * as it exists.
+ * as it exists. `env` goes over the environment of the runner.
  */
 export async function hooksFolder(
   top: string,
   common: string,
+  env?: NodeJS.ProcessEnv,
 ): Promise<string | null> {
-  const named = await hooksPath(top)
+  const named = await hooksPath(top, env)
   if (!named.read || named.path?.startsWith(":(optional)")) return null
   if (named.path === null) return join(common, "hooks")
   // No `join`: it drops `<link>/..` as text.

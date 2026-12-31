@@ -219,6 +219,22 @@ export function unknownKindLine(kind: string) {
   return `Codex asked to approve an action of the kind "${textOf(short(kind))}", which this app cannot show. The runner declined it.`
 }
 
+/**
+ * The line for an approval of a sub-agent, which gets no card. `hide` takes
+ * the secrets out of a value before the cut, as half of one is no match.
+ */
+export function agentLine(
+  params: unknown,
+  hide: (text: string) => string,
+): string {
+  const command = askedCommand(params)
+  const wish =
+    command === null
+      ? "asked for an approval"
+      : `asked to run \`${textOf(short(hide(command)))}\``
+  return `A Codex sub-agent ${wish}. The runner declined it: it cannot ask for a sub-agent yet.`
+}
+
 /** The facts of a card: Codex's reason, apart from the title. */
 function whyField(reason: string | null | undefined) {
   const text = reason?.trim()

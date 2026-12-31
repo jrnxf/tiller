@@ -13,14 +13,21 @@ import { holdsGrant } from "./steady"
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "steady-")))
 
-function git(folder: string, ...args: string[]) {
-  const who = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
-  const run = Bun.spawnSync(["git", "-C", folder, ...who, ...args])
-  if (!run.success) throw new Error(run.stderr.toString())
+// No test reads the git config of the person who runs it.
+const HOME = {
+  HOME: root,
+  XDG_CONFIG_HOME: undefined,
+  GIT_CONFIG_GLOBAL: undefined,
+  GIT_CONFIG_NOSYSTEM: "1",
 }
 
-// No test reads the git config of the person who runs it.
-const HOME = { HOME: root }
+function git(folder: string, ...args: string[]) {
+  const who = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
+  const run = Bun.spawnSync(["git", "-C", folder, ...who, ...args], {
+    env: { ...process.env, ...HOME },
+  })
+  if (!run.success) throw new Error(run.stderr.toString())
+}
 
 const PUSH = "git push origin main"
 
@@ -142,6 +149,8 @@ test.each<[string, boolean, (own: string, home: string) => object]>([
       MANPATH: ":/opt/homebrew/share/man",
       INFOPATH: "/opt/homebrew/share/info:",
       NIX_PATH: "nixpkgs=flake:nixpkgs:/nix/channels",
+      // The number of a virtual terminal, on some Linux desktops.
+      WINDOWPATH: "2",
     }),
   ],
   [
@@ -163,6 +172,33 @@ test.each<[string, boolean, (own: string, home: string) => object]>([
     "a program with an unknown variable in its path",
     false,
     () => ({ GIT_SSH_COMMAND: "${TMPDIR:-/tmp}/ssh" }),
+  ],
+  [
+    "a relative program as the default of a variable",
+    false,
+    () => ({ GIT_SSH_COMMAND: "${WRAP:-tools/ssh}" }),
+  ],
+  [
+    "a variable that holds a relative program",
+    false,
+    () => ({ WRAP: "tools/ssh", GIT_SSH_COMMAND: "$WRAP -4" }),
+  ],
+  [
+    "a git config that names a relative program by a variable",
+    false,
+    (_own, home) => {
+      const config = "[core]\nsshCommand = ${WRAP:-tools/ssh}"
+      writeFileSync(join(home, ".gitconfig"), config)
+      return {}
+    },
+  ],
+  [
+    "a program of the owner by a variable",
+    true,
+    () => ({
+      WRAP: "/usr/bin/ssh",
+      GIT_SSH_COMMAND: "${WRAP:-$HOME/bin/ssh} -4",
+    }),
   ],
   ["a relative entry of PATH", false, () => ({ PATH: "/usr/bin:tools" })],
   [
@@ -204,6 +240,15 @@ test.each<[string, boolean, (own: string, home: string) => object]>([
     },
   ],
   [
+    "a git config that names a hooks folder in the work tree",
+    false,
+    (_own, home) => {
+      const config = "[core]\nhooksPath = .githooks"
+      writeFileSync(join(home, ".gitconfig"), config)
+      return {}
+    },
+  ],
+  [
     "a git config that includes a file of the work tree",
     false,
     (own, home) => {
@@ -231,6 +276,6 @@ test.each<[string, boolean, (own: string, home: string) => object]>([
 ])("a lasting Codex grant holds with %s", async (_, holds, envOf) => {
   const own = repository()
   const home = mkdtempSync(join(root, "home-"))
-  const env = { HOME: home, ...envOf(own, home) }
+  const env = { ...HOME, HOME: home, ...envOf(own, home) }
   expect(await holdsGrant(own, PUSH, env)).toBe(holds)
 })

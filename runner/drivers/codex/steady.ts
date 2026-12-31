@@ -55,7 +55,8 @@ function holdsCommand(command: string): boolean {
  * A push to a local repository runs the hooks of that repository, so no
  * remote may be a path that the agent can write.
  *
- * `env` holds the variables of the command (`holdsEnvironment`).
+ * `env` holds the variables of the command (`holdsEnvironment`). Each git call
+ * gets them too, so it reads the config that the command will read.
  */
 export async function holdsGrant(
   folder: string,
@@ -70,12 +71,13 @@ export async function holdsGrant(
     if (found === null || found === "none" || found.top !== folder) return false
     const modules = submodulePaths(folder, found.gitDir)
     if (modules === null || modules.length > 0) return false
-    if (!(await holdsNoKey(folder, SUBMODULE_KEYS))) return false
+    if (!(await holdsNoKey(folder, SUBMODULE_KEYS, env))) return false
     if (!(await holdsConfig(folder, env))) return false
-    if (!(await holdsNoInnerRemote(folder, GIT.test(command)))) return false
+    if (!(await holdsNoInnerRemote(folder, GIT.test(command), env)))
+      return false
     // Git 2.54 runs a hook of the config beside those of the hooks folder.
-    if (!(await holdsNoKey(folder, HOOK_LIST))) return false
-    const hooks = await hooksFolder(folder, found.common)
+    if (!(await holdsNoKey(folder, HOOK_LIST, env))) return false
+    const hooks = await hooksFolder(folder, found.common, env)
     if (hooks === null || inWorkTree(folder, hooks)) return false
     return await holdsNoHook(hooks)
   } catch {
@@ -87,8 +89,12 @@ export async function holdsGrant(
  * True when the config, the global one too, holds no key that `list` finds.
  * Git then ends with the code 1.
  */
-async function holdsNoKey(folder: string, list: readonly string[]) {
-  return (await git(folder, list)).code === 1
+async function holdsNoKey(
+  folder: string,
+  list: readonly string[],
+  env: NodeJS.ProcessEnv,
+) {
+  return (await git(folder, list, { env })).code === 1
 }
 
 /** The config keys that name a remote, or give its address in place. */
@@ -112,10 +118,11 @@ const REMOTE_LINE = /^([^\t]+)\t(.*) \((?:fetch|push)\)(?: \[.*\])?$/
 async function holdsNoInnerRemote(
   folder: string,
   origin: boolean,
+  env: NodeJS.ProcessEnv,
 ): Promise<boolean> {
   const names = new Set<string>()
   const addresses: string[] = []
-  const list = await textOf(folder, ["remote", "-v"])
+  const list = await textOf(folder, ["remote", "-v"], env)
   if (list.code !== 0) return false
   for (const line of list.text.split("\n")) {
     if (line === "") continue
@@ -125,14 +132,14 @@ async function holdsNoInnerRemote(
     addresses.push(address)
   }
   if (origin && !names.has("origin")) return false
-  const targets = await textOf(folder, TARGET_KEYS)
+  const targets = await textOf(folder, TARGET_KEYS, env)
   if (targets.code !== 0 && targets.code !== 1) return false
   for (const entry of targets.text.split("\0")) {
     const target = entry.slice(entry.indexOf("\n") + 1)
     if (target !== "" && !names.has(target)) addresses.push(target)
   }
   return addresses.every((address) => {
-    const path = localPath(address, homedir())
+    const path = localPath(address, env["HOME"] || homedir())
     if (path === false) return false
     // `.` is the checkout itself, whose hooks the rule reads.
     return (
@@ -186,7 +193,9 @@ async function holdsConfig(
     const key = entry.slice(0, end)
     const value = entry.slice(end + 1)
     if (QUIET_KEYS.test(key)) continue
-    if (PROGRAM_KEYS.test(key) && runsInside(folder, home, value)) return false
+    if (PROGRAM_KEYS.test(key) && runsInside(folder, home, value, env)) {
+      return false
+    }
     if (value.includes(folder + sep)) return false
     // A plain word is no path here: `main` can be a branch and a folder.
     const paths = [value, ...value.split(WORDS)].filter((w) => w.includes("/"))
@@ -206,7 +215,7 @@ async function holdsConfig(
 async function textOf(
   folder: string,
   args: readonly string[],
-  env: NodeJS.ProcessEnv = {},
+  env: NodeJS.ProcessEnv,
 ) {
   const decoder = new TextDecoder("utf-8", { fatal: true })
   let text = ""
@@ -229,11 +238,12 @@ const PLAIN = new Set(["TMPDIR", "PWD", "OLDPWD"])
  * The variables that hold a list of folders or files, such as `PATH`,
  * `LD_LIBRARY_PATH` and `PERL5LIB`. An empty or a relative entry counts from
  * the folder of the command, and the agent can make a file that is not there
- * yet. No program loads code by the three after them, and Homebrew and Nix
- * put such an entry in them.
+ * yet. No program loads code by the four after them. Homebrew and Nix put
+ * such an entry in the first three, and a Linux desktop puts the number of a
+ * virtual terminal in `WINDOWPATH`.
  */
 const PATH_LIST = /(?:PATH|LIB)$|^(?:LD|DYLD)_|^BASH_ENV$/
-const HARMLESS_LIST = new Set(["MANPATH", "INFOPATH", "NIX_PATH"])
+const HARMLESS_LIST = new Set(["MANPATH", "INFOPATH", "NIX_PATH", "WINDOWPATH"])
 
 /** The variables that name a program for git, ssh or the shell. */
 const PROGRAM = /^(?:GIT|SSH)_|(?:EDITOR|PAGER|VISUAL|SHELL|ASKPASS)$|^ENV$/
@@ -277,7 +287,7 @@ function holdsEnvironment(folder: string, env: NodeJS.ProcessEnv): boolean {
     const list = PATH_LIST.test(name) && !HARMLESS_LIST.has(name)
     const none = value === "" && name !== "PATH"
     if (list && !none && !listed.every((one) => isAbsolute(one))) return false
-    if (PROGRAM.test(name) && runsInside(folder, home, value)) return false
+    if (PROGRAM.test(name) && runsInside(folder, home, value, env)) return false
     const words = value.split(WORDS)
     for (const word of new Set([...listed, ...words])) {
       if (word !== "" && leadsInside(folder, home, word)) return false
@@ -300,14 +310,24 @@ function holdsEnvironment(folder: string, env: NodeJS.ProcessEnv): boolean {
 /** What ends a word in a value: an address or a shell can hold each of them. */
 const WORDS = /[\s:;,="'|&()<>!]+/
 
+/** The text that a shell can take for a variable: `${X:-text}`, `${X+text}`. */
+const GIVEN = /\$\{\w+:?[-=+]([^{}]*)\}/g
+
 /**
  * True when the text that names a program leads to a path that the agent can
  * write: in the work tree, a relative path, since the agent can make a file
- * there, or a path with a variable that can lead there. `$HOME` is known. A
- * variable alone, such as `$1`, gets its value from another word or from the
- * environment, and each of them has its own check.
+ * there, or a path with a variable that can lead there. `$HOME` is known. The
+ * same rule holds for the text that `${X:-text}` gives, and for the value that
+ * `env` has for a variable in the text. A shell expands that value no further.
+ * A variable such as `$1` gets its value from another word, which has its own
+ * check.
  */
-function runsInside(folder: string, home: string, value: string): boolean {
+function runsInside(
+  folder: string,
+  home: string,
+  value: string,
+  env: NodeJS.ProcessEnv,
+): boolean {
   const text = value.replace(/\$HOME\b|\$\{HOME\}/g, () => home)
   if (text.includes("`") || text.includes(folder + sep)) return true
   // Each command or expression in the text becomes a plain `$`.
@@ -315,6 +335,12 @@ function runsInside(folder: string, home: string, value: string): boolean {
     .replace(/\$\([^()]*\)/g, () => "$")
     .replace(/\$\{[^{}]*\}/g, () => "$")
   if (/\$[({]/.test(flat)) return true
+  for (const [, given = ""] of text.matchAll(GIVEN)) {
+    if (runsInside(folder, home, given, env)) return true
+  }
+  for (const [, name = ""] of text.matchAll(/\$\{?([A-Za-z_]\w*)/g)) {
+    if (runsInside(folder, home, env[name] ?? "", {})) return true
+  }
   const pathsOf = (from: string) =>
     from
       .split(WORDS)
