@@ -126,3 +126,14 @@ test("a key on one line does not show when a command prints its line breaks", ()
     expect(clean).toContain("READY")
   }
 })
+
+// Bug: the lines of each value with `\n` counted, so a config that names files
+// hid those names in the output of every command.
+test("the lines of a value with no key block stay in view", () => {
+  const names = "README.md\npackage.json\nbuild-output\n\n\n\n\n\n"
+  const config = JSON.stringify({ instructions: `Read first:\n${names}` })
+  const greeting = `Hello\n${names}`.replaceAll("\n", "\\n")
+  const blank = "\\n".repeat(5)
+  const forms = secretForms([config, greeting, blank])
+  expect(hideSecrets(names, forms)).toBe(names)
+})
