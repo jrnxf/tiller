@@ -69,6 +69,56 @@ function matchSpans(text: string, pattern: RegExp): Span[] {
   return spans
 }
 
+/** A secret, ready for a search that reads each character once. */
+type Pattern = {
+  chars: Uint16Array
+  /** For each character: how many up to it are also the start of the secret. */
+  repeats: Int32Array
+  /** The secret is read from its end. */
+  back: boolean
+}
+
+function patternOf(secret: string, back = false): Pattern {
+  const chars = new Uint16Array(secret.length)
+  for (let at = 0; at < secret.length; at++) {
+    chars[at] = secret.charCodeAt(back ? secret.length - 1 - at : at)
+  }
+  const repeats = new Int32Array(secret.length)
+  let length = 0
+  for (let at = 1; at < chars.length; at++) {
+    while (length > 0 && chars[length] !== chars[at]) {
+      length = repeats[length - 1] ?? 0
+    }
+    if (chars[length] === chars[at]) length += 1
+    repeats[at] = length
+  }
+  return { chars, repeats, back }
+}
+
+// A secret that repeats more of its own start than this makes `indexOf` slow:
+// it reads a long run of one character again from each place.
+const REPEAT_CHARS = 64
+
+/** As `indexOf` for each place, in one pass over the text. */
+function repeatedSpans(text: string, { chars, repeats }: Pattern): Span[] {
+  const spans: Span[] = []
+  let length = 0
+  for (let at = 0; at < text.length; at++) {
+    const char = text.charCodeAt(at)
+    while (length > 0 && chars[length] !== char) {
+      length = repeats[length - 1] ?? 0
+    }
+    if (chars[length] === char) length += 1
+    if (length < chars.length) continue
+    const start = at + 1 - length
+    const before = spans.at(-1)
+    if (before !== undefined && start < before.end) before.end = at + 1
+    else spans.push({ start, end: at + 1 })
+    length = repeats[length - 1] ?? 0
+  }
+  return spans
+}
+
 /**
  * Where complete secrets stand in a text, in order. Secrets that overlap
  * give one span: `ab-cd-ab` stands two times in `ab-cd-ab-cd-ab`, and a
@@ -77,6 +127,13 @@ function matchSpans(text: string, pattern: RegExp): Span[] {
 export function secretSpans(text: string, secrets: readonly string[]): Span[] {
   const found: Span[] = []
   for (const secret of secrets) {
+    if (secret.length > REPEAT_CHARS) {
+      const pattern = patternOf(secret)
+      if (pattern.repeats.some((length) => length > REPEAT_CHARS)) {
+        for (const span of repeatedSpans(text, pattern)) found.push(span)
+        continue
+      }
+    }
     for (let start = text.indexOf(secret); start >= 0;) {
       // The last one that starts inside this one. The ones between add
       // nothing, so a long run of one character stays linear.
@@ -161,43 +218,36 @@ export function secretForms(secrets: readonly string[]): string[] {
  */
 export const PIECE_CHARS = 6
 
+/**
+ * How many characters at the end of a text are the start of a secret, but not
+ * all of it. For a pattern from the end: how many at the start of the text are
+ * the end of the secret. This is the match of Knuth, Morris and Pratt, so a
+ * secret that repeats one character stays linear.
+ */
+function pieceChars(text: string, { chars, repeats, back }: Pattern): number {
+  const max = chars.length - 1
+  let length = 0
+  for (let at = Math.min(text.length, max); at > 0; at--) {
+    const char = text.charCodeAt(back ? at - 1 : text.length - at)
+    while (length > 0 && (length === max || chars[length] !== char)) {
+      length = repeats[length - 1] ?? 0
+    }
+    if (chars[length] === char) length += 1
+  }
+  return length
+}
+
 /** Where a secret starts that the text ends in the middle of, or its length. */
 export function pieceAt(
   text: string,
   secrets: readonly string[],
   shortest: number,
 ): number {
-  let piece = text.length
-  if (text.length < shortest) return piece
-  // The search for the end of the text keeps a long secret fast.
-  const tail = text.slice(-shortest)
-  for (const secret of secrets) {
-    let at = secret.length - shortest
-    while (at > 0) {
-      at = secret.lastIndexOf(tail, at - 1)
-      if (at < 0) break
-      const length = at + shortest
-      if (!text.endsWith(secret.slice(0, length))) continue
-      piece = Math.min(piece, text.length - length)
-      break
-    }
-  }
-  return piece
-}
-
-/** Where a secret ends that the text starts in the middle of, or 0. */
-function pieceEnd(text: string, secrets: readonly string[]): number {
   let piece = 0
-  if (text.length < PIECE_CHARS) return piece
-  const head = text.slice(0, PIECE_CHARS)
   for (const secret of secrets) {
-    let at = secret.indexOf(head, 1)
-    while (at > 0 && !text.startsWith(secret.slice(at))) {
-      at = secret.indexOf(head, at + 1)
-    }
-    if (at > 0) piece = Math.max(piece, secret.length - at)
+    piece = Math.max(piece, pieceChars(text, patternOf(secret)))
   }
-  return piece
+  return text.length - (piece < shortest ? 0 : piece)
 }
 
 // Where an agent cut an output before it gave it to tiller. OpenCode 1.18.32
@@ -218,13 +268,32 @@ function cutSpans(
   const marks = matchSpans(text, agentCut)
   if (cut) marks.unshift({ start: 0, end: 0 })
   if (marks.length === 0) return []
+  // The secrets that hold each run of `PIECE_CHARS`. Most cuts are not in a
+  // secret, so most of them end at this look.
+  type Holder = { start: Pattern; end: Pattern }
+  const holders = new Map<string, Set<Holder>>()
+  for (const secret of secrets) {
+    const holder = { start: patternOf(secret), end: patternOf(secret, true) }
+    for (let at = 0; at + PIECE_CHARS <= secret.length; at++) {
+      const run = secret.slice(at, at + PIECE_CHARS)
+      const same = holders.get(run)
+      if (same === undefined) holders.set(run, new Set([holder]))
+      else same.add(holder)
+    }
+  }
   const spans: Span[] = []
   let from = 0
-  for (const { start, end } of marks) {
-    const piece = pieceAt(text.slice(from, start), secrets, PIECE_CHARS)
-    if (from + piece < start) spans.push({ start: from + piece, end: start })
-    const rest = pieceEnd(text.slice(end), secrets)
-    if (rest > 0) spans.push({ start: end, end: end + rest })
+  for (const [at, { start, end }] of marks.entries()) {
+    const before = text.slice(from, start)
+    for (const holder of holders.get(before.slice(-PIECE_CHARS)) ?? []) {
+      const piece = pieceChars(before, holder.start)
+      if (piece >= PIECE_CHARS) spans.push({ start: start - piece, end: start })
+    }
+    const after = text.slice(end, marks[at + 1]?.start)
+    for (const holder of holders.get(after.slice(0, PIECE_CHARS)) ?? []) {
+      const piece = pieceChars(after, holder.end)
+      if (piece >= PIECE_CHARS) spans.push({ start: end, end: end + piece })
+    }
     from = end
   }
   return spans

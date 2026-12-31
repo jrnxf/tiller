@@ -328,6 +328,16 @@ test("a long run of one secret character takes no time", () => {
   expect(performance.now() - from).toBeLessThan(1000)
 })
 
+// Bug: an output with many cut marks stopped the runner for seconds, when a
+// secret repeats one character.
+test("many cuts in an output take no time", () => {
+  const lines = `${"a".repeat(20)}\n[… 9 KB omitted …]\n`.repeat(12_000)
+  const from = performance.now()
+  const output = stored(lines, "a".repeat(4096))
+  expect(performance.now() - from).toBeLessThan(500)
+  expect(output).not.toContain("aaaaaa")
+})
+
 // Bug: a progress bar shows each of its states in one long line, and colors
 // show as codes.
 test("a progress bar shows its last state, with no codes", () => {
