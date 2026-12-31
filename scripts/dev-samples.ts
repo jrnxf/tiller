@@ -5,6 +5,7 @@
 
 import { textStep, type DoorRunner, type DoorScript } from "../e2e/support/door"
 import { grantLabel } from "../runner/drivers/grant"
+import { FIT_CHARACTERS } from "../shared/notify/approval-fit"
 
 import type { AutomationCreate } from "@jrnxf/tiller/chat/protocol"
 
@@ -54,6 +55,30 @@ function tool(
         durationMs: 40,
       },
     },
+  ]
+}
+
+/** An approval of one command, and the end of the turn after the answer. */
+function approvalSteps(
+  command: string,
+  words: { question: string; effect: string },
+): Steps {
+  return [
+    {
+      kind: "approval",
+      request: {
+        step: null,
+        toolUseId: "tool-1",
+        toolName: "Bash",
+        input: { command },
+        reason: null,
+        ...words,
+        fields: [{ label: "Command", value: command }],
+        body: null,
+        calls: 1,
+      },
+    },
+    ...textStep(1, "You answered, so the turn went on."),
   ]
 }
 
@@ -404,24 +429,26 @@ const cases: Case[] = [
   {
     has: "deploy",
     shows: "an approval that waits for you",
-    steps: [
-      {
-        kind: "approval",
-        request: {
-          step: null,
-          toolUseId: "tool-1",
-          toolName: "Bash",
-          input: { command: "bun run deploy" },
-          reason: null,
-          question: "Run the deploy?",
-          effect: "It deploys the site.",
-          fields: [{ label: "Command", value: "bun run deploy" }],
-          body: null,
-          calls: 1,
-        },
-      },
-      ...textStep(1, "You answered, so the turn went on."),
-    ],
+    steps: approvalSteps("bun run deploy", {
+      question: "Run the deploy?",
+      effect: "It deploys the site.",
+    }),
+  },
+  {
+    has: "wide",
+    shows: "an approval of the longest command that an alert shows whole",
+    steps: approvalSteps(`echo ${"W".repeat(FIT_CHARACTERS - 7)} Z`, {
+      question: "Print the line?",
+      effect: "It prints a wide line.",
+    }),
+  },
+  {
+    has: "too long",
+    shows: "an approval of a command that is too long for an alert",
+    steps: approvalSteps(`echo ${"tiller ".repeat(30)}Z`, {
+      question: "Print the line?",
+      effect: "It prints a long line.",
+    }),
   },
   {
     has: "release",

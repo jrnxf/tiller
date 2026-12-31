@@ -33,7 +33,7 @@ The test runner has a throwaway push key, and `scripts/dev-apple.ts` stands in f
 
 The simulator never starts the extension that opens an alert. So a Debug build that is in front does that work itself:
 
-1. Start a thread with the word `deploy`. It asks for an approval.
+1. Give the runner `start Please deploy the site`. The new thread asks for an approval. `wide` asks with the longest command that an alert shows whole.
 2. Close the app in the next 5s. `--alert-after 10` gives more time.
 3. The alert comes with its text and its buttons.
 

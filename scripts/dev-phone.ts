@@ -7,6 +7,7 @@
 // Each line on stdin is a command, so a check can drive it through a pipe:
 //
 //   link     prints a new link. A code works one time, for 10m.
+//   start <words>  starts a thread. A word of ./dev-samples.ts shows a case.
 //   away     closes the door of the machine, as a Mac that sleeps.
 //   back     opens it again.
 //   devices  prints the phones that the machine knows.
@@ -64,8 +65,9 @@ for (const name of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
 let comeBack: (() => void) | undefined
 let away = Promise.resolve()
 
-const commands: Record<string, () => unknown> = {
+const commands: Record<string, (words: string) => unknown> = {
   link: () => printLink(runner),
+  start: (words) => runner.start(words),
   away: () => {
     if (comeBack !== undefined) return
     const { promise, resolve } = Promise.withResolvers<void>()
@@ -90,7 +92,7 @@ const commands: Record<string, () => unknown> = {
 
 async function listen() {
   for await (const line of console) {
-    const word = line.trim()
+    const [word = "", ...words] = line.trim().split(" ")
     if (word === "") continue
     try {
       const command = commands[word]
@@ -98,7 +100,7 @@ async function listen() {
         console.log(`The commands: ${Object.keys(commands).join(", ")}`)
         continue
       }
-      await command()
+      await command(words.join(" "))
       console.log(`${word}: done`)
     } catch (error) {
       console.error(error)
