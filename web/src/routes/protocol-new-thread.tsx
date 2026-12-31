@@ -55,6 +55,7 @@ import {
   type Repository,
   type RepositorySetup,
 } from "@jrnxf/tiller/chat/protocol"
+import { limitLine } from "@shared/limits/limits-view"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 import {
@@ -71,7 +72,6 @@ import * as React from "react"
 import { isMedia } from "@/api/attachments"
 import { showFolderBranch, useFolderBranch } from "@/api/folder-branch"
 import { usePlanLimitsRead } from "@/api/limits"
-import { limitLine } from "@/api/limits-view"
 import {
   useDoorFacts,
   useRunnerFacts,

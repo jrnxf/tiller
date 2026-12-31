@@ -16,6 +16,12 @@ import {
   type ThreadRow,
 } from "@jrnxf/tiller/chat/client"
 import { plainTitle } from "@jrnxf/tiller/chat/protocol"
+import {
+  approvalButtons,
+  changesText,
+  type AnswerButton,
+  type ApprovalAnswer,
+} from "@shared/thread/approval-view"
 import { Link } from "@tanstack/react-router"
 import {
   ChevronDownIcon,
@@ -190,19 +196,6 @@ export function ChildCard({
   )
 }
 
-/** The answer of `approval.answer`: one of the two of today, or an option. */
-type ApprovalAnswer = "approve" | "deny" | { option: string }
-
-/** "3 files · +120 −14". */
-function changesText(changes: {
-  files: number
-  added: number
-  removed: number
-}) {
-  const files = changes.files === 1 ? "1 file" : `${changes.files} files`
-  return `${files} · +${changes.added} −${changes.removed}`
-}
-
 /**
  * The part of a card that says what an Approve allows: a field by its index,
  * or another part.
@@ -336,59 +329,6 @@ function ApprovalFacts({
 // another button or a text of the card.
 const touchArea =
   "relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:top-1/2 pointer-coarse:after:h-[calc(100%+2px)] pointer-coarse:after:min-h-11 pointer-coarse:after:-translate-y-1/2"
-
-/** One answer of a card: its key, its label, and if it leads. */
-type AnswerButton = {
-  key: string
-  label: string
-  /** The label in pieces, with each hidden character apart. */
-  labelParts?: readonly TextPart[]
-  answer: ApprovalAnswer
-  primary: boolean
-  /** The key that presses it. A lasting grant has none. */
-  shortcut?: "approve" | "deny"
-}
-
-/**
- * The answers of an approval. With no `options`, Approve (primary) and
- * Deny. With `options`, one button for each, in the order of the list,
- * and the first `allow_once` one leads.
- */
-export function approvalButtons(card: OpenApprovalCard): AnswerButton[] {
-  if (card.options === undefined || card.options.length === 0) {
-    return [
-      {
-        key: "approve",
-        label: "Approve",
-        answer: "approve",
-        primary: true,
-        shortcut: "approve",
-      },
-      {
-        key: "deny",
-        label: "Deny",
-        answer: "deny",
-        primary: false,
-        shortcut: "deny",
-      },
-    ]
-  }
-  const { options } = card
-  const lead = options.find((option) => option.kind === "allow_once")
-  const no = options.find((option) => option.kind === "reject_once")
-  return options.map((option, index) => {
-    const labelParts = partsAt(card.parts?.options, index, options.length)
-    return {
-      key: `option:${option.id}`,
-      label: option.label,
-      ...(labelParts === undefined ? {} : { labelParts }),
-      answer: { option: option.id },
-      primary: option === lead,
-      ...(option === lead ? { shortcut: "approve" as const } : {}),
-      ...(option === no ? { shortcut: "deny" as const } : {}),
-    }
-  })
-}
 
 /** The label of an answer. A value in backticks shows as code. */
 function AnswerLabel({ button }: { button: AnswerButton }) {

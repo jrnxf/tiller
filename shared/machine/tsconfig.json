@@ -1,11 +1,11 @@
 {
-  // The requests of an app to a machine. The web app and the phone app read
-  // them, so this folder has the types of fetch and its streams.
+  // The code that the web app and the phone app read, and the runner does not.
+  // It has the types of fetch and its streams, and of the chat doors.
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["bun"]
   },
   "files": [],
-  "include": ["./**/*"]
+  "include": ["./**/*", "../thread/**/*", "../limits/**/*"]
 }

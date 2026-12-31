@@ -5,6 +5,7 @@
 // own origin. Another production build in the browser has no source. Each
 // machine that the owner added has a client of its own.
 import { NoAnswer } from "@jrnxf/tiller/chat/client"
+import { sendOnce, sendTo } from "@shared/machine/send-to"
 import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query"
 
 import { atDoor, shell } from "../lib/shell"
@@ -17,13 +18,7 @@ import {
   type ProtocolClient,
 } from "./protocol-client"
 import { shellMachines } from "./shell-machines"
-import {
-  appThreadList,
-  fakeSource,
-  sendTo,
-  toBridge,
-  toDoor,
-} from "./thread-sources"
+import { appThreadList, fakeSource, toBridge, toDoor } from "./thread-sources"
 
 import type { ListThread } from "@jrnxf/tiller/chat/client"
 import type { Command, ThreadSummary } from "@jrnxf/tiller/chat/protocol"
@@ -34,34 +29,6 @@ import type { RunnerFolder } from "./workspace-view"
 const NOW_MS = 15_000
 /** The same, for a machine that the thread list lost. */
 const AWAY_MS = 3000
-
-/**
- * Sends a command once. A message or a new thread that got no answer can be on
- * the machine: the bridge gives the same 503 for a connection that dropped
- * before the send and after it. `NoAnswer` then tells the sender to keep the
- * id, because the runner takes each id once.
- */
-export async function sendOnce(
-  client: Pick<ProtocolClient, "command">,
-  command: Command,
-): Promise<CommandAnswer> {
-  try {
-    return await client.command(command)
-  } catch (error) {
-    if (command.type !== "message.send" && command.type !== "thread.create") {
-      throw error
-    }
-    // The machine said no. A 499 is a request that ended with no answer.
-    if (
-      error instanceof ProtocolError &&
-      error.status < 500 &&
-      error.status !== 499
-    ) {
-      throw error
-    }
-    throw new NoAnswer()
-  }
-}
 
 /**
  * Sends a command that is true only now: a Stop, an answer to a card, a pick,

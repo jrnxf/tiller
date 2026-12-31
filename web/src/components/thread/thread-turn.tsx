@@ -6,14 +6,11 @@
 // request. The view model (`threadTurns` of
 // `chat/client`) gives the data. This file only draws it.
 import {
-  descriptionOf,
   deviceOf,
   fromLine,
   formatDuration,
   formatLiveDuration,
-  formatStepDuration,
   isFileId,
-  noticeFromOf,
   shortAge,
   splitAnswer,
   type ChildChats,
@@ -27,6 +24,23 @@ import {
   type ThreadTurn,
 } from "@jrnxf/tiller/chat/client"
 import { cutsOf, plainTitle } from "@jrnxf/tiller/chat/protocol"
+import { holdLive, type LiveHold } from "@shared/thread/live-hold"
+import {
+  drawnRow,
+  liveDraw,
+  liveWant,
+  sameWords,
+  type LiveDraw,
+} from "@shared/thread/live-want"
+import {
+  answerText,
+  failedLines,
+  opensDetail,
+  ranFor,
+  stepWords,
+  stoppedMessage,
+  textsOf,
+} from "@shared/thread/turn-words"
 import {
   BrainIcon,
   CheckIcon,
@@ -54,15 +68,7 @@ import * as React from "react"
 
 import { ChildChatCard } from "./child-chat"
 import { ChildMark } from "./child-mark"
-import { holdLive, type LiveHold } from "./live-hold"
 import { LiveStepRow, useOpenOutput } from "./live-output"
-import {
-  drawnRow,
-  liveDraw,
-  liveWant,
-  sameWords,
-  type LiveDraw,
-} from "./live-want"
 import { LINKS_OVER_AREAS, MessageFoot } from "./message-foot"
 import { NoticeRow, useSummaries } from "./notice-row"
 import { PullRequestRow } from "./pull-request-row"
@@ -150,18 +156,6 @@ const taskLines = new Set<ThreadLine["kind"]>([
   "taskStop",
   "taskEnd",
 ])
-
-/** The lines of a failure: their icon is red. */
-const failedLines = new Set<ThreadLine["kind"]>(["taskFailed", "restartFailed"])
-
-/**
- * What the row of a step says: "Read sort.ts". A command with words of the
- * agent shows them alone, and the command shows in the open row.
- */
-function stepWords({ verb, argument, step }: ThreadStep): string {
-  const words = step.toolName === "Bash" ? descriptionOf(step.input) : null
-  return words ?? (argument === "" ? verb : `${verb} ${argument}`)
-}
 
 /** What the row of a step in the fold shows, before what it opens. */
 function stepRow(step: ThreadStep) {
@@ -336,24 +330,6 @@ function Fold({
 
 function FoldDot() {
   return <span aria-hidden className="size-[3px] rounded-full bg-current/50" />
-}
-
-/** The texts of a turn, in order: the notes, then the answer. */
-function textsOf(
-  turn: ThreadTurn,
-): { step: number; text: string; answer: boolean }[] {
-  return [
-    ...turn.notes.map((note) => ({ ...note, answer: false })),
-    ...(turn.answer === null || turn.answerStep === null
-      ? []
-      : [
-          {
-            step: turn.answerStep,
-            text: answerText(turn.answer),
-            answer: true,
-          },
-        ]),
-  ]
 }
 
 /** "2 earlier notes", or null when the earlier turns left nothing to open. */
@@ -540,23 +516,6 @@ function FoldInOrder({
           )
         })}
     </div>
-  )
-}
-
-/** "Ran for 2s", under what a call of the fold got. */
-function ranFor({ step, ms }: ThreadStep): string {
-  if (step.status === "running" || ms < 50) return ""
-  // Tenths under 1s. Whole seconds from 1s.
-  return `Ran for ${ms < 950 ? formatStepDuration(ms) : formatDuration(ms / 1000)}`
-}
-
-/** Whether a step of the fold opens what its call sent and got. */
-function opensDetail(step: ThreadStep): boolean {
-  const call = step.step
-  return (
-    call.kind === "tool" &&
-    step.child === null &&
-    (call.input !== null || call.output !== null)
   )
 }
 
@@ -972,11 +931,6 @@ function thoughtSource(
   return pieces === null ? null : { seq: entry.seq, text, pieces }
 }
 
-/** The answer as the turn shows it: its lead and its body. */
-function answerText(answer: { lead: string; body: string }): string {
-  return [answer.lead, answer.body].filter((part) => part !== "").join("\n\n")
-}
-
 /**
  * The stored text of the answer, from the `step.end` entry of its step,
  * when its split is the answer. It shows the stored text, trimmed, which
@@ -1208,20 +1162,6 @@ function OwnerMessage({
       </div>
     </div>
   )
-}
-
-/**
- * The last message of a turn that the owner stopped, for its pencil. Null
- * when it is not the words of the owner.
- */
-function stoppedMessage(
-  turn: ThreadTurn,
-): ThreadTurn["messages"][number] | null {
-  if (turn.running || !turn.lines.some((line) => line.kind === "stopped")) {
-    return null
-  }
-  const message = turn.steers.at(-1)?.message ?? turn.messages.at(-1) ?? null
-  return message === null || noticeFromOf(message) !== null ? null : message
 }
 
 /** "Context cleared · 5:02 AM": the agent does not know what is above it. */

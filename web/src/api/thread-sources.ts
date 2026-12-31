@@ -16,13 +16,14 @@ import {
   HTTP1_SHARED_TAIL_CAP,
   keepSavedThreads,
   shellSource,
-  queueEditStore,
   type Fetch,
+  queueEditStore,
   type SourceConfig,
   type StoragePort,
   type ThreadList,
 } from "@jrnxf/tiller/chat/client"
 import { BRIDGE_PATH } from "@jrnxf/tiller/chat/protocol"
+import { sendTo } from "@shared/machine/send-to"
 
 import { APP_ORIGIN } from "../../../desktop/contract"
 import { atDoor, shell } from "../lib/shell"
@@ -59,26 +60,6 @@ export function fakeSource(): Promise<FakeSource> {
     return fake
   }
   return Promise.reject(new Error("A production build has no fake source."))
-}
-
-/**
- * Sends each request of a protocol client to the same path and query under
- * `base`: the bridge of the runner, or the origin of a machine.
- */
-export function sendTo(
-  base: string,
-  send: Fetch = (input, init) => fetch(input, init),
-): (request: Request) => Promise<Response> {
-  return async (request) => {
-    const url = new URL(request.url)
-    const read = request.method === "GET" || request.method === "HEAD"
-    return send(`${base}${url.pathname}${url.search}`, {
-      method: request.method,
-      headers: request.headers,
-      signal: request.signal,
-      ...(read ? {} : { body: await request.arrayBuffer() }),
-    })
-  }
 }
 
 /**

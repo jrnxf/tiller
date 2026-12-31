@@ -1,3 +1,4 @@
+import { safeHref } from "@jrnxf/tiller/chat/client"
 import * as React from "react"
 import remarkBreaks from "remark-breaks"
 import {
@@ -168,26 +169,6 @@ function MarkdownLink({
 const none: Plugins = []
 
 // The schemes a link may use: the list of react-markdown. Streamdown's
-// urlTransform passes every address through, so a javascript: link must stop
-// here. The URL parser reads the scheme as the browser does: it drops a tab
-// or a newline inside it. An address with no scheme (a path or #anchor)
-// takes the scheme of the base.
-const safeSchemes = new Set([
-  "http:",
-  "https:",
-  "irc:",
-  "ircs:",
-  "mailto:",
-  "xmpp:",
-])
-function safeHref(href: string | undefined) {
-  if (href === undefined || !URL.canParse(href, "https://base.invalid/")) {
-    return undefined
-  }
-  const { protocol } = new URL(href, "https://base.invalid/")
-  return safeSchemes.has(protocol) ? href : undefined
-}
-
 // The link above opens the page itself, so streamdown's link dialog is off.
 const noLinkDialog = { enabled: false }
 

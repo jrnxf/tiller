@@ -1,3 +1,8 @@
+import {
+  planLimitsAsOf,
+  planUsageOf,
+  type PlanUsageRead,
+} from "@shared/limits/limits-view"
 // The plan limits (more drivers spec 5.8). The shell reads `GET /v1/limits`
 // of its runner through the protocol source of the page, and a dev build in
 // the browser reads the fake source. A page from the door of a runner reads
@@ -13,7 +18,6 @@ import {
 } from "@tanstack/react-query"
 import * as React from "react"
 
-import { planLimitsAsOf, planUsageOf, type PlanUsageRead } from "./limits-view"
 import { HOME, useOtherMachines } from "./other-machines"
 import {
   otherClient,

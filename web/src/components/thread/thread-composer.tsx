@@ -50,6 +50,7 @@ import {
   REFUSAL,
   type Draft,
 } from "@jrnxf/tiller/chat/protocol"
+import { limitLine } from "@shared/limits/limits-view"
 import { useQueryClient } from "@tanstack/react-query"
 import { ShieldIcon } from "lucide-react"
 import * as React from "react"
@@ -90,7 +91,6 @@ import { useThreadView } from "./thread-view"
 import { useTypeToField } from "./type-to-field"
 import { isMedia } from "@/api/attachments"
 import { usePlanLimitsRead } from "@/api/limits"
-import { limitLine } from "@/api/limits-view"
 import { outboxAt, useOutbox } from "@/api/outbox"
 import { useOwnMachine } from "@/api/own-machine"
 import { appDrafts, appQueueEdits } from "@/api/thread-drafts"

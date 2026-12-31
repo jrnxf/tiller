@@ -3,7 +3,7 @@
 // the one row that says what the agent does now. A fast agent ends a step
 // and then its turn a few ms apart, and the row showed each label for
 // 3-200ms. No React and no DOM, so `bun test` covers it.
-import { MIN_DISPLAY_MS, REVEAL_MS } from "@/components/chat/live-timing"
+import { MIN_DISPLAY_MS, REVEAL_MS } from "@jrnxf/tiller/chat/client"
 
 /**
  * How long a state that stands for a call (`LiveWant.stands`) holds before

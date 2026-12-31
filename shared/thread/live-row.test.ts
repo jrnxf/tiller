@@ -5,11 +5,11 @@ import {
   type LiveRow,
   type ThreadLog,
 } from "@jrnxf/tiller/chat/client"
+import { MIN_DISPLAY_MS, REVEAL_MS } from "@jrnxf/tiller/chat/client"
 import { expect, test } from "bun:test"
 
 import { GIVE_WAY_MS, holdLive, type LiveHold } from "./live-hold"
 import { drawnRow, liveDraw, liveWant, sameWords } from "./live-want"
-import { MIN_DISPLAY_MS, REVEAL_MS } from "@/components/chat/live-timing"
 
 // The bug: a fast call right after a text never showed in the live row. The
 // row said "Thinking" when the call opened, and held it 600ms, so a call

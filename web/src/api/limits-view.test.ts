@@ -1,13 +1,4 @@
 import {
-  focusManager,
-  QueryClient,
-  QueryObserver,
-  type QueryObserverResult,
-} from "@tanstack/react-query"
-import { expect, test } from "bun:test"
-
-import { planLimitsQuery, readPlanLimitsAgain } from "./limits"
-import {
   codexSignInLine,
   type LimitsReading,
   limitLine,
@@ -16,7 +7,16 @@ import {
   planLimitsReadOf,
   planUsageOf,
   quotaOfLimits,
-} from "./limits-view"
+} from "@shared/limits/limits-view"
+import {
+  focusManager,
+  QueryClient,
+  QueryObserver,
+  type QueryObserverResult,
+} from "@tanstack/react-query"
+import { expect, test } from "bun:test"
+
+import { planLimitsQuery, readPlanLimitsAgain } from "./limits"
 
 import type { PlanLimits, ProviderInfo } from "@jrnxf/tiller/chat/protocol"
 

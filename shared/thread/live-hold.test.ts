@@ -1,3 +1,4 @@
+import { MIN_DISPLAY_MS, REVEAL_MS } from "@jrnxf/tiller/chat/client"
 import { expect, test } from "bun:test"
 
 import {
@@ -6,7 +7,6 @@ import {
   type LiveHold,
   type LiveWant,
 } from "./live-hold"
-import { MIN_DISPLAY_MS, REVEAL_MS } from "@/components/chat/live-timing"
 
 // The bug: a fast agent ends a step and then its turn a few ms apart, and
 // the live row of the thread showed each label for 3-200ms, too short to

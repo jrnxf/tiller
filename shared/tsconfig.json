@@ -7,6 +7,7 @@
   },
   "files": [],
   "include": ["./**/*"],
-  // The apps read it, and the runner does not. It has a config of its own.
-  "exclude": ["./machine"]
+  // The apps read these, and the runner does not. The config in ./machine has
+  // them.
+  "exclude": ["./machine", "./thread", "./limits"]
 }
