@@ -2,7 +2,9 @@
 // and the automations that the page shows at its start. A message that holds a
 // word of `cases` plays that case, also in a new thread, so each state of a
 // thread is one message away.
+
 import { textStep, type DoorRunner, type DoorScript } from "../e2e/support/door"
+import { grantLabel } from "../runner/drivers/grant"
 
 import type { AutomationCreate } from "@jrnxf/tiller/chat/protocol"
 
@@ -146,6 +148,15 @@ const plan = `## Keep the whole password
 
 The server takes 72 characters already, so it does not change.`
 
+const formEdit = {
+  file_path: form,
+  old_string: "PASSWORD_MAX - 1",
+  new_string: "PASSWORD_MAX",
+}
+const editSteps = tool(1, "Edit", formEdit, "The file was updated.", {
+  diff: formDiff,
+})
+
 const cases: Case[] = [
   {
     has: "story",
@@ -203,7 +214,7 @@ const cases: Case[] = [
             { id: "once", label: "Approve", kind: "allow_once" },
             {
               id: "always",
-              label: "Always allow bun test in this thread",
+              label: grantLabel("bun test"),
               kind: "allow_always",
             },
             { id: "deny", label: "Deny", kind: "reject_once" },
@@ -255,22 +266,96 @@ const cases: Case[] = [
     ],
   },
   {
+    has: "edit",
+    shows: "an approval with the diff of an edit",
+    steps: [
+      ...editSteps.slice(0, 2),
+      {
+        kind: "approval",
+        request: {
+          step: 1,
+          toolUseId: "tool-1",
+          toolName: "Edit",
+          input: formEdit,
+          reason: null,
+          question: "Edit `src/login-form.ts`?",
+          effect: "It changes the file.",
+          fields: [
+            { label: "File", value: form },
+            { label: "Replace", value: formEdit.old_string },
+            { label: "With", value: formEdit.new_string },
+          ],
+          body: null,
+          calls: 1,
+        },
+      },
+      ...editSteps.slice(2),
+      ...textStep(2, "You answered, so the turn went on."),
+    ],
+  },
+  {
+    has: "three",
+    shows: "three questions on one card",
+    steps: [
+      ...textStep(1, "Before I open the pull request, I need three answers."),
+      {
+        kind: "question",
+        request: {
+          step: null,
+          toolUseId: "tool-2",
+          questions: [
+            {
+              question: "How should I land the migration?",
+              header: "Migration",
+              options: [
+                {
+                  label: "Run it now",
+                  description:
+                    "Restarts the database. Live runs pause for about 10s.",
+                },
+                {
+                  label: "Wait for tonight",
+                  description:
+                    "Opens the pull request now. I run the migration at 02:00.",
+                },
+                {
+                  label: "Skip the migration",
+                  description: "Keeps the old column. The fix still works.",
+                },
+              ],
+              multiSelect: false,
+            },
+            {
+              question: "Which tests should I add?",
+              header: "Tests",
+              options: [
+                { label: "Unit", description: "The rule alone." },
+                { label: "Browser", description: "The whole form." },
+              ],
+              multiSelect: true,
+            },
+            {
+              question: "Which branch takes the fix?",
+              header: "Branch",
+              options: [
+                { label: "main", description: "It goes out today." },
+                { label: "next", description: "It goes out on Monday." },
+              ],
+              multiSelect: false,
+            },
+          ],
+        },
+      },
+      ...textStep(2, "You answered, so the turn went on."),
+    ],
+  },
+  {
     has: "fix",
     shows: "a read, an edit with a diff, and a command",
     steps: [
       ...textStep(1, "I read the form first."),
       ...tool(2, "Read", { file_path: form }, formText),
-      ...tool(
-        3,
-        "Edit",
-        {
-          file_path: form,
-          old_string: "PASSWORD_MAX - 1",
-          new_string: "PASSWORD_MAX",
-        },
-        "The file was updated.",
-        { diff: formDiff },
-      ),
+      ...tool(3, "Edit", formEdit, "The file was updated.", { diff: formDiff }),
       ...tool(
         4,
         "Bash",
@@ -284,6 +369,37 @@ const cases: Case[] = [
     has: "explain",
     shows: "a long reply with a list, a table and code",
     steps: textStep(1, explanation),
+  },
+  {
+    has: "later",
+    shows: "an approval that comes after 20s",
+    steps: [
+      { kind: "pause", ms: 20_000 },
+      {
+        kind: "approval",
+        request: {
+          step: null,
+          toolUseId: "tool-1",
+          toolName: "Bash",
+          input: { command: "bun run build" },
+          reason: null,
+          question: "Run the build?",
+          effect: "It builds the site.",
+          fields: [{ label: "Command", value: "bun run build" }],
+          body: null,
+          calls: 1,
+        },
+      },
+      ...textStep(1, "You answered, so the turn went on."),
+    ],
+  },
+  {
+    has: "links",
+    shows: "links that open, and links that must not",
+    steps: textStep(
+      1,
+      "Read [the guide](https://example.com/guide).\n\nThese do nothing: [a script](javascript:alert(1)), [a call](tel:5550100), [an app](maps://?q=example), [a file](src/login-form.ts:12).",
+    ),
   },
   {
     has: "deploy",
@@ -409,7 +525,7 @@ const automations = (runner: string): AutomationCreate[] => {
     madeBy: { kind: "page" },
     runner,
     provider: "claude",
-    model: "opus",
+    model: "claude-opus-5-5",
     result: "new_thread",
     quiet: false,
   } as const
