@@ -28,6 +28,7 @@ import { NoThread } from "../thread/parts"
 import { Icon } from "../ui/icon"
 import { Text } from "../ui/text"
 import { BAR, color } from "../ui/theme"
+import { useTry } from "../ui/use-try"
 
 import type { CommandId } from "../commands"
 import type { OpenMachine } from "../machines/store"
@@ -99,6 +100,7 @@ function PageScreen({ open }: { open: OpenMachine | undefined }) {
   const [tries, setTries] = useState(0)
   const [state, setState] = useState<"opens" | "ready" | "failed">("opens")
   const [canGoBack, setCanGoBack] = useState(false)
+  const { isTrying, start: startTry } = useTry()
   /** The page is at an address that the app opened itself. It goes out once. */
   const isOut = useRef(false)
 
@@ -107,6 +109,18 @@ function PageScreen({ open }: { open: OpenMachine | undefined }) {
     setCanGoBack(false)
     setState("opens")
     setTries((count) => count + 1)
+  }
+
+  // A try can fail while the machine is off. The page opens by itself when the
+  // machine is back.
+  const isOff = machine?.isOff === true
+  const [wasOff, setWasOff] = useState(isOff)
+  if (wasOff !== isOff) {
+    setWasOff(isOff)
+    if (!isOff && state === "failed") {
+      setState("opens")
+      setTries((count) => count + 1)
+    }
   }
 
   const moved = (url: string, canBack: boolean) => {
@@ -165,7 +179,7 @@ function PageScreen({ open }: { open: OpenMachine | undefined }) {
 
   const isGone = machine === null || open === undefined
   // A page that is here already says itself that its machine went away.
-  const isAway = machine?.isOff === true && state !== "ready"
+  const isAway = isOff && state !== "ready"
   return (
     <View style={[styles.screen, { paddingTop: top + BAR }]}>
       <Stack.Screen options={options} />
@@ -178,12 +192,15 @@ function PageScreen({ open }: { open: OpenMachine | undefined }) {
           text={machine?.offWords ?? "This phone is not paired to it now."}
           onRetry={null}
         />
-      ) : state === "failed" || isAway ? (
+      ) : (state === "failed" || isAway) && !isTrying ? (
         <NoThread
           title={`${page.title} did not open`}
-          text={machine.isOff ? machine.offWords : null}
+          text={isOff ? machine.offWords : null}
           retryId="reload-page"
-          onRetry={again}
+          onRetry={() => {
+            startTry()
+            again()
+          }}
         />
       ) : (
         <View style={styles.page}>
@@ -204,7 +221,7 @@ function PageScreen({ open }: { open: OpenMachine | undefined }) {
             onLink={({ nativeEvent }) => openLink(nativeEvent.url)}
             style={styles.page}
           />
-          {state === "opens" ? (
+          {state !== "ready" ? (
             // The page draws a few frames after it is ready. The fade hides that.
             <Animated.View
               exiting={FadeOut.duration(120)}
