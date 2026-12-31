@@ -62,6 +62,11 @@ export type Alerts = {
   check(): void
   /** Shows the question of iOS when it did not ask yet. */
   ask(): Promise<void>
+  /**
+   * The same, for a new install: iOS forgot the answer of the owner, and the
+   * Keychain kept the pairing with its alerts on. No pairing comes that asks.
+   */
+  askAgain(): Promise<void>
 }
 
 const AGAIN_MS = 30_000
@@ -208,7 +213,7 @@ export function createAlerts({
     matchAll()
   }
 
-  async function read(from: () => Promise<Permission>) {
+  async function read(from: () => Promise<Permission | null>) {
     const permission = await from().catch(() => null)
     if (permission === null) return
     if (permission !== state.permission) set({ permission })
@@ -230,10 +235,15 @@ export function createAlerts({
   function check() {
     void read(async () => {
       const now = await phone.permission()
-      // A new install: iOS forgot the answer of the owner, and the Keychain kept
-      // the pairing with its alerts on. No pairing comes that asks again.
-      return now === "ask" && holders().length > 0 ? request() : now
+      // The question comes at Home (`askAgain`). Until its answer, no machine
+      // hears that this phone wants no alerts.
+      return now === "ask" && holders().length > 0 ? null : now
     })
+  }
+
+  async function ask() {
+    const now = await phone.permission().catch(() => null)
+    if (now === "ask") await read(request)
   }
   machines.subscribe(changed)
 
@@ -244,9 +254,9 @@ export function createAlerts({
       return () => listeners.delete(listener)
     },
     check,
-    async ask() {
-      const now = await phone.permission().catch(() => null)
-      if (now === "ask") await read(request)
+    ask,
+    async askAgain() {
+      if (holders().length > 0) await ask()
     },
   }
 }

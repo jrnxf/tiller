@@ -246,8 +246,12 @@ test("a new install asks iOS again when a machine has its alerts on", async () =
   const { held, says, machines, alerts } = phone()
   says.permission = "ask"
   machines.setAlerts("studio", false)
+  // A link can open the app on a pairing, so a check alone never asks.
   alerts.check()
-  alerts.check()
+  await tick()
+  expect(says.questions).toBe(0)
+  void alerts.askAgain()
+  void alerts.askAgain()
   await tick()
   await tick()
   expect([...held.keys()]).toEqual(["laptop"])
@@ -257,8 +261,10 @@ test("a new install asks iOS again when a machine has its alerts on", async () =
   says.permission = "ask"
   machines.setAlerts("laptop", false)
   alerts.check()
+  await alerts.askAgain()
   await tick()
   expect(alerts.state().permission).toBe("ask")
+  expect(says.questions).toBe(1)
 })
 
 // The bug: the protocol gets a new version, and only the Swift code

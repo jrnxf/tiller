@@ -145,7 +145,7 @@ phone: Approve --(approval.answer over HTTPS)--> runner
 ```
 
 - At the subscribe, the app sends its Apple token and a random 32-byte key of its own through the door. The runner keeps both beside the Web Push subscriptions.
-- iOS shows its question about alerts after the first pairing. After a new install, the Keychain still has the machines, and iOS can forget the answer. The app then asks again at its start, if a machine has its alerts on.
+- iOS shows its question about alerts after the first pairing. After a new install, the Keychain still has the machines, and iOS can forget the answer. The app then asks again on Home, if a machine has its alerts on. It never asks over a pairing screen.
 - The runner encrypts with AES-256-GCM. The send id is the bound data, so a text cannot move to another send.
 - The words come from one function in `shared/notify`. Line 1 is the title of the thread. Line 2 is the kind and the place: "Approval · games on Mac". Then comes the command or the question.
 - One rule says when a request fits, for the alert and for the card on Home. It is a shell command of Claude Code or Codex, on one line, with at most 140 characters, no hidden character and only letters of a known width and direction, and nothing else to know about it. Each other request gets "Open" only, and the alert says why. iOS shows all 140 characters in the opened alert, also at the largest normal text size. At the accessibility text sizes it cuts them, so an alert has no Approve and no Deny there: the owner answers in the app. The same is true when iOS never shows previews, and for a command with a percent sign, which iOS can take out of the text.
