@@ -374,7 +374,6 @@ const newTurn = (id: string, options: CodexOptions): Turn => ({
   done: deferred(),
 })
 
-/** The key of an item of a sub-agent. */
 type Deferred<T> = {
   promise: Promise<T>
   resolve: (value: T) => void
