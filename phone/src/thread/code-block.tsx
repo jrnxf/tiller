@@ -77,6 +77,18 @@ export function CodeBox({
 }
 
 /** Code as it is. A long line scrolls sideways. */
+export function CodeLines({ code }: { code: string }) {
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.code}
+    >
+      <Text look="command">{code}</Text>
+    </ScrollView>
+  )
+}
+
 export function CodeBlock({
   code,
   language,
@@ -90,13 +102,7 @@ export function CodeBlock({
       title={language === "" ? "Code" : language}
       end={<CopyButton id="copy-code" label="Copy the code" text={text} />}
     >
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.code}
-      >
-        <Text look="command">{text}</Text>
-      </ScrollView>
+      <CodeLines code={text} />
     </CodeBox>
   )
 }

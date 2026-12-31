@@ -4,15 +4,17 @@
 // to the app. The page gives no height back, so the box has one.
 import { Asset } from "expo-asset"
 import { File } from "expo-file-system"
-import { memo, Suspense, use, useMemo } from "react"
-import { StyleSheet, View } from "react-native"
+import { memo, Suspense, use, useMemo, useState } from "react"
+import { ScrollView, StyleSheet, View } from "react-native"
 import { WebView } from "react-native-webview"
 
 import { color, usePlainColors } from "../ui/theme"
-import { CodeBlock, CodeBox, CopyButton } from "./code-block"
+import { CodeBox, CodeLines, CopyButton } from "./code-block"
 import mermaid from "./generated/mermaid.txt"
 
 const HEIGHT = 300
+/** A page that ends more often than this is too much for the phone. */
+const MOST_ENDS = 3
 
 let script: Promise<string | null> | null = null
 
@@ -72,13 +74,22 @@ mermaid.render("d",code).then(({svg})=>{document.body.innerHTML=svg},()=>{
 function Page({ code }: { code: string }) {
   const library = use(readScript())
   const colors = usePlainColors()
+  const [ends, setEnds] = useState(0)
   const source = useMemo(
     () => (library === null ? null : { html: pageOf(library, code, colors) }),
     [library, code, colors],
   )
-  if (source === null) return <CodeBlock code={code} language="mermaid" />
+  if (source === null || ends > MOST_ENDS)
+    return (
+      <ScrollView nestedScrollEnabled>
+        <CodeLines code={code} />
+      </ScrollView>
+    )
   return (
     <WebView
+      // iOS ends the process of a page to free memory, and the box goes blank.
+      key={ends}
+      onContentProcessDidTerminate={() => setEnds((count) => count + 1)}
       source={source}
       // The app says no to each other address below. An address that is not on
       // this list would open in the browser, with no question.
