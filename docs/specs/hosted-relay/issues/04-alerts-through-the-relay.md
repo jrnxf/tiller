@@ -1,6 +1,6 @@
 # Alerts through the relay
 
-Status: draft, waits for the owner.
+Status: accepted. The alerts part is next. The connection part waits for Cloudflare (spec 11).
 
 Wave 3. Spec: [the hosted relay](../spec.md).
 

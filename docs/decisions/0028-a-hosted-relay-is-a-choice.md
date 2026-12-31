@@ -1,10 +1,10 @@
 # 0028: a hosted relay is a choice
 
-Status: proposed on 2026-12-31. Not accepted. It waits for the owner's answers to the five questions of the [hosted relay spec](../specs/hosted-relay/spec.md). Nothing is built.
+Status: accepted by the owner on 2026-12-31, for the [hosted relay spec](../specs/hosted-relay/spec.md). The alerts part comes first. The connection part waits for a written answer from Cloudflare about its terms.
 
-If the owner accepts it, this record reverses one line and amends two records:
+This record reverses one line and amends two records:
 
-| Decision | What would change |
+| Decision | What changes |
 | --- | --- |
 | [0013](0013-product-scope.md), item 6 | "No hosted relay" goes. "No account" and "no telemetry" stay |
 | [0024](0024-tiller-needs-no-server.md), item 3 and its consequences | A relay is one more front, beside Tailscale. The door still listens on loopback only |
@@ -32,7 +32,7 @@ The spec has the method and the source of each number.
 
 Limits of this data: each measured number is from one Mac with all parts local. Nothing ran on the Cloudflare network, on a phone or against Apple. No data exists on how much a person uses the phone, so the price uses two assumed days.
 
-## Proposed decisions
+## Decisions
 
 | # | Decision | Options that lost | Why |
 | --- | --- | --- | --- |

@@ -1,6 +1,6 @@
 # Spec: the hosted relay
 
-Status: draft, waits for the owner. Nothing is built. Section 12 has the five questions.
+Status: accepted by the owner on 2026-12-31. The alerts part is built first. The connection part waits for a written answer from Cloudflare (section 11).
 Date: 2026-12-31.
 
 This spec would reverse item 6 of decision [0013](../../decisions/0013-product-scope.md) ("no hosted relay"). The proposal is decision [0028](../../decisions/0028-a-hosted-relay-is-a-choice.md), which is not accepted.
@@ -468,6 +468,8 @@ For one person and one month, a normal day gives 129,600 frames (6,480 object re
 
 Pushes are 70% of the Worker requests. Per person at 10,000 people: 0.0035 to 0.018 USD a month.
 
+The 5 USD is the base price of an account, and it covers all Workers of that account. An account that has it already pays only the rest: 0.15 to 0.75 USD for 100 people, and 30 to 177 USD for 10,000. Other Workers of the account use the same included amounts.
+
 Fixed costs beside it: the Apple Developer Program (99 USD a year, needed for the app in each case) and a domain.
 
 The free plan fails when a limit is passed, so a relay for more than the owner belongs on Paid.
@@ -509,7 +511,9 @@ The web app in a browser. Android. A relay that stores messages for a machine th
 - The terms of Cloudflare for the connection part. The [Self-Serve Subscription Agreement](https://www.cloudflare.com/terms/), section 2.2.1 (j), forbids the use of the services "to provide a virtual private network or other similar proxy services". The version that starts on 15 January 2027 keeps the clause. It is not clear if a tunnel between the two devices of one person counts. The alerts part is not a proxy. So the connection part does not open to other people before Cloudflare answers in writing. If the answer is no, the connection part needs another host, and this spec has no price for one.
 - The rules of the App Store for the encryption answer and the privacy label.
 
-## 12. Questions for the owner
+## 12. The answers of the owner
+
+On 2026-12-31 the owner accepted the picks of questions 1, 2 and 4. For question 3 the owner noted that the account has the paid Workers plan already. The build takes the pick, free with limits, and a price can come later.
 
 1. **Does tiller get a hosted relay, as a choice that is off by default?**
    My pick: yes. Without it each person of a public release needs an own Apple key and Tailscale. The relay holds no message, and a relay that holds none is the kind that did not fail in section 2.2. The cost is 5 USD a month up to about 100 people. It reverses item 6 of decision 0013, which names "a goal for many users" as its reason to change.

@@ -1,6 +1,6 @@
 # The limits and the switches
 
-Status: draft, waits for the owner.
+Status: accepted. The alerts part is next. The connection part waits for Cloudflare (spec 11).
 
 Wave 6. Spec: [the hosted relay](../spec.md).
 

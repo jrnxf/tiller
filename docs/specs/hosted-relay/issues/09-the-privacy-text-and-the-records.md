@@ -1,6 +1,6 @@
 # The privacy text and the records
 
-Status: draft, waits for the owner.
+Status: accepted. It waits for the connection part (spec 11).
 
 Wave 7. Spec: [the hosted relay](../spec.md).
 

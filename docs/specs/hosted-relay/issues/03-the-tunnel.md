@@ -1,6 +1,6 @@
 # The tunnel
 
-Status: draft, waits for the owner.
+Status: accepted. It waits for the connection part (spec 11).
 
 Wave 2. Spec: [the hosted relay](../spec.md).
 
