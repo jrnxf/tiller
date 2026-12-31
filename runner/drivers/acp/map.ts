@@ -558,19 +558,17 @@ export function makeAcpMap(options: {
       }
     },
     /**
-     * The step and all that the agent said so far of a call that asks for
-     * permission, starting it when the agent named it first here.
+     * The step of a call that asks for permission, starting it when the agent
+     * named it first here. `said` is all that the agent said of the call so
+     * far, in the order that it came, and the step keeps it.
      */
-    ask(
-      call: ToolCallUpdate,
-    ): SaidCall & { step: number | null; out: MapOut[] } {
-      const out = beginTool(call)
-      const tool = tools.get(call.toolCallId)
-      if (tool === undefined) {
-        return { step: null, ...saidMore(saidNothing(call), call), out }
-      }
+    ask(said: SaidCall): { step: number | null; out: MapOut[] } {
+      const out = beginTool(said.call)
+      const tool = tools.get(said.call.toolCallId)
+      if (tool === undefined) return { step: null, out }
+      tool.said = said
       out.push(...sendInput(tool, true))
-      return { step: tool.step, ...tool.said, out }
+      return { step: tool.step, out }
     },
     /** What the agent said so far of a call, with this request. No step. */
     said(call: ToolCallUpdate): SaidCall {

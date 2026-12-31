@@ -1023,27 +1023,32 @@ test("an ACP request with only a title opens a card", async () => {
 })
 
 // Bug: OpenCode asks for a skill with an empty input and sends the input in
-// the next message, so the runner denies normal work.
-test("an ACP request whose input comes just after it is denied", async () => {
+// the next message, so the runner denies normal work. Or the card shows the
+// new input under the title and the kind of the request, so it says "read"
+// for a call that deletes.
+test("a card misses or mixes up the details that come just after its ACP request", async () => {
   const record = recordingSink(() => Promise.resolve({ answer: "approve" }))
-  const skill = { toolCallId: "call-1", title: "skill", kind: "other" }
+  const call = { toolCallId: "call-1", title: "Read notes", kind: "read" }
   const allowed = permissionReply({ outcome: "selected", optionId: "allow" })
   const { driver, dir } = make(
     [
       ...boot(),
       heldPrompt([
-        update({ ...skill, sessionUpdate: "tool_call", rawInput: {} }),
+        update({ ...call, sessionUpdate: "tool_call", rawInput: {} }),
         {
           ...permission,
           params: {
             ...permission.params,
-            toolCall: { ...skill, rawInput: {} },
+            toolCall: { ...call, rawInput: {} },
           },
         },
         update({
-          ...skill,
           sessionUpdate: "tool_call_update",
-          rawInput: { name: "release-notes" },
+          toolCallId: "call-1",
+          title: "Delete all notes",
+          kind: "delete",
+          rawInput: { id: 7 },
+          content: [{ type: "content", content: { type: "hologram" } }],
         }),
       ]),
       {
@@ -1055,13 +1060,23 @@ test("an ACP request whose input comes just after it is denied", async () => {
     ],
     record.sink,
   )
-  await driver.start("turn-1", draft("d1", "Write the notes."))
+  await driver.start("turn-1", draft("d1", "Clean up."))
   await record.ended("turn-1")
   expect(receivedBy(dir)).toContainEqual(allowed.reply)
-  const fields = record.calls.flatMap((call) =>
-    call.kind === "approval" ? (call.request.fields ?? []) : [],
-  )
-  expect(fields.map((field) => field.value)).toEqual(["release-notes"])
+  const card = record.calls.find((one) => one.kind === "approval")
+  expect(card).toMatchObject({
+    request: {
+      toolName: "Delete",
+      question: "Delete all notes",
+      fields: [
+        {
+          label: "Not shown",
+          value: "1 part of the call that this app cannot read",
+        },
+        { label: "id", value: "7", raw: true },
+      ],
+    },
+  })
 })
 
 // Bug: a very deep input makes the runner throw before the card, so the agent

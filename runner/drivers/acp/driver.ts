@@ -730,9 +730,10 @@ export function makeAcpDriver(
     )
   }
 
-  // Waits for the details of a call that has only a title. It stops at the
-  // first detail, at a stop of the turn, or when the time is over.
-  async function lateDetails(turn: Turn, now: SaidCall) {
+  // Waits for the details of a call that has only a title, and gives the call
+  // with each update that came. It stops at the first detail, at a stop of
+  // the turn, or when the time is over.
+  async function lateDetails(turn: Turn, now: SaidCall): Promise<SaidCall> {
     const over = Promise.withResolvers<void>()
     const end = () => over.resolve()
     const asking: Asking = {
@@ -748,6 +749,7 @@ export function makeAcpDriver(
     timers.clear(timer)
     turn.asking.delete(asking)
     turn.cancels.delete(end)
+    return asking.now
   }
 
   // Denies a request that has only a title. An agent that sends it again and
@@ -793,13 +795,15 @@ export function makeAcpDriver(
     }
     const call = params.toolCall
     follow(turn, call)
-    if (onlyTitle(map.said(call))) {
-      await lateDetails(turn, map.said(call))
+    // The request is older than each update that comes in the wait, so the
+    // call is never read from it again.
+    let now = map.said(call)
+    if (onlyTitle(now)) {
+      now = await lateDetails(turn, now)
       if (turn.stopped || turn.finished) return cancelled
-      const said = map.said(call)
-      if (onlyTitle(said)) return denyBare(turn, said, params.options)
+      if (onlyTitle(now)) return denyBare(turn, now, params.options)
     }
-    const { out, step, ...now } = map.ask(call)
+    const { out, step } = map.ask(now)
     emit(turn, out)
     const asking: Asking = { now, changed: () => undefined }
     turn.asking.add(asking)
