@@ -248,7 +248,8 @@ export function automationRows(
     moveBack(now, ms) {
       const back = (column: AnyColumn) =>
         sql`min(${column} - ${ms}, ${now.getTime()})`
-      const moved = (["createdAt", "eventsSince"] as const).flatMap((field) =>
+      const fields = ["createdAt", "updatedAt", "eventsSince"] as const
+      const moved = fields.flatMap((field) =>
         run(() =>
           orm
             .update(automations)

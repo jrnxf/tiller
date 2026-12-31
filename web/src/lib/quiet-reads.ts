@@ -47,7 +47,7 @@ function lookAt(
   if (seq === null) return
   const window = machineId()
   if (asks) {
-    const ms = Math.max(owner.awayAt - Date.now(), 1)
+    const ms = Math.max(Math.round(owner.awayAt - performance.now()), 1)
     list.holdPush(thread, seq, { window, ms }).catch(warn)
   }
 
@@ -93,7 +93,7 @@ function lookAt(
  * the wait for an owner who is away, not the wait for that input.
  */
 export function markWhenRead(open: Open): () => void {
-  const since = Date.now()
+  const since = performance.now()
   let ended = false
   let stop: (() => void) | null = null
   const wait = () => {

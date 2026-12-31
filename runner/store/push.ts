@@ -13,6 +13,7 @@ import {
   pushClaims,
   pushRetries,
   pushSubscriptions,
+  receipts,
   threads,
 } from "./schema"
 
@@ -71,6 +72,11 @@ export type PushRows = {
    * before, so no push goes out two times.
    */
   takeRetry(id: string): boolean
+  /**
+   * Whether the runner itself settled a thread at `at` (thread sections spec
+   * 4.6). Only its command names a time, so one of the owner has none.
+   */
+  settledByItself(thread: string, at: number): boolean
   /** Deletes the claims from before `at`. */
   prune(at: number): void
   /** The part of a log that the push rule reads, or null for no thread. */
@@ -236,6 +242,27 @@ export function pushRows(orm: BunSQLiteDatabase): PushRows {
           .all(),
       )
       return rows.length === 1
+    },
+
+    settledByItself(thread, at) {
+      const row = run(() =>
+        orm
+          .select({ command: receipts.command })
+          .from(receipts)
+          .where(
+            and(
+              eq(receipts.thread, thread),
+              eq(
+                sql`json_extract(${receipts.body}, '$.type')`,
+                "thread.settle",
+              ),
+              eq(sql`json_extract(${receipts.body}, '$.at')`, at),
+            ),
+          )
+          .limit(1)
+          .get(),
+      )
+      return row !== undefined
     },
 
     prune(at) {

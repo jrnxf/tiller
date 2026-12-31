@@ -5,6 +5,8 @@
 // path: a phone gets a push.
 import { z } from "zod"
 
+import { QUIET_MAX_MS } from "./seen"
+
 /** The name of the event of a due reminder on `GET /v1/alerts/events`. */
 export const REMINDER_EVENT = "reminder"
 
@@ -31,7 +33,12 @@ export type ReminderAlert = z.infer<typeof reminderAlertSchema>
  * - claim: it wants to show the alert. It shows none until the runner answers
  *   that the alert is its own.
  * - shown: the system showed the alert. `front`: the owner had the window in
- *   front and was at the computer, so a phone needs no push.
+ *   front and was at the computer, so a phone needs no push. With `quiet` they
+ *   made no input since the reminder came: they can read it, or they left a
+ *   moment ago. After `ms` with no input they count as away, so the push
+ *   waits that long. With 0 they are away now.
+ * - seen: an input came after a `quiet`, so no phone needs the push.
+ * - away: the owner counts as away before an input came. The push goes now.
  * - failed: the system refused the alert.
  */
 export const alertReportSchema = z.discriminatedUnion("state", [
@@ -40,7 +47,12 @@ export const alertReportSchema = z.discriminatedUnion("state", [
     state: z.literal("shown"),
     machine: alertMachineSchema,
     front: z.boolean(),
+    quiet: z
+      .object({ ms: z.number().int().nonnegative().max(QUIET_MAX_MS) })
+      .optional(),
   }),
+  z.object({ state: z.literal("seen"), machine: alertMachineSchema }),
+  z.object({ state: z.literal("away"), machine: alertMachineSchema }),
   z.object({ state: z.literal("failed"), machine: alertMachineSchema }),
 ])
 export type AlertReport = z.infer<typeof alertReportSchema>

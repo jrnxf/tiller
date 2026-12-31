@@ -26,10 +26,13 @@ const KEEPALIVE_MS = 15_000
 
 /**
  * Who saw a reminder. `front`: the owner had the window in front and was at the
- * computer. `shown`: the alert showed behind other windows, or on a computer
+ * computer. `quiet`: the same, but no input says yet that they saw it. `shown`: the alert showed behind other windows, or on a computer
  * that nobody is at.
  */
-export type Seen = "front" | "shown" | "nobody"
+export type Seen = "front" | "quiet" | "shown" | "nobody"
+
+/** The answers of two computers: the first of these counts. */
+const RANK: readonly Seen[] = ["front", "quiet", "shown", "nobody"]
 
 export type AppWindows = {
   /** The answer of a path of the windows, or null for another path. */
@@ -63,10 +66,19 @@ const ALERT_PATH = /^\/v1\/alerts\/([^/]+)$/
 
 export function openWindows({
   onOpen,
+  onQuiet,
+  onSeen,
   claimMs = CLAIM_MS,
 }: {
   /** A window opened: it can take the reminders that nobody saw. */
   onOpen: () => void
+  /**
+   * The owner in front of a reminder made no input since it came, and counts
+   * as away after `ms`. With 0 they are away now.
+   */
+  onQuiet: (run: string, machine: string, ms: number) => void
+  /** An input of the owner came after that. */
+  onSeen: (run: string) => void
   claimMs?: number
 }): AppWindows {
   const readers = new Set<Reader>()
@@ -148,6 +160,21 @@ export function openWindows({
     if (said.state === "shown") refused.delete(machine)
     if (said.state === "failed") refused.add(machine)
     const offer = offers.get(run)
+    const sees = (seen: Seen) => {
+      if (offer !== undefined && RANK.indexOf(seen) < RANK.indexOf(offer.seen))
+        offer.seen = seen
+    }
+    // These come after the end of the part of the computer, and another one
+    // can still have its own.
+    if (said.state === "seen") {
+      sees("front")
+      onSeen(run)
+      return { show: false }
+    }
+    if (said.state === "away") {
+      onQuiet(run, machine, 0)
+      return { show: false }
+    }
     const part = offer?.parts.get(machine)
     if (offer === undefined || part === undefined) return { show: false }
     if (said.state === "claim") {
@@ -156,8 +183,10 @@ export function openWindows({
       limit(offer, SHOW_MS, "claimed", machine)
       return { show: true }
     }
-    if (said.state === "shown" && offer.seen !== "front") {
-      offer.seen = said.front ? "front" : "shown"
+    if (said.state === "shown") {
+      const quiet = said.front ? said.quiet : undefined
+      if (quiet !== undefined) onQuiet(run, machine, quiet.ms)
+      sees(quiet !== undefined ? "quiet" : said.front ? "front" : "shown")
     }
     end(offer, machine)
     return { show: false }
