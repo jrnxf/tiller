@@ -22,6 +22,7 @@ import {
 import {
   EMPTY_QUIET_FOLD,
   foldQuiet,
+  isCopied,
   quietReason,
   type QuietFold,
 } from "./quiet-run"
@@ -886,6 +887,9 @@ function endFacts(
 export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
   const { event } = entry
   fold.quiet = foldQuiet(fold.quiet, entry)
+  // The copy of a branch is the work of its first thread: the branch did not
+  // fail with it, waits for no reset of its limit, and did not spend its cost.
+  if (isCopied(fold.quiet, entry)) return fold.facts
   if (event.type === "approval") {
     const { id, toolName } = event as ApprovalEvent
     fold.tools.set(id, toolName)

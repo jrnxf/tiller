@@ -186,7 +186,7 @@ function partsOf({
 /** The driver as the queue uses it. The thread host ends the tasks. */
 export type QueueDriver = Omit<
   Driver,
-  "endTasks" | "stopTask" | "optionsChanged" | "start" | "stop"
+  "endTasks" | "stopTask" | "optionsChanged" | "start" | "stop" | "fork"
 > & {
   /** As `stop` of the driver, with the `unread` of the outcome. */
   stop(turn: string): Promise<readonly string[]>
@@ -205,6 +205,8 @@ export function makeQueue(options: {
   append: Append
   /** The state from the store. A new thread leaves it out. */
   from?: QueueStart
+  /** The driver has `fork`: a message that starts a turn is `branchable`. */
+  forks?: () => boolean
   /**
    * The title of a thread ("" when it has none), or undefined when this
    * runner holds no such thread. The heading of a message that a thread
@@ -326,6 +328,7 @@ export function makeQueue(options: {
       ...setup,
       ...(from === undefined ? {} : { from }),
       command,
+      ...(options.forks?.() === true ? { branchable: true } : {}),
     }
     write(doing, id, event, command === doing.command)
   }

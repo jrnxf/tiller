@@ -27,7 +27,7 @@ import {
   runNoFilters,
   WORKTREE_GIT_LIMIT_MS,
 } from "./git"
-import { readLock, unlockWorktree } from "./lock"
+import { type Holders, readLock, unlockWorktree } from "./lock"
 
 /** The prefix of the ref of a snapshot: `refs/tiller/snapshots/<thread>`. */
 export const SNAPSHOT_REFS = "refs/tiller/snapshots/"
@@ -138,11 +138,14 @@ export async function cannotKeep(folder: string): Promise<string | null> {
  * thread. It writes through a temp index, so the index of the worktree and
  * the files stay as they are. A worktree with no change gets no commit and
  * no ref: `commit` is null. A ref of an earlier archive that a crash left
- * goes into the reflog of the ref.
+ * goes into the reflog of the ref. Each of the `others`, the threads that
+ * share the worktree, gets a ref of its own on the commit, so the delete of
+ * one thread does not lose the files of another.
  */
 export async function takeSnapshot(
   folder: string,
   thread: string,
+  others: readonly string[] = [],
 ): Promise<{ commit: string | null } | { error: string }> {
   const ref = snapshotRef(thread)
   if ((await read(folder, ["check-ref-format", ref])) === null) {
@@ -197,15 +200,17 @@ export async function takeSnapshot(
     )
     if (commit.code !== 0) return { error: lastLine(commit) }
     const id = commit.out.trim()
-    const kept = await run(folder, [
-      "update-ref",
-      "--create-reflog",
-      "-m",
-      "archive",
-      ref,
-      id,
-    ])
-    if (kept.code !== 0) return { error: lastLine(kept) }
+    for (const name of [ref, ...others.map(snapshotRef)]) {
+      const kept = await run(folder, [
+        "update-ref",
+        "--create-reflog",
+        "-m",
+        "archive",
+        name,
+        id,
+      ])
+      if (kept.code !== 0) return { error: lastLine(kept) }
+    }
     return { commit: id }
   } finally {
     rmSync(temp, { recursive: true, force: true })
@@ -316,9 +321,9 @@ export async function deleteSnapshot(
 export async function removeWorktree(
   main: string,
   folder: string,
-  thread: string,
+  holders: Holders,
 ): Promise<string | null> {
-  const own = (await readLock(main, folder, thread))?.kind === "own"
+  const own = (await readLock(main, folder, holders))?.kind === "own"
   const force = own ? ["--force", "--force"] : ["--force"]
   const done = await run(main, ["worktree", "remove", ...force, folder], {
     limitMs: TREE_LIMIT_MS,
@@ -335,9 +340,9 @@ export async function removeWorktree(
 export async function forgetWorktree(
   main: string,
   folder: string,
-  thread: string,
+  holders: Holders,
 ): Promise<void> {
-  await unlockWorktree(main, folder, thread)
+  await unlockWorktree(main, folder, holders)
   await run(main, ["worktree", "prune"])
 }
 

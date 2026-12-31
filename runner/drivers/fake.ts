@@ -159,6 +159,8 @@ export function makeFakeDriver(options: {
   attachments?: boolean
   /** The agent reads a steer as it comes. False: never. Default true. */
   readsSteers?: boolean
+  /** Copies the session for a branch. Default: the driver cannot branch. */
+  fork?: Driver["fork"]
 }): FakeDriver {
   const { sink } = options
   const takesFiles = options.attachments ?? true
@@ -299,6 +301,7 @@ export function makeFakeDriver(options: {
       }
       await own.finished
     },
+    ...(options.fork === undefined ? {} : { fork: options.fork }),
     // The fake starts no process and no task.
     async endTasks() {
       tasksEnded += 1

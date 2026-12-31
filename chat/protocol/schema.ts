@@ -819,6 +819,8 @@ export const capabilitiesSchema = z.looseObject({
       maxFiles: z.number().optional(),
     }),
   ]),
+  // A value of a newer runner reads as unset.
+  branch: z.boolean().optional().catch(undefined),
 })
 
 export const sessionOptionSchema = z.looseObject({
@@ -936,6 +938,7 @@ export const userMessageEventSchema = z.looseObject({
   timeZone: deviceTimeZone,
   command: z.string().optional(),
   from: messageFromSchema.optional(),
+  branchable: z.boolean().optional().catch(undefined),
   ...setupFields,
 })
 
@@ -1089,6 +1092,25 @@ export const threadStartEventSchema = z.looseObject({
   permissionMode: z.string(),
   /** The id of the parent thread, for a child thread. */
   parent: z.uuid().optional(),
+  /**
+   * The thread started as a copy of another one (`thread.branch`). It is no
+   * child of that thread: a settle or a snooze of one does not reach the
+   * other.
+   */
+  branchOf: z
+    .looseObject({
+      /** The id of the thread that it was copied from. */
+      thread: z.uuid(),
+      /** The `seq` of the message there that the branch starts before. */
+      entry: z.number().int().positive(),
+      /**
+       * The last `seq` of the copy in this log. Each entry from 2 to it is
+       * old: it has its time of then, it is no news, and its cost counts in
+       * the first thread only.
+       */
+      copied: z.number().int().positive(),
+    })
+    .optional(),
 })
 export type ThreadStartEvent = z.infer<typeof threadStartEventSchema>
 
