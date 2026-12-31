@@ -986,13 +986,18 @@ export function makeCodexDriver(
     if (turn !== null && p.work.runs(mine)) {
       notice(turn, "stop", ENDED_EARLIER_LINE)
     }
-    if (own !== null) {
-      const end = Date.now() + leftoverMs
-      await endLeftovers(p.work.of(own).items, () => Date.now() > end).catch(
-        (error) => log(`runner: ${messageOf(error)}`),
-      )
-    }
+    await endLeft(p, own)
     await kill(p)
+  }
+
+  // Ends what the commands of a turn left behind outside the group of Codex.
+  async function endLeft(p: Proc, codexTurn: string | null) {
+    if (codexTurn === null) return
+    const end = Date.now() + leftoverMs
+    await endLeftovers(
+      p.work.of(codexTurn).items,
+      () => Date.now() > end,
+    ).catch((error) => log(`runner: ${messageOf(error)}`))
   }
 
   // A turn that does not end in time ends with its process.
@@ -1490,6 +1495,8 @@ export function makeCodexDriver(
     }).catch(() => [p.pid])
     await removeTemp(p.temp)
     sink.exited(p.owner, p.pid, { at, gone: left.length === 0 })
+    // Codex can die before it ends the commands of the turn that runs.
+    await endLeft(p, turnOn(p)?.codexTurn ?? null)
     const turn = turnOn(p)
     if (turn === null) return
     const stuck = await p.stuck

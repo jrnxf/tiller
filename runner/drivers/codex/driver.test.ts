@@ -542,6 +542,42 @@ test.each([
   expect((await record.ended("turn-3")).result.text).toBe("Back.")
 })
 
+// Bug: Codex dies just after the stop, before it ends the command, and the
+// command runs on while the thread says "stopped".
+test("a command outlives a Codex that dies during the stop", async () => {
+  const running: boolean[] = []
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      {
+        ...startTurn("t1", heldCommand("t1")),
+        command: "start",
+        commandItem: "c1",
+      },
+      { method: "turn/interrupt", exit: true },
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "tool.input") held()
+      },
+      ended(turn, outcome) {
+        running.push(...commandPidsOf(dir).map(runs))
+        record.sink.ended(turn, outcome)
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Run the check."))
+  await still
+  expect(commandPidsOf(dir).map(runs)).toEqual([true, true])
+  await driver.stop("turn-1")
+  expect(running).toEqual([false, false])
+})
+
 // Bug: a sub-agent runs on after "stopped" and starts its next command, as
 // Codex interrupts only the turn of its parent. One that starts in the moment
 // of the stop must end too. A sub-agent of an earlier turn stays.
