@@ -5,7 +5,7 @@
 import { questionItemsSchema } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
-import { grantLabel, wholeName } from "../grant"
+import { grantLabel, grantReach, wholeName } from "../grant"
 import {
   capped,
   EFFECT_MAX,
@@ -59,6 +59,14 @@ export function approvalOptions(session: string | null): ApprovalOption[] {
     { id: "cancel", label: "Deny and stop", kind: "reject_once" },
   ]
 }
+
+/**
+ * When "Always allow" of a command ends. Codex keeps the grant in its
+ * process, and the driver ends that process 2m after the last turn. A new
+ * session, a turn with other tools and a stop that hangs end it before that.
+ */
+export const GRANT_ENDS =
+  "Always allow ends 2m after the last turn of this thread, or sooner if Codex or the runner restarts."
 
 // Codex keeps a session grant in its process, and the driver keeps that
 // process 2m after the last turn (driver.ts). The line is a fact of the
@@ -253,12 +261,14 @@ export type Asked =
  * Codex turn that asks. The title says what Codex wants, and Codex's
  * reason is the "Why" field. Each value from the model shows its control
  * characters. A kind that the card cannot show is declined with a line.
- * Null when the request does not fit its shape.
+ * Null when the request does not fit its shape. `own` is the folder of the
+ * thread.
  */
 export function approvalAsk(
   method: string,
   params: unknown,
   lookup: ItemLookup,
+  own: string,
 ): Asked | null {
   if (method === "item/commandExecution/requestApproval") {
     const one = commandApproval.safeParse(params)
@@ -310,7 +320,7 @@ export function approvalAsk(
       ...(cwd ? { cwd } : {}),
       ...(host === null ? {} : { host }),
     }
-    const session =
+    const lasting =
       host === null
         ? commandSession(command, more)
         : namesWhole(
@@ -318,6 +328,12 @@ export function approvalAsk(
             host,
             "` for the rest of the session",
           )
+    // Null when the card cannot show the folder that "here" means.
+    const grant =
+      host === null && lasting !== null
+        ? grantReach(GRANT_ENDS, cwd, own)
+        : null
+    const session = host === null && grant === null ? null : lasting
     const texts = shown({
       question:
         command !== null
@@ -326,7 +342,8 @@ export function approvalAsk(
             ? join("Codex wants network access to `", short(host), "`.")
             : ["Codex wants to run a command."],
       effect: lines([
-        cwd ? flat(`In ${cwd}`) : null,
+        // With a grant, the card names the folder beside the button.
+        cwd && grant === null ? flat(`In ${cwd}`) : null,
         command === null ? null : line(`$ ${command}`),
         networkApprovalContext
           ? flat(
@@ -334,7 +351,8 @@ export function approvalAsk(
             )
           : null,
       ]),
-      fields: sessionFields(reason, session),
+      fields:
+        grant === null ? sessionFields(reason, session) : whyField(reason),
       session,
     })
     return {
@@ -346,6 +364,7 @@ export function approvalAsk(
         input,
         reason: null,
         ...texts,
+        ...(grant === null ? {} : { grant }),
         body: null,
         calls: 1,
       },

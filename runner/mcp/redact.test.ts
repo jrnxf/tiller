@@ -398,6 +398,7 @@ test("a token cut by an approval cap leaves no raw piece", () => {
     "item/commandExecution/requestApproval",
     { turnId: "t1", itemId: "c1", command: `${command}‮` },
     () => ({ step: null, item: null }),
+    "/repo",
   )
   if (asked === null || !("ask" in asked)) throw new Error("No card.")
   void sink.approval("turn-1", asked.ask)
@@ -523,6 +524,7 @@ const gridAsk = (() => {
     "item/commandExecution/requestApproval",
     { turnId: "t1", itemId: "c1", command: "ls" },
     () => ({ step: null, item: null }),
+    "/repo",
   )
   if (asked === null || !("ask" in asked)) throw new Error("No card.")
   return asked.ask
@@ -836,6 +838,7 @@ function storeWhole(token: string, text: string): string {
     "item/commandExecution/requestApproval",
     { turnId: "t1", itemId: "c1", command: text },
     () => ({ step: null, item: null }),
+    "/repo",
   )
   if (asked === null || !("ask" in asked)) throw new Error("No card.")
   void sink.approval("turn-1", asked.ask)

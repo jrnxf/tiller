@@ -585,6 +585,18 @@ export function ApprovalCardView({
       error={error}
       actions={
         <>
+          {card.grant?.folder !== undefined && (
+            <GrantLine>
+              Runs in{" "}
+              {/* The path has its own look, so no name of a folder reads as
+                  a sentence of the card. */}
+              <bdi>
+                <code className="font-mono text-foreground">
+                  {card.grant.folder}
+                </code>
+              </bdi>
+            </GrantLine>
+          )}
           {approvalButtons(card).map((button) => (
             <Button
               key={button.key}
@@ -642,6 +654,7 @@ export function ApprovalCardView({
           )}
         </>
       }
+      after={card.grant && <GrantLine>{card.grant.ends}</GrantLine>}
     >
       <CardHead>
         <ShieldIcon aria-hidden />
@@ -681,12 +694,26 @@ export function ApprovalCardView({
 }
 
 /**
+ * A line about "Always allow". The folder is in the row of the buttons, so it
+ * stays in view with them. On a touch screen it takes back half of the gap of
+ * the rows there.
+ */
+function GrantLine({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="basis-full text-xs leading-5 wrap-anywhere text-muted-foreground pointer-coarse:first:-mb-2.5">
+      {children}
+    </p>
+  )
+}
+
+/**
  * The frame of a card that waits for an answer: its text scrolls, and its
  * buttons stay at the end.
  */
 function CardShell({
   actions,
   actionsRef,
+  after,
   error,
   children,
   ...props
@@ -694,6 +721,8 @@ function CardShell({
   actions: React.ReactNode
   /** Gets the row of the buttons. */
   actionsRef?: React.RefObject<HTMLDivElement | null>
+  /** Text under the buttons. It scrolls, so a short card keeps its room. */
+  after?: React.ReactNode
   /** Why the last answer did not count. */
   error: string | null
 }) {
@@ -759,6 +788,7 @@ function CardShell({
           >
             {actions}
           </div>
+          {after}
           {error !== null && (
             <p
               ref={errorRef}

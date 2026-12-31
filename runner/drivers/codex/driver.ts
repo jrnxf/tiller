@@ -975,7 +975,7 @@ export function makeCodexDriver(
     id: string | number,
     params: unknown,
   ) {
-    const asked = approvalAsk(method, params, map.lookup)
+    const asked = approvalAsk(method, params, map.lookup, config.cwd)
     const turn = turnFor(p, asked?.turnId ?? turnIdOf(params))
     const ask: Ask = {
       proc: p,

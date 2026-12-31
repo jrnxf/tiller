@@ -3,6 +3,13 @@
 // that it lets through come from the one function below. It reads a command
 // only when each shell reads it the same way: one program with plain words.
 // When in doubt it gives no name, and the owner gets the question again.
+import { realpathSync } from "node:fs"
+import { isAbsolute, resolve } from "node:path"
+
+import { realHome } from "../repositories/path"
+import { short, textOf } from "./shown"
+
+import type { ApprovalGrant } from "@jrnxf/tiller/chat/protocol"
 
 /** The longest command that a button names whole. */
 const NAME_MAX = 80
@@ -132,3 +139,50 @@ export function grantName(command: string): string | null {
 
 /** The button of a grant. It ends with the thread, or before it. */
 export const grantLabel = (name: string) => `Always allow \`${name}\` here`
+
+/**
+ * The path of a folder with each link followed, or as it is when it cannot
+ * be read. A grant is for this folder, so a link that moves takes none along.
+ */
+export function realFolder(folder: string): string {
+  try {
+    return realpathSync.native(folder)
+  } catch {
+    return resolve(folder)
+  }
+}
+
+// The longest folder that a card names. The line stays in view above the
+// buttons, so a longer one covers the command on a phone with its keyboard.
+const FOLDER_MAX = 100
+
+// Blanks that make two paths look the same: any but a plain space, two in a
+// row, and one at the end of a name.
+const ODD_BLANKS = /[^\S ]| {2}| (?:\/|$)|\/ /
+
+/**
+ * What a card says about the reach of its lasting grant: when it ends, and
+ * the folder that it holds for when that is not `own`, the folder of the
+ * thread. The folder is the real one of the call, never a text of the agent.
+ * Null when the card cannot show that folder whole and as it is: the button
+ * says "here", so it then has no meaning, and the card offers no grant.
+ */
+export function grantReach(
+  ends: string,
+  runsIn: string | null | undefined,
+  own: string,
+): ApprovalGrant | null {
+  if (!runsIn || !isAbsolute(runsIn)) return null
+  const real = realFolder(runsIn)
+  if (real === realFolder(own)) return { ends }
+  const home = realHome()
+  const folder =
+    real === home || real.startsWith(`${home}/`)
+      ? `~${real.slice(home.length)}`
+      : real
+  const whole =
+    folder.length <= FOLDER_MAX &&
+    textOf(short(folder)) === folder &&
+    !ODD_BLANKS.test(folder)
+  return whole ? { ends, folder } : null
+}

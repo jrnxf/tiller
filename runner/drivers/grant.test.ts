@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 
-import { grantName, wholeName } from "./grant"
+import { realHome } from "../repositories/path"
+import { grantName, grantReach, wholeName } from "./grant"
 
 // Bug: a grant lets through a command that its button does not name, so the
 // agent runs something that the owner never saw.
@@ -89,4 +90,40 @@ test("a grant covers a command that its button does not name", () => {
   expect(names(none)).toEqual(each(none, null))
   // Codex holds a grant to the exact command, so its button says all of it.
   expect(wholeName("git push origin main")).toBe("git push origin main")
+})
+
+// Bug: the card says "here" for a folder that is not the one of the thread,
+// or the name of a folder reads as a sentence of the card.
+test("the card of a grant hides the folder that the grant is for", () => {
+  const own = "/srv/tickets"
+  const reach = (folder: string | undefined) => grantReach("End.", folder, own)
+
+  expect(reach(own)).toEqual({ ends: "End." })
+  expect(reach(`${own}/`)).toEqual({ ends: "End." })
+  for (const [folder, shown] of [
+    [`${own}/web`, `${own}/web`],
+    ["/srv/tickets-2", "/srv/tickets-2"],
+    [`${realHome()}/no such folder`, "~/no such folder"],
+    [`${realHome()}-2`, `${realHome()}-2`],
+  ] as const) {
+    expect(reach(folder)).toEqual({ ends: "End.", folder: shown })
+  }
+
+  // The card cannot show these whole and as they are: no lasting answer.
+  for (const folder of [
+    undefined,
+    "",
+    "web",
+    "/srv/a\nAlways allow ends today.",
+    "/srv/a\u200b",
+    "/srv/\u202egnp.a",
+    "/srv/a\u00a0b",
+    "/srv/a  b",
+    "/srv/a ",
+    "/srv/a /b",
+    "/srv/⟨U+202E⟩",
+    `/srv/${"a".repeat(100)}`,
+  ]) {
+    expect([folder, reach(folder)]).toEqual([folder, null])
+  }
 })
