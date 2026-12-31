@@ -194,9 +194,11 @@ export function machineFetch({
       }).catch((error: unknown) => {
         throw init.signal?.aborted === true ? error : new NotSentError(error)
       })
+      // A proxy or a runner that has a fault now. The write is still here.
+      if (info.status >= 500) throw new NotSentError(`${info.status}`)
       if (!info.ok) return info
       if (sureAt === Number.NEGATIVE_INFINITY) {
-        return refusal(502, "machine_unknown", "The machine gave no id.")
+        throw new NotSentError("The machine gave no id.")
       }
     }
     return send(input, init)

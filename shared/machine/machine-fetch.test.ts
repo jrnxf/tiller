@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 
-import { machineFetch } from "./machine-fetch"
+import { machineFetch, NotSentError } from "./machine-fetch"
 
 const ORIGIN = "https://build.example.com"
 
@@ -83,4 +83,14 @@ test("a 401 of a proxy keeps the machine", async () => {
   const { send, calls } = open(() => new Response("", { status: 401 }))
   expect((await send(`${ORIGIN}/v1/threads`)).status).toBe(401)
   expect(calls).toEqual({ signedOut: 0, replaced: 0 })
+})
+
+// The bug: an approval that never left said "It may have your answer already".
+test("a write does not leave when the machine has a fault first", async () => {
+  const { send, sent } = open(() => new Response("", { status: 503 }))
+  const failed = await send(`${ORIGIN}/commands`, post).catch(
+    (error: unknown) => error,
+  )
+  expect(failed).toBeInstanceOf(NotSentError)
+  expect(sent.map(({ method }) => method)).toEqual(["GET"])
 })
