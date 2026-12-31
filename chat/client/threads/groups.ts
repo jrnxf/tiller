@@ -1,14 +1,15 @@
 // The groups of the list (desktop shell spec 5.7): one group for each
 // repository of the places, so a folder with no repository has a group of
-// its own. A worktree goes with its main checkout. The screen names a group with the repository label of the thread
-// screens (its issue 01, item 6) from the `place` of the group.
-import { projectFolder, repositoryLabel } from "../thread-turns"
+// its own. A worktree goes with its main checkout, and a folder inside a
+// checkout with the top of it. The screen names a group with the repository
+// label of the thread screens (its issue 01, item 6) from the `place` of the group.
+import { projectFolder, projectTop, repositoryLabel } from "../thread-turns"
 
 import type { ThreadPlace } from "../../protocol"
 import type { ListThread } from "./join"
 
 export type ThreadGroup = {
-  /** The repository, else the project folder, else "" for a place with neither. */
+  /** The repository, else the top folder of the project, else "" for a place with neither. */
   key: string
   /** The place of the newest thread of the group, for its label. */
   place: ThreadPlace
@@ -73,7 +74,7 @@ export function shortNameIn(
 
 /** The key of the group of a place: "" for a place with no project. */
 export function placeKey(place: ThreadPlace): string {
-  return place.repository ?? projectFolder(place) ?? ""
+  return place.repository ?? projectTop(place) ?? ""
 }
 
 /** Where "New thread in" of a group starts: a machine, and a folder of it. */

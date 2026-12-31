@@ -95,6 +95,29 @@ test("a worktree thread goes with the project of its main checkout", () => {
   ])
 })
 
+// Bug: with no GitHub origin, a thread in a folder of a repository stood as a
+// project of its own, beside the worktree threads of the same folder.
+test("a thread in a folder of a repository goes with the repository", () => {
+  const top = "/home/user/api"
+  const list = groupByPlace(
+    [
+      { folder: `${top}/web`, checkout: top },
+      {
+        folder: "/home/user/trees/api/fix/web",
+        worktree: { main: top, base: "main" },
+      },
+      { folder: top },
+    ].map((place) => ({
+      source: "home",
+      place: "mac",
+      summary: summary({ place }),
+    })),
+  )
+  expect(list.map((g) => [g.key, placeLabel(g.place), g.count])).toEqual([
+    [top, "api", 3],
+  ])
+})
+
 // Bug: "New thread in" a project starts in the worktree of its last thread,
 // among the changes of that thread, and not in the project.
 test("a new thread of a project starts in its main checkout, on its machine", () => {

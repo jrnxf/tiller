@@ -2123,16 +2123,23 @@ export function projectFolder(
 }
 
 /**
+ * The folder that names the project of a place: the top of its repository, so
+ * a thread in a folder below it is no project of its own. A new thread starts
+ * in `projectFolder`: the owner may trust only the folder below.
+ */
+export function projectTop(place: ThreadPlace | undefined): string | undefined {
+  return place?.worktree?.main ?? place?.checkout ?? place?.folder
+}
+
+/**
  * The repository label of a place: its `repository`, else the last part of
- * the path of its project folder. A thread that "Choose a folder" started has
+ * the path of its project. A thread that "Choose a folder" started has
  * no repository (spec 5.2 and 5.13). Null when the place names neither.
  */
 export function repositoryLabel(place: ThreadPlace | undefined): string | null {
   const repository = place?.repository?.trim()
   if (repository !== undefined && repository !== "") return repository
-  const parts = (projectFolder(place) ?? "")
-    .split(/[\\/]/)
-    .filter((p) => p !== "")
+  const parts = (projectTop(place) ?? "").split(/[\\/]/).filter((p) => p !== "")
   return parts.at(-1) ?? null
 }
 

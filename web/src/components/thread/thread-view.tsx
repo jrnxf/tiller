@@ -2119,7 +2119,10 @@ export function ThreadView({
   // The follow subscribes again from its cursor after a drop. Until then
   // the turns stay, with a notice in place of the state pill.
   const reconnecting = connection === "connecting"
-  const label = repositoryLabel(threadPlace)
+  // The summary knows the repository of an old thread and the top folder of
+  // its checkout, and the log does not.
+  const named = summary?.place ?? threadPlace
+  const label = repositoryLabel(named)
   const status = log.state === null ? null : threadStatus(shownLog, turns)
 
   return (
@@ -2148,7 +2151,7 @@ export function ThreadView({
                   line={
                     <PlaceLine
                       label={label}
-                      repository={threadPlace?.repository}
+                      repository={named?.repository}
                       rest={
                         <>
                           {/* A short place shows whole, as the name gives
@@ -2177,7 +2180,7 @@ export function ThreadView({
                 <TopBar
                   threadId={threadId}
                   title={title}
-                  repository={threadPlace?.repository}
+                  repository={named?.repository}
                   label={label}
                   place={place}
                   setup={setupOf(summary?.worktree)}

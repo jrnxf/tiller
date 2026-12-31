@@ -704,6 +704,24 @@ export function startRunner(options: RunnerOptions): Runner {
   const followers = new Map<string, Set<FollowSource>>()
   let watch: Watch | null = null
 
+  /** The checkout of each folder: a summary goes out many times in a turn. */
+  const checkouts = new Map<string, string>()
+
+  /**
+   * The place of a thread as the list gets it, with the checkout that holds
+   * its folder. A worktree of the runner names its main checkout already.
+   */
+  function shownPlace({ checkout: _, ...place }: ThreadPlace): ThreadPlace {
+    const { folder } = place
+    if (folder === undefined || place.worktree !== undefined) return place
+    let top = checkouts.get(folder)
+    if (top === undefined) {
+      top = checkoutOf(folder)
+      checkouts.set(folder, top)
+    }
+    return top === folder ? place : { ...place, checkout: top }
+  }
+
   /**
    * The summary of a thread now. A host that stopped shows as `failed`
    * until a new host takes the thread. Null before `thread.start` is in
@@ -735,7 +753,7 @@ export function startRunner(options: RunnerOptions): Runner {
       ...(facts.title === undefined ? {} : { title: facts.title }),
       state,
       needsYou: false,
-      place: facts.place,
+      place: shownPlace(facts.place),
       provider: facts.provider,
       model: facts.model,
       ...(facts.parent === undefined ? {} : { parent: facts.parent }),
