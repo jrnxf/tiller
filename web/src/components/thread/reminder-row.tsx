@@ -1,9 +1,9 @@
 // The line of a reminder in a thread (automations spec 5.6): a bell, the
 // text and the time. No model ran for it, so it is no message of the agent.
 import { type ReminderLine } from "@jrnxf/tiller/chat/client"
+import { reminderTime } from "@shared/thread/reminder-time"
 import { BellIcon } from "lucide-react"
 
-import { reminderTime } from "@/api/reminder-time"
 import { useClockValue } from "@/lib/clock"
 
 export function ReminderRow({ line }: { line: ReminderLine }) {

@@ -32,6 +32,7 @@ import {
   sameWords,
   type LiveDraw,
 } from "@shared/thread/live-want"
+import { stepDiff } from "@shared/thread/step-diff"
 import {
   answerText,
   failedLines,
@@ -98,7 +99,6 @@ import { TerminalBlock } from "@/components/chat/terminal-block"
 import { NoteTarget } from "@/components/notes/add-note-button"
 import { NoteList } from "@/components/notes/note-list"
 import { StepDiff } from "@/components/notes/step-diff"
-import { stepDiff } from "@/components/notes/step-file"
 import {
   shownPieces,
   useSourceMap,

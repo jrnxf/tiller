@@ -6,6 +6,7 @@ import {
   formatStepDuration,
   noticeFromOf,
   type ThreadLine,
+  type ThreadRow,
   type ThreadStep,
   type ThreadTurn,
 } from "@jrnxf/tiller/chat/client"
@@ -77,4 +78,13 @@ export function stoppedMessage(
   }
   const message = turn.steers.at(-1)?.message ?? turn.messages.at(-1) ?? null
   return message === null || noticeFromOf(message) !== null ? null : message
+}
+
+/** The words of the state of a child, for a screen reader. */
+export const childStateWords: Record<ThreadRow["state"], string> = {
+  running: "runs",
+  waiting: "waits on you",
+  failed: "failed",
+  idle: "done",
+  ended: "ended",
 }

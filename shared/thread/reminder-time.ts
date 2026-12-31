@@ -1,3 +1,4 @@
+// The time that the line of a reminder says, for the web app and the phone app.
 import {
   clockTime,
   localDay,

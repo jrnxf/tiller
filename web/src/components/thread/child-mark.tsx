@@ -39,12 +39,3 @@ export function ChildMark({ state }: { state: ThreadRow["state"] | null }) {
   }
   return <CheckIcon aria-hidden className="size-3.5 text-pass" />
 }
-
-/** The words of the state of a child, for a screen reader. */
-export const childStateWords: Record<ThreadRow["state"], string> = {
-  running: "runs",
-  waiting: "waits on you",
-  failed: "failed",
-  idle: "done",
-  ended: "ended",
-}

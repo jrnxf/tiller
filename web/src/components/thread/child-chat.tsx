@@ -10,11 +10,11 @@ import {
   type ThreadRow,
 } from "@jrnxf/tiller/chat/client"
 import { plainTitle } from "@jrnxf/tiller/chat/protocol"
+import { childStateWords } from "@shared/thread/turn-words"
 import { Link } from "@tanstack/react-router"
 import { ArrowUpRightIcon, ChevronDownIcon, GitForkIcon } from "lucide-react"
 import * as React from "react"
 
-import { childStateWords } from "./child-mark"
 import { MarkdownText } from "@/components/ai/markdown"
 import { Button } from "@/components/ui/button"
 import {
