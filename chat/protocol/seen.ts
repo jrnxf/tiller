@@ -4,7 +4,7 @@
 import { z } from "zod"
 
 /** The longest time that one `quiet` holds the push of a thread. */
-const QUIET_MAX_MS = 10 * 60 * 1000
+export const QUIET_MAX_MS = 10 * 60 * 1000
 
 /**
  * The body of `PUT /v1/threads/:thread/seen`, and its answer: the mark,

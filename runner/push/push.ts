@@ -10,6 +10,7 @@
 //
 // The log names a device by its id and a push service by its host. No key, no
 // endpoint and no text of a thread goes there.
+import { QUIET_MAX_MS } from "@jrnxf/tiller/chat/protocol"
 import { randomUUID } from "node:crypto"
 
 import {
@@ -184,21 +185,26 @@ export function startPush(options: PushOptions): Push {
   const checked = new Map<string, string>()
   /** The pushes that wait to see whether the owner looks at the thread. */
   const looks = new Map<string, { key: string; seq: number; over: boolean }>()
-  /** The windows with a quiet owner, by thread and window (`Push.quiet`). */
+  /**
+   * The windows with a quiet owner, by thread and window (`Push.quiet`).
+   * `until` is a time of `performance.now()`: the clock of the machine can go
+   * back, and the hold would then last that much longer.
+   */
   const quiets = new Map<string, Map<string, { seq: number; until: number }>>()
 
-  /** Until when a push of the entries up to `seq` waits for the mark, in ms. */
-  function quietUntil(thread: string, seq: number): number {
+  /** How long a push of the entries up to `seq` waits for the mark, in ms. */
+  function quietLeft(thread: string, seq: number): number {
     let last = 0
     for (const one of quiets.get(thread)?.values() ?? []) {
       if (one.seq >= seq) last = Math.max(last, one.until)
     }
-    return last
+    return Math.max(Math.ceil(last - performance.now()), 0)
   }
 
   function forgetQuiets(): void {
     for (const [thread, of] of quiets) {
-      for (const [id, { until }] of of) if (until <= now()) of.delete(id)
+      for (const [id, { until }] of of)
+        if (until <= performance.now()) of.delete(id)
       if (of.size === 0) quiets.delete(thread)
     }
   }
@@ -329,10 +335,11 @@ export function startPush(options: PushOptions): Push {
 
   function plan(retry: PushRetry): void {
     // One with no try yet waits until the owner counts as away. After a start
-    // of the runner that time can be over, and the window needs a moment.
+    // of the runner that time can be over, and the window needs a moment. The
+    // clock can have gone back since, so the wait is never over the longest hold.
     const wait =
       retry.tries === 0
-        ? Math.max(retry.at - now(), lookMs)
+        ? Math.min(Math.max(retry.at - now(), lookMs), QUIET_MAX_MS + lookMs)
         : (retryMs[retry.tries - 1] ?? 0)
     later(wait, () => {
       try {
@@ -353,9 +360,9 @@ export function startPush(options: PushOptions): Push {
     if (tries === 0 && fact !== null) {
       // Another computer has the thread in front since.
       const seq = core.thread(fact.thread)?.seq ?? 0
-      const until = quietUntil(fact.thread, seq)
-      if (until > now()) {
-        plan({ ...retry, at: until })
+      const left = quietLeft(fact.thread, seq)
+      if (left > 0) {
+        plan({ ...retry, at: now() + left })
         return
       }
     }
@@ -471,14 +478,14 @@ export function startPush(options: PushOptions): Push {
     }
     const { push, seq, seenSeq, endAt } = found
     let seen = false
-    let until = 0
+    let left = 0
     const look = looks.get(thread)
     if (look?.key === push.key) {
       if (!look.over) return
       // The owner can look at the card and close the thread before the wait
       // is over, so the mark counts also with no stream now.
       seen = seenSeq >= look.seq
-      until = quietUntil(thread, look.seq)
+      left = quietLeft(thread, look.seq)
     } else if (push.silent !== true && core.watched(thread)) {
       const next = { key: push.key, seq, over: false }
       looks.set(thread, next)
@@ -508,14 +515,15 @@ export function startPush(options: PushOptions): Push {
       },
       fact: { thread, key: push.key },
     }
-    if (until <= now()) {
+    if (left === 0) {
       sendAll(to, what)
       return
     }
     // In the store, so a restart of the runner in that time keeps it.
+    const at = now() + left
     for (const { device } of to) {
       const id = randomUUID()
-      const waiting: PushRetry = { id, device, ...what, tries: 0, at: until }
+      const waiting: PushRetry = { id, device, ...what, tries: 0, at }
       core.push.addRetry(waiting)
       plan(waiting)
     }
@@ -533,7 +541,7 @@ export function startPush(options: PushOptions): Push {
     quiets.set(thread, of)
     if (ms > 0) {
       // The mark of an input at the last moment needs the time of a look.
-      of.set(window, { seq, until: now() + ms + lookMs })
+      of.set(window, { seq, until: performance.now() + ms + lookMs })
       return
     }
     of.delete(window)

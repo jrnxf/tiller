@@ -892,7 +892,14 @@ test("an alert waits while an owner makes no input, then goes once", async () =>
   await waits(1)
   await quiet(locked, 0, "other mac")
   await waitFor(() => h.sent.length > 0, "the push of the locked Mac")
-  expect(h.sent).toEqual(["phone: Wants to run Bash"])
+  expect(h.sent.splice(0)).toEqual(["phone: Wants to run Bash"])
+
+  // The clock of the machine goes back 1h in the wait.
+  await openThread(h, "Clock", (thread) => quiet(thread, 500))
+  await waits(1)
+  h.clock.ahead = -3_600_000
+  await waitFor(() => h.sent.length > 0, "the push after the clock went back")
+  expect(h.sent).toEqual(["phone: Wants to run Clock"])
 })
 
 // "A stolen phone makes the runner call my router."
