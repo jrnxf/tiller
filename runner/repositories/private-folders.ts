@@ -1,7 +1,7 @@
-// The folders that a paired device cannot add (runner spec 5.11): the data of
-// the runner, and the folders where the usual tools keep keys and sign-ins. A
-// thread in one of them could read them with no question. The owner can still
-// trust such a folder on the socket.
+// The folders that no one can add (runner spec 5.11), on the Mac or from a
+// paired device: the data of the runner, and the folders where the usual tools
+// keep keys and sign-ins. A thread in one of them could read them with no
+// question.
 import { dirname, join, resolve } from "node:path"
 
 import { covers, realFolder } from "./path"
@@ -117,6 +117,11 @@ const PROJECTS: Record<string, readonly string[]> = {
   Library: ["CloudStorage", "Mobile Documents/com~apple~CloudDocs"],
   ".codex": ["worktrees"],
   ".cursor": ["worktrees"],
+}
+
+/** Why tiller refuses a private folder. `path` is ready to show (`quotedName`). */
+export function privateText(path: string): string {
+  return `${path} can hold keys or the data of an app, so tiller does not add it. Choose the folder of a project.`
 }
 
 /**

@@ -9,7 +9,7 @@
 // command path that sets one. Each path is compared at its real path, so a
 // `..`, a link or a case change of the name cannot reach a folder outside a
 // mark.
-import { formatRepository } from "@jrnxf/tiller/chat/protocol"
+import { formatRepository, quotedName } from "@jrnxf/tiller/chat/protocol"
 import { accessSync, constants, existsSync, statSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 
@@ -27,7 +27,7 @@ import {
   realFolder,
   realHome,
 } from "./path"
-import { isPrivate } from "./private-folders"
+import { isPrivate, privateText } from "./private-folders"
 import { threadFolders, writerOf } from "./thread-folders"
 
 import type {
@@ -102,6 +102,14 @@ export class FolderTooWide extends Error {
   constructor(folder: string, failure: Failure) {
     super(`${folder} cannot be trusted: ${failureText(failure)}`)
     this.name = "FolderTooWide"
+  }
+}
+
+/** The folder can hold keys or the data of an app (`isPrivate`). */
+export class FolderPrivate extends Error {
+  constructor(real: string) {
+    super(privateText(quotedName(real)))
+    this.name = "FolderPrivate"
   }
 }
 
@@ -266,21 +274,20 @@ export type Repositories = {
   /**
    * Adds a folder that exists, at its real path, with the repository of
    * its `origin` remote. A `~` at the start is the home folder. The same
-   * folder again changes only the mark. It
-   * throws `FolderMissing` for a path that is not a folder, and
+   * folder again changes only the mark. It throws `FolderMissing` for a path
+   * that is not a folder, `FolderPrivate` for a folder that can hold keys, and
    * `FolderTooWide` for a folder that cannot hold a mark.
    */
   add(folder: string, trust: boolean): Promise<Repository>
   /**
    * Adds a folder with a mark for a paired device (rule 9), under the rule of
-   * `add` and two more: the path names the folder itself, and the folder is
-   * not private. `data` is the data folder of the runner. `may` answers right
+   * `add` and one more: the path names the folder itself. `may` answers right
    * before the write, with no wait between them: the owner can turn the switch
    * off, or remove the device, while git reads the folder.
    */
   addForDevice(
     folder: string,
-    rule: { data: string; may: () => boolean },
+    rule: { may: () => boolean },
   ): Promise<{ row: Repository } | DeviceRefusal>
   /**
    * Sets or takes back the mark of a row. Null for an unknown id. A new
@@ -346,7 +353,9 @@ export type Repositories = {
   removeApproval(id: string): boolean
 }
 
-export type RepositoryHooks = {
+export type RepositoryOptions = {
+  /** The data folder of the runner. No one can add it. */
+  data: string
   /**
    * A mark went: the owner took it back, or took its row off the list. The
    * core stops the turn of each thread that no mark covers now, as Claude
@@ -401,31 +410,39 @@ function pinsOf(ask: Ask): CommandPin[] {
 
 export function makeRepositories(
   store: Store,
-  hooks: RepositoryHooks = {},
+  options: RepositoryOptions,
 ): Repositories {
+  /**
+   * The rule of each new mark, on each device. The home folder and a folder
+   * above it hold keys too: `canHoldMark` refuses them, with a text that fits.
+   */
+  function refusesKeys(real: string): boolean {
+    const home = realHome()
+    const data = realFolder(options.data) ?? options.data
+    return !covers(real, home) && isPrivate(real, home, data)
+  }
+
   return {
     list: () => store.repositories().map(view),
 
     async add(folder, trust) {
       const real = realFolder(fromHome(folder))
       if (real === null) throw new FolderMissing(folder)
+      if (refusesKeys(real)) throw new FolderPrivate(real)
       const failure = canHoldMark(real, { underHome: false })
       if (failure !== null) throw new FolderTooWide(folder, failure)
       const repository = await repositoryOf(real)
       return view(store.putRepository({ folder: real, repository, trust }))
     },
 
-    async addForDevice(folder, { data, may }) {
+    async addForDevice(folder, { may }) {
       const named = fromHome(folder)
       const real = realFolder(named)
       if (real === null || !canRead(real)) return { refused: "missing" }
       // The owner read the path, not the folder that a link leads to.
       if (real !== resolve(named)) return { refused: "link" }
-      const home = realHome()
-      if (covers(real, home)) return { refused: "home" }
-      if (isPrivate(real, home, realFolder(data) ?? data)) {
-        return { refused: "private" }
-      }
+      if (covers(real, realHome())) return { refused: "home" }
+      if (refusesKeys(real)) return { refused: "private" }
       const failure = canHoldMark(real, { underHome: false })
       if (failure !== null) {
         return { refused: failure.reason === "temp" ? "temp" : "check" }
@@ -449,12 +466,13 @@ export function makeRepositories(
           // folder that the owner added.
           const real = realFolder(folder)
           if (real !== folder) throw new FolderMissing(folder)
+          if (refusesKeys(real)) throw new FolderPrivate(real)
           const failure = canHoldMark(real, { underHome: false })
           if (failure !== null) throw new FolderTooWide(folder, failure)
         }
       }
       const row = store.trustRepository(id, trust)
-      if (row !== null && !trust) hooks.onMarkGone?.()
+      if (row !== null && !trust) options.onMarkGone?.()
       return row === null ? null : view(row)
     },
 
@@ -488,7 +506,7 @@ export function makeRepositories(
 
     remove(id) {
       const removed = store.deleteRepository(id)
-      if (removed) hooks.onMarkGone?.()
+      if (removed) options.onMarkGone?.()
       return removed
     },
 
@@ -557,7 +575,7 @@ export function makeRepositories(
     removeApproval(id) {
       const removed = store.approvedCommands.remove(id)
       // A running turn keeps its session: it stops, as for a mark.
-      if (removed) hooks.onMarkGone?.()
+      if (removed) options.onMarkGone?.()
       return removed
     },
   }
