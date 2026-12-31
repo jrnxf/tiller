@@ -201,7 +201,14 @@ export function createMachines({
       const gone = records.filter(
         (one) => one.url === record.url && one.runner !== record.runner,
       )
-      for (const one of gone) vault.remove(one.runner)
+      for (const one of gone) {
+        try {
+          vault.remove(one.runner)
+        } catch {
+          // The new pairing is kept, so it counts. The next start shows the
+          // old one again, and the owner can remove it.
+        }
+      }
       set([
         ...records.filter(
           (one) => one.runner !== record.runner && !gone.includes(one),

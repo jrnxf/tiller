@@ -77,12 +77,13 @@ export function PairLink({
   }
 
   // iOS can give the same link again, and React can mount this twice. One link
-  // asks one time.
+  // asks one time. A link that comes during a pairing waits for its end.
   const asked = useRef("")
-  const openedText = given ? pairingLink(given.origin, given.code) : ""
+  const link = opened ? `${opened.at}#${opened.code}` : ""
   useEffect(() => {
-    if (openedText === "" || asked.current === openedText) return
-    asked.current = openedText
+    if (link === "" || busy || asked.current === link) return
+    asked.current = link
+    const openedText = given ? pairingLink(given.origin, given.code) : ""
     change(openedText)
     ask(openedText)
   })

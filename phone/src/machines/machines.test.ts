@@ -45,6 +45,13 @@ function phone(
 
 const versions = () =>
   Response.json({ versions: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION } })
+const infoOf = (runner: string) =>
+  Response.json({
+    kind: "runner",
+    id: runner,
+    name: runner,
+    versions: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION },
+  })
 const signedOut = () =>
   Response.json({ code: "signin_required", message: "" }, { status: 401 })
 
@@ -90,6 +97,31 @@ test("a code goes out one time, also when a scan fires twice", async () => {
   }
   await pairing.pair(target)
   expect(sent.filter((one) => one.startsWith("POST"))).toHaveLength(1)
+})
+
+// The bug: the owner removes this phone on the machine and pairs again from the
+// same QR code. The app says that it worked, and nothing is paired.
+test("a code that worked goes out again when the pairing is gone", async () => {
+  let isRemoved = false
+  const { sent, machines, pairing } = phone((request) => {
+    if (request.endsWith("/v1/pair/versions")) return versions()
+    if (request.endsWith("/v1/pair/redeem")) {
+      return isRemoved
+        ? Response.json(
+            { code: "pairing_invalid", message: "" },
+            { status: 400 },
+          )
+        : Response.json({ id: "phone-1", credential: "bearer-1" })
+    }
+    return isRemoved ? signedOut() : infoOf("studio")
+  })
+  const target = { origin: STUDIO, code: CODE }
+  expect(await pairing.pair(target)).toMatchObject({ ok: true })
+  expect(await pairing.pair(target)).toMatchObject({ ok: true })
+  expect(sent.filter((one) => one.startsWith("POST"))).toHaveLength(1)
+  isRemoved = true
+  await machines.at(STUDIO)?.fetch(`${STUDIO}/v1/threads`)
+  expect(await pairing.pair(target)).toMatchObject({ problem: { why: "code" } })
 })
 
 // The bug: a link from a message sends the code to an address that the owner
