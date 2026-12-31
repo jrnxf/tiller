@@ -1,0 +1,31 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  // docs/relay.md has the secrets, the switches and the address. No secret name
+  // may be in "vars": a deploy would take the secret away.
+  "name": "tiller-relay",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  // The owner gives it an address by hand.
+  "workers_dev": false,
+  "preview_urls": false,
+  // A log of a request holds the address of a machine.
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [{ "name": "MACHINES", "class_name": "Machine" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Machine"] }],
+  // For one IP address, in one place of Cloudflare. The count is not exact, and
+  // 60 is the longest period.
+  "ratelimits": [
+    {
+      "name": "REQUESTS",
+      "namespace_id": "4101",
+      "simple": { "limit": 300, "period": 60 },
+    },
+    {
+      "name": "CLAIMS",
+      "namespace_id": "4102",
+      "simple": { "limit": 5, "period": 60 },
+    },
+  ],
+}

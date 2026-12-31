@@ -1,0 +1,10 @@
+{
+  // The runtime of Cloudflare has no Bun and no DOM. ./test runs with Bun.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": ["@cloudflare/workers-types"]
+  },
+  "files": [],
+  "include": ["./src/**/*", "./test-deploy/**/*"]
+}

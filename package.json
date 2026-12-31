@@ -9,7 +9,8 @@
   },
   "workspaces": [
     "desktop",
-    "phone"
+    "phone",
+    "relay"
   ],
   "files": [
     "chat/",
@@ -73,7 +74,7 @@
     "shape": "bun e2e/shape.ts",
     "no-server": "xvfb-run -a -s '-screen 0 1280x800x24' bun e2e/no-server.ts",
     "build": "vite build --config web/vite.config.ts",
-    "typecheck": "bun node_modules/typescript-native/bin/tsc --noEmit -p scripts/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p shared/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p shared/machine/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p chat/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p runner/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p web/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p e2e/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p desktop/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p phone/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p evals/tsconfig.json",
+    "typecheck": "bun node_modules/typescript-native/bin/tsc --noEmit -p scripts/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p shared/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p shared/machine/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p chat/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p runner/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p web/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p e2e/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p desktop/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p phone/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p relay/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p relay/test/tsconfig.json && bun node_modules/typescript-native/bin/tsc --noEmit -p evals/tsconfig.json",
     "types:build": "rm -rf dist/types && tsc -p tsconfig.types.json",
     "prepack": "bun run types:build",
     "pack:check": "bun scripts/pack-check.ts",
