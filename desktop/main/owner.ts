@@ -22,11 +22,18 @@ const WAKE_SLACK_SECONDS = 3
  */
 let slept: { wokeAt: number | null } | null = null
 
+/**
+ * The seconds of a clock that only goes forward. A change of the time of the
+ * Mac does not move it. In the main process on macOS it is
+ * `mach_continuous_time`, which counts the sleep too (Node.js of Electron 45).
+ */
+const clock = () => performance.now() / 1000
+
 /** True from a sleep until the first input after it. */
 function isAsleepSinceInput(): boolean {
   if (slept === null) return false
   if (slept.wokeAt === null) return true
-  const awake = (Date.now() - slept.wokeAt) / 1000
+  const awake = clock() - slept.wokeAt
   if (powerMonitor.getSystemIdleTime() + WAKE_SLACK_SECONDS > awake) return true
   slept = null
   return false
@@ -55,7 +62,7 @@ export const ownerFeature: Feature = {
       slept = { wokeAt: null }
     })
     powerMonitor.on("resume", () => {
-      slept = { wokeAt: Date.now() }
+      slept = { wokeAt: clock() }
     })
   },
 }
