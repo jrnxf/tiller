@@ -149,6 +149,8 @@ test.each<[string, boolean, (own: string, home: string) => object]>([
       MANPATH: ":/opt/homebrew/share/man",
       INFOPATH: "/opt/homebrew/share/info:",
       NIX_PATH: "nixpkgs=flake:nixpkgs:/nix/channels",
+      // The number of a virtual terminal, on some Linux desktops.
+      WINDOWPATH: "2",
     }),
   ],
   [

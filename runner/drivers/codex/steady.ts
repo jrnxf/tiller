@@ -247,11 +247,12 @@ const PLAIN = new Set(["TMPDIR", "PWD", "OLDPWD"])
  * The variables that hold a list of folders or files, such as `PATH`,
  * `LD_LIBRARY_PATH` and `PERL5LIB`. An empty or a relative entry counts from
  * the folder of the command, and the agent can make a file that is not there
- * yet. No program loads code by the three after them, and Homebrew and Nix
- * put such an entry in them.
+ * yet. No program loads code by the four after them. Homebrew and Nix put
+ * such an entry in the first three, and a Linux desktop puts the number of a
+ * virtual terminal in `WINDOWPATH`.
  */
 const PATH_LIST = /(?:PATH|LIB)$|^(?:LD|DYLD)_|^BASH_ENV$/
-const HARMLESS_LIST = new Set(["MANPATH", "INFOPATH", "NIX_PATH"])
+const HARMLESS_LIST = new Set(["MANPATH", "INFOPATH", "NIX_PATH", "WINDOWPATH"])
 
 /** The variables that name a program for git, ssh or the shell. */
 const PROGRAM = /^(?:GIT|SSH)_|(?:EDITOR|PAGER|VISUAL|SHELL|ASKPASS)$|^ENV$/
