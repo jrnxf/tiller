@@ -68,6 +68,7 @@ import { openTerminals, type Terminals } from "../terminal/terminals"
 import { readFileDiff } from "../thread/file-diff"
 import { readFolderBranch } from "../worktrees/folder-branch"
 import { accessPaths } from "./access-paths"
+import { appleKeyPath } from "./apple-key-path"
 import { automationPaths } from "./automation-paths"
 import { doorSettingsPath, openDoor } from "./door"
 import { homePath } from "./home"
@@ -105,7 +106,10 @@ export type ServerOptions = {
   terminals?: Terminals
   /** The send, the clock and the waits of the push, for a test. */
   push?: Partial<
-    Pick<PushOptions, "send" | "now" | "lookMs" | "claimMs" | "retryMs">
+    Pick<
+      PushOptions,
+      "send" | "appleHosts" | "now" | "lookMs" | "claimMs" | "retryMs"
+    >
   >
   /** The folder of the web build, for a test of the door. */
   web?: string
@@ -1114,6 +1118,9 @@ export function startServer(options: ServerOptions): RunnerServer {
     // The home and the push key (no server spec 5.7), on the socket only.
     const homeAnswer = await homePath(door, push, request, url)
     if (homeAnswer !== null) return homeAnswer
+    // The push key of Apple (phone app spec 5.5), on the socket only.
+    const appleAnswer = await appleKeyPath(push, request, url)
+    if (appleAnswer !== null) return appleAnswer
     // The terminals of a thread (runner spec 5.17), on the socket only.
     const terminal = await terminalPaths(terminals, request, url)
     if (terminal !== null) return terminal
@@ -1187,6 +1194,7 @@ export function startServer(options: ServerOptions): RunnerServer {
   // them is missed.
   const push = startPush({
     folder,
+    name: options.name,
     core,
     isOn: () => door.state().on,
     origin: () => door.state().origin,

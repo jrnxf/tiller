@@ -4,6 +4,8 @@
 // through the bridge, and a dev build in the browser asks the fake source.
 // The door itself serves none of these paths, so a phone never reads them.
 import {
+  appleKeyStateSchema,
+  appleKeyTestSchema,
   deviceClientOf,
   DEVICES_EVENT,
   doorCheckSchema,
@@ -12,6 +14,8 @@ import {
   pairingStatusSchema,
   runnerDeviceListSchema,
   runnerPairingSchema,
+  type AppleKeyPut,
+  type AppleKeyState,
   type Door,
   type DoorPatch,
   type RunnerDeviceRow,
@@ -37,7 +41,7 @@ const send = runnerRequest(
 
 /** The JSON of an answer, or null for one with no body. */
 async function ask(
-  method: "GET" | "POST" | "PATCH" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   options: { body?: unknown; signal?: AbortSignal } = {},
 ): Promise<unknown> {
@@ -146,6 +150,63 @@ export function useRemovePhone() {
         rows?.filter((each) => each.id !== id),
       ),
   })
+}
+
+const appleKeyKey = ["phone", "apple-key"] as const
+const APPLE_KEY_PATH = "/v1/push/apple-key"
+
+/** `GET /v1/push/apple-key`: the push key of Apple, with no text of it. */
+export const appleKeyQuery = queryOptions({
+  queryKey: appleKeyKey,
+  queryFn: async ({ signal }): Promise<AppleKeyState> =>
+    appleKeyStateSchema.parse(await ask("GET", APPLE_KEY_PATH, { signal })),
+  // A phone that turns its alerts on, and a key that Apple refuses, send no
+  // event.
+  refetchInterval: 15_000,
+})
+
+/** Runs a write, and then shows the state that its answer holds. */
+function useAppleKeyChange<Input, Answer>(
+  write: (input: Input) => Promise<Answer>,
+  stateOf: (answer: Answer) => AppleKeyState,
+) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (input: Input) => {
+      await client.cancelQueries({ queryKey: appleKeyKey })
+      return write(input)
+    },
+    onSuccess: (answer) => client.setQueryData(appleKeyKey, stateOf(answer)),
+    // The cache of mutations keeps the input, which can be the key.
+    gcTime: 0,
+  })
+}
+
+/** `PUT /v1/push/apple-key`. */
+export function useAddAppleKey() {
+  return useAppleKeyChange(
+    async (body: AppleKeyPut) =>
+      appleKeyStateSchema.parse(await ask("PUT", APPLE_KEY_PATH, { body })),
+    (state) => state,
+  )
+}
+
+/** `DELETE /v1/push/apple-key`. */
+export function useRemoveAppleKey() {
+  return useAppleKeyChange(
+    async (_: void) =>
+      appleKeyStateSchema.parse(await ask("DELETE", APPLE_KEY_PATH)),
+    (state) => state,
+  )
+}
+
+/** `POST /v1/push/apple-key/test`: an alert to each phone with the app. */
+export function useTestAppleKey() {
+  return useAppleKeyChange(
+    async (_: void) =>
+      appleKeyTestSchema.parse(await ask("POST", `${APPLE_KEY_PATH}/test`)),
+    ({ state }) => state,
+  )
 }
 
 const pairingPath = (id: string) => `/v1/pairings/${encodeURIComponent(id)}`

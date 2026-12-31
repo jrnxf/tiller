@@ -7,19 +7,13 @@ import { pushKeysSchema, type PushKeys } from "@jrnxf/tiller/chat/protocol"
 // of a push, and over the socket to a program of the owner, which gives it to
 // another machine of the owner (no server spec 5.7). No answer of the door and
 // no line of the log holds it.
-import { createECDH, randomUUID } from "node:crypto"
-import {
-  closeSync,
-  fsyncSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeSync,
-} from "node:fs"
+import { createECDH } from "node:crypto"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { generateVAPIDKeys } from "web-push"
 import { z } from "zod"
+
+import { writeSecretFile } from "./secret-file"
 
 import type { VapidDetails } from "../../shared/notify/web-push"
 
@@ -56,24 +50,6 @@ function readKeys(file: string): HeldKeys | null {
   }
 }
 
-/** Writes the pair whole or not at all, with mode 0600. */
-function writeKeys(file: string, keys: HeldKeys): void {
-  const temp = `${file}.${randomUUID()}.tmp`
-  try {
-    const handle = openSync(temp, "wx", 0o600)
-    try {
-      writeSync(handle, `${JSON.stringify(keys)}\n`)
-      fsyncSync(handle)
-    } finally {
-      closeSync(handle)
-    }
-    renameSync(temp, file)
-  } catch (error) {
-    rmSync(temp, { force: true })
-    throw error
-  }
-}
-
 /** Whether the private key makes the public one. A push service says no to
  * each push of a pair that does not fit. */
 function fits({ publicKey, privateKey }: PushKeys): boolean {
@@ -104,7 +80,7 @@ export function openPushKeys(folder: string): PushKeyFile {
   let keys: HeldKeys | null = null
   const make = (): HeldKeys => {
     const made = { ...generateVAPIDKeys(), fromHome: false }
-    writeKeys(file, made)
+    writeSecretFile(file, made)
     return made
   }
   return {
@@ -119,7 +95,7 @@ export function openPushKeys(folder: string): PushKeyFile {
       keys ??= readKeys(file)
       if (keys?.publicKey === publicKey) return "shared"
       if (keys !== null && used()) return "own"
-      writeKeys(file, next)
+      writeSecretFile(file, next)
       keys = next
       return "shared"
     },

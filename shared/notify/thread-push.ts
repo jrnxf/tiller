@@ -4,7 +4,9 @@
 // key, so one fact sends once.
 
 import {
+  type ApprovalEvent,
   type Entry,
+  type QuestionEvent,
   replayQuestions,
   type ResultEvent,
   type ThreadSummary,
@@ -39,6 +41,11 @@ export type ThreadPush = {
   body: string
   /** The sender claims the fact and sends nothing, now or later. */
   silent?: true
+  /**
+   * The card that the push is about. Its text stays out of `body`: only an
+   * alert that is encrypted for one phone says more (alert-text.ts).
+   */
+  card?: ApprovalEvent | QuestionEvent
 }
 
 /** What the rule reads of one thread. */
@@ -72,9 +79,7 @@ export function pushTitle(summary: Pick<ThreadSummary, "title">): string {
   return title === "" ? "New thread" : title
 }
 
-type OpenCard =
-  | { kind: "approval"; entry: Entry; toolName: unknown }
-  | { kind: "question"; entry: Entry }
+type OpenCard = { entry: Entry; event: ApprovalEvent | QuestionEvent }
 
 /**
  * The card that waits for the owner, as `openCardOf` of chat/client finds
@@ -82,30 +87,24 @@ type OpenCard =
  * `question.update`. The last open one wins.
  */
 function openCardIn(entries: readonly Entry[]): OpenCard | null {
-  const waiting = new Set(
+  const waiting = new Map(
     replayQuestions(entries.map((entry) => entry.event))
       .filter((card) => card.state === "pending")
-      .map((card) => card.event.id),
+      .map((card) => [card.event.id, card.event]),
   )
   const open = new Map<string, OpenCard>()
   for (const entry of entries) {
-    const event = entry.event as {
-      type: string
-      id?: unknown
-      toolName?: unknown
-    }
+    const event = entry.event as { type: string; id?: unknown }
     if (typeof event.id !== "string") continue
     if (event.type === "approval") {
       open.delete(event.id)
-      open.set(event.id, { kind: "approval", entry, toolName: event.toolName })
+      open.set(event.id, { entry, event: entry.event as ApprovalEvent })
     } else if (event.type === "approval.update") {
       open.delete(event.id)
-    } else if (
-      event.type === "question" &&
-      waiting.has(event.id) &&
-      !open.has(event.id)
-    ) {
-      open.set(event.id, { kind: "question", entry })
+    } else if (event.type === "question" && !open.has(event.id)) {
+      const question = waiting.get(event.id)
+      if (question === undefined) continue
+      open.set(event.id, { entry, event: question })
     }
   }
   let last: OpenCard | null = null
@@ -240,9 +239,14 @@ export function threadPushOf(input: ThreadPushInput): ThreadPush | null {
   if (summary.needsYou && card !== null) {
     // The tool name only: an argument of the tool can hold a secret, and a
     // push shows on the lock screen.
-    return card.kind === "approval"
-      ? push(card.entry, approvalText(card.toolName))
-      : push(card.entry, PUSH_TEXT.question)
+    const { entry, event } = card
+    const asks = push(
+      entry,
+      event.type === "question"
+        ? PUSH_TEXT.question
+        : approvalText(event.toolName),
+    )
+    return asks && { ...asks, card: event }
   }
   const end = threadEndOf(summary, now)
   if (

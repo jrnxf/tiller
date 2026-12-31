@@ -31,6 +31,30 @@ export const pushSubscribeSchema = z.looseObject({
 })
 export type PushSubscribe = z.infer<typeof pushSubscribeSchema>
 
+/**
+ * The body of `PUT /v1/push` of the phone app. The runner sends to Apple, and
+ * Apple hands the alert to the app. `key` never goes to Apple: the text of an
+ * alert is in a box that only this key opens.
+ */
+export const applePushSubscribeSchema = z.looseObject({
+  kind: z.literal("apple"),
+  /** The device token of Apple, in hex. Its length is not a contract of Apple. */
+  token: z
+    .string()
+    .regex(/^(?:[0-9a-f]{2}){32,256}$/i)
+    .toLowerCase(),
+  /** The server of Apple that made the token. */
+  environment: z.enum(["sandbox", "production"]),
+  /** The bundle id of the app: the topic of an alert. */
+  topic: z
+    .string()
+    .max(155)
+    .regex(/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/),
+  /** 32 random bytes that the phone made, in base64url with no padding. */
+  key: bytes(32),
+})
+export type ApplePushSubscribe = z.infer<typeof applePushSubscribeSchema>
+
 /** The answer of each `/v1/push` path but the report. */
 export const pushStateSchema = z.object({
   /** The VAPID public key of the runner, which `subscribe()` needs. */
@@ -43,6 +67,14 @@ export const pushStateSchema = z.object({
       threadEnds: z.boolean(),
     })
     .nullable(),
+  /** The same for the phone app. A device has one of the two subscriptions. */
+  apple: z
+    .object({
+      /** The owner added a push key of Apple. With none, no alert goes out. */
+      ready: z.boolean(),
+      subscription: z.object({ threadEnds: z.boolean() }).nullable(),
+    })
+    .optional(),
   /** When the device last said that a push came, in ms, or null. */
   lastPushAt: z.number().nullable(),
 })
@@ -62,3 +94,36 @@ export const pushReportSchema = z.looseObject({
   runner: z.string().min(1).max(200),
 })
 export type PushReport = z.infer<typeof pushReportSchema>
+
+/**
+ * The body of `PUT /v1/push/apple-key`, for the socket only: the push key that
+ * the owner made at Apple. No answer gives `key` back.
+ */
+export const appleKeyPutSchema = z.strictObject({
+  /** The text of the .p8 file. */
+  key: z.string().min(1).max(4096),
+  keyId: z.string().regex(/^[A-Z0-9]{10}$/),
+  teamId: z.string().regex(/^[A-Z0-9]{10}$/),
+})
+export type AppleKeyPut = z.infer<typeof appleKeyPutSchema>
+
+/** The answer of each `/v1/push/apple-key` path. */
+export const appleKeyStateSchema = z.object({
+  /** The id of the key, or null with no key. */
+  keyId: z.string().nullable(),
+  /** The word of Apple when it refused the key at the last alert, or null. */
+  fault: z.string().nullable(),
+  /** The phones that get an alert now. */
+  phones: z.number(),
+})
+export type AppleKeyState = z.infer<typeof appleKeyStateSchema>
+
+/** The answer of `POST /v1/push/apple-key/test`. */
+export const appleKeyTestSchema = z.object({
+  /** The phones whose alert Apple took. */
+  sent: z.number(),
+  /** Why an alert did not go out, or null. */
+  problem: z.string().nullable(),
+  state: appleKeyStateSchema,
+})
+export type AppleKeyTest = z.infer<typeof appleKeyTestSchema>

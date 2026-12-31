@@ -4,7 +4,12 @@
 import { and, desc, eq, gt, isNull, lte, sql } from "drizzle-orm"
 
 import { run } from "./run"
-import { devices, pairings, pushSubscriptions } from "./schema"
+import {
+  applePushSubscriptions,
+  devices,
+  pairings,
+  pushSubscriptions,
+} from "./schema"
 
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
 
@@ -134,6 +139,12 @@ export function accessRows(orm: BunSQLiteDatabase): AccessRows {
             tx
               .delete(pushSubscriptions)
               .where(eq(pushSubscriptions.device, id))
+              .run(),
+          )
+          run(() =>
+            tx
+              .delete(applePushSubscriptions)
+              .where(eq(applePushSubscriptions.device, id))
               .run(),
           )
           const gone = run(() =>
