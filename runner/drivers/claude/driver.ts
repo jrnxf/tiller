@@ -97,7 +97,8 @@ import { unwritableCall, writable } from "../../thread/cut"
 import { callerRank } from "../../tools/modes"
 import { servedTools, TOOL_SERVERS } from "../../tools/tool"
 import { grantLabel, grantName, grantReach, realFolder } from "../grant"
-import { scrubSecrets } from "../scrub"
+import { liveOutputSink, realTimers } from "../live-output"
+import { hideSecrets, scrubSecrets, secretForms, secretsOf } from "../scrub"
 import { short, textOf } from "../shown"
 import { claudeCard } from "./asks"
 import { claudeModelOptions, claudeModes, isClaudeMode } from "./choices"
@@ -938,7 +939,10 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   // Scrub before the sink can persist SDK text, including tool inputs,
   // approval cards, errors and the live deltas. The query may outlive its
   // own registration.
-  const sink = redactedSink(config.sink, threadTools)
+  const sink = liveOutputSink(
+    redactedSink(config.sink, threadTools),
+    realTimers,
+  )
 
   const query = config.query ?? sdkQuery
   const now = config.now ?? Date.now
@@ -1659,7 +1663,10 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       const words = message?.summary.trim() ?? ""
       return {
         ...facts,
-        output: words === "" ? null : scrubSecrets(words, process.env),
+        output:
+          words === ""
+            ? null
+            : hideSecrets(words, secretForms(secretsOf(process.env))),
       }
     }
     // The notice of some ends names no file.

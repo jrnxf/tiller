@@ -1,7 +1,8 @@
-// The live output of a command, made fit for a page. An agent sends what the
-// command prints: 100 MB in a second, colors, a progress bar, or a key of the
-// environment. Each driver gives its raw output to this one place, so one
-// set of limits and one redact hold for each agent.
+// The output of a command, made fit for a page and for the store. An agent
+// sends what the command prints: 100 MB in a second, colors, a progress bar,
+// or a key of the environment. Each driver gives its raw output to this one
+// place, so one set of limits and one redact hold for each agent. The agent
+// has the real output already: only the copy of tiller changes.
 
 import {
   plainText,
@@ -9,13 +10,26 @@ import {
   type ToolOutputEvent,
 } from "@jrnxf/tiller/chat/protocol"
 
-import { scrubValues, secretSpans, secretsOf } from "./scrub"
+import {
+  hideSecrets,
+  PIECE_CHARS,
+  pieceAt,
+  scrubValues,
+  secretForms,
+  secretSpans,
+  secretsOf,
+} from "./scrub"
 
 import type { DriverSink } from "../queue/types"
 
 type Timers = {
   set(run: () => void, ms: number): unknown
   clear(handle: unknown): void
+}
+
+export const realTimers: Timers = {
+  set: (run, ms) => setTimeout(run, ms),
+  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 }
 
 /**
@@ -46,10 +60,6 @@ const BLIND_CHARS = 1024
 // the command writes that line again, as a progress bar does.
 const LOST = "\uFFFF"
 
-// The shortest start of a secret that waits for its rest, as in the redact
-// of the thread token.
-const PIECE_CHARS = 6
-
 type Call = {
   delta: ToolOutputEvent
   secrets: readonly string[]
@@ -79,11 +89,13 @@ type Call = {
 /**
  * A sink that shapes each `tool.output`: at most one update each 250ms for a
  * call, the last 24,000 characters at most, plain text, and no secret of the
- * environment. The other calls go through as they are.
+ * environment. The final output of each call and the errors of a turn lose the
+ * secrets too, before the runner stores them. The other calls go through as
+ * they are.
  *
- * It holds back the end of a text that can still become a secret. It cuts
- * the raw text and redacts after it, and a cut text starts at a new line, so
- * no part of a secret shows.
+ * The live text holds back its end while that can still become a secret. A cut
+ * takes the raw text, with the redact after it, and a cut text starts at a new
+ * line, so no part of a secret shows.
  */
 export function liveOutputSink(
   sink: DriverSink,
@@ -91,6 +103,7 @@ export function liveOutputSink(
   own: Readonly<Record<string, string>> = {},
 ): DriverSink {
   const turns = new Map<string, Map<string, Call>>()
+  const secretsNow = () => secretForms(secretsOf(process.env, own))
 
   function take(turn: string, delta: ToolOutputEvent) {
     let calls = turns.get(turn)
@@ -102,7 +115,7 @@ export function liveOutputSink(
     if (call === undefined) {
       call = {
         delta,
-        secrets: shownSecrets(secretsOf(process.env, own)),
+        secrets: secretsNow(),
         raw: "",
         gap: false,
         blind: false,
@@ -200,27 +213,24 @@ export function liveOutputSink(
           close(turn, call, event.type === "step.end")
         }
       }
-      sink.event(turn, event)
+      sink.event(
+        turn,
+        event.type === "tool.result"
+          ? { ...event, output: hideSecrets(event.output, secretsNow()) }
+          : event,
+      )
     },
     ended(turn, outcome) {
       for (const call of turns.get(turn)?.values() ?? []) {
         close(turn, call, true)
       }
       turns.delete(turn)
-      sink.ended(turn, outcome)
+      const { result } = outcome
+      const secrets = secretsNow()
+      const errors = result.errors.map((one) => hideSecrets(one, secrets))
+      sink.ended(turn, { ...outcome, result: { ...result, errors } })
     },
   }
-}
-
-/**
- * The secrets, and each one as the plain text has it: a key with Windows line
- * ends loses its carriage returns there. The longest is first.
- */
-function shownSecrets(secrets: readonly string[]): string[] {
-  const plain = secrets.map(plainText).filter((one) => one.length >= 8)
-  return [...new Set([...secrets, ...plain])].toSorted(
-    (a, b) => b.length - a.length,
-  )
 }
 
 /** Puts the raw text into the plain text, and cuts a text that is too long. */
@@ -288,20 +298,6 @@ function wordEnd({ text, gap }: Call, from: number): number | null {
   if (gap || (url >= 0 && !/[\s@]/.test(text.slice(url)))) return null
   // Not in the middle of an emoji.
   return /^[\uDC00-\uDFFF]/.test(text.slice(from, from + 1)) ? from + 1 : from
-}
-
-/** Where a secret starts that the text ends in the middle of, or its length. */
-function pieceAt(text: string, secrets: readonly string[], shortest: number) {
-  let piece = text.length
-  for (const secret of secrets) {
-    const most = Math.min(secret.length - 1, text.length)
-    for (let length = most; length >= shortest; length--) {
-      if (!text.endsWith(secret.slice(0, length))) continue
-      piece = Math.min(piece, text.length - length)
-      break
-    }
-  }
-  return piece
 }
 
 /** Where the end of the text starts that can still become a secret. */
