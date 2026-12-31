@@ -61,6 +61,7 @@ import {
   questionPlan,
   questionResult,
   SECRET_LINE,
+  TOOL_KEY,
   UNFIT_QUESTION_LINE,
   type Writes,
 } from "./asks"
@@ -83,6 +84,8 @@ import {
   configLayers,
   configRead,
   itemNotice,
+  mcpServerStartup,
+  mcpServerStatus,
   rateLimitSnapshot,
   resolvedNotice,
   terminalEnd,
@@ -116,6 +119,8 @@ const defaultStopGraceMs = 5_000
 const defaultStartupMs = 60_000
 /** The longest time for the leftovers of a turn when Codex must end too. */
 const leftoverMs = 1_000
+/** The longest wait for the state of an MCP server, before a card. */
+const serverMs = 2_000
 const ENDED_EARLIER_LINE =
   "What an earlier turn left running in the background ended too."
 /** The time between two looks at the sub-agents that a stop interrupted. */
@@ -248,11 +253,19 @@ type Proc = {
    * (`canLast`). The first write elsewhere that the owner allows ends it.
    */
   lasting: boolean
+  /** The owner allowed a write outside the folder of the thread. */
+  wrote: boolean
+  /**
+   * How often Codex started each MCP server of the thread. A server that starts
+   * again can be another program, so a lasting answer of its tool counts for
+   * one start (`Wish.asked`).
+   */
+  starts: Map<string, number>
   /**
    * The lasting answers of the owner (`Asked.keys`). The driver keeps them and
    * Codex does not: its process has no way to end one. After a plain `accept`
-   * it asks again for the same command or change (measured on Codex CLI
-   * 0.172.0; a host was not). Null once the agent got access to write elsewhere.
+   * it asks again for the same command, change or tool (measured on Codex CLI
+   * 0.172.0). Null once the agent got access to write elsewhere.
    */
   grants: Set<string> | null
   /** The settings that Codex holds for the thread. */
@@ -1374,6 +1387,47 @@ export function makeCodexDriver(
   }
 
   /**
+   * The start of an MCP server that a lasting answer of its tool can hold for,
+   * or null. Codex keeps the program of a server until it says that it starts
+   * the server again: one that ends stays away, and Codex reads no changed
+   * config by itself. Behind a web address another program can answer with no
+   * word from Codex, so such a server gets none. With a config that changed
+   * since the start, Codex gives no state, and then the address can be of
+   * another server (all measured on Codex CLI 0.172.0).
+   */
+  async function runOf(p: Proc, server: string): Promise<number | null> {
+    const run = p.starts.get(server) ?? 0
+    const holds = () =>
+      p.grants !== null && !p.wrote && (p.starts.get(server) ?? 0) === run
+    if (!holds()) return null
+    const late = Promise.withResolvers<null>()
+    const timer = timers.set(() => late.resolve(null), serverMs)
+    // With the name and the thread, Codex uses the connection that it has.
+    const read = p.rpc
+      .read(
+        "mcpServerStatus/list",
+        {
+          threadId: p.threadId,
+          serverName: server,
+          detail: "toolsAndAuthOnly",
+        },
+        mcpServerStatus,
+      )
+      .catch(() => null)
+    const answer = await Promise.race([read, late.promise])
+    timers.clear(timer)
+    const [one, ...others] = answer?.data ?? []
+    const isProgram =
+      one?.name === server &&
+      others.length === 0 &&
+      (one.environmentId ?? null) === null &&
+      one.runtimeStatus === "connected" &&
+      one.httpOrigin === null
+    // The owner can allow a write in that time.
+    return isProgram && holds() ? run : null
+  }
+
+  /**
    * Asks the owner an approval: a command, a file change or a `wish`. A
    * request of no live turn gets a decline, and one of a stopped turn a cancel.
    */
@@ -1417,6 +1471,8 @@ export function makeCodexDriver(
       }))
     // The owner can allow a write in that time.
     const own = holds && p.lasting ? config.cwd : null
+    const server = wish?.server ?? null
+    const run = server === null ? null : await runOf(p, server)
     if (ask.answered) return
     const lookup = (itemId: string) => {
       const { step, item } = map.lookup(itemId)
@@ -1426,7 +1482,7 @@ export function makeCodexDriver(
     const asked =
       wish === null
         ? approvalAsk(method, params, lookup, own, null, p.grants !== null)
-        : wish.asked(map.lookup(wish.itemId).step, null)
+        : wish.asked(map.lookup(wish.itemId).step, null, run)
     // Codex can name the turn in that time, and it can be another one.
     if (asked === null || turnFor(p, turnId) !== turn) {
       turn.asks.delete(id)
@@ -1481,8 +1537,11 @@ export function makeCodexDriver(
       const inside = files.every((path) => covers(own, followed(path)))
       if (files.length > 0 && inside) return
       for (const key of p.grants ?? []) {
-        if (key.startsWith(COMMAND_KEY)) p.grants?.delete(key)
+        if (key.startsWith(COMMAND_KEY) || key.startsWith(TOOL_KEY)) {
+          p.grants?.delete(key)
+        }
       }
+      p.wrote = true
     }
     p.lasting = false
   }
@@ -1505,9 +1564,11 @@ export function makeCodexDriver(
       const { proc: p, writes, keys = [] } = ask
       if (writes) endGrants(p, writes)
       if (decision === "acceptForSession") {
-        const isCommand = keys.some((key) => key.startsWith(COMMAND_KEY))
+        const has = (start: string) => keys.some((key) => key.startsWith(start))
+        const ended =
+          (has(COMMAND_KEY) && !p.lasting) || (has(TOOL_KEY) && p.wrote)
         // The owner can allow a write while this card is open.
-        if (p.grants === null || (isCommand && !p.lasting)) {
+        if (p.grants === null || ended) {
           notice(turn, String(ask.id), NOT_KEPT_LINE)
         } else for (const key of keys) p.grants.add(key)
       }
@@ -1634,7 +1695,7 @@ export function makeCodexDriver(
     const askedBy = (named: AskingAgent) =>
       wish === null
         ? approvalAsk(method, params, lookup, null, named)
-        : wish.asked(null, named)
+        : wish.asked(null, named, null)
     const fits = askedBy({ name: null })
     const named =
       fits === null || "declined" in fits
@@ -1838,6 +1899,15 @@ export function makeCodexDriver(
       withdraw(p, params)
       return true
     }
+    if (method === "mcpServer/startupStatus/updated") {
+      const { data: one } = mcpServerStartup.safeParse(params)
+      // A sub-agent starts servers of its own.
+      const isOwn = (one?.threadId ?? p.threadId) === p.threadId
+      if (one?.status === "starting" && isOwn) {
+        p.starts.set(one.name, (p.starts.get(one.name) ?? 0) + 1)
+      }
+      return true
+    }
     if (method === "item/started" || method === "item/completed") {
       keepItem(p, method, params)
       p.calls.note(method, params)
@@ -1986,6 +2056,8 @@ export function makeCodexDriver(
       model: "",
       access: noAccess,
       lasting: false,
+      wrote: false,
+      starts: new Map(),
       grants: new Set(),
       applied: { ...turn.options },
       owner: turn.id,

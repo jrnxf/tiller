@@ -227,10 +227,28 @@ export const fileChangeItem = z.looseObject({
 export const mcpToolItem = z.looseObject({
   server: z.string(),
   tool: z.string(),
+  environmentId: z.string().nullish(),
   status: z.string(),
   arguments: z.unknown(),
   result: z.looseObject({ content: z.array(z.unknown()) }).nullish(),
   error: z.looseObject({ message: z.string() }).nullish(),
+})
+/** The answer of `mcpServerStatus/list`. Null `httpOrigin`: a program. */
+export const mcpServerStatus = z.looseObject({
+  data: z.array(
+    z.looseObject({
+      name: z.string(),
+      environmentId: z.string().nullish(),
+      runtimeStatus: z.string().nullable(),
+      httpOrigin: z.string().nullable(),
+    }),
+  ),
+})
+/** `mcpServer/startupStatus/updated`: Codex starts a server, also again. */
+export const mcpServerStartup = z.looseObject({
+  threadId: z.string().nullish(),
+  name: z.string(),
+  status: z.string(),
 })
 export const dynamicToolItem = z.looseObject({
   tool: z.string(),
