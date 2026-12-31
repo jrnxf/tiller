@@ -2,6 +2,7 @@
 // browser on a fake IndexedDB, and a phone on real SQLite files.
 import "fake-indexeddb/auto"
 import { Database } from "bun:sqlite"
+import { onTestFinished } from "bun:test"
 import { cpSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -58,13 +59,11 @@ export function testBrowser(): TestDevice {
 
 const nothing = () => undefined
 
-const dirs: string[] = []
-process.on("exit", () => {
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
-})
+// The end of the test removes the folder. bun test sends no exit to a listener
+// of the process, so a cleanup there never runs.
 const newDir = () => {
   const dir = mkdtempSync(join(tmpdir(), "tiller-saved-"))
-  dirs.push(dir)
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
 
