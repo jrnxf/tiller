@@ -72,16 +72,11 @@ export function rowsAnswer(read: FileRead): FileDiff | null {
 }
 
 /**
- * The read to draw for the file of the open field. `last` is the answer that
- * the owner picked the lines from, or a later one. The list can name the new
- * path of the file before the diff of that path is here. The last rows stay
- * until another answer with rows comes, so the field keeps its place: also
- * when a read fails, and when the file has no change now.
+ * The read to draw for a file whose last rows stay. `last` is the answer with
+ * those rows. They stay until another answer with rows comes, also when a read
+ * fails.
  */
-export function readUnderField(
-  read: FileRead,
-  last: FileDiff | null,
-): FileRead {
+export function readOver(read: FileRead, last: FileDiff | null): FileRead {
   if (last === null || rowsAnswer(read) !== null) return read
   return typeof read === "object" && read !== null && "failed" in read
     ? { failed: read.failed, last }
@@ -332,6 +327,78 @@ export function pathNow(
   const has = (one: string) => files.some((file) => file.path === one)
   if (has(path)) return path
   return moved.get(from) ?? (has(from) ? from : path)
+}
+
+/** The box of a file on the page. A rename changes the path, not the box. */
+export type FileBoxState = {
+  id: number
+  /** The answer with the rows that the box shows, or null with no rows. */
+  rows: FileDiff | null
+}
+
+/** The boxes, by path. A path that left the list keeps its box. */
+export type FileBoxes = ReadonlyMap<string, FileBoxState>
+
+/**
+ * The boxes for the files of now. A renamed file takes the box of its old
+ * path, so the rows, the focus and a selection stay. A new file at the old
+ * path gets another box. The rows of a box stay until its file has an answer
+ * to draw: it has none just after a rename began or ended.
+ */
+export function keepBoxes(
+  known: FileBoxes,
+  {
+    files,
+    at,
+    reads,
+  }: {
+    files: readonly ReviewFile[]
+    /** The path that stands for a path now. */
+    at: (path: string) => string
+    reads: FileReads
+  },
+): FileBoxes {
+  const listed = new Set(files.map(({ path }) => path))
+  const next = new Map(known)
+  let changed = false
+  // The boxes of the old paths go first, so no file takes one of them twice.
+  for (const [path, box] of known) {
+    if (listed.has(path)) continue
+    const to = at(path)
+    if (to !== path && listed.has(to) && !next.has(to)) {
+      next.delete(path)
+      next.set(to, box)
+      changed = true
+    } else if (box.rows !== null) {
+      // Its rows are those of a change that is not there now.
+      next.set(path, { id: box.id, rows: null })
+      changed = true
+    }
+  }
+  let free = Math.max(-1, ...[...next.values()].map(({ id }) => id)) + 1
+  for (const { path } of files) {
+    const box = next.get(path)
+    const read = reads.get(path)
+    const waits =
+      read === undefined ||
+      (typeof read === "object" && read !== null && answerOf(read) === null)
+    const rows = rowsAnswer(read) ?? (waits ? (box?.rows ?? null) : null)
+    if (box !== undefined && box.rows === rows) continue
+    next.set(path, { id: box?.id ?? free++, rows })
+    changed = true
+  }
+  return changed ? next : known
+}
+
+/** The reads to draw: a file with no answer yet shows the rows of its box. */
+export function readsOfBoxes(reads: FileReads, boxes: FileBoxes): FileReads {
+  const kept = [...boxes].flatMap(([path, { rows }]) => {
+    const read = reads.get(path)
+    return rows === null || rowsAnswer(read) === rows
+      ? []
+      : [[path, readOver(read, rows)] as const]
+  })
+  return kept.length === 0 ? reads : new Map([...reads, ...kept])
 }
 
 /**

@@ -59,6 +59,9 @@ import {
   reviewTree,
   shownFiles,
   stepFile,
+  keepBoxes,
+  readsOfBoxes,
+  type FileBoxes,
 } from "@/api/review"
 import { useDiffLayout } from "@/components/notes/diff-layout"
 import { reviewPlaceOf } from "@/components/notes/note-list"
@@ -110,6 +113,7 @@ const FRESH_MS = 400
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1)
 
 const NO_FILES: readonly ChangedFile[] = []
+const NO_BOXES: FileBoxes = new Map()
 
 export type ReviewScreenProps = {
   /** The client of the source. Null before the thread is here. */
@@ -181,7 +185,7 @@ export function ReviewScreen({
   })
   const listedMore = panel.reading ? 0 : panel.list.more
   const paired = useRenames(kept, listedMore, answers)
-  const { at, moved, reads, claims } = paired
+  const { at, reads, claims } = paired
   const maybe = React.useMemo(
     () => maybeRenamed({ files: kept, more: listedMore }),
     [kept, listedMore],
@@ -202,6 +206,16 @@ export function ReviewScreen({
     if (!stays) era += 1
     setBoxes({ scope, thread, era })
   }
+  // A renamed file has its new path here before the diff of that path comes.
+  const [shownIn, setShownIn] = React.useState({ era, boxes: NO_BOXES })
+  const boxed = keepBoxes(shownIn.era === era ? shownIn.boxes : NO_BOXES, {
+    files: paired.files,
+    at,
+    reads,
+  })
+  if (shownIn.era !== era || shownIn.boxes !== boxed)
+    setShownIn({ era, boxes: boxed })
+  const steady = React.useMemo(() => readsOfBoxes(reads, boxed), [reads, boxed])
   const {
     noted,
     notedAt,
@@ -214,16 +228,16 @@ export function ReviewScreen({
     note,
     files: paired.files,
     at,
-    reads,
+    reads: steady,
   })
 
   /** The reads as the page draws them: also the last rows under the field. */
   const drawn = React.useMemo(
     () =>
-      noted === null || notedRead === reads.get(noted.path)
-        ? reads
-        : new Map(reads).set(noted.path, notedRead),
-    [noted, notedRead, reads],
+      noted === null || notedRead === steady.get(noted.path)
+        ? steady
+        : new Map(steady).set(noted.path, notedRead),
+    [noted, notedRead, steady],
   )
 
   /** The files of the list. */
@@ -311,7 +325,7 @@ export function ReviewScreen({
       else toast.add({ id: lost, title, description, timeout: 8_000 })
     },
   })
-  const folds = useFolds(`${thread} ${era}`, listing, reads, viewed)
+  const folds = useFolds(`${thread} ${era}`, listing, steady, viewed, boxed)
   const { offers } = folds
   // A press on a file of the phone asks for its diff, so nothing folds there.
   const isOpen = (one: ReviewFile) =>
@@ -357,10 +371,8 @@ export function ReviewScreen({
   } = useReviewScroll({
     scroller,
     order: pages,
-    moved,
     at,
     noted: openNote,
-    notedIn: note === null || note.parked ? null : note.file,
     filtered: !phone && words.trim() !== "",
     layout: `${layout} ${wrap} ${paneWidth}`,
     sticks: !phone,
@@ -706,10 +718,19 @@ export function ReviewScreen({
     const next = neighbour(by)
     if (next !== null) goTo(next)
   }
+  /**
+   * The path by which the open note names a file. In the step of a rename it is
+   * the old path, and the field stays on the page. A new file at that path does
+   * not get the field.
+   */
+  const noteAtOf = (path: string) => {
+    if (note === null || notedAt === null) return path
+    if (path === notedAt) return note.file
+    return path === note.file ? null : path
+  }
   /** The rows that show are those of the file now, and they are all here. */
   const canMark = (path: string) =>
-    !(notedOver !== null && path === notedAt) &&
-    takesMark(path, reads.get(path))
+    drawn.get(path) === reads.get(path) && takesMark(path, reads.get(path))
   const markable =
     page !== null && alone.length > 0 && (viewed.has(page) || canMark(page))
   /** The keys of a phone with a keyboard: it has no rail and no fold. */
@@ -1007,7 +1028,7 @@ export function ReviewScreen({
                 <KeepLine all={all} order={pages} reads={drawn} hold={hold}>
                   {pages.map((one, index) => (
                     <FileBox
-                      key={`${era} ${one.path}`}
+                      key={`${era} ${boxed.get(one.path)?.id ?? one.path}`}
                       file={one}
                       alone={phone}
                       bothPaths={hasRoom(one, paneWidth)}
@@ -1018,6 +1039,7 @@ export function ReviewScreen({
                       offers={!phone && offers(one)}
                       updated={updated.has(one.path)}
                       viewed={viewed.has(one.path)}
+                      markable={canMark(one.path)}
                       press={
                         pressed?.path === one.path &&
                         pressed.viewed === viewed.has(one.path)
@@ -1035,6 +1057,7 @@ export function ReviewScreen({
                       onOpen={onOpen}
                       onNoted={onNoted}
                       held={held}
+                      noteAt={noteAtOf(one.path)}
                       target={
                         target !== null && at(target.file) === one.path
                           ? target

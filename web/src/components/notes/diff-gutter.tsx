@@ -77,6 +77,12 @@ export type DiffRowsProps = {
    * one of their own.
    */
   held?: OpenNotes
+  /**
+   * The path by which the open note names this file: for one step it is the
+   * path from before a rename. Null when that path is another file now. With
+   * none, it is the path of `place`.
+   */
+  noteAt?: string | null
   /** Why the rows under the open field are old ones, as a sentence. */
   over?: string | null
   /** The lines to show. `onTarget` gets their first row, or null with none. */
@@ -305,6 +311,7 @@ function NotedRows({
   place,
   afterAdd,
   held,
+  noteAt = place.file,
   over = null,
   windowed,
   oneNumber,
@@ -326,7 +333,7 @@ function NotedRows({
   const field = held ?? own
   const mine = () => {
     const now = field.read()
-    return now === null || now.parked || now.file !== place.file ? null : now
+    return now === null || now.parked || now.file !== noteAt ? null : now
   }
   const note = React.useSyncExternalStore(field.subscribe, mine)
   const open = note !== null

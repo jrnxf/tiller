@@ -16,7 +16,6 @@ import { LineBars } from "./skeleton"
 import { isStuck, type Press } from "./use-folds"
 import { moveTo } from "./use-review-scroll"
 import { useSkipOutOfView } from "./use-skip-out-of-view"
-import { takesMark } from "./use-viewed"
 import { ViewedControl } from "./viewed-control"
 import { commitOf, fileContent, hasRows, isGenerated } from "@/api/review"
 import { DiffRows } from "@/components/notes/diff-gutter"
@@ -56,6 +55,8 @@ export type FileBoxProps = {
   /** The diff changed, and the owner has not looked at it yet. */
   updated: boolean
   viewed: boolean
+  /** The rows are those of the file now, so it can take its mark. */
+  markable: boolean
   /** The last press of the pointer in this file. Null: nothing moves. */
   press: Press
   layout: DiffLayout
@@ -74,6 +75,8 @@ export type FileBoxProps = {
   onNoted: (send: boolean) => void
   /** The one open field of the review. */
   held: OpenNotes
+  /** The path by which the open note names this file (`DiffRowsProps`). */
+  noteAt: string | null
   /** The lines of a pressed note, once the rows are here. */
   target: DiffAnchor | null
   /** The lines show, or the owner went on before the rows came. */
@@ -156,6 +159,7 @@ export const FileBox = React.memo(function FileBox({
   offers,
   updated,
   viewed,
+  markable,
   press,
   last,
   layout,
@@ -168,6 +172,7 @@ export const FileBox = React.memo(function FileBox({
   onOpen,
   onNoted,
   held,
+  noteAt,
   target,
   onTargetDone,
   onSheet,
@@ -301,7 +306,7 @@ export const FileBox = React.memo(function FileBox({
             <ViewedControl
               name={name}
               viewed={viewed}
-              disabled={!viewed && (over !== null || !takesMark(path, read))}
+              disabled={!viewed && !markable}
               onMark={(on, pointer) => onMark(path, on, pressOf(pointer))}
             />
           </span>
@@ -351,6 +356,7 @@ export const FileBox = React.memo(function FileBox({
                 place={place}
                 onNoted={onNoted}
                 held={held}
+                noteAt={noteAt}
                 over={overWord(over, unlisted)}
                 // A folded file opens first: the fold holds its header.
                 target={open ? target : null}
@@ -375,6 +381,7 @@ type FileNotes = {
   place: DiffPlace | null
   onNoted: (send: boolean) => void
   held: OpenNotes
+  noteAt: string | null
   over: string | null
   target: DiffAnchor | null
   onTarget: (row: HTMLElement | null) => void
@@ -477,6 +484,7 @@ function FileRows({
             place={notes.place}
             afterAdd={notes.onNoted}
             held={notes.held}
+            noteAt={notes.noteAt}
             over={notes.over}
             target={notes.target}
             onTarget={notes.onTarget}

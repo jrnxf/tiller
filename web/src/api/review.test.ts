@@ -8,12 +8,15 @@ import { expect, test } from "bun:test"
 import {
   fileContent,
   isViewed,
+  keepBoxes,
   keepRead,
   loadMarks,
   markViewed,
   nearestFile,
   pairRenames,
+  pathNow,
   pruneMarks,
+  readsOfBoxes,
   reviewOrder,
   reviewTree,
   saveMarks,
@@ -23,6 +26,7 @@ import {
   startsFolded,
   stepFile,
   type FileDiff,
+  type FileBoxes,
   type FileRead,
   type ReviewNode,
 } from "./review"
@@ -179,6 +183,49 @@ test("the old path of a renamed file stays away after the rename ends", () => {
   // The old path is past the end of a list over its limit.
   const cut = pairRenames({ files: files.slice(1), more: 3 }, reads)
   expect(cut.files.length + cut.more).toBe(4)
+})
+
+test("the file that I read goes blank while the agent renames it", () => {
+  let boxes: FileBoxes = new Map()
+  /** The page after the list and the diffs of now: each box with its diff. */
+  const show = (files: ChangedFile[], reads: Map<string, FileRead>) => {
+    const pairs = pairRenames({ files, more: 0 }, reads)
+    const at = (path: string) => pathNow(path, pairs, new Map())
+    boxes = keepBoxes(boxes, { files: pairs.files, at, reads: pairs.reads })
+    const drawn = readsOfBoxes(pairs.reads, boxes)
+    return pairs.files.map(({ path }) => ({
+      path,
+      box: boxes.get(path)?.id,
+      read: drawn.get(path),
+    }))
+  }
+  const old = answer("a.ts")
+  const [first] = show([changed("a.ts")], new Map([["a.ts", old]]))
+  const box = first?.box
+
+  // The list names the new path before its diff is here.
+  const gone = changed("a.ts", { isDeleted: true })
+  const moved = { from: "a.ts", added: 1, removed: 1 }
+  const renamed = changed("b.ts", { isNew: true, moved })
+  expect(show([gone, renamed], new Map())).toEqual([
+    { path: "b.ts", box, read: old },
+  ])
+  const failed = { failed: "no answer" }
+  const [late] = show([gone, renamed], new Map([["b.ts", failed]]))
+  expect(late).toEqual({ path: "b.ts", box, read: { ...failed, last: old } })
+  const now = answer("b.ts", { from: "a.ts" })
+  expect(show([gone, renamed], new Map([["b.ts", now]]))).toEqual([
+    { path: "b.ts", box, read: now },
+  ])
+
+  // A new file at the old path is another file.
+  const [fresh, same] = show(
+    [changed("a.ts"), changed("b.ts", { isNew: true })],
+    new Map([["b.ts", now]]),
+  )
+  expect(fresh?.box).not.toBe(box)
+  expect(fresh?.read).toBeUndefined()
+  expect(same).toEqual({ path: "b.ts", box, read: now })
 })
 
 test("a new file shows the diff of a rename that another file has", () => {
