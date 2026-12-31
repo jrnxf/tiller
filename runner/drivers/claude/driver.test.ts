@@ -429,85 +429,99 @@ describe("the Claude driver", () => {
     await record.ended("turn-1")
   })
 
+  type Call = {
+    command: string
+    cwd?: string
+    mode?: string
+    input?: Record<string, unknown>
+    facts?: Record<string, unknown>
+  }
+  /** A driver whose owner gives the lasting answer when a card has one. */
+  async function thread() {
+    const record = recordingSink(async (ask) => ({
+      answer: ask.options?.some((option) => option.id === "always")
+        ? { option: "always" }
+        : "deny",
+    }))
+    const settings: ClaudeThreadOptions = {}
+    const { fake, driver } = make([heldTool, heldTool], record.sink, settings)
+    await driver.start("turn-1", { id: "d1", text: "Push it." })
+    await fake.held()
+    const { signal } = new AbortController()
+    let calls = 0
+    /** Claude Code tells the driver of each call before it runs. */
+    const begin = async (
+      id: string,
+      tool: string,
+      tool_input: Record<string, unknown>,
+      at: Pick<Call, "cwd" | "mode">,
+    ) => {
+      const hooks = fake.calls.at(-1)?.options.hooks?.PreToolUse ?? []
+      for (const { matcher, hooks: own } of hooks) {
+        if (matcher !== undefined && !new RegExp(matcher).test(tool)) continue
+        for (const hook of own) {
+          await hook(
+            {
+              hook_event_name: "PreToolUse",
+              session_id: savedSession,
+              transcript_path: "",
+              cwd: at.cwd ?? "/repo",
+              permission_mode: at.mode ?? "default",
+              tool_name: tool,
+              tool_use_id: id,
+              tool_input,
+            },
+            id,
+            { signal },
+          )
+        }
+      }
+    }
+    /** One edit that Claude Code makes with no card. */
+    const edit = (mode: string) => begin("toolu_edit", "Edit", {}, { mode })
+    /** Runs one call: the buttons of its card, or null with no card. */
+    const run = async ({ command, input, facts, ...at }: Call) => {
+      calls += 1
+      const id = `toolu_${calls}`
+      const tool_input = { command, description: "Push", ...input }
+      const options = fake.calls.at(-1)?.options
+      const canUseTool = options?.canUseTool
+      if (canUseTool === undefined)
+        throw new Error("The query has no canUseTool.")
+      await begin(id, "Bash", tool_input, at)
+      const before = record.calls.length
+      const result = await canUseTool("Bash", tool_input, {
+        signal,
+        toolUseID: id,
+        requestId: id,
+        description: "Push",
+        decisionReason: "This command requires approval",
+        ...facts,
+      })
+      // What runs is what the card showed.
+      if (result?.behavior === "allow") {
+        expect(result.updatedInput).toEqual(tool_input)
+      }
+      const card = record.calls
+        .slice(before)
+        .find((call) => call.kind === "approval")
+      if (card?.kind !== "approval") {
+        expect(result?.behavior).toBe("allow")
+        return null
+      }
+      return card.request.options?.map((option) => option.label) ?? []
+    }
+    const end = async () => {
+      fake.release()
+      await record.ended("turn-1")
+    }
+    return { run, edit, end, fake, driver, settings }
+  }
+  const buttons = ["Approve", "Always allow `git push` here", "Deny"]
+
   // Bug: "Always allow `git push` here" lets through a call that its button
   // does not name, or lives on after the thread or a restart of the runner.
   test("a lasting grant answers a call that its button does not name", async () => {
-    type Call = {
-      command: string
-      cwd?: string
-      mode?: string
-      input?: Record<string, unknown>
-      facts?: Record<string, unknown>
-    }
-    /** A driver whose owner gives the lasting answer when a card has one. */
-    async function thread() {
-      const record = recordingSink(async (ask) => ({
-        answer: ask.options?.some((option) => option.id === "always")
-          ? { option: "always" }
-          : "deny",
-      }))
-      const settings: ClaudeThreadOptions = {}
-      const { fake, driver } = make([heldTool, heldTool], record.sink, settings)
-      await driver.start("turn-1", { id: "d1", text: "Push it." })
-      await fake.held()
-      const { signal } = new AbortController()
-      let calls = 0
-      /** Runs one call: the buttons of its card, or null with no card. */
-      const run = async ({ command, input, facts, ...at }: Call) => {
-        calls += 1
-        const id = `toolu_${calls}`
-        const tool_input = { command, description: "Push", ...input }
-        const options = fake.calls.at(-1)?.options
-        const canUseTool = options?.canUseTool
-        const hook = options?.hooks?.PreToolUse?.find(
-          (one) => one.matcher === "^Bash$",
-        )?.hooks[0]
-        if (canUseTool === undefined || hook === undefined)
-          throw new Error("The query has no canUseTool or no Bash hook.")
-        await hook(
-          {
-            hook_event_name: "PreToolUse",
-            session_id: savedSession,
-            transcript_path: "",
-            cwd: at.cwd ?? "/repo",
-            permission_mode: at.mode ?? "default",
-            tool_name: "Bash",
-            tool_use_id: id,
-            tool_input,
-          },
-          id,
-          { signal },
-        )
-        const before = record.calls.length
-        const result = await canUseTool("Bash", tool_input, {
-          signal,
-          toolUseID: id,
-          requestId: id,
-          description: "Push",
-          decisionReason: "This command requires approval",
-          ...facts,
-        })
-        // What runs is what the card showed.
-        if (result?.behavior === "allow") {
-          expect(result.updatedInput).toEqual(tool_input)
-        }
-        const card = record.calls
-          .slice(before)
-          .find((call) => call.kind === "approval")
-        if (card?.kind !== "approval") {
-          expect(result?.behavior).toBe("allow")
-          return null
-        }
-        return card.request.options?.map((option) => option.label) ?? []
-      }
-      const end = async () => {
-        fake.release()
-        await record.ended("turn-1")
-      }
-      return { run, end, fake, driver, settings }
-    }
-
-    const buttons = ["Approve", "Always allow `git push` here", "Deny"]
     const first = await thread()
     expect(await first.run({ command: "git push origin main" })).toEqual(
       buttons,
@@ -557,6 +571,47 @@ describe("the Claude driver", () => {
     expect(await second.run({ command: "git push 2>&1" })).toEqual(buttons)
     expect(await second.run({ command: "git push origin main" })).toBeNull()
     await second.end()
+  })
+
+  // Bug: the owner always allows `git push`, Claude changes the script of the
+  // push hook with no card, and the next push runs that script with no card.
+  test("a lasting push grant runs a hook that Claude changed with no card", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "push-hook-"))
+    const made = Bun.spawnSync(["git", "init", "-q", cwd])
+    expect(made.success).toBe(true)
+    const own = (key: string, value: string) =>
+      Bun.spawnSync(["git", "-C", cwd, "config", key, value])
+    const command = "git push origin main"
+    const before = process.env.GIT_CONFIG_GLOBAL
+    process.env.GIT_CONFIG_GLOBAL = "/dev/null"
+    try {
+      const { run, edit, end } = await thread()
+      const push = (mode: string) => run({ command, cwd, mode })
+
+      // With no hook, the grant holds in each mode.
+      expect(await push("acceptEdits")).toEqual(buttons)
+      expect(await push("acceptEdits")).toBeNull()
+
+      // A hook appears: that grant answers no push, in no mode.
+      own("hook.check.command", "./check.sh")
+      own("hook.check.event", "pre-push")
+      expect(await push("acceptEdits")).toEqual([])
+      expect(await push("auto")).toEqual([])
+      const elsewhere = { command: `git -C ${cwd} push`, cwd, mode: "auto" }
+      expect(await run(elsewhere)).toEqual([])
+      expect(await push("default")).toEqual(buttons)
+
+      // In Ask, the owner sees each edit, so the new grant holds until Claude
+      // could edit with no card.
+      expect(await push("default")).toBeNull()
+      await edit("acceptEdits")
+      expect(await push("default")).toEqual(buttons)
+      await end()
+    } finally {
+      if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL
+      else process.env.GIT_CONFIG_GLOBAL = before
+      rmSync(cwd, { recursive: true })
+    }
   })
 
   // Bug: a call with a deep input froze the runner for seconds while it made

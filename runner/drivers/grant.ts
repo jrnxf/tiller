@@ -159,6 +159,19 @@ export function grantName(command: string): string | null {
   return shortName(mergedPush(command) ?? command) ?? wholeName(command)
 }
 
+/**
+ * Where a command that a grant can name pushes: `here` for a push in the
+ * folder of the call, `unknown` for one with an option before `push` that can
+ * name another repository or other hooks (`git -C ../b push`), else null.
+ */
+export function pushPlace(command: string): "here" | "unknown" | null {
+  const words = namedWords(mergedPush(command) ?? command) ?? []
+  const [program = "", verb = "", ...rest] = words.map((word) => word.text)
+  if (!/(?:^|\/)git$/i.test(program)) return null
+  if (verb === "push") return "here"
+  return verb.startsWith("-") && rest.includes("push") ? "unknown" : null
+}
+
 /** The button of a grant. It ends with the thread, or before it. */
 export const grantLabel = (name: string) => `Always allow \`${name}\` here`
 
