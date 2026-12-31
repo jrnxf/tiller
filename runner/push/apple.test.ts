@@ -1,0 +1,405 @@
+// The alerts of the phone app (phone app spec 5.5): a real runner with its
+// socket and its door, a phone that pairs, and a local HTTP/2 server in the
+// place of Apple. The push key is a throwaway one.
+import {
+  appleKeyStateSchema,
+  PROTOCOL_VERSION,
+  pushStateSchema,
+  runnerPairingSchema,
+} from "@jrnxf/tiller/chat/protocol"
+import { afterEach, expect, spyOn, test } from "bun:test"
+import {
+  createDecipheriv,
+  generateKeyPairSync,
+  randomBytes,
+  verify,
+} from "node:crypto"
+import { mkdtempSync, rmSync, statSync } from "node:fs"
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type ServerHttp2Session,
+  type ServerHttp2Stream,
+} from "node:http2"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { startRunner } from "../core/core"
+import { makeFakeDriver, stoppedResult } from "../drivers/fake"
+import { startServer } from "../server/server"
+import { APPLE_KEY_FILE } from "./apple-key"
+
+import type { AppleBox } from "../../shared/notify/apple-push"
+
+const ORIGIN = "https://tiller.example.com"
+const TOPIC = "com.example.tiller.phone"
+const TOKEN = "ab".repeat(80)
+const DAY = 24 * 60 * 60
+
+const cleanups: (() => void | Promise<void>)[] = []
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).toReversed()) await cleanup()
+})
+
+async function waitFor(check: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 10_000
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`Timed out: ${what}`)
+    await Bun.sleep(5)
+  }
+}
+
+type Got = { headers: IncomingHttpHeaders; body: string }
+type Reply = { status: number; body?: object }
+
+/** The server in the place of Apple. `reply` is its answer from now on. */
+async function startApple() {
+  const got: Got[] = []
+  const sessions: ServerHttp2Session[] = []
+  const closing = new Set<unknown>()
+  const apple = {
+    got,
+    sessions,
+    reply: { status: 200 } as Reply,
+    host: "",
+    /** Closes the connection, with `lastStream` as the last request it took. */
+    hangUp(lastStream: number) {
+      const session = sessions.at(-1)
+      closing.add(session)
+      session?.goaway(0, lastStream)
+      session?.close()
+    },
+  }
+  const server = createServer()
+  server.on("session", (session) => sessions.push(session))
+  server.on("stream", (stream: ServerHttp2Stream, headers) => {
+    // Apple works on no request that comes after its GOAWAY.
+    if (stream.session !== undefined && closing.has(stream.session)) return
+    let body = ""
+    stream.setEncoding("utf8")
+    stream.on("data", (text: string) => (body += text))
+    stream.on("end", () => {
+      got.push({ headers, body })
+      const { body: answer, status } = apple.reply
+      stream.respond({ ":status": status })
+      stream.end(answer === undefined ? "" : JSON.stringify(answer))
+    })
+  })
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve)
+  })
+  cleanups.push(() => {
+    for (const session of sessions) session.destroy()
+    server.close()
+  })
+  const address = server.address()
+  if (address === null || typeof address === "string") {
+    throw new Error("The server has no port.")
+  }
+  apple.host = `http://127.0.0.1:${address.port}`
+  return apple
+}
+
+function freePort(): number {
+  const probe = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response(),
+  })
+  const { port } = probe
+  void probe.stop(true)
+  if (port === undefined) throw new Error("No free port.")
+  return port
+}
+
+/** A runner with a push key and one phone. A thread asks to run its text. */
+async function setup() {
+  const apple = await startApple()
+  const folder = mkdtempSync(join(tmpdir(), "runner-apple-"))
+  cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
+  const core = startRunner({
+    folder,
+    makeDriver: ({ sink }) =>
+      makeFakeDriver({
+        sink,
+        script: ({ text }) => ({
+          steps: [
+            {
+              kind: "approval",
+              request: {
+                step: null,
+                toolName: "Bash",
+                toolUseId: "use-1",
+                input: { command: text },
+                reason: null,
+                question: "Claude wants to use Bash.",
+                effect: "",
+                fields: [{ label: "Command", value: text }],
+                body: null,
+                calls: 1,
+              },
+            },
+          ],
+          result: { ...stoppedResult, status: "success", subtype: "success" },
+        }),
+      }),
+    keepAwake: { setTurns() {}, stop() {} },
+  })
+  const server = startServer({
+    folder,
+    core,
+    name: "test mac",
+    push: {
+      retryMs: [],
+      appleHosts: { sandbox: apple.host, production: "http://127.0.0.1:1" },
+    },
+  })
+  await core.ready
+  cleanups.push(async () => {
+    await server.stop()
+    await core.stop()
+  })
+
+  const headers = {
+    "Protocol-Version": String(PROTOCOL_VERSION),
+    "content-type": "application/json",
+  }
+  const socket = (method: string, path: string, body?: unknown) =>
+    fetch(`http://runner${path}`, {
+      method,
+      headers,
+      body: JSON.stringify(body),
+      unix: server.path,
+    } as RequestInit)
+  const port = freePort()
+  await socket("PATCH", "/v1/door", { on: true, port, origin: ORIGIN })
+
+  const pair = generateKeyPairSync("ec", { namedCurve: "P-256" })
+  const pem = String(pair.privateKey.export({ type: "pkcs8", format: "pem" }))
+  const added = await socket("PUT", "/v1/push/apple-key", {
+    key: pem,
+    keyId: "ABCDE12345",
+    teamId: "TEAM567890",
+  })
+  expect(added.status).toBe(200)
+
+  const made = await socket("POST", "/v1/pairings", {})
+  const { code } = runnerPairingSchema.parse(await made.json())
+  const call = (
+    method: string,
+    path: string,
+    body?: unknown,
+    credential: Record<string, string> = {},
+  ) =>
+    fetch(`http://127.0.0.1:${port}${path}`, {
+      method,
+      headers: {
+        ...headers,
+        host: "tiller.example.com",
+        origin: ORIGIN,
+        ...credential,
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+  const paired = await call("POST", "/v1/pair/redeem", {
+    code,
+    kind: "device",
+    client: "browser",
+    name: "phone",
+  })
+  const cookie = paired.headers.get("set-cookie")?.split(";")[0] ?? ""
+  const boxKey = randomBytes(32).toString("base64url")
+  const push = async (method: string, body?: unknown) =>
+    pushStateSchema.parse(
+      await (await call(method, "/v1/push", body, { cookie })).json(),
+    )
+  const subscribe = () =>
+    push("PUT", {
+      kind: "apple",
+      token: TOKEN,
+      environment: "sandbox",
+      topic: TOPIC,
+      key: boxKey,
+    })
+  expect((await subscribe()).apple).toEqual({
+    ready: true,
+    subscription: { threadEnds: false },
+  })
+
+  return {
+    apple,
+    added: await added.text(),
+    boxKey,
+    folder,
+    pem,
+    publicKey: pair.publicKey,
+    subscribe,
+    /** False when the runner removed the subscription. */
+    subscribed: async () => (await push("GET")).apple?.subscription != null,
+    keyState: async () =>
+      appleKeyStateSchema.parse(
+        await (await socket("GET", "/v1/push/apple-key")).json(),
+      ),
+    test: () => socket("POST", "/v1/push/apple-key/test"),
+    /** Starts a thread that asks to run `command`, and gives its alert. */
+    async alert(command: string) {
+      const before = apple.got.length
+      const thread = crypto.randomUUID()
+      await core.command({
+        id: crypto.randomUUID(),
+        thread,
+        type: "thread.create",
+        runner: "mac-1",
+        place: {},
+        provider: "claude",
+        model: "m",
+        permissionMode: "default",
+        message: { id: crypto.randomUUID(), text: command },
+      })
+      await waitFor(() => apple.got.length > before, "the alert")
+      const last = apple.got.at(-1)
+      if (last === undefined) throw new Error("No alert.")
+      const payload = JSON.parse(last.body) as { id: string; box: string }
+      const bytes = Buffer.from(payload.box, "base64url")
+      const opener = createDecipheriv(
+        "aes-256-gcm",
+        Buffer.from(boxKey, "base64url"),
+        bytes.subarray(0, 12),
+      )
+      opener.setAAD(Buffer.from(payload.id))
+      opener.setAuthTag(bytes.subarray(-16))
+      const text =
+        opener.update(bytes.subarray(12, -16), undefined, "utf8") +
+        opener.final("utf8")
+      return { ...last, payload, thread, box: JSON.parse(text) as AppleBox }
+    },
+  }
+}
+
+// Bugs: Apple refuses each alert, so the phone stays quiet, and the command or
+// the key of the owner is in the log or at Apple.
+test("Apple gets a signed alert that only the phone can read", async () => {
+  const lines: unknown[][] = []
+  for (const name of ["log", "error", "warn"] as const) {
+    const spy = spyOn(console, name).mockImplementation((...line) => {
+      lines.push(line)
+    })
+    cleanups.push(() => spy.mockRestore())
+  }
+  const h = await setup()
+  const { body, box, headers, payload, thread } = await h.alert(
+    "git push secret-branch",
+  )
+
+  expect(box).toMatchObject({
+    thread,
+    body: "Wants to run Bash\ngit push secret-branch",
+    answerable: true,
+  })
+  expect(payload).toMatchObject({
+    aps: {
+      alert: { title: "tiller", body: "A thread needs you" },
+      "mutable-content": 1,
+      sound: "default",
+    },
+  })
+  expect(headers).toMatchObject({
+    ":method": "POST",
+    ":path": `/3/device/${TOKEN}`,
+    "apns-id": payload.id,
+    "apns-topic": TOPIC,
+    "apns-push-type": "alert",
+    "apns-priority": "10",
+  })
+  const wait = Number(headers["apns-expiration"]) - Date.now() / 1000
+  expect(Math.abs(wait - DAY)).toBeLessThan(60)
+
+  const [head = "", claims = "", signature = ""] = (headers.authorization ?? "")
+    .replace("bearer ", "")
+    .split(".")
+  const read = (part: string): unknown =>
+    JSON.parse(Buffer.from(part, "base64url").toString())
+  expect(read(head)).toEqual({ alg: "ES256", kid: "ABCDE12345" })
+  expect(read(claims)).toMatchObject({ iss: "TEAM567890" })
+  expect(
+    verify(
+      "sha256",
+      Buffer.from(`${head}.${claims}`),
+      { key: h.publicKey, dsaEncoding: "ieee-p1363" },
+      Buffer.from(signature, "base64url"),
+    ),
+  ).toBe(true)
+
+  const keyLine = h.pem.split("\n")[1] ?? ""
+  const told = [body, h.added, JSON.stringify(await h.keyState())]
+  const secrets = [h.boxKey, "secret-branch", keyLine]
+  for (const secret of secrets) {
+    expect(secret).not.toBe("")
+    expect(told.join()).not.toContain(secret)
+  }
+  const log = JSON.stringify(lines)
+  expect(log).toContain("A push went out")
+  for (const secret of [...secrets, TOKEN, signature]) {
+    expect(log).not.toContain(secret)
+  }
+  expect(statSync(join(h.folder, APPLE_KEY_FILE)).mode & 0o777).toBe(0o600)
+})
+
+// Bugs: a bad hour at Apple ends the alerts of my phone for good, and a phone
+// with no app gets alerts for ever.
+test("only a token that ended removes the phone", async () => {
+  const h = await setup()
+  const madeAt = Date.now()
+  const replies: [Reply, boolean][] = [
+    [{ status: 503, body: { reason: "ServiceUnavailable" } }, true],
+    [{ status: 429, body: { reason: "TooManyRequests" } }, true],
+    // The phone wrote its token again after this time.
+    [
+      {
+        status: 410,
+        body: { reason: "Unregistered", timestamp: madeAt - 60_000 },
+      },
+      true,
+    ],
+    [
+      {
+        status: 410,
+        body: { reason: "Unregistered", timestamp: madeAt + 60_000 },
+      },
+      false,
+    ],
+    [{ status: 400, body: { reason: "BadDeviceToken" } }, false],
+  ]
+  for (const [reply, stays] of replies) {
+    h.apple.reply = reply
+    await h.subscribe()
+    expect((await h.test()).status).toBe(200)
+    expect([reply, await h.subscribed()]).toEqual([reply, stays])
+  }
+
+  // A key that Apple refuses is a fault of the key, and Settings says so.
+  await h.subscribe()
+  h.apple.reply = { status: 403, body: { reason: "InvalidProviderToken" } }
+  await h.test()
+  expect(await h.keyState()).toEqual({
+    keyId: "ABCDE12345",
+    fault: "InvalidProviderToken",
+    phones: 1,
+  })
+  h.apple.reply = { status: 200 }
+  await h.test()
+  expect((await h.keyState()).fault).toBeNull()
+})
+
+// Bug: Apple closes the connection, and no alert comes until a restart.
+test("the alerts use one connection, and a new one after Apple closes it", async () => {
+  const h = await setup()
+  await h.test()
+  await h.test()
+  expect(h.apple.sessions).toHaveLength(1)
+  // The next request is on its way when the word of Apple comes.
+  h.apple.hangUp(3)
+  await h.test()
+  expect(h.apple.sessions).toHaveLength(2)
+  expect(h.apple.got).toHaveLength(3)
+})

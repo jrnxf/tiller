@@ -525,6 +525,26 @@ export const pushSubscriptions = sqliteTable("push_subscriptions", {
 })
 
 /**
+ * The subscription of the phone app of a device, at most one. A device has a
+ * row here or in `push_subscriptions`. The removal of the device deletes it.
+ */
+export const applePushSubscriptions = sqliteTable("apple_push_subscriptions", {
+  device: text("device").primaryKey(),
+  /** The address of the app at Apple. It is a secret. */
+  token: text("token").notNull().unique(),
+  environment: text("environment").$type<"sandbox" | "production">().notNull(),
+  topic: text("topic").notNull(),
+  /** The key of the box, in base64url. It is a secret. */
+  key: text("key").notNull(),
+  /** The last write of the phone. An older 410 of Apple says nothing of it. */
+  madeAt: integer("made_at").notNull(),
+  /** When the device last said that a push came, in ms, or null. */
+  reportedAt: integer("reported_at"),
+  /** Since when a thread that ends sends a push, in ms, or null for never. */
+  threadEndsSince: integer("thread_ends_since"),
+})
+
+/**
  * The facts that a push told, by their key. A claim comes before the send, so
  * a second check or a restart sends nothing.
  */

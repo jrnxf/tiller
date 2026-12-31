@@ -818,6 +818,22 @@ CREATE TRIGGER search_rows_delete AFTER DELETE ON search_rows BEGIN
 END;
 `
 
+// Version 33: the subscription of the phone app of each device (phone app spec
+// 5.5). To go back to version 32: `DROP TABLE apple_push_subscriptions;` and
+// `PRAGMA user_version = 32;`. Each phone then has no alert until its app opens.
+const VERSION_33 = `
+CREATE TABLE IF NOT EXISTS apple_push_subscriptions (
+  device TEXT PRIMARY KEY,
+  token TEXT NOT NULL UNIQUE,
+  environment TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  key TEXT NOT NULL,
+  made_at INTEGER NOT NULL,
+  reported_at INTEGER,
+  thread_ends_since INTEGER
+) STRICT;
+`
+
 /** One step: SQL text, or a function that runs in the same transaction. */
 type Step = string | ((orm: BunSQLiteDatabase, now: number) => void)
 
@@ -855,6 +871,7 @@ export const STEPS: readonly Step[][] = [
   [VERSION_30],
   [VERSION_31],
   [VERSION_32],
+  [VERSION_33],
 ]
 
 /** The schema version that this code reads and writes: the last step. */

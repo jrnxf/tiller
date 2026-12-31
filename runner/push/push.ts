@@ -8,10 +8,14 @@
 // device too: one that turns its notifications on later hears no old news.
 // A push that waits for its next try is in the store, so a restart keeps it.
 //
+// A browser gets a Web Push, and the phone app gets an alert of Apple. The rule,
+// the claims and the tries are the same. Only the address and the text differ.
+//
 // The log names a device by its id and a push service by its host. No key, no
-// endpoint and no text of a thread goes there.
+// endpoint, no token and no text of a thread goes there.
 import { randomUUID } from "node:crypto"
 
+import { buildApplePayload } from "../../shared/notify/apple-push"
 import {
   CLAIM_KEEP_MS,
   PUSH_MAX_AGE_MS,
@@ -29,10 +33,16 @@ import {
   type VapidDetails,
 } from "../../shared/notify/web-push"
 import { makePushAgent } from "./address"
+import { openAppleSender, type AppleHosts } from "./apple"
+import { openAppleKey } from "./apple-key"
 import { openPushKeys, type PushKeyFile } from "./keys"
 import { openWindows, type AppWindows, type Seen } from "./windows"
 
 import type {
+  AppleKeyPut,
+  AppleKeyState,
+  AppleKeyTest,
+  ApplePushSubscribe,
   PushKeys,
   PushReport,
   PushState,
@@ -41,7 +51,11 @@ import type {
 
 import type { AutomationNews, Taken } from "../clock/clock"
 import type { Runner } from "../core/core"
-import type { PushRetry, PushSubscriptionRow } from "../store/push"
+import type {
+  ApplePushRow,
+  PushRetry,
+  PushSubscriptionRow,
+} from "../store/push"
 
 /**
  * How long an open stream of a thread holds its push back. The page writes
@@ -97,6 +111,8 @@ export type PushOptions = {
   now?: () => number
   /** In place of the send over HTTPS. */
   send?: SendPush
+  /** In place of the servers of Apple. */
+  appleHosts?: AppleHosts
   lookMs?: number
   /** How long an open app has to claim a reminder. */
   claimMs?: number
@@ -118,6 +134,8 @@ export type Push = {
     origin: string,
     body: PushSubscribe,
   ): "ok" | "gone" | "key_changed"
+  /** The same for the phone app. */
+  subscribeApple(device: string, body: ApplePushSubscribe): "ok" | "gone"
   unsubscribe(device: string): void
   /** False when the device has no subscription. */
   setThreadEnds(device: string, on: boolean): boolean
@@ -137,6 +155,15 @@ export type Push = {
    * subscription that needs that pair or that a page of another machine made.
    */
   leaveHome(): void
+  /** The push key of Apple, for the socket only. No answer holds the key. */
+  apple: {
+    state(): AppleKeyState
+    /** False when the text is no key of Apple. */
+    put(key: AppleKeyPut): boolean
+    remove(): void
+    /** Sends one alert to each phone. */
+    test(): Promise<AppleKeyTest>
+  }
   stop(): Promise<void>
 }
 
@@ -158,6 +185,13 @@ export function startPush(options: PushOptions): Push {
   const send: SendPush =
     options.send ??
     ((target, payload, vapid) => sendPush(target, payload, { vapid, agent }))
+
+  const appleKey = openAppleKey(options.folder)
+  const apple = openAppleSender({
+    key: appleKey.read,
+    hosts: options.appleHosts,
+    now,
+  })
 
   // An app that opens takes the reminders that nobody saw.
   const windows = openWindows({
@@ -224,32 +258,88 @@ export function startPush(options: PushOptions): Push {
     return { ...notice, url: url.href }
   }
 
-  /** One send to one device, with what follows its outcome. */
-  async function deliver(
-    row: PushSubscriptionRow,
+  /** One Web Push. */
+  async function sendWeb(
+    row: Extract<PushSubscriptionRow, { kind: "web" }>,
     notice: PushNotice,
+    id: string,
   ): Promise<PushOutcome> {
-    const { auth, device, endpoint, origin, p256dh } = row
-    const id = randomUUID()
+    const { auth, endpoint, origin, p256dh } = row
     const payload = buildPayload(noticeFor(notice, origin), origin, {
       id,
       runner: core.id,
     })
-    sent.set(id, { device, at: now() })
-    for (const old of sent.keys()) {
-      if (sent.size <= KEPT_SENDS) break
-      sent.delete(old)
-    }
-    let outcome = await send(
+    const outcome = await send(
       { endpoint, keys: { p256dh, auth } },
       payload,
       keys.read(),
     )
     if (outcome.state === "gone" && now() - row.madeAt < NEW_SUBSCRIPTION_MS) {
       const message = `status ${outcome.status} for a new subscription`
-      outcome = { state: "failed", message, again: true }
+      return { state: "failed", message, again: true }
     }
-    const where = `device ${device}, ${hostOf(endpoint)}`
+    return outcome
+  }
+
+  /** One alert of Apple. */
+  async function sendApple(
+    row: ApplePushRow,
+    { fact, notice }: Send,
+    id: string,
+  ): Promise<PushOutcome> {
+    // The command of an approval is read now, so no table keeps a copy of it.
+    const found = fact === null ? null : pushOf(fact.thread, [row])?.push
+    const approval = found?.key === fact?.key ? found?.approval : undefined
+    const thread =
+      fact?.thread ?? /^\/threads\/([\w-]+)$/.exec(notice.url)?.[1] ?? null
+    const payload = buildApplePayload(
+      {
+        title: notice.title,
+        body: notice.body,
+        thread,
+        approval,
+        provider: thread === null ? undefined : core.thread(thread)?.provider,
+      },
+      { id, runner: core.id, key: row.key },
+    )
+    const outcome = await apple.send({
+      environment: row.environment,
+      token: row.token,
+      topic: row.topic,
+      type: "alert",
+      priority: 10,
+      expiresAt: now() + PUSH_MAX_AGE_MS,
+      id,
+      payload,
+    })
+    if (outcome.state !== "gone") return outcome
+    // The phone wrote its token again after the time that Apple names.
+    return outcome.since !== null && outcome.since <= row.madeAt
+      ? {
+          state: "failed",
+          message: `${outcome.reason} for an older subscription`,
+          again: true,
+        }
+      : { state: "gone", status: outcome.since === null ? 400 : 410 }
+  }
+
+  /** One send to one device, with what follows its outcome. */
+  async function deliver(
+    row: PushSubscriptionRow,
+    what: Send,
+  ): Promise<PushOutcome> {
+    const { device } = row
+    const id = randomUUID()
+    sent.set(id, { device, at: now() })
+    for (const old of sent.keys()) {
+      if (sent.size <= KEPT_SENDS) break
+      sent.delete(old)
+    }
+    const outcome =
+      row.kind === "web"
+        ? await sendWeb(row, what.notice, id)
+        : await sendApple(row, what, id)
+    const where = `device ${device}, ${row.kind === "web" ? hostOf(row.endpoint) : `Apple ${row.environment}`}`
     switch (outcome.state) {
       case "sent":
         failures.delete(device)
@@ -258,7 +348,12 @@ export function startPush(options: PushOptions): Push {
       case "gone":
         failures.delete(device)
         // The store is closed after a stop. The next send finds it again.
-        if (!stopped) core.push.remove(device, endpoint)
+        if (!stopped) {
+          core.push.remove(
+            device,
+            row.kind === "web" ? row.endpoint : row.token,
+          )
+        }
         console.log(
           `The push service answered ${outcome.status}, so the subscription is removed (${where}).`,
         )
@@ -279,7 +374,7 @@ export function startPush(options: PushOptions): Push {
     tries = 0,
     at = now(),
   ): Promise<void> {
-    const outcome = await deliver(row, notice)
+    const outcome = await deliver(row, { notice, fact })
     if (
       stopped ||
       outcome.state !== "failed" ||
@@ -495,7 +590,7 @@ export function startPush(options: PushOptions): Push {
           return
         }
         try {
-          const outcome = await deliver(row, push)
+          const outcome = await deliver(row, { notice: push, fact: null })
           if (outcome.state === "sent") out = true
           if (outcome.state === "failed" && outcome.again) again = true
           // One that is gone has no subscription, so no try follows. When its
@@ -528,6 +623,14 @@ export function startPush(options: PushOptions): Push {
     // A turn can fail while its thread is fine: it met a usage limit, say.
     const summary = core.thread(news.thread)
     return summary !== null && summary.needsYou && summary.state === "failed"
+  }
+
+  function appleState(): AppleKeyState {
+    return {
+      keyId: appleKey.read()?.keyId ?? null,
+      fault: apple.fault(),
+      phones: targets().filter((row) => row.kind === "apple").length,
+    }
   }
 
   const offThreads = core.watch(attempt)
@@ -592,12 +695,19 @@ export function startPush(options: PushOptions): Push {
       return {
         publicKey: keys.read().publicKey,
         subscription:
-          row === null
-            ? null
-            : {
+          row?.kind === "web"
+            ? {
                 endpoint: row.endpoint,
                 threadEnds: row.threadEndsSince !== null,
-              },
+              }
+            : null,
+        apple: {
+          ready: appleKey.read() !== null,
+          subscription:
+            row?.kind === "apple"
+              ? { threadEnds: row.threadEndsSince !== null }
+              : null,
+        },
         lastPushAt: row?.reportedAt ?? null,
       }
     },
@@ -605,6 +715,10 @@ export function startPush(options: PushOptions): Push {
       if (publicKey !== keys.read().publicKey) return "key_changed"
       const row = { device, endpoint, p256dh, auth, origin, madeAt: now() }
       return core.push.put(row) ? "ok" : "gone"
+    },
+    subscribeApple(device, { environment, key, token, topic }) {
+      const row = { device, token, environment, topic, key, madeAt: now() }
+      return core.push.putApple(row) ? "ok" : "gone"
     },
     unsubscribe: (device) => core.push.remove(device),
     setThreadEnds(device, on) {
@@ -632,13 +746,53 @@ export function startPush(options: PushOptions): Push {
       const { publicKey, privateKey } = keys.read()
       return { publicKey, privateKey }
     },
-    takeKeys: (pair) => keys.take(pair, () => live().length > 0),
+    takeKeys: (pair) =>
+      keys.take(pair, () => live().some((row) => row.kind === "web")),
     leaveHome() {
       const changed = keys.leave()
       const own = options.origin()
-      for (const { device, origin } of core.push.list()) {
-        if (changed || origin !== own) core.push.remove(device)
+      for (const row of core.push.list()) {
+        // The phone app needs no key pair and no page of a home.
+        if (row.kind === "apple") continue
+        if (changed || row.origin !== own) core.push.remove(row.device)
       }
+    },
+    apple: {
+      state: appleState,
+      put(key) {
+        if (!appleKey.put(key)) return false
+        apple.reset()
+        return true
+      },
+      remove() {
+        appleKey.remove()
+        apple.reset()
+      },
+      async test() {
+        const notice = {
+          title: "Test alert",
+          body: "Alerts from this Mac reach this phone.",
+          url: "/",
+        }
+        const work = Promise.all(
+          targets()
+            .filter((row) => row.kind === "apple")
+            .map((row) => deliver(row, { notice, fact: null })),
+        )
+        track(work)
+        const outcomes = await work
+        const bad = outcomes.find((one) => one.state !== "sent")
+        return {
+          sent: outcomes.filter((one) => one.state === "sent").length,
+          problem:
+            bad === undefined
+              ? null
+              : bad.state === "failed"
+                ? bad.message
+                : "Apple does not know the phone any more. Open the app on it.",
+          state: appleState(),
+        }
+      },
     },
     async stop() {
       if (stopped) return
@@ -658,6 +812,7 @@ export function startPush(options: PushOptions): Push {
       ])
       clearTimeout(wait)
       stopped = true
+      apple.close()
     },
   }
 }

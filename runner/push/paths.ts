@@ -1,6 +1,7 @@
 // The `/v1/push` paths of the door (no server spec 5.6). The door gives the
 // device that its credential proved, so a device reaches only its own row.
 import {
+  applePushSubscribeSchema,
   pushPatchSchema,
   pushReportSchema,
   pushSubscribeSchema,
@@ -16,6 +17,9 @@ function problem(status: number, code: string, message: string): Response {
 
 const off = () =>
   problem(409, "push_off", "This device has no push subscription.")
+
+const removed = () =>
+  problem(401, "signin_required", "This device was removed.")
 
 /** One request of a device that the door checked. */
 export type PushRequest = {
@@ -41,6 +45,18 @@ export function pushPath(push: Push, request: PushRequest): Response {
   }
   switch (method) {
     case "PUT": {
+      if ((body as { kind?: unknown } | null)?.kind === "apple") {
+        const phone = applePushSubscribeSchema.safeParse(body)
+        if (!phone.success) {
+          return problem(
+            400,
+            "body_invalid",
+            'The body must be the subscription of the phone app: { kind: "apple", token, environment, topic, key }.',
+          )
+        }
+        if (push.subscribeApple(device, phone.data) === "gone") return removed()
+        break
+      }
       const asked = pushSubscribeSchema.safeParse(body)
       if (!asked.success) {
         return problem(
@@ -58,7 +74,7 @@ export function pushPath(push: Push, request: PushRequest): Response {
       }
       switch (push.subscribe(device, origin, asked.data)) {
         case "gone":
-          return problem(401, "signin_required", "This device was removed.")
+          return removed()
         case "key_changed":
           return problem(
             409,
