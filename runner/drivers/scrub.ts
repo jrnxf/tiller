@@ -292,14 +292,21 @@ function secretLines(secret: string): string[] {
  * has a quote, a backslash and a line break as an escape. The longest is
  * first.
  *
+ * A variable often holds a key on one line, with `\n` for each line break, also
+ * as a part of a JSON text. A command that reads the key prints the line breaks,
+ * so that form counts too.
+ *
  * A progress line can write over one line of a key, so the lines of
  * `secretLines` count too.
  */
 export function secretForms(secrets: readonly string[]): string[] {
-  const plain = secrets.map(plainText)
-  const lines = secrets.filter((one) => one.includes("\n")).flatMap(secretLines)
+  const values = secrets.flatMap((one) =>
+    one.includes("\\n") ? [one, one.replaceAll(/(?:\\r)?\\n/g, "\n")] : [one],
+  )
+  const plain = values.map(plainText)
+  const lines = values.filter((one) => one.includes("\n")).flatMap(secretLines)
   const all = [
-    ...secrets,
+    ...values,
     ...[...plain, ...lines].filter((one) => one.length >= 8),
   ]
   const json = all.map((one) => JSON.stringify(one).slice(1, -1))

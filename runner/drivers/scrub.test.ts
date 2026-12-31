@@ -110,3 +110,19 @@ test("a line of a key that looks like a word or a path does not show", () => {
     "production\n/usr/local/bin",
   )
 })
+
+// Bug: a key that a variable holds on one line, with `\n` for each line break,
+// showed all of its lines when a command printed it with real line breaks.
+test("a key on one line does not show when a command prints its line breaks", () => {
+  const lines = ["ab12CD34ef56GH78", "kdrvvvpkqwma"]
+  const key = `-----BEGIN KEY-----\n${lines.join("\n")}\n-----END KEY-----\n`
+  for (const held of [
+    key.replaceAll("\n", "\\n"),
+    key.replaceAll("\n", "\\r\\n"),
+    JSON.stringify({ type: "service_account", private_key: key }),
+  ]) {
+    const clean = hideSecrets(`${key}READY`, secretForms([held]))
+    for (const line of lines) expect(clean).not.toContain(line)
+    expect(clean).toContain("READY")
+  }
+})
