@@ -3924,6 +3924,42 @@ test("a paired device can add the folder that a private folder links to", () => 
   }
 })
 
+// Bug: tiller refused a project in a cloud drive of a Mac, or a worktree of
+// another agent app, as a folder with keys.
+test("a project in a place that apps share with keys is refused", () => {
+  const home = realpathSync(tempFolder("runner-trust-home-"))
+  const data = join(home, "Library/Application Support/tiller/runner")
+  const projects = [
+    "code/app",
+    "dotfiles",
+    ".tiller/worktrees/app/fix",
+    ".codex/worktrees/1a2b/app",
+    ".cursor/worktrees/app/fix",
+    "Library/CloudStorage/Dropbox/app",
+    "Library/Mobile Documents/com~apple~CloudDocs/app",
+  ]
+  const keys = [
+    ".codex",
+    ".codex/worktrees",
+    ".codex/sessions",
+    "Library/CloudStorage",
+    "Library/Keychains",
+    // The keys of a link stay refused, also in a cloud drive.
+    "Library/CloudStorage/Dropbox/ssh",
+  ]
+  for (const one of [...projects, ...keys, "Library/Application Support"]) {
+    mkdirSync(join(home, one), { recursive: true })
+  }
+  symlinkSync(
+    join(home, "Library/CloudStorage/Dropbox/ssh"),
+    join(home, ".ssh"),
+  )
+  const refused = [...projects, ...keys].filter((one) =>
+    isPrivate(join(home, one), home, data),
+  )
+  expect(refused).toEqual(keys)
+})
+
 // Bug: the list names the checkout of each thread, so one project folder with
 // no read access stopped the start of the runner with EACCES.
 test("the runner starts with a thread in a folder that it cannot read", async () => {
