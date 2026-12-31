@@ -158,6 +158,7 @@ export function usePaletteActs(): PaletteActs {
           const shown = toast.add({
             ...pausedWords(paused),
             timeout: UNDO_MS,
+            data: { undo: true },
             ...(paused.done.length > 0 && {
               actionProps: {
                 children: "Undo",
