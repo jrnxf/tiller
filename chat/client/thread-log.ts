@@ -344,6 +344,8 @@ function deltaFrame(
           toolUseId: frame.toolUseId,
           text: frame.text,
           ...(frame.cut ? { cut: true as const } : {}),
+          ...(frame.replace ? { replace: true as const } : {}),
+          ...(frame.last ? { last: true as const } : {}),
         }
       : frame.kind === "command"
         ? {
@@ -432,6 +434,7 @@ export function reduceThreadLog(
           text: output.text,
           snapshot: true,
           ...(output.cut ? { cut: true as const } : {}),
+          ...(output.last ? { last: true as const } : {}),
         }
         next = onStep(next, output.step, { event: data.type, data })
       }

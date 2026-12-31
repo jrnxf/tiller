@@ -33,6 +33,7 @@ import {
 import { cleanChoices } from "../../thread/choices"
 import { servedTools } from "../../tools/tool"
 import { endProcessGroup, killGroup } from "../claude/process"
+import { liveOutputSink } from "../live-output"
 import { scrubSecrets } from "../scrub"
 import { makeAcpMap, noTokens, type MapOut } from "./map"
 
@@ -397,9 +398,13 @@ export function makeAcpDriver(
   // The MCP config of the agent holds the token, and an agent can echo it,
   // so each value and each log line of the driver drops it first.
   const redact = tokenRedactor(config.threadTools)
-  const sink = redactedSink(config.sink, config.threadTools)
   const now = config.now ?? Date.now
   const timers = config.timers ?? realTimers
+  const sink = liveOutputSink(
+    redactedSink(config.sink, config.threadTools),
+    timers,
+    agent.env,
+  )
   const idleMs = config.idleMs ?? defaultIdleMs
   const idleNoLoadMs = config.idleNoLoadMs ?? defaultIdleNoLoadMs
   const stopGraceMs = config.stopGraceMs ?? defaultStopGraceMs

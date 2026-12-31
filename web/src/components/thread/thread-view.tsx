@@ -51,6 +51,7 @@ import { createPortal } from "react-dom"
 import { ComposerDockContext, createComposerDock } from "./composer-dock"
 import { ThreadComposerSkeleton } from "./composer-frame"
 import { ThreadViewSwitch, type ThreadViewPick } from "./family-view"
+import { OutputClosedContext } from "./live-output"
 import { MessageRail, useSmoothJump } from "./message-rail"
 import { useSummaries } from "./notice-row"
 import { OpenInEditor } from "./open-in-editor"
@@ -1191,8 +1192,18 @@ function EndInFrame({
  * the turns stay for it too. A view that the owner scrolled up, or that
  * jumped to a message, keeps no room: the card does not move its turns.
  *
- * Only a change of the dock sets the room. The turns then keep a least
- * height, and the room part at their end grows into what they do not fill.
+ * The end of a turn closes its open output, which stands under the reply.
+ * What the output gives back becomes room in the same way, so the reply
+ * stays. A view that the owner scrolled up takes only the room that it needs
+ * to keep its place.
+ *
+ * The room is no part of the thread, so a scroll up ends it: what left the
+ * view at the bottom goes, and a scroll down does not bring it back. It is
+ * under the view, so nothing in the view moves.
+ *
+ * Only a change of the dock or that close adds to the room. The turns then
+ * keep a least height, and the room part at their end grows into what they do
+ * not fill.
  * So a turn that grows takes from the room in the same layout, to the
  * fraction of a pixel, with no scroll: a scroll offset is whole pixels, and
  * a room that a scroll kept moved the turns by up to 1px while a live row
@@ -1203,11 +1214,14 @@ function DockRoom({
   content,
   viewport,
   room,
+  closed,
 }: {
   dock: React.RefObject<HTMLDivElement | null>
   content: React.RefObject<HTMLDivElement | null>
   viewport: React.RefObject<HTMLDivElement | null>
   room: React.RefObject<HTMLDivElement | null>
+  /** The end of a turn closed its open output (`OutputClosedContext`). */
+  closed: React.RefObject<boolean>
 }) {
   const follow = useConversationFollow()
   // Not a layout effect: the dock comes after the turns, so its ref is not
@@ -1220,8 +1234,8 @@ function DockRoom({
     if (box === null || node === null || view === null || part === null) {
       return
     }
-    const atEnd = () =>
-      view.scrollHeight - view.scrollTop - view.clientHeight <= END_SLACK_PX
+    const fromEnd = () => view.scrollHeight - view.scrollTop - view.clientHeight
+    const atEnd = () => fromEnd() <= END_SLACK_PX
     // The room, and the height of the turns with no room.
     const sizes = () => {
       const held = part.hidden ? 0 : part.getBoundingClientRect().height
@@ -1236,13 +1250,38 @@ function DockRoom({
     let viewWidth = view.clientWidth
     let last = sizes()
     let end = atEnd()
+    let left = fromEnd()
     let top = view.scrollTop
+    // Draws a room of a height, or none at 0, under turns of a height.
+    const draw = (turns: number, next: number) => {
+      if (next === 0) {
+        part.hidden = true
+        node.style.minHeight = ""
+        return
+      }
+      part.hidden = false
+      // The room takes back the gap before it, so it adds its own size.
+      const gap = Number.parseFloat(getComputedStyle(node).rowGap) || 0
+      part.style.cssText = `flex: 1 0 0; margin-top: ${-gap}px`
+      node.style.minHeight = `${turns + next}px`
+    }
     const onScroll = () => {
       // The scroll of a view that grew, before the observer sees the
       // growth: the browser cut the place to the new end. The place of the
       // frame before still counts.
       if (view.getBoundingClientRect().height !== viewHeight) return
+      // The same for an output that closed: the browser cut the place to the
+      // end of the shorter turns.
+      if (closed.current) return
+      const under = Math.floor(fromEnd())
+      if (under > 0 && !part.hidden) {
+        const { held, turns } = sizes()
+        const next = Math.max(0, held - under)
+        draw(turns, next)
+        last = { held: next, turns }
+      }
       end = atEnd()
+      left = fromEnd()
       top = view.scrollTop
     }
     // Runs after layout and before paint, at each change of the dock, the
@@ -1255,6 +1294,10 @@ function DockRoom({
       const viewNow = view.getBoundingClientRect().height
       const columnNow = column()
       const grown = viewNow - viewHeight
+      const now = sizes()
+      // What the turns lost to the close of an open output.
+      const gave = closed.current ? Math.max(0, last.turns - now.turns) : 0
+      closed.current = false
       // What the view grew by when the dock changed. Not the change of the
       // dock: a question card takes the place of the composer, so the view
       // grows by the card less the composer that comes back. A composer
@@ -1263,7 +1306,9 @@ function DockRoom({
       // A squeezed dock takes its height from the window too: a dock change
       // in a column of another height is not a change of the card.
       const carded = dockNow !== dockHeight && columnNow === columnHeight
-      const by = carded || (grown < 0 && last.held > 0) ? grown : 0
+      // A composer that shrinks in the frame that an output closes (its
+      // line for a running turn goes) counts too.
+      const by = carded || gave > 0 || (grown < 0 && last.held > 0) ? grown : 0
       // A view of another width wraps the turns again, and the room would
       // grow by each line they lose: it goes.
       const wrapped = view.clientWidth !== viewWidth && last.held > 0
@@ -1271,39 +1316,30 @@ function DockRoom({
       columnHeight = columnNow
       viewHeight = viewNow
       viewWidth = view.clientWidth
-      const now = sizes()
-      if (by !== 0 || wrapped) {
+      if (by !== 0 || wrapped || gave > 0) {
         const follows = follow === null || follow.current === "end"
         // A turn that grew in the same frame, as the line that takes the
         // place of the card, takes from the room.
         const grew = now.turns - last.turns
-        let next = wrapped
-          ? 0
-          : Math.max(
-              0,
-              last.held + (by > 0 && !(was && follows) ? 0 : by) - grew,
-            )
-        const show = () => {
-          if (next === 0) {
-            part.hidden = true
-            node.style.minHeight = ""
-            return
-          }
-          part.hidden = false
-          // The room takes back the gap before it, so it adds its own size.
-          const gap = Number.parseFloat(getComputedStyle(node).rowGap) || 0
-          part.style.cssText = `flex: 1 0 0; margin-top: ${-gap}px`
-          node.style.minHeight = `${now.turns + next}px`
-        }
-        show()
-        if (was && next > 0) {
+        // A view above the end needs only the room that keeps its place.
+        const kept =
+          gave > 0
+            ? by - (was ? 0 : left)
+            : by > 0 && !(was && follows)
+              ? 0
+              : by
+        let next = wrapped ? 0 : Math.max(0, last.held + kept - grew)
+        draw(now.turns, next)
+        if (gave > 0 && !was) {
+          view.scrollTop = top
+        } else if (was && next > 0) {
           // The scroller keeps a view at the end on the whole pixel of the
           // end, so the end takes the place of the frame before: a scroll
           // to an end 0.5px further moved the turns 1px.
           const off = view.scrollHeight - view.clientHeight - top
           if (off !== 0 && next - off > 0) {
             next -= off
-            show()
+            draw(now.turns, next)
           }
           view.scrollTop = top
         } else if (was) {
@@ -1314,6 +1350,7 @@ function DockRoom({
         last = now
       }
       end = atEnd()
+      left = fromEnd()
       top = view.scrollTop
     })
     observer.observe(box)
@@ -1336,7 +1373,7 @@ function DockRoom({
       part.hidden = true
       node.style.minHeight = ""
     }
-  }, [dock, content, viewport, room, follow])
+  }, [dock, content, viewport, room, closed, follow])
   return null
 }
 
@@ -1478,6 +1515,7 @@ function Turns({
   const noPart = React.useRef<HTMLDivElement>(null)
   const content = React.useRef<HTMLDivElement>(null)
   const room = React.useRef<HTMLDivElement>(null)
+  const outputClosed = React.useRef(false)
   // The view opens at a hit of the log search, else at a kept message.
   const opensAt = jump !== undefined || restore !== undefined
   const hitSeq = jump?.place.seq
@@ -1708,23 +1746,25 @@ function Turns({
               )
             }
           >
-            <OpenPlaceContext value={jump?.place ?? null}>
-              {items.map(({ id, turn, child }, index) => (
-                // The message of the owner in the last turn of a child chat
-                // must not change the key: the chat would close.
-                <ConversationItem
-                  key={child === null ? (keys.get(id) ?? id) : id}
-                  id={id}
-                >
-                  <ThreadTurnView
-                    turn={turn}
-                    child={child}
-                    last={index === items.length - 1}
-                    close={answersRowAbove(turn, items[index - 1]?.turn)}
-                  />
-                </ConversationItem>
-              ))}
-            </OpenPlaceContext>
+            <OutputClosedContext value={outputClosed}>
+              <OpenPlaceContext value={jump?.place ?? null}>
+                {items.map(({ id, turn, child }, index) => (
+                  // The message of the owner in the last turn of a child chat
+                  // must not change the key: the chat would close.
+                  <ConversationItem
+                    key={child === null ? (keys.get(id) ?? id) : id}
+                    id={id}
+                  >
+                    <ThreadTurnView
+                      turn={turn}
+                      child={child}
+                      last={index === items.length - 1}
+                      close={answersRowAbove(turn, items[index - 1]?.turn)}
+                    />
+                  </ConversationItem>
+                ))}
+              </OpenPlaceContext>
+            </OutputClosedContext>
           </ConversationContent>
           <MessageRail
             turns={turns}
@@ -1776,6 +1816,7 @@ function Turns({
         content={content}
         viewport={viewport}
         room={room}
+        closed={outputClosed}
       />
     </ConversationProvider>
   )

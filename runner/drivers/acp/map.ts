@@ -19,6 +19,7 @@ import type {
   PlanEvent,
   StoredEventBody,
   TokenCounts,
+  ToolOutputEvent,
 } from "@jrnxf/tiller/chat/protocol"
 
 export type MapOut =
@@ -45,8 +46,34 @@ type ToolStep = {
   output: string
   /** The text of the content that went out live. */
   live: string
-  /** True once a change that does not only grow froze the live view. */
-  frozen: boolean
+}
+
+// OpenCode sends the last 30,000 characters of a longer output, with this in
+// front, so its content moves with each update.
+const tailMark = "...\n\n"
+
+// An agent that keeps only the end of an output keeps more than this, so a
+// shorter content that changed is whole: a progress bar wrote its line again.
+const wholeMax = 4096
+
+/**
+ * The live output that takes a client from the content `before` to the
+ * content `now`, or null when nothing changed. ACP sends the whole content
+ * of a call each time: a content that only grew adds its end, and another
+ * one replaces what the client has.
+ */
+function liveOf(
+  before: string,
+  now: string,
+): Pick<ToolOutputEvent, "text" | "cut" | "replace"> | null {
+  if (now === "" || now === before) return null
+  if (now.startsWith(tailMark) && now.length > wholeMax) {
+    return { text: now.slice(tailMark.length), cut: true }
+  }
+  if (now.startsWith(before)) return { text: now.slice(before.length) }
+  return now.length > wholeMax
+    ? { text: now, cut: true }
+    : { text: now, replace: true }
 }
 
 /** The name and the input of a tool step. */
@@ -122,6 +149,13 @@ function stringify(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value)
 }
 
+/** The raw output of a call with no content, as text. */
+function rawText(raw: unknown): string {
+  // A command of OpenCode that printed nothing says so in here. Its JSON is
+  // not what the command printed.
+  return isObject(raw) && raw.output === "" ? "" : stringify(raw)
+}
+
 /**
  * The name and the input of a call, from its ACP kind and title. The input
  * keeps the raw input of the agent, and adds the field that the client reads
@@ -146,6 +180,18 @@ export function toolView(call: ToolCall | ToolCallUpdate): ToolView {
     input.file_path = path
   }
   return { name, input }
+}
+
+/**
+ * The exit code of a command that failed, or null. OpenCode calls each
+ * command that ran "completed", and gives its code in the metadata.
+ */
+function exitOf({ kind, rawOutput }: ToolCallUpdate): number | null {
+  const metadata = isObject(rawOutput) ? rawOutput.metadata : null
+  const code = isObject(metadata) ? metadata.exit : null
+  return kind === "execute" && typeof code === "number" && code !== 0
+    ? code
+    : null
 }
 
 // The fields of an update over those of the call so far: an update holds
@@ -227,13 +273,16 @@ export function makeAcpMap(options: {
   }
 
   // The input of a call goes out once, when the agent has given it: some
-  // agents (OpenCode 1.18) start a call with no input and fill it in an
-  // update. A second `tool.input` would restart the call time of the step.
+  // agents (OpenCode 1.18) start a call with no input, or a command with only
+  // its folder, and fill it in an update. A second `tool.input` would restart the call time of the step.
   function sendInput(tool: ToolStep, force: boolean): MapOut[] {
     if (tool.inputSent) return []
     const { call } = tool
+    const raw = isObject(call.rawInput) ? call.rawInput : {}
     const given =
-      (isObject(call.rawInput) && Object.keys(call.rawInput).length > 0) ||
+      (call.kind === "execute"
+        ? raw.command !== undefined
+        : Object.keys(raw).length > 0) ||
       call.status === "in_progress" ||
       call.status === "completed" ||
       call.status === "failed"
@@ -273,7 +322,6 @@ export function makeAcpMap(options: {
       inputSent: false,
       output: "",
       live: "",
-      frozen: false,
     })
     out.push({
       kind: "event",
@@ -294,36 +342,29 @@ export function makeAcpMap(options: {
     if (tool === undefined) return out
     out.push(...sendInput(tool, false))
     const content = call.content ? contentText(call.content) : ""
-    // ACP sends the whole content of the call each time. Only an end that
-    // adds to the live text goes out live. A content that changed in another
-    // way waits for the result, which holds all of it: a `cut` says that
-    // the start of the output is gone, so the client would drop its first
-    // line and show a cut mark.
     if (content !== "") tool.output = content
-    if (content.length > tool.live.length && content.startsWith(tool.live)) {
+    // The result of the call holds the last content.
+    const status = tool.call.status
+    const ends = status === "completed" || status === "failed"
+    const live = ends ? null : liveOf(tool.live, content)
+    if (live !== null) {
+      tool.live = content
       out.push({
         kind: "live",
         delta: {
           type: "tool.output",
           step: tool.step,
           toolUseId: tool.toolUseId,
-          text: content.slice(tool.live.length),
+          ...live,
           stored: false,
         },
       })
-      tool.live = content
-    } else if (content !== "" && content !== tool.live && !tool.frozen) {
-      // One line for each call, with no content, so a real run shows how
-      // often a live view waits for the result.
-      tool.frozen = true
-      log(
-        "runner: an ACP tool output changed, so its live view waits for the result",
-      )
     }
-    const status = tool.call.status
-    if (status !== "completed" && status !== "failed") return out
+    if (!ends) return out
     tools.delete(call.toolCallId)
-    const isError = status === "failed"
+    const code = exitOf(tool.call)
+    const isError = status === "failed" || code !== null
+    const output = tool.output || rawText(call.rawOutput)
     out.push(
       {
         kind: "event",
@@ -332,7 +373,12 @@ export function makeAcpMap(options: {
           step: tool.step,
           toolUseId: tool.toolUseId,
           isError,
-          output: tool.output || stringify(call.rawOutput),
+          // The last line says how the command ended, as Claude Code writes
+          // it, so its terminal shows the exit code.
+          output:
+            code === null
+              ? output
+              : `${output.replace(/\n$/, "")}\nExit code ${code}`,
         },
       },
       {
