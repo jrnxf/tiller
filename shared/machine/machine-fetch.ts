@@ -81,6 +81,33 @@ export const saysSignedOut = async (response: Response): Promise<boolean> =>
   response.status === 401 &&
   (await codeOf(response)) === ACCESS_REFUSAL.signinRequired
 
+/**
+ * A signal that aborts with the first of `signals`. `AbortSignal.any` of React
+ * Native keeps its listeners until one of them aborts, and `stop` lives as
+ * long as the pairing. So each try to a machine that is off would stay there.
+ */
+function linkedSignal(signals: readonly (AbortSignal | null | undefined)[]) {
+  const link = new AbortController()
+  const ends: (() => void)[] = []
+  const release = () => {
+    for (const end of ends.splice(0)) end()
+  }
+  for (const signal of signals) {
+    if (!signal) continue
+    const abort = () => {
+      release()
+      link.abort(signal.reason)
+    }
+    if (signal.aborted) {
+      abort()
+      break
+    }
+    signal.addEventListener("abort", abort)
+    ends.push(() => signal.removeEventListener("abort", abort))
+  }
+  return { signal: link.signal, release }
+}
+
 /** The `fetch` of one machine. `runner`: the only one that gets a request. */
 export function machineFetch({
   send: network,
@@ -108,14 +135,19 @@ export function machineFetch({
   const other = new AbortController()
 
   async function send(input: string, init: RequestInit): Promise<Response> {
-    const response = await withBearer(origin, credential, input, {
-      ...init,
-      signal: AbortSignal.any([
-        stop,
-        other.signal,
-        ...(init.signal ? [init.signal] : []),
-      ]),
-    })
+    const link = linkedSignal([stop, other.signal, init.signal])
+    let response: Response
+    try {
+      response = await withBearer(origin, credential, input, {
+        ...init,
+        signal: link.signal,
+      })
+    } catch (error) {
+      link.release()
+      throw error
+    }
+    // An answer that is good can go on as a stream, which must still stop.
+    if (!response.ok) link.release()
     if (await saysSignedOut(response)) {
       onSignedOut()
       return response
