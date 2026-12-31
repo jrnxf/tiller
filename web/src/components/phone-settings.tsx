@@ -1,6 +1,6 @@
 // Settings → Phone (no server spec 1 and 5.3): the switch of the door of the
 // runner, its public address with a check, Tailscale as one way to get that
-// address, and the paired devices. The app shows the command of Tailscale and
+// address, the paired devices, and the push key of the iPhone app. The app shows the command of Tailscale and
 // never runs it, because it opens a port to the network of the owner.
 import { shortAge } from "@jrnxf/tiller/chat/client"
 import {
@@ -31,6 +31,10 @@ import {
   lastUsedWords,
 } from "@/components/access/device-rows"
 import { PairingSheet } from "@/components/access/pairing-sheet"
+import {
+  AppleKeySetting,
+  AppleKeySkeleton,
+} from "@/components/apple-key-setting"
 import {
   SettingRow,
   SettingRowSkeleton,
@@ -464,6 +468,7 @@ function PhoneSkeleton() {
         <DeviceRowsSkeleton name={PHONE_ROWS} />
         <SettingRowSkeleton />
       </SettingsGroup>
+      <AppleKeySkeleton />
     </>
   )
 }
@@ -695,6 +700,7 @@ function PhoneGroups({ door }: { door: Door }) {
           </Button>
         </SettingRow>
       </SettingsGroup>
+      <AppleKeySetting />
       <AddressDialog
         asking={asking}
         onCancel={() => setAsking(null)}
