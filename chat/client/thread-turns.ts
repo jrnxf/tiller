@@ -47,7 +47,7 @@ import {
   automationReceiptOf,
   type AutomationReceipt,
 } from "./automation-receipts"
-import { cutLineOf, type CutLine } from "./cut-turn"
+import { CUT_TERMINAL_REASON, cutLineOf, type CutLine } from "./cut-turn"
 import { formatDuration } from "./duration"
 import { failedLineOf, type FailedLine } from "./failed-line"
 import { resetLabel, resetLabelChanges } from "./local-time"
@@ -1429,6 +1429,45 @@ function endsTurn(event: { type: string }): boolean {
   )
 }
 
+/**
+ * An entry that can end the time of its turn. An entry with no turn that
+ * `byTurn` put here (a `pr.link`, a `restart.failed` or a `reminder`) cannot,
+ * and an `automation.link` can come after the end of its turn.
+ */
+function isTimedWork({ event, at, turn }: ThreadEntry): boolean {
+  return (
+    at !== null && turn !== null && (event.type as string) !== "automation.link"
+  )
+}
+
+/**
+ * The time of the last work of a turn that a restart of the runner cut, or
+ * null. The runner writes the end of such a turn at its next start: it drops
+ * the open steers, cancels the open cards and gives the `result`. The time up
+ * to these entries holds the time that the runner was off, so none of them
+ * counts. The entries of a subagent have the turn too, so they do.
+ */
+function restartCutAt(entries: readonly ThreadEntry[]): number | null {
+  const isCut = entries.some(
+    ({ event }) =>
+      event.type === "result" &&
+      field(event, "terminalReason") === CUT_TERMINAL_REASON,
+  )
+  if (!isCut) return null
+  const work = entries.findLast(
+    (entry) =>
+      isTimedWork(entry) &&
+      entry.event.type !== "result" &&
+      entry.event.type !== "steer.drop" &&
+      !(
+        (entry.event.type === "approval.update" ||
+          entry.event.type === "question.update") &&
+        field(entry.event, "state") === "cancelled"
+      ),
+  )
+  return work?.at ?? null
+}
+
 function isEnded(entries: readonly ThreadEntry[]): boolean {
   return entries.some(({ event }) => endsTurn(event))
 }
@@ -1643,26 +1682,17 @@ export function threadTurns(
     // after the driver ends, and after the next message for "Send now".
     const stopAt = entries.find((e) => e.event.type === "run.cancel")?.at
     // A stopped turn leaves its call open: its time ends with the stop.
-    // An entry with no turn that `byTurn` put here (a `pr.link`, a
-    // `restart.failed` or a `reminder`) does not end the time of the turn.
+    const cutAt = stopAt ?? restartCutAt(entries)
     const end = running
       ? now
-      : (stopAt ??
-        entries.findLast(
-          (e) =>
-            e.at !== null &&
-            e.turn !== null &&
-            // It can come after the end of its turn.
-            (e.event.type as string) !== "automation.link",
-        )?.at ??
-        now)
+      : (cutAt ?? entries.findLast(isTimedWork)?.at ?? now)
     const ran = view?.steps ?? emptyRun
     const { main, subagentOf } = placeSteps(
       running ? ran : stopOpenSteps(ran, end),
     )
     const endedAt = running
       ? null
-      : (stopAt ??
+      : (cutAt ??
         entries.findLast((e) => e.event.type === "result")?.at ??
         null)
     // The work of a turn counts from the message that started it, as Claude
@@ -1680,9 +1710,7 @@ export function threadTurns(
           steps: main,
           waits,
           startedAt,
-          // A restart cuts a turn with no end of its background subagents, so
-          // the view still counts them and has no end.
-          endedAt: stopAt ?? view?.endedAt ?? endedAt,
+          endedAt: cutAt ?? view?.endedAt ?? endedAt,
         },
         subagentOf,
         live: running,
