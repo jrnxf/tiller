@@ -50,7 +50,11 @@ export const archive = (item: ThreadItem) =>
     list.archive(item.thread.summary.id, true),
   )
 
-export function pickSnooze(item: ThreadItem, onEnd: () => void): void {
+/** `onEnd`: the sheet is gone, with a time or with none. */
+export function pickSnooze(
+  item: ThreadItem,
+  onEnd: (hasTime: boolean) => void,
+): void {
   const times = snoozeTimes(Date.now())
   ActionSheetIOS.showActionSheetWithOptions(
     {
@@ -62,8 +66,8 @@ export function pickSnooze(item: ThreadItem, onEnd: () => void): void {
       cancelButtonIndex: times.length,
     },
     (index) => {
-      onEnd()
       const time = times[index]
+      onEnd(time !== undefined)
       if (time !== undefined) snooze(item, time.at)
     },
   )

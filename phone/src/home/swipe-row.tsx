@@ -7,14 +7,18 @@ import {
   CircleCheck,
   Undo2,
 } from "lucide-react-native"
-import { useLayoutEffect, useRef, type ReactNode } from "react"
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { StyleSheet, useWindowDimensions, View } from "react-native"
 import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from "react-native-gesture-handler/ReanimatedSwipeable"
 import Animated, {
+  Easing,
   useAnimatedReaction,
   useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
   type SharedValue,
 } from "react-native-reanimated"
 import { scheduleOnRN } from "react-native-worklets"
@@ -23,7 +27,7 @@ import { haptic } from "../ui/haptics"
 import { Icon } from "../ui/icon"
 import { Press } from "../ui/press"
 import { Text } from "../ui/text"
-import { color, space } from "../ui/theme"
+import { color, motion, space } from "../ui/theme"
 import { useStage } from "./stage"
 
 import type { LucideIcon } from "lucide-react-native"
@@ -33,8 +37,8 @@ import type { ColorName } from "../ui/tokens"
 
 export type SwipeAction = {
   kind: "settle" | "unsettle" | "snooze" | "wake"
-  /** `done`: an action that asks more first calls it at the end. */
-  run: (done: () => void) => void
+  /** An action that asks more first calls `done` with what the owner chose. */
+  run: (done: (isGo: boolean) => void) => void
 }
 
 export const swipeWords: Record<SwipeAction["kind"], string> = {
@@ -76,35 +80,100 @@ const panelWidth = (count: number) =>
 const actsAlone = (action: SwipeAction | undefined) =>
   action?.kind === "settle" || action?.kind === "unsettle"
 
-export function SwipeRow({
-  rowKey,
-  isShort,
-  actions,
-  children,
-}: {
+const easeOut = Easing.bezier(...motion.easeOut)
+const SWEEP_MS = 220
+/** A row that is still here after this time was not taken: it comes back. */
+const BACK_MS = 1500
+
+type SwipeRowProps = {
   rowKey: string
+  /** The row keeps its place after each action, as in a search. */
+  stays: boolean
   /** The row has no work line, so the pills are lower. */
   isShort: boolean
   actions: readonly SwipeAction[]
   children: ReactNode
-}) {
+}
+
+/**
+ * The list gives the view of a row that left to another row. A view that moved
+ * is made new for it: a reset arrives a frame late, and the frame shows.
+ */
+export function SwipeRow(props: SwipeRowProps) {
+  const { rowKey } = props
+  const [view, setView] = useState({ rowKey, count: 0, hasMoved: false })
+  if (view.rowKey !== rowKey) {
+    setView({
+      rowKey,
+      count: view.count + (view.hasMoved ? 1 : 0),
+      hasMoved: false,
+    })
+  }
+  return (
+    <View style={styles.row}>
+      <Swipe
+        key={view.count}
+        {...props}
+        onMove={() => {
+          if (!view.hasMoved) setView({ ...view, hasMoved: true })
+        }}
+      />
+      {/* It stays when the row moves. */}
+      <View style={styles.under} pointerEvents="none" />
+    </View>
+  )
+}
+
+function Swipe({
+  rowKey,
+  stays,
+  isShort,
+  actions,
+  children,
+  onMove,
+}: SwipeRowProps & { onMove: () => void }) {
   const stage = useStage()
   const { width } = useWindowDimensions()
   const row = useRef<SwipeableMethods>(null)
   const isOpen = useRef(false)
+  /** The buttons are behind a closed row, where VoiceOver must not find them. */
+  const [canReach, setReach] = useState(false)
   const isFull = useRef(false)
   const last = actions.at(-1)
   const canAct = actsAlone(last)
+  const still = useReducedMotion()
+  const swept = useSharedValue(0)
+  const back = useRef<ReturnType<typeof setTimeout>>(undefined)
 
-  // The list gives the view of a row that left to another row.
-  const shownKey = useRef(rowKey)
-  useLayoutEffect(() => {
-    if (shownKey.current === rowKey) return
-    shownKey.current = rowKey
-    isOpen.current = false
-    isFull.current = false
-    row.current?.reset()
-  }, [rowKey])
+  useLayoutEffect(() => () => clearTimeout(back.current), [])
+
+  /** The thread goes to another group, so its row leaves this one. */
+  const leave = () => {
+    if (stays) {
+      row.current?.close()
+      return
+    }
+    stage.swept(rowKey)
+    swept.set(withTiming(1, { duration: SWEEP_MS, easing: easeOut }))
+    clearTimeout(back.current)
+    back.current = setTimeout(() => {
+      row.current?.reset()
+      isOpen.current = false
+      swept.set(withTiming(0, { duration: SWEEP_MS, easing: easeOut }))
+    }, BACK_MS)
+  }
+  const act = (action: SwipeAction) => {
+    if (action.kind !== "snooze") leave()
+    action.run((isGo) => {
+      if (isGo) leave()
+      else stage.closeSwiped()
+    })
+  }
+  const away = useAnimatedStyle(() =>
+    still
+      ? { opacity: 1 - swept.value, transform: [] }
+      : { opacity: 1, transform: [{ translateX: -width * swept.value }] },
+  )
 
   const setFull = (isNow: boolean) => {
     if (isFull.current === isNow) return
@@ -113,7 +182,7 @@ export function SwipeRow({
   }
 
   return (
-    <View>
+    <Animated.View style={away}>
       <ReanimatedSwipeable
         ref={row}
         enabled={actions.length > 0}
@@ -123,18 +192,21 @@ export function SwipeRow({
         dragOffsetFromRight={-12}
         animationOptions={{ duration: 350, dampingRatio: 1 }}
         containerStyle={styles.container}
-        onSwipeableOpenStartDrag={() => stage.hold("swipe")}
+        onSwipeableOpenStartDrag={() => {
+          stage.hold("swipe")
+          onMove()
+        }}
         onSwipeableCloseStartDrag={() => stage.hold("swipe")}
         onSwipeableWillOpen={() => {
           stage.release("swipe")
           if (isFull.current && last !== undefined) {
             isFull.current = false
-            row.current?.close()
-            last.run(() => undefined)
+            act(last)
             return
           }
           if (isOpen.current) return
           isOpen.current = true
+          setReach(true)
           stage.swiped(() => {
             if (isOpen.current) row.current?.close()
           })
@@ -143,43 +215,42 @@ export function SwipeRow({
           stage.release("swipe")
           isOpen.current = false
           isFull.current = false
+          setReach(false)
         }}
         renderRightActions={(_progress, shift) => (
           <Actions
             actions={actions}
+            isHidden={!canReach}
             shift={shift}
             fullAt={canAct ? width * FULL : null}
             onFull={setFull}
             isShort={isShort}
-            onRun={(action) => action.run(() => stage.closeSwiped())}
-            onClose={() => stage.closeSwiped()}
+            onRun={act}
           />
         )}
       >
         {children}
       </ReanimatedSwipeable>
-      {/* It stays when the row moves. */}
-      <View style={styles.under} pointerEvents="none" />
-    </View>
+    </Animated.View>
   )
 }
 
 function Actions({
   actions,
+  isHidden,
   shift,
   fullAt,
   onFull,
   isShort,
   onRun,
-  onClose,
 }: {
   actions: readonly SwipeAction[]
+  isHidden: boolean
   shift: SharedValue<number>
   fullAt: number | null
   onFull: (isFull: boolean) => void
   isShort: boolean
   onRun: (action: SwipeAction) => void
-  onClose: () => void
 }) {
   useAnimatedReaction(
     () => fullAt !== null && -shift.value > fullAt,
@@ -189,7 +260,10 @@ function Actions({
   )
   const panel = panelWidth(actions.length)
   return (
-    <View style={[styles.panel, { width: panel }]}>
+    <View
+      style={[styles.panel, { width: panel }]}
+      accessibilityElementsHidden={isHidden}
+    >
       {actions.map((action, at) => (
         <Pill
           key={action.kind}
@@ -198,10 +272,7 @@ function Actions({
           panel={panel}
           isShort={isShort}
           grows={fullAt !== null && at === actions.length - 1}
-          onPress={() => {
-            onRun(action)
-            if (action.kind !== "snooze") onClose()
-          }}
+          onPress={() => onRun(action)}
         />
       ))}
     </View>
@@ -261,6 +332,7 @@ function Pill({
 }
 
 const styles = StyleSheet.create({
+  row: { overflow: "hidden" },
   under: {
     position: "absolute",
     left: space.screen,

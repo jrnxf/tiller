@@ -121,6 +121,7 @@ export const ThreadRow = memo(function ThreadRow({
   return (
     <SwipeRow
       rowKey={item.key}
+      stays={section === "found"}
       isShort={!isLabeled && tasks === null}
       actions={actions}
     >

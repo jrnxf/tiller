@@ -30,6 +30,8 @@ export type Stage = {
   isNew(key: string): boolean
   /** One row is open by a swipe. This closes the one before it. */
   swiped(close: () => void): void
+  /** The row left by a swipe already, so it does not fade as well. */
+  swept(key: string): void
   /** Closes the open row. False when there was none, so a press can go on. */
   closeSwiped(): boolean
 }
@@ -53,18 +55,20 @@ type View = {
   from: readonly HomeItem[]
   of: string
   items: readonly ShownItem[]
+  swept: readonly string[]
 }
 
 function withLeaving(view: View, next: readonly HomeItem[], of: string): View {
   const keys = new Set(next.map(({ key }) => key))
   const gone = view.items.flatMap((item): LeavingItem[] => {
-    if (keys.has(item.key)) return []
+    if (keys.has(item.key) || view.swept.includes(item.key)) return []
     if (item.kind === "leaving") return [item]
     if (!("thread" in item)) return []
     return [{ kind: "leaving", key: item.key, item }]
   })
+  const swept = view.swept.filter((key) => keys.has(key))
   if (of !== view.of || gone.length === 0 || gone.length > MOST_LEAVING) {
-    return { from: next, of, items: next }
+    return { from: next, of, items: next, swept }
   }
   // Each one stays after the item that was before it.
   const leaving = new Set(gone.map(({ key }) => key))
@@ -80,6 +84,7 @@ function withLeaving(view: View, next: readonly HomeItem[], of: string): View {
   return {
     from: next,
     of,
+    swept,
     items: [
       ...(after.get("") ?? []),
       ...next.flatMap((item) => [item, ...(after.get(item.key) ?? [])]),
@@ -89,7 +94,12 @@ function withLeaving(view: View, next: readonly HomeItem[], of: string): View {
 
 /** `of`: what the list is about. Another list replaces it with no motion. */
 export function useStageOf(latest: readonly HomeItem[], of: string) {
-  const [view, setView] = useState<View>({ from: latest, of, items: latest })
+  const [view, setView] = useState<View>({
+    from: latest,
+    of,
+    items: latest,
+    swept: [],
+  })
   const [isHeld, setHeld] = useState(false)
   if (view.of !== of || (!isHeld && view.from !== latest)) {
     setView(withLeaving(view, latest, of))
@@ -136,6 +146,10 @@ export function useStageOf(latest: readonly HomeItem[], of: string) {
       swiped(close) {
         if (closeSwiped.current !== close) closeSwiped.current?.()
         closeSwiped.current = close
+      },
+      swept(key) {
+        closeSwiped.current = null
+        setView((now) => ({ ...now, swept: [...now.swept, key] }))
       },
       closeSwiped() {
         const close = closeSwiped.current

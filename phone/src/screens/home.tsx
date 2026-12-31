@@ -1,9 +1,18 @@
 // Home: the threads of each machine in one list that follows them live.
 import { AnimatedLegendList } from "@legendapp/list/reanimated"
 import { Stack, useRouter } from "expo-router"
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react"
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react"
 import { StyleSheet } from "react-native"
 import { LinearTransition, useReducedMotion } from "react-native-reanimated"
+import { useSafeAreaInsets } from "react-native-safe-area-context"
 
 import { ThreadCard } from "../home/card"
 import { useSlowNow } from "../home/clock"
@@ -23,7 +32,8 @@ import { threads } from "../machines"
 import { useMachines, useMachineViews } from "../machines/use-machines"
 import { motion } from "../ui/theme"
 
-import type { ViewToken } from "@legendapp/list/react-native"
+import type { LegendListRef, ViewToken } from "@legendapp/list/react-native"
+import type { NativeScrollEvent } from "react-native"
 
 const { duration, dampingRatio } = motion.listMove.spring
 const move = LinearTransition.springify(duration).dampingRatio(dampingRatio)
@@ -68,6 +78,52 @@ function useHomeItems(query: string, settledShown: number) {
   }, [facts, lists, now, query, settledShown])
 }
 
+// The event of a scroll has no system insets. These are the heights of the
+// large title and of the search field, which the system draws over the list.
+const TITLE = 106
+const SEARCH = 53
+/** Some frames, so the list has placed its rows. */
+const PLACED_MS = 80
+
+/**
+ * When rows leave, or a thread below goes to the top, the list keeps the first
+ * row in its place and can stay past its own end. This takes it back.
+ */
+function useEnd() {
+  const { top, bottom } = useSafeAreaInsets()
+  const list = useRef<LegendListRef>(null)
+  const last = useRef<NativeScrollEvent>(null)
+  // Without it, a change of the rows takes the last ones under the field.
+  useLayoutEffect(() => {
+    list.current?.reportContentInset({
+      top: top + TITLE,
+      bottom: bottom + SEARCH,
+    })
+  }, [bottom, top])
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  const check = useCallback(() => {
+    const event = last.current
+    if (event === null) return
+    const { contentOffset, layoutMeasurement } = event
+    // The length holds the inset of the end that the list knows.
+    const length = list.current?.getState().contentLength ?? 0
+    const end = Math.max(-top - TITLE, length - layoutMeasurement.height)
+    if (contentOffset.y <= end + 8) return
+    void list.current?.scrollToOffset({ offset: end, animated: true })
+  }, [top])
+  const scrolled = useCallback((event: NativeScrollEvent) => {
+    last.current = event
+  }, [])
+  /** The rows changed. */
+  const moved = useCallback(() => {
+    clearTimeout(timer.current)
+    timer.current = setTimeout(check, PLACED_MS)
+  }, [check])
+  return { list, moved, scrolled }
+}
+
 export function Home() {
   const router = useRouter()
   const still = useReducedMotion()
@@ -76,6 +132,14 @@ export function Home() {
   const [isDown, setDown] = useState(false)
   const latest = useHomeItems(query, settledShown)
   const { items, stage } = useStageOf(latest, query.trim())
+  const { top } = useSafeAreaInsets()
+  const { list, moved, scrolled } = useEnd()
+  const shown = useRef(items)
+  useEffect(() => {
+    if (shown.current === items) return
+    shown.current = items
+    moved()
+  }, [items, moved])
   const connected = useMachineViews().filter(
     ({ state }) => state === "connected",
   ).length
@@ -170,11 +234,12 @@ export function Home() {
         }}
       />
       <AnimatedLegendList
+        ref={list}
         data={items}
         renderItem={renderItem}
         keyExtractor={({ key }) => key}
         getItemType={kindOf}
-        estimatedItemSize={88}
+        estimatedItemSize={64}
         itemsAreEqual={isSame}
         recycleItems
         maintainVisibleContentPosition={{ data: isDown, size: true }}
@@ -190,10 +255,13 @@ export function Home() {
           stage.closeSwiped()
         }}
         onScrollEndDrag={() => stage.release("drag")}
-        onScroll={({ nativeEvent: { contentInset, contentOffset } }) =>
-          setDown(contentOffset.y + contentInset.top > 40)
-        }
+        onScroll={({ nativeEvent }) => {
+          scrolled(nativeEvent)
+          setDown(nativeEvent.contentOffset.y + top + TITLE > 40)
+        }}
         contentInsetAdjustmentBehavior="automatic"
+        // The clamp of scrollTo does not know the inset of the system.
+        scrollToOverflowEnabled
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.list}

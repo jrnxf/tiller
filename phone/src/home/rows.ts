@@ -128,8 +128,15 @@ export function bannerText(machines: readonly HomeMachine[]): string | null {
   return `${off.map(({ name }) => name).join(" and ")} do not answer.`
 }
 
-const itemKey = (kind: "card" | "row", machine: string, id: string) =>
-  `${kind}:${machine}:${id}`
+/** A thread that goes to Snoozed or Settled leaves one row and gets another,
+ * so its row does not fly across the list. */
+const itemKey = (
+  kind: "card" | "row",
+  section: HomeSection,
+  machine: string,
+  id: string,
+) =>
+  `${section === "snoozed" || section === "settled" ? section : kind}:${machine}:${id}`
 
 const SECTIONS = [
   ["working", "Working"],
@@ -179,7 +186,7 @@ export function homeItems({
       const { id } = thread.summary
       return {
         kind,
-        key: itemKey(kind, machine.key, id),
+        key: itemKey(kind, section, machine.key, id),
         section,
         machine,
         thread,

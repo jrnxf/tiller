@@ -3,6 +3,10 @@ import "./polyfills"
 import "expo-router/entry"
 import { LogBox } from "react-native"
 
-// The header of expo-router stops its listener before the last native event.
-// The warning covers the lower part of each screen in a debug build.
-LogBox.ignoreLogs(["Sending `onAnimatedValueUpdate` with no listeners"])
+// Two warnings that ask for nothing and cover the lower part of the screen in a
+// debug build. The header of expo-router stops its listener before the last
+// native event. The list of Home makes a view more than it had, once.
+LogBox.ignoreLogs([
+  "Sending `onAnimatedValueUpdate` with no listeners",
+  "[legend-list] No unused container",
+])

@@ -131,6 +131,7 @@ export const ThreadCard = memo(function ThreadCard({
       {(arm) => (
         <PressRow
           accessible={false}
+          accessibilityRole="none"
           onPress={open}
           onPressIn={arm}
           style={[cardBox, styles.card]}
