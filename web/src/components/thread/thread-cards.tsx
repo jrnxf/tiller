@@ -247,6 +247,8 @@ export function subjectOf(card: OpenApprovalCard): SubjectPlace {
 }
 
 const TEXT_START = [/\S/]
+/** The line of a command in the effect of a Codex card: "$ bun test". */
+const COMMAND_LINE = /^\$ /m
 // The effect of a Codex card names the folder first, then the command or the
 // input on a line of its own.
 const EFFECT_START = [/^(?:\$|Input:) /m, ...TEXT_START]
@@ -324,7 +326,13 @@ function ApprovalFacts({
           </dt>
           <dd
             ref={subject === index ? subjectRef : undefined}
-            className="min-w-0 wrap-break-word whitespace-pre-wrap text-foreground"
+            className={cn(
+              "min-w-0 wrap-break-word whitespace-pre-wrap text-foreground",
+              // The command reads as code, as in the steps of the thread.
+              field.raw !== true &&
+                field.label === "Command" &&
+                "font-mono text-xs/5",
+            )}
           >
             <ShownText
               text={field.value}
@@ -475,6 +483,7 @@ function ApprovalEffect({
         // 24), so the line height comes back here.
         className={cn(
           "text-ui leading-5 text-muted-foreground",
+          COMMAND_LINE.test(text) && "font-mono text-xs/5",
           !open && "line-clamp-8",
         )}
       >
