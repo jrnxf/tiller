@@ -202,6 +202,8 @@ export function startPush(options: PushOptions): Push {
     claimMs: options.claimMs,
   })
 
+  /** From the start of a stop: a try that waits stays in the store. */
+  let ending = false
   /** The alerts of Apple that run are cut, and the store is still open. */
   let stopping = false
   let stopped = false
@@ -224,6 +226,7 @@ export function startPush(options: PushOptions): Push {
   }
 
   function later(ms: number, does: () => void): void {
+    if (ending) return
     const timer = setTimeout(() => {
       timers.delete(timer)
       does()
@@ -818,6 +821,7 @@ export function startPush(options: PushOptions): Push {
     },
     async stop() {
       if (stopped) return
+      ending = true
       offThreads()
       offNews()
       offPaired()
