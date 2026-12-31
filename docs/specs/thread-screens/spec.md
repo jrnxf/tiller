@@ -542,7 +542,7 @@ Each part of a screen, with what fills it. "On the wire" means an event, a frame
 | The message of the owner | `user.message` (text, attachments, `draftId`, `command`) | On the wire. Its notes wait on the notes spec |
 | The fold, its time and its count | `step.start`, `step.end`, the waits of approvals, the `at` of the entries | On the wire |
 | "· 1 child thread" in the fold | The tool call of the turn that started the child | Gap: the tools for threads spec |
-| The live step | The open `step.start`, `tool.input`, the text, thinking, `command` and `tool` deltas, `tool.output`, `snapshot` | On the wire |
+| The live step | The open `step.start`, `tool.input`, the text, thinking, `command` and `tool` deltas, `tool.output`, `snapshot` | On the wire. The row of a command with live output opens its last lines. It stays open with the final output until the owner closes it or the turn ends. The fold then holds the output, and the reply keeps its place. The space that stays under the reply goes as the owner scrolls up. A command whose agent sends no live output has a row that does not open |
 | The answer | `step.end` text of the last text step, else `result.text` | On the wire |
 | The approval card | `approval`, `approval.update` (`approved`, `denied`, `not_used`, `cancelled`), the command `approval.answer` | On the wire. A runner approval of a Claude tool fills only the question and the effect |
 | The note of an answer | `approval.answer` (`note`), `approval.update` (`note`) | On the wire. The Claude driver gives the note of a deny to the agent. Gap: it gives the note of an approve to no agent (section 5.4) |

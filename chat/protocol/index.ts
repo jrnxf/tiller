@@ -36,6 +36,9 @@ export * from "./history"
 // More drivers, issue 08.
 export * from "./limits"
 
+// The output of a command, live and final.
+export * from "./terminal-text"
+
 // Desktop shell issue 24: the numbers of a machine.
 export * from "./machine"
 

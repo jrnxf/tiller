@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test"
 
-import { LIVE_OUTPUT_CHARS, type StreamStep } from "./run-stream"
 import {
   commandLine,
   diffView,
   partialCommandLine,
   terminalView,
 } from "./steps"
+
+import type { StreamStep } from "./run-stream"
 
 // A long output as the block reads it: the first 10 000 and the last 20 000
 // characters, with the cut line between them.
@@ -76,6 +77,13 @@ describe("terminalView", () => {
     ])
   })
 
+  // Bug: the live output of a command is plain, and at the end of the command
+  // the color codes and each state of a progress bar came into the text.
+  test("shows the final output with no terminal codes", () => {
+    const output = "\u001b[32m(pass)\u001b[0m one\n10%\r55%\r100%\r\ndone\n"
+    expect(terminalView(tool({ output })).head).toBe("(pass) one\n100%\ndone")
+  })
+
   // Bug: the owner reads a long output as complete, with the cut line of the
   // model lost in the middle of 30 000 characters.
   test("splits a long output at the cut that the runner made", () => {
@@ -108,15 +116,15 @@ describe("terminalView", () => {
     expect(terminalView({ ...running, status: "stopped" }).end).toEqual({
       kind: "stopped",
     })
-    // At the cap the start is gone, and the first line can be a part of one.
-    const capped = `half a line\n${"x".repeat(LIVE_OUTPUT_CHARS)}`.slice(
-      -LIVE_OUTPUT_CHARS,
-    )
-    const view = terminalView(
-      tool({ status: "running", liveOutput: capped, liveCut: true }),
-    )
-    expect(view.cut).toEqual({ at: "start" })
-    expect(view.head.startsWith("x")).toBe(true)
+  })
+
+  // Bug: after a reload, a command that printed six lines before its turn
+  // failed says "(no output)".
+  test("a command with no result says that its output was not kept", () => {
+    const stopped = tool({ status: "stopped", callStartedAt: 1_000 })
+    expect(terminalView(stopped).cut).toEqual({ at: "all" })
+    // An approval still held this one, so it never ran.
+    expect(terminalView({ ...stopped, callStartedAt: null }).cut).toBeNull()
   })
 
   test("a command of more lines shows its first line on the line of the step", () => {

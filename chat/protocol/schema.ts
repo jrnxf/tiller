@@ -740,6 +740,8 @@ export const toolOutputEventSchema = z.looseObject({
   toolUseId: z.string(),
   text: z.string(),
   cut: z.literal(true).optional(),
+  replace: z.literal(true).optional(),
+  last: z.literal(true).optional(),
   stored: z.literal(false),
 })
 
