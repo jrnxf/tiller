@@ -3,6 +3,8 @@
 import {
   clearLastNotificationResponse,
   DEFAULT_ACTION_IDENTIFIER,
+  dismissNotificationAsync,
+  getPresentedNotificationsAsync,
   setNotificationHandler,
   useLastNotificationResponse,
 } from "expo-notifications"
@@ -56,6 +58,27 @@ setNotificationHandler({
       shouldSetBadge: false,
     })
   },
+})
+
+/** Takes the alerts of machines that left out of Notification Center. */
+async function dismiss(left: ReadonlySet<string>) {
+  for (const alert of await getPresentedNotificationsAsync()) {
+    if (left.has(targetOf(alert)?.runner ?? "")) {
+      await dismissNotificationAsync(alert.request.identifier)
+    }
+  }
+}
+
+// An alert holds the title of a thread and a command. Remove clears the copy of
+// a machine from this phone, and its alerts are a part of it.
+const paired = () => new Set(machines.open().map(({ runner }) => runner))
+let known = paired()
+machines.subscribe(() => {
+  const now = paired()
+  const left = new Set([...known].filter((runner) => !now.has(runner)))
+  known = now
+  // iOS can refuse the list. The alerts then stay until the owner clears them.
+  if (left.size > 0) dismiss(left).catch(() => undefined)
 })
 
 // The card of the app shows the answer of an alert too, so nobody answers
