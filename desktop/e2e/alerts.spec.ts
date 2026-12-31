@@ -346,8 +346,9 @@ test("a thread that asks on a Mac that the owner left waits as not seen", async 
 })
 
 // "I left the Mac, the open thread asked a minute later, and neither the Mac nor
-// my phone ever said so." The Mac still counted me as there, and a mark for that
-// card ends the push for good. Value score: 80.
+// my phone ever said so", also after a restart of the runner. The Mac still
+// counted me as there, and a mark for that card ends the push for good. Value
+// score: 80.
 test("a thread that asks just after the owner left alerts when they count as away", async () => {
   const open = thread("gone", { state: "running" })
   runner.write(open)
@@ -378,21 +379,34 @@ test("a thread that asks just after the owner left alerts when they count as awa
   expect(seen()).toBe(open.seq)
   expect((await alerts()).slice(shown)).toEqual([])
 
+  // The runner restarts in the wait, which cancels the card and cuts the turn.
+  const at = Date.now()
+  const subtype = "runner_restart_approval"
+  runner.write({
+    ...row(),
+    state: "idle",
+    stateSince: at,
+    needsYou: true,
+    seq: open.seq + 2,
+    lastResult: { status: "deferred", subtype, turn: null, at },
+  })
   await mac(120, "unlocked")
   await expect
     .poll(async () => (await alerts()).slice(shown))
-    .toEqual(["Thread gone: Waits for you"])
+    .toEqual([
+      "Thread gone: The runner restarted while this turn waited for you.",
+    ])
   await mac(0, "unlocked")
-  await expect.poll(seen).toBe(open.seq + 1)
+  await expect.poll(seen).toBe(open.seq + 2)
 
   // The next card finds the owner still there: an input marks it as seen.
-  runner.write({ ...row(), state: "running", seq: open.seq + 2 })
-  await expect.poll(seen).toBe(open.seq + 2)
+  runner.write({ ...row(), state: "running", seq: open.seq + 3 })
+  await expect.poll(seen).toBe(open.seq + 3)
   await mac(119, "unlocked")
-  runner.write({ ...row(), state: "waiting", seq: open.seq + 3 })
+  runner.write({ ...row(), state: "waiting", seq: open.seq + 4 })
   await page.waitForTimeout(1_500)
   await mac(0, "unlocked")
-  await expect.poll(seen).toBe(open.seq + 3)
+  await expect.poll(seen).toBe(open.seq + 4)
   await mac(120, "unlocked")
   await page.waitForTimeout(2_500)
   expect((await alerts()).slice(shown)).toHaveLength(1)
