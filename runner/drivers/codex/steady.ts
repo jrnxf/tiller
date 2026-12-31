@@ -7,7 +7,8 @@ import { lstat, readdir, realpath } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 
-import { git, HOOK_LIST, hooksPath } from "../../github/git"
+import { git, HOOK_LIST } from "../../github/git"
+import { hooksFolder, SUBMODULE_KEYS } from "../../github/hooks"
 import {
   findRepository,
   localPath,
@@ -76,23 +77,13 @@ export async function holdsGrant(
       return false
     // Git 2.54 runs a hook of the config beside those of the hooks folder.
     if (!(await holdsNoKey(folder, HOOK_LIST, env))) return false
-    const named = await hooksPath(folder, env)
-    if (!named.read) return false
-    if (named.path !== null && !isAbsolute(named.path)) return false
-    const hooks = named.path ?? join(found.common, "hooks")
-    return !inWorkTree(folder, hooks) && (await holdsNoHook(hooks))
+    const hooks = await hooksFolder(folder, found.common, env)
+    if (hooks === null || inWorkTree(folder, hooks)) return false
+    return await holdsNoHook(hooks)
   } catch {
     return false
   }
 }
-
-/** The config keys that take git into a submodule outside the index. */
-const SUBMODULE_KEYS = [
-  "config",
-  "--name-only",
-  "--get-regexp",
-  String.raw`^(submodule\..*|push\.recursesubmodules)$`,
-]
 
 /**
  * True when the config, the global one too, holds no key that `list` finds.

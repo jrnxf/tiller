@@ -85,6 +85,7 @@ import { randomUUID, type UUID } from "node:crypto"
 import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs"
 import { resolve as resolvePath } from "node:path"
 
+import { runsPushHook } from "../../github/hooks"
 import {
   accountKey,
   claudeWindow,
@@ -96,7 +97,13 @@ import { AskRefused, stoppedResult } from "../../queue/types"
 import { unwritableCall, writable } from "../../thread/cut"
 import { callerRank } from "../../tools/modes"
 import { servedTools, TOOL_SERVERS } from "../../tools/tool"
-import { grantLabel, grantName, grantReach, realFolder } from "../grant"
+import {
+  grantLabel,
+  grantName,
+  grantReach,
+  pushPlace,
+  realFolder,
+} from "../grant"
 import { liveOutputSink, realTimers } from "../live-output"
 import { hideSecrets, scrubSecrets, secretForms, secretsOf } from "../scrub"
 import { short, textOf } from "../shown"
@@ -773,7 +780,32 @@ const QUIET_FACTS = new Set([
 export const GRANT_ENDS =
   "Always allow ends with this thread, or when the runner restarts."
 
+/**
+ * The modes in which Claude Code asks for each edit of a file, or refuses it
+ * (measured on claude 2.1.332). A mode that a later version adds is none of
+ * them.
+ */
+const ASKS_TO_EDIT = new Set(["default", "dontAsk", PLAN_MODE])
+
+/** What held when the owner gave a lasting grant. */
+type Granted = {
+  /** The command was a push that runs a git hook. */
+  hook: boolean
+  /** The count of the calls in a mode that edits files with no card. */
+  freeCalls: number
+}
+
 const off = (value: unknown) => value === undefined || value === false
+
+/** A lasting grant, with the facts of the call that asks for it. */
+type Grant = {
+  name: string
+  key: string
+  reach: ApprovalGrant
+  push: ReturnType<typeof pushPlace>
+  cwd: string
+  mode: string
+}
 
 /**
  * The lasting grant that this call can get or use, or null. The name is the
@@ -788,7 +820,7 @@ function grantOf(
   options: Parameters<CanUseTool>[2],
   place: CallPlace | undefined,
   own: string,
-): { name: string; key: string; reach: ApprovalGrant } | null {
+): Grant | null {
   const { command } = input
   if (ask.toolName !== "Bash" || typeof command !== "string") return null
   // No grant answers in plan mode, where the owner wants no work.
@@ -810,8 +842,13 @@ function grantOf(
   const reach = grantReach(GRANT_ENDS, place.cwd, own)
   if (name === null || reach === null) return null
   const key = JSON.stringify([realFolder(place.cwd), name])
-  return { name, key, reach }
+  const push = pushPlace(command)
+  return { name, key, reach, push, cwd: place.cwd, mode: place.mode }
 }
+
+/** True when the call is a push that runs a git hook, or that can run one. */
+const runsHook = async ({ push, cwd }: Grant) =>
+  push === "unknown" || (push === "here" && (await runsPushHook(cwd)))
 
 /** The answer that keeps the grant. */
 const ALWAYS = "always"
@@ -985,12 +1022,28 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   let current: Live | null = null
   // The lasting grants of the owner, by `grantOf`. They live here and in no
   // file, so they end with the thread, and before it when the runner restarts.
-  const grants = new Set<string>()
+  const grants = new Map<string, Granted>()
+  // The calls so far in a mode that edits files with no card, of a subagent
+  // too, and the changes to such a mode (`countFree`). A push hook often runs a file of the work tree, so a grant for a
+  // push with a hook holds only while this count stands still. Limits: a rule
+  // of the settings can allow an edit in each mode, and a background command
+  // can write a file at any time.
+  let freeCalls = 0
   // The place of each Bash call that can still ask, by its tool use id.
   const places = new Map<string, CallPlace>()
   // The end of the last query. A new query waits for it, so two Claude Code
   // processes never write one session.
   let last: Promise<void> = Promise.resolve()
+
+  /**
+   * Counts a call in the mode, or a change to it, when it edits files with no
+   * card. Claude Code reads the mode again after the hooks of a call end, so an
+   * edit that began in Ask runs with no card after a change (measured on
+   * claude 2.1.353). In the other direction it asks.
+   */
+  function countFree(mode: string | undefined) {
+    if (!ASKS_TO_EDIT.has(mode ?? "")) freeCalls += 1
+  }
 
   /** Keeps the mode of the query, and gives it to the turn that runs. */
   function reportMode(q: Live, mode: string) {
@@ -1027,12 +1080,15 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   /**
    * Tells when Claude Code begins a call. The commands of one message run in
    * turn, and only this hook says which one runs. The call of a subagent can
-   * begin before the message with its input comes.
+   * begin before the message with its input comes. It is the one hook of each
+   * call, so it also counts the calls of `freeCalls`.
    */
   const beginHook =
     (q: Live): HookCallback =>
     async (input) => {
-      if (input.hook_event_name !== "PreToolUse" || q.turn === null) return {}
+      if (input.hook_event_name !== "PreToolUse") return {}
+      countFree(input.permission_mode)
+      if (q.turn === null) return {}
       const { turn } = q
       const call = input.tool_use_id
       if (turn.asked.has(call)) began(turn, call)
@@ -1151,6 +1207,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         toolUseID,
       }
     }
+    countFree(mode)
     q.options = { ...q.options, mode }
     q.prePlan = undefined
     return {
@@ -1206,12 +1263,27 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         const place = places.get(options.toolUseID)
         places.delete(options.toolUseID)
         const grant = grantOf(ask, input, options, place, config.cwd)
+        // What the owner grants is what holds before the card shows.
+        const held: Granted = { hook: false, freeCalls }
         if (grant !== null) {
-          if (grants.has(grant.key)) {
+          held.hook = await untilAborted(runsHook(grant), options.signal)
+          // The mode can change after the hook of the call read it.
+          const asksToEdit =
+            ASKS_TO_EDIT.has(grant.mode) &&
+            ASKS_TO_EDIT.has(q.options.mode ?? grant.mode)
+          const given = grants.get(grant.key)
+          // Claude can change what a hook runs. So with a hook, a grant holds
+          // only when the owner saw each edit since, and knew of a hook.
+          const holds =
+            !held.hook ||
+            (asksToEdit && given?.hook && given.freeCalls === freeCalls)
+          if (given !== undefined && holds) {
             return permission({ answer: "approve" }, input, options.toolUseID)
           }
-          ask.options = grantOptions(grant.name)
-          ask.grant = grant.reach
+          if (!held.hook || asksToEdit) {
+            ask.options = grantOptions(grant.name)
+            ask.grant = grant.reach
+          }
         }
         if (exitsPlan) ask.options = planOptions(q)
         // An interrupt aborts the signal of an open question (measured on
@@ -1227,7 +1299,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
           typeof answer === "object" &&
           answer.option === ALWAYS
         ) {
-          grants.add(grant.key)
+          grants.set(grant.key, held)
         }
         return exitsPlan
           ? planAnswer(q, reply, ask, input, options.toolUseID)
@@ -2398,7 +2470,10 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         // a hook at once. The hook before each thread tool widens it again.
         noteTasks(q, message)
         const mode = permissionModeOf(message)
-        if (mode !== null) reportMode(q, narrowest(q.mode, mode))
+        if (mode !== null) {
+          countFree(mode)
+          reportMode(q, narrowest(q.mode, mode))
+        }
         // A status message holds a mode that the main agent took by itself.
         // The setting of the thread follows it, in the order of the stream.
         if (
@@ -2598,7 +2673,11 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       const asked = options.mode ?? "default"
       // Claude Code answers with the mode now in effect, which is not
       // always the one asked for (sdk.d.ts).
+      // Before the change, for a grant that the owner gave already, and after
+      // it, for one that they give in between.
+      countFree(asked)
       const answer = await running.setPermissionMode(asked)
+      countFree(asked)
       q.options = { ...q.options, mode: options.mode }
       const resolved: unknown = answer?.mode
       reportMode(q, typeof resolved === "string" ? resolved : asked)
