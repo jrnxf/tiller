@@ -49,13 +49,13 @@ public class AnswerSubscriber: ExpoAppDelegateSubscriber, NotificationDelegate {
   private static func give(_ choice: String, to alert: UNNotificationContent) async {
     let runner = alert.userInfo["runner"] as? String ?? ""
     let machine = Vault.machine(runner)
+    let isWhole = await showsWhole()
     // The ids come from the box again, and never from the open part of the
     // push. The owner approves only the text that is in that same box.
     guard let machine, let credential = machine.credential,
       let box = AlertBox(of: alert.userInfo, key: machine.alertKey),
       let (thread, approval) = box.asks, box.body == alert.body,
-      // The size of the text can change after the alert came.
-      choice == "deny" || AlertBox.showsWhole
+      choice == "deny" || isWhole
     else { return await sayNotArrived(alert) }
     let about: [String: Any] = ["runner": runner, "thread": thread, "approval": approval, "answer": choice]
     tell?(about.merging(["state": "sending"]) { $1 })
@@ -64,6 +64,15 @@ public class AnswerSubscriber: ExpoAppDelegateSubscriber, NotificationDelegate {
     let isDone = await answer.send()
     tell?(about.merging(["state": isDone ? "sent" : "failed"]) { $1 })
     if isDone { await clear(approval, of: runner, key: machine.alertKey) } else { await sayNotArrived(alert) }
+  }
+
+  /// The settings can change after the alert came, and only the app reads the
+  /// size of the text from a source that Apple promises.
+  @MainActor
+  private static func showsWhole() async -> Bool {
+    let settings = await UNUserNotificationCenter.current().notificationSettings()
+    return settings.showPreviewsSetting != .never
+      && AlertBox.showsWhole(at: UIApplication.shared.preferredContentSizeCategory)
   }
 
   /// An alert can come twice, and the other one must not ask again.
@@ -105,14 +114,15 @@ public class AnswerSubscriber: ExpoAppDelegateSubscriber, NotificationDelegate {
     else { return false }
     content.userInfo["rehearse"] = nil
     let key = (content.userInfo["runner"] as? String).flatMap(Vault.machine)?.alertKey
-    let opened = AlertBox(of: content.userInfo, key: key)?.content(from: content) ?? content
-    let later = UNTimeIntervalNotificationTrigger(timeInterval: max(seconds, 1), repeats: false)
-    UNUserNotificationCenter.current().add(
-      UNNotificationRequest(identifier: "rehearse-\(UUID().uuidString)", content: opened, trigger: later))
-    Task {
+    let center = UNUserNotificationCenter.current()
+    Task { @MainActor in
+      let previews = await center.notificationSettings().showPreviewsSetting
+      let opened = AlertBox(of: content.userInfo, key: key)?.content(from: content, previews: previews) ?? content
+      let later = UNTimeIntervalNotificationTrigger(timeInterval: max(seconds, 1), repeats: false)
+      try? await center.add(
+        UNNotificationRequest(identifier: "rehearse-\(UUID().uuidString)", content: opened, trigger: later))
       try? await Task.sleep(for: .seconds(1))
-      UNUserNotificationCenter.current()
-        .removeDeliveredNotifications(withIdentifiers: [notification.request.identifier])
+      center.removeDeliveredNotifications(withIdentifiers: [notification.request.identifier])
     }
     return false
   }

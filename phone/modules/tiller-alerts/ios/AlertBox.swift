@@ -42,24 +42,36 @@ struct AlertBox: Decodable {
     return (thread, approval)
   }
 
-  /// At the accessibility sizes of text, iOS cuts the end of a long command,
-  /// also in the opened alert. So the owner answers in the app.
-  static var showsWhole: Bool {
+  #if canImport(UIKit)
+    /// At the accessibility sizes of text, iOS cuts the end of a long command,
+    /// also in the opened alert. So the owner answers in the app. A size that
+    /// nobody knows shows no button too.
+    static func showsWhole(at size: UIContentSizeCategory) -> Bool {
+      size != .unspecified && !size.isAccessibilityCategory
+    }
+  #endif
+
+  /// Whether iOS shows the whole command next to its buttons. The extension has
+  /// no better source for the size of the text, and Apple promises no value
+  /// there. So the app looks again before it sends an Approve.
+  private static func showsWhole(_ previews: UNShowPreviewsSetting) -> Bool {
+    // The owner hides the text of each alert, also on an open phone.
+    guard previews != .never else { return false }
     #if canImport(UIKit)
-      !UITraitCollection.current.preferredContentSizeCategory.isAccessibilityCategory
+      return showsWhole(at: UITraitCollection.current.preferredContentSizeCategory)
     #else
-      true
+      return true
     #endif
   }
 
   /// The alert with its words. Its buttons come only here, so an alert that
   /// stays closed has none.
-  func content(from closed: UNNotificationContent) -> UNNotificationContent {
+  func content(from closed: UNNotificationContent, previews: UNShowPreviewsSetting) -> UNNotificationContent {
     guard let content = closed.mutableCopy() as? UNMutableNotificationContent else { return closed }
     content.title = title
     content.subtitle = subtitle
     content.body = body
-    content.categoryIdentifier = asks != nil && Self.showsWhole ? AlertCategory.approval : AlertCategory.thread
+    content.categoryIdentifier = asks != nil && Self.showsWhole(previews) ? AlertCategory.approval : AlertCategory.thread
     if let thread {
       content.threadIdentifier = thread
       content.userInfo["thread"] = thread

@@ -13,16 +13,19 @@ final class NotificationService: UNNotificationServiceExtension {
     closed = request.content
     let info = request.content.userInfo
     let machine = (info["runner"] as? String).flatMap(Vault.machine)
-    let opened = AlertBox(of: info, key: machine?.alertKey)?.content(from: request.content)
-    // Apple can bring an alert twice. The new one takes the place of the old.
+    let box = AlertBox(of: info, key: machine?.alertKey)
     let center = UNUserNotificationCenter.current()
-    center.getDeliveredNotifications { [self] shown in
-      let same = shown.filter {
-        $0.request.identifier != request.identifier
-          && $0.request.content.userInfo["id"] as? String == info["id"] as? String
+    center.getNotificationSettings { [self] settings in
+      let opened = box?.content(from: request.content, previews: settings.showPreviewsSetting)
+      // Apple can bring an alert twice. The new one takes the place of the old.
+      center.getDeliveredNotifications { [self] shown in
+        let same = shown.filter {
+          $0.request.identifier != request.identifier
+            && $0.request.content.userInfo["id"] as? String == info["id"] as? String
+        }
+        center.removeDeliveredNotifications(withIdentifiers: same.map(\.request.identifier))
+        finish(with: opened ?? closed)
       }
-      center.removeDeliveredNotifications(withIdentifiers: same.map(\.request.identifier))
-      finish(with: opened ?? closed)
     }
   }
 
