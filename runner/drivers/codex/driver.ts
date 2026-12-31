@@ -68,6 +68,7 @@ import {
   turnNotice,
   turnStarted,
 } from "./schema"
+import { holdsGrant } from "./steady"
 import { isIdle, makeWorkLog, type Work, type WorkLog } from "./work"
 
 import type {
@@ -975,7 +976,14 @@ export function makeCodexDriver(
     id: string | number,
     params: unknown,
   ) {
-    const asked = approvalAsk(method, params, map.lookup, config.cwd)
+    // The read comes first: a stop or an end of the turn in that time counts
+    // below, before the owner sees a card.
+    const own =
+      method === "item/commandExecution/requestApproval" &&
+      (await holdsGrant(config.cwd))
+        ? config.cwd
+        : null
+    const asked = approvalAsk(method, params, map.lookup, own)
     const turn = turnFor(p, asked?.turnId ?? turnIdOf(params))
     const ask: Ask = {
       proc: p,

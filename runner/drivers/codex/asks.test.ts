@@ -182,6 +182,34 @@ test("a Codex session answer hides what it allows", () => {
   expect(session(file, { grantRoot: `/${"a".repeat(300)}` })).toBeUndefined()
 })
 
+// Bug: Codex keeps a grant for the text of the folder. After "Always allow"
+// in a link or a folder below the thread's, the agent put another repository
+// at that path in its sandbox, and the push went there with no card.
+test("a Codex grant holds outside the folder of the thread", () => {
+  const ask = (cwd: string, own: string | null) => {
+    const asked = approvalAsk(
+      method,
+      { turnId: "t1", itemId: "c1", command: "git push", cwd },
+      lookup,
+      own,
+    )
+    if (asked === null || !("ask" in asked)) throw new Error("No card.")
+    const { options, grant, effect } = asked.ask
+    const lasting = options?.some((one) => one.kind === "allow_always")
+    return { lasting, grant: grant !== undefined, effect }
+  }
+
+  const none = { lasting: false, grant: false }
+  expect(ask("/repo", "/repo")).toMatchObject({ lasting: true, grant: true })
+  // A link, a real folder, and another text of the same folder.
+  for (const cwd of ["/repo/link", "/repo/nested", "/repo/", "/repo/../repo"]) {
+    const effect = expect.stringContaining(`In ${cwd}\n`)
+    expect(ask(cwd, "/repo")).toMatchObject({ ...none, effect })
+  }
+  // The folder of the thread cannot hold a grant.
+  expect(ask("/repo", null)).toMatchObject(none)
+})
+
 // Bug: the row of a denied file change named no file: "Denied: edit".
 test.each([
   [["src/a.ts"], "src/a.ts"],

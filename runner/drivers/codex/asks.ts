@@ -5,7 +5,7 @@
 import { questionItemsSchema } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
-import { grantLabel, grantReach, wholeName } from "../grant"
+import { grantLabel, wholeName } from "../grant"
 import {
   capped,
   EFFECT_MAX,
@@ -262,13 +262,16 @@ export type Asked =
  * reason is the "Why" field. Each value from the model shows its control
  * characters. A kind that the card cannot show is declined with a line.
  * Null when the request does not fit its shape. `own` is the folder of the
- * thread.
+ * thread when a lasting grant can hold there (`holdsGrant`), else null. A
+ * command gets the lasting answer only in that folder, by the same text:
+ * Codex keeps the grant for the text of the folder, so a link or a folder
+ * that the agent moves would take it to another repository.
  */
 export function approvalAsk(
   method: string,
   params: unknown,
   lookup: ItemLookup,
-  own: string,
+  own: string | null,
 ): Asked | null {
   if (method === "item/commandExecution/requestApproval") {
     const one = commandApproval.safeParse(params)
@@ -328,10 +331,9 @@ export function approvalAsk(
             host,
             "` for the rest of the session",
           )
-    // Null when the card cannot show the folder that "here" means.
     const grant =
-      host === null && lasting !== null
-        ? grantReach(GRANT_ENDS, cwd, own)
+      host === null && lasting !== null && own !== null && cwd === own
+        ? { ends: GRANT_ENDS }
         : null
     const session = host === null && grant === null ? null : lasting
     const texts = shown({
@@ -342,7 +344,7 @@ export function approvalAsk(
             ? join("Codex wants network access to `", short(host), "`.")
             : ["Codex wants to run a command."],
       effect: lines([
-        // With a grant, the card names the folder beside the button.
+        // A grant is only for the folder of the thread, so it needs no line.
         cwd && grant === null ? flat(`In ${cwd}`) : null,
         command === null ? null : line(`$ ${command}`),
         networkApprovalContext
