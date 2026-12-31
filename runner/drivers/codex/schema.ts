@@ -89,10 +89,25 @@ export const configRead = z.looseObject({
       .nullish(),
     shell_environment_policy: z
       .looseObject({
-        set: z.looseObject({ TMPDIR: z.string().nullish() }).nullish(),
+        set: z.record(z.string(), z.string()).nullish(),
       })
       .nullish(),
   }),
+})
+/**
+ * The answer of `config/read` with the layers of a folder. A layer of the
+ * type `project` holds what one `.codex/config.toml` sets, also while Codex
+ * does not trust the folder. No part of it goes to a log either.
+ */
+export const configLayers = z.looseObject({
+  layers: z.array(
+    z.looseObject({
+      name: z.looseObject({ type: z.string() }),
+      config: z.looseObject({
+        shell_environment_policy: z.unknown().optional(),
+      }),
+    }),
+  ),
 })
 /** The answer of `thread/start` for a thread with no tools. */
 export const isolatedOpened = z.looseObject({

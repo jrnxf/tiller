@@ -38,9 +38,9 @@ test("a lasting Codex grant holds in a folder that is a link", async () => {
   const own = repository()
   symlinkSync(own, join(root, "link"))
 
-  expect(await holdsGrant(own, PUSH)).toBe(true)
-  expect(await holdsGrant(join(root, "link"), PUSH)).toBe(false)
-  expect(await holdsGrant(`${own}/`, PUSH)).toBe(false)
+  expect(await holdsGrant(own, PUSH, {})).toBe(true)
+  expect(await holdsGrant(join(root, "link"), PUSH, {})).toBe(false)
+  expect(await holdsGrant(`${own}/`, PUSH, {})).toBe(false)
 })
 
 // Most threads run in a linked worktree, so it must keep the grant.
@@ -52,7 +52,7 @@ test("a lasting Codex grant holds in a linked worktree", async () => {
   git(own, "config", "branch.main.remote", "origin")
   git(own, "config", "branch.feat.remote", ".")
 
-  expect(await holdsGrant(tree, PUSH)).toBe(true)
+  expect(await holdsGrant(tree, PUSH, {})).toBe(true)
 })
 
 // Bug: in each of these folders the agent, in its sandbox, sent the granted
@@ -104,7 +104,7 @@ test.each<[string, (own: string) => string]>([
     },
   ],
 ])("a lasting Codex grant holds in %s", async (_, folderOf) => {
-  expect(await holdsGrant(folderOf(repository()), PUSH)).toBe(false)
+  expect(await holdsGrant(folderOf(repository()), PUSH, {})).toBe(false)
 })
 
 // Bug: a grant of the last three sent a push to another repository or ran a
@@ -112,13 +112,56 @@ test.each<[string, (own: string) => string]>([
 test("a lasting Codex grant holds for a git command that the agent can redirect", async () => {
   const own = repository()
 
-  expect(await holdsGrant(own, "git fetch origin")).toBe(true)
-  expect(await holdsGrant(own, "bun install")).toBe(true)
+  expect(await holdsGrant(own, "git fetch origin", {})).toBe(true)
+  expect(await holdsGrant(own, "bun install", {})).toBe(true)
   for (const command of [
     "git -C nested push origin main",
     "git push ./inner.git main",
     "git add -A",
   ]) {
-    expect(await holdsGrant(own, command)).toBe(false)
+    expect(await holdsGrant(own, command, {})).toBe(false)
   }
+})
+
+// Bug: with each of these the agent wrote the program that a variable or a
+// start file of the shell names, and a granted push ran it outside the
+// sandbox. A variable of the owner that names no path of the agent must keep
+// the lasting answer.
+test.each<[string, boolean, (own: string, home: string) => object]>([
+  [
+    "a harmless value of the owner",
+    true,
+    () => ({
+      GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
+      PATH: "/usr/bin:/bin",
+      LANG: "en_US.UTF-8",
+    }),
+  ],
+  [
+    "a program in the work tree",
+    false,
+    (own) => ({ GIT_SSH_COMMAND: `sh ${own}/ssh` }),
+  ],
+  ["a relative entry of PATH", false, () => ({ PATH: "/usr/bin:tools" })],
+  [
+    "a link that leads into the work tree",
+    false,
+    (own, home) => {
+      symlinkSync(own, join(home, "bin"))
+      return { PATH: `/usr/bin:${home}/bin/tools` }
+    },
+  ],
+  [
+    "a shell start file in the work tree",
+    false,
+    (own, home) => {
+      symlinkSync(join(own, "zshenv"), join(home, ".zshenv"))
+      return {}
+    },
+  ],
+])("a lasting Codex grant holds with %s", async (_, holds, envOf) => {
+  const own = repository()
+  const home = mkdtempSync(join(root, "home-"))
+  const env = { HOME: home, ...envOf(own, home) }
+  expect(await holdsGrant(own, PUSH, env)).toBe(holds)
 })

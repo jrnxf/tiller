@@ -127,10 +127,14 @@ const command = (
 const delta = (method: string, turn: string, itemId: string, text: string) =>
   note(method, { threadId: thread, turnId: turn, itemId, delta: text })
 
-/** `owner` is the config of the owner, with no key of the folder. */
+/**
+ * `owner` is the config of the owner, with no key of the folder. `own` is what
+ * the folder sets.
+ */
 function boot(
   how: "start" | "resume" = "start",
   owner: Record<string, unknown> = {},
+  own: Record<string, unknown> = {},
 ): FakeCodexStep[] {
   return [
     {
@@ -143,6 +147,10 @@ function boot(
       result: { account: { type: "chatgpt" }, requiresOpenaiAuth: true },
     },
     { method: "config/read", result: { config: owner, origins: {} } },
+    {
+      method: "config/read",
+      result: { layers: [{ name: { type: "project" }, config: own }] },
+    },
     {
       method: how === "start" ? "thread/start" : "thread/resume",
       result: { thread: { id: thread }, model: "gpt-test" },
@@ -1225,8 +1233,11 @@ test.each([
     })
     await driver.start("turn-1", draft("d1", "Say hi."))
     await record.ended("turn-1")
-    // A `cwd` would add the config of the folder to the answer.
-    expect(params(dir, "config/read")).toEqual([{}])
+    // The first has no `cwd`, which would add the config of the folder.
+    expect(params(dir, "config/read")).toEqual([
+      {},
+      { cwd: dir, includeLayers: true },
+    ])
     expect(params(dir, "thread/start")[0]).toMatchObject(opened(dir))
     mode = "auto"
     await driver.start("turn-2", draft("d2", "Say hi again."))
@@ -1252,65 +1263,65 @@ test.each([
 // Bug: with a writable root or a temp folder of the owner, the agent put a hook
 // in a local remote there, or moved the thread folder away, and a push that the
 // owner had granted for good then ran a program of the agent with no card.
-test.each<[string, Record<string, unknown>, boolean]>([
-  ["no value of the owner", {}, true],
+// A folder that sets a variable of each command names such a program itself.
+test.each<[string, Record<string, unknown>, boolean, Record<string, unknown>?]>(
   [
-    "a writable root of the owner",
-    { sandbox_workspace_write: { writable_roots: ["/home/user/cache"] } },
-    false,
+    ["no value of the owner", {}, true],
+    [
+      "a writable root of the owner",
+      { sandbox_workspace_write: { writable_roots: ["/home/user/cache"] } },
+      false,
+    ],
+    [
+      "a temp folder of the owner",
+      { shell_environment_policy: { set: { TMPDIR: "/home/user/temp" } } },
+      false,
+    ],
   ],
-  [
-    "a temp folder of the owner",
-    { shell_environment_policy: { set: { TMPDIR: "/home/user/temp" } } },
-    false,
-  ],
-])(
-  "a Codex card offers a lasting answer with %s",
-  async (_, owner, offered) => {
-    const answers: unknown[] = []
-    const record = recordingSink((ask) => {
-      answers.push(...(ask.options ?? []).map((one) => one.id))
-      return Promise.resolve({ answer: "approve" })
-    })
-    const cwd = folder()
-    for (const args of [
-      ["init", "-q"],
-      ["remote", "add", "origin", "https://example.com/r.git"],
-    ]) {
-      spawnSync("git", ["-C", cwd, ...args])
-    }
-    const { driver } = make(
-      [
-        ...boot("start", owner),
-        startTurn("t1", [
-          turnStarted("t1"),
-          {
-            ...commandApproval("t1"),
-            params: {
-              ...commandApproval("t1").params,
-              command: "/bin/zsh -lc 'git push origin main'",
-              cwd,
-            },
-          },
-        ]),
+)("a Codex card offers a lasting answer with %s", async (_, owner, offered) => {
+  const answers: unknown[] = []
+  const record = recordingSink((ask) => {
+    answers.push(...(ask.options ?? []).map((one) => one.id))
+    return Promise.resolve({ answer: "approve" })
+  })
+  const cwd = folder()
+  for (const args of [
+    ["init", "-q"],
+    ["remote", "add", "origin", "https://example.com/r.git"],
+  ]) {
+    spawnSync("git", ["-C", cwd, ...args])
+  }
+  const { driver } = make(
+    [
+      ...boot("start", owner),
+      startTurn("t1", [
+        turnStarted("t1"),
         {
-          reply: { id: 50, result: { decision: "accept" } },
-          after: answer("t1", "Pushed.").slice(1),
+          ...commandApproval("t1"),
+          params: {
+            ...commandApproval("t1").params,
+            command: "/bin/zsh -lc 'git push origin main'",
+            cwd,
+          },
         },
-      ],
-      record.sink,
-      { cwd },
-    )
-    await driver.start("turn-1", draft("d1", "Push it."))
-    await record.ended("turn-1")
-    expect(answers).toEqual([
-      "accept",
-      ...(offered ? ["acceptForSession"] : []),
-      "decline",
-      "cancel",
-    ])
-  },
-)
+      ]),
+      {
+        reply: { id: 50, result: { decision: "accept" } },
+        after: answer("t1", "Pushed.").slice(1),
+      },
+    ],
+    record.sink,
+    { cwd },
+  )
+  await driver.start("turn-1", draft("d1", "Push it."))
+  await record.ended("turn-1")
+  expect(answers).toEqual([
+    "accept",
+    ...(offered ? ["acceptForSession"] : []),
+    "decline",
+    "cancel",
+  ])
+})
 
 // Bug: a Codex thread whose folder holds the data folder ran in the
 // workspace-write sandbox, so its agent could write the store of the runner

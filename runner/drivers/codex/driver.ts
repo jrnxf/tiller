@@ -63,6 +63,7 @@ import {
 } from "./map"
 import { startCodex } from "./rpc"
 import {
+  configLayers,
   configRead,
   rateLimitSnapshot,
   terminalEnd,
@@ -298,8 +299,8 @@ const autoPreset: Preset = {
 type OwnerAccess = {
   writableRoots: string[]
   networkAccess: boolean
-  /** The `TMPDIR` that the owner sets for each command, or null. */
-  tmpdir: string | null
+  /** The variables that the owner sets for each command. */
+  variables: Record<string, string>
   /** Who answers an approval: `user`, or the model reviewer of Codex. */
   reviewer: string
   /** The texts that the owner gives the model reviewer. Empty means none. */
@@ -311,7 +312,7 @@ type OwnerAccess = {
 const noAccess: OwnerAccess = {
   writableRoots: [],
   networkAccess: false,
-  tmpdir: null,
+  variables: {},
   reviewer: "user",
   reviewPolicy: "",
   reviewHistory: "",
@@ -331,12 +332,37 @@ async function readOwnerAccess(rpc: Rpc): Promise<OwnerAccess> {
   return {
     writableRoots: own?.writable_roots ?? noAccess.writableRoots,
     networkAccess: own?.network_access ?? noAccess.networkAccess,
-    tmpdir: config.shell_environment_policy?.set?.TMPDIR ?? noAccess.tmpdir,
+    variables: config.shell_environment_policy?.set ?? noAccess.variables,
     reviewer: config.approvals_reviewer ?? noAccess.reviewer,
     reviewPolicy: config.auto_review?.policy ?? noAccess.reviewPolicy,
     reviewHistory:
       config.auto_review?.experimental_conversation_history_prompt ??
       noAccess.reviewHistory,
+  }
+}
+
+/** What the `.codex/config.toml` files of a thread folder set. */
+type FolderConfig = {
+  /** Whether one sets how a command gets its variables. */
+  setsVariables: boolean
+}
+
+/**
+ * Reads what the folder of a thread sets in its own Codex config, before
+ * Codex loads it. It counts in an untrusted folder too: that costs only the
+ * lasting answer.
+ */
+async function readFolderConfig(rpc: Rpc, cwd: string): Promise<FolderConfig> {
+  const { layers } = await rpc.read(
+    "config/read",
+    { cwd, includeLayers: true },
+    configLayers,
+  )
+  const own = layers.filter(({ name }) => name.type === "project")
+  return {
+    setsVariables: own.some(
+      ({ config }) => config.shell_environment_policy !== undefined,
+    ),
   }
 }
 
@@ -349,9 +375,21 @@ async function readOwnerAccess(rpc: Rpc): Promise<OwnerAccess> {
  * helper, a file that the ssh config includes), so each root counts. The
  * roots count in each mode: Codex keeps them, and the grant, when the mode
  * changes.
+ *
+ * The folder must also set no variable of a command: with `GIT_SSH_COMMAND`
+ * or `PATH` it names a program that its agent can write. No test of the name
+ * or the value is safe, as each program reads its own variables. A session
+ * override cannot take such a key away: Codex merges the tables.
  */
-function canLast({ writableRoots, tmpdir }: OwnerAccess): boolean {
-  return writableRoots.length === 0 && tmpdir === null
+function canLast(
+  { writableRoots, variables }: OwnerAccess,
+  { setsVariables }: FolderConfig,
+): boolean {
+  return (
+    writableRoots.length === 0 &&
+    variables["TMPDIR"] === undefined &&
+    !setsVariables
+  )
 }
 
 /**
@@ -363,7 +401,7 @@ function canLast({ writableRoots, tmpdir }: OwnerAccess): boolean {
  * else `temp`, the one of the process.
  */
 function sandboxConfig(
-  { writableRoots, networkAccess, tmpdir }: OwnerAccess,
+  { writableRoots, networkAccess, variables }: OwnerAccess,
   temp: string,
 ) {
   return {
@@ -371,7 +409,7 @@ function sandboxConfig(
     "sandbox_workspace_write.network_access": networkAccess,
     "sandbox_workspace_write.exclude_slash_tmp": true,
     "sandbox_workspace_write.exclude_tmpdir_env_var": false,
-    "shell_environment_policy.set.TMPDIR": tmpdir ?? temp,
+    "shell_environment_policy.set.TMPDIR": variables["TMPDIR"] ?? temp,
   }
 }
 
@@ -1087,7 +1125,12 @@ export function makeCodexDriver(
         ? askedCommand(params)
         : null
     const own =
-      command !== null && p.lasting && (await holdsGrant(config.cwd, command))
+      command !== null &&
+      p.lasting &&
+      (await holdsGrant(config.cwd, command, {
+        ...process.env,
+        ...p.access.variables,
+      }))
         ? config.cwd
         : null
     const asked = approvalAsk(method, params, map.lookup, own)
@@ -1400,7 +1443,10 @@ export function makeCodexDriver(
       started.limits = limits
       if (refused !== null) throw new Error(refused.reason)
       started.access = await readOwnerAccess(rpc)
-      started.lasting = canLast(started.access)
+      started.lasting = canLast(
+        started.access,
+        await readFolderConfig(rpc, config.cwd),
+      )
       const { model, mode } = turn.options
       const preset = presetOf(mode, config.holdsData?.() === true)
       // Both are read at each process start, as Codex reads its config.
