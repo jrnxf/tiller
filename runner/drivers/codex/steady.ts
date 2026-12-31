@@ -5,7 +5,7 @@
 import { lstatSync } from "node:fs"
 import { lstat, readdir, realpath } from "node:fs/promises"
 import { homedir } from "node:os"
-import { dirname, isAbsolute, join, resolve, sep } from "node:path"
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 
 import { git, HOOK_LIST, hooksPath } from "../../github/git"
 import {
@@ -264,13 +264,17 @@ const HOME_FILES = [
   join(".ssh", "config"),
 ]
 
+/** The programs of `PATH` that a push starts by their plain name. */
+const PUSH_PROGRAMS = ["git", "ssh", "sh", "bash", "zsh"]
+
 /**
- * True when no variable of a command, and no start file of its shell, of
- * `git` or of `ssh`, leads to a path that the agent can write. Else the agent
- * could write the program that the variable names (`GIT_SSH_COMMAND`,
- * `PATH`, `BASH_ENV`), and a granted command would run it outside the
- * sandbox. Each variable counts, so a new one needs no line here. Known
- * limit: a file that a start file loads in turn is not read.
+ * True when no variable of a command, no start file of its shell, of `git` or
+ * of `ssh`, and none of these programs on `PATH`, leads to a path that the
+ * agent can write. Else the agent could write the program that the variable
+ * names (`GIT_SSH_COMMAND`, `PATH`, `BASH_ENV`), and a granted command would
+ * run it outside the sandbox. Each variable counts, so a new one needs no line
+ * here. Known limits: the text of a start file is not read, so it can load
+ * another file or change `PATH`, and no other program on `PATH` is followed.
  */
 function holdsEnvironment(folder: string, env: NodeJS.ProcessEnv): boolean {
   const home = env["HOME"] || homedir()
@@ -286,6 +290,13 @@ function holdsEnvironment(folder: string, env: NodeJS.ProcessEnv): boolean {
     const words = value.split(WORDS)
     for (const word of new Set([...listed, ...words])) {
       if (word !== "" && leadsInside(folder, home, word)) return false
+    }
+  }
+  const folders = (env["PATH"] ?? "").split(":").filter((one) => one !== "")
+  const programs = [...PUSH_PROGRAMS, basename(env["SHELL"] || "sh")]
+  for (const from of folders) {
+    for (const name of programs) {
+      if (inWorkTree(folder, join(from, name))) return false
     }
   }
   const configs = env["XDG_CONFIG_HOME"] || join(home, ".config")

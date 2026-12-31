@@ -213,6 +213,14 @@ test.each<[string, boolean, (own: string, home: string) => object]>([
     },
   ],
   [
+    "a program on PATH that is a link into the work tree",
+    false,
+    (own, home) => {
+      symlinkSync(join(own, "ssh"), join(home, "ssh"))
+      return { PATH: `/usr/bin:${home}` }
+    },
+  ],
+  [
     "a shell start file in the work tree",
     false,
     (own, home) => {
