@@ -235,7 +235,7 @@ The panel opens at the right of the sidebar, so the list stays in view while the
 **Group by.** Project (default), None, State or Day.
 
 - Project keeps the drag order and the folds. Its rows are one step in: none, small (default) or large. A closed project shows its count and its most urgent mark. An open one shows no count.
-- State has the headings "Needs you", "Working", "New results" and "Earlier".
+- State lists the threads where the next step can be the owner's first, with no heading, as T3 Code does. "Working" follows. With a pinned thread, the first part is under "Recent". The row marks a thread that needs the owner or has news.
 - Day has "Today", "This week" and "Older".
 - None has no heading. With a pinned thread, the others are under "Recent".
 

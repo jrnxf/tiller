@@ -2,18 +2,13 @@
 // spec.md` 4.11): the threads that show as cards, the pinned ones, and the
 // rest under the headings of the grouping that the owner picked.
 import { sectionTimeOf } from "../../protocol"
-import { hasNews } from "./band"
-import { seenSeqOf } from "./needs-you"
 import { threadsOfTree } from "./sections"
 
 import type { ListThread } from "./join"
-import type { LocalMarks } from "./marks"
 import type { TreeNode } from "./tree"
 
 /** A part of the list with its rows. With no label, it has no heading. */
 export type ListPart = { id: string; label: string | null; nodes: TreeNode[] }
-
-type Context = { needsYou: ReadonlySet<string>; marks: LocalMarks }
 
 /** When a tree came to its place: its own time, or a later need of a child. */
 export function treeTimeOf(
@@ -75,27 +70,24 @@ export function splitPins(
 const filled = (parts: ListPart[]) =>
   parts.filter((part) => part.nodes.length > 0)
 
-/** The trees by what they do now. */
-export function partsByState(
-  { active, working }: { active: TreeNode[]; working: TreeNode[] },
-  { needsYou, marks }: Context,
-): ListPart[] {
-  const needs = (node: TreeNode) =>
-    threadsOfTree(node).some(({ summary }) => needsYou.has(summary.id))
-  const news = (node: TreeNode) =>
-    threadsOfTree(node).some(({ summary }) =>
-      hasNews(summary, seenSeqOf(summary, marks)),
-    )
-  const calm = active.filter((node) => !needs(node))
+/**
+ * The trees by what they do now, as T3 Code lists them: the trees where the
+ * next step can be the owner's first, with no heading, then the ones that
+ * work. The row marks a thread that needs the owner or has news, so the list
+ * needs no heading for it. With pins above, the first part is "Recent".
+ */
+export function partsByState({
+  active,
+  working,
+  pinned,
+}: {
+  active: TreeNode[]
+  working: TreeNode[]
+  pinned: boolean
+}): ListPart[] {
   return filled([
-    { id: "needs", label: "Needs you", nodes: active.filter(needs) },
+    { id: "active", label: pinned ? "Recent" : null, nodes: active },
     { id: "working", label: "Working", nodes: working },
-    { id: "new", label: "New results", nodes: calm.filter(news) },
-    {
-      id: "earlier",
-      label: "Earlier",
-      nodes: calm.filter((node) => !news(node)),
-    },
   ])
 }
 
