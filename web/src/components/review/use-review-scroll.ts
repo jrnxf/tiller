@@ -75,6 +75,7 @@ export function useReviewScroll({
   moved,
   at: pathNow,
   noted,
+  notedIn,
   filtered,
   layout,
   sticks,
@@ -89,6 +90,8 @@ export function useReviewScroll({
   at: (path: string) => string
   /** The note of the open field, or null. */
   noted: () => OpenNote | null
+  /** The path of the file that has that field on the page. */
+  notedIn: string | null
   /** The rail has a filter. */
   filtered: boolean
   /** Changes when the rows take another shape: the layout, wrap, width. */
@@ -278,7 +281,9 @@ export function useReviewScroll({
    * whole px, so without it each change of a series moves the line a little.
    */
   const rest = React.useRef({ top: -1, px: 0 })
-  const hold = React.useCallback(
+  /** Puts the line of the last `hold` back again, until the next frame. */
+  const again = React.useRef<(() => void) | null>(null)
+  const find = React.useCallback(
     (before: Shown, after: Shown) => {
       if (scroller === null) return null
       // The owner filters or marks: the effect on `order` finds the place.
@@ -446,6 +451,28 @@ export function useReviewScroll({
     },
     [scroller, look, sticks, moved, pathNow, noted],
   )
+
+  const hold = React.useCallback(
+    (before: Shown, after: Shown) => {
+      const putBack = find(before, after)
+      again.current = putBack
+      // The next frame shows the line, and the owner can scroll after it.
+      requestAnimationFrame(() => {
+        if (again.current === putBack) again.current = null
+      })
+      return putBack
+    },
+    [find],
+  )
+  // The open field went to the box of a renamed file. That box is new, and it
+  // draws the rows of the note only now. Before, they were plain text in one
+  // block, which cannot say where a line under long lines stands.
+  const wasIn = React.useRef(notedIn)
+  React.useLayoutEffect(() => {
+    if (wasIn.current === notedIn) return
+    wasIn.current = notedIn
+    again.current?.()
+  }, [notedIn])
 
   const place = React.useCallback((path: string, box: HTMLElement | null) => {
     if (box === null) boxes.current.delete(path)
