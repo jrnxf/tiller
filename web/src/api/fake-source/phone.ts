@@ -1,8 +1,8 @@
 // The phone access of the fake runner (no server issue 05): the door, the
 // check of its address, Tailscale, the pairings and the devices, in the
 // shapes of `runner/server/door.ts` and `runner/server/access-paths.ts`. The
-// fake opens no port, and its Tailscale makes the rule at once. A code redeems itself after some seconds, as if a
-// phone scanned it.
+// fake opens no port, and its Tailscale makes the rule at once. A code redeems
+// itself after some seconds, as if a phone scanned it.
 import {
   DEVICES_EVENT,
   DOOR_PORT,

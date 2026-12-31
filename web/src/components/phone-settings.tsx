@@ -541,39 +541,39 @@ export function PhoneSettings() {
 
 type AddressChange = { origin: string; turnOn: boolean }
 
-/** Says before the save what a new address does to the paired devices. */
+/** Says before a change of the address what it does to the paired devices. */
 function AddressDialog({
-  asking,
+  slot,
+  title,
+  line,
+  action,
+  open,
   onCancel,
   onConfirm,
 }: {
-  asking: AddressChange | null
+  slot: string
+  title: string
+  line: string
+  action: string
+  open: boolean
   onCancel: () => void
-  onConfirm: (change: AddressChange) => void
+  onConfirm: () => void
 }) {
   return (
     <AlertDialog
-      open={asking !== null}
-      onOpenChange={(open) => {
-        if (!open) onCancel()
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onCancel()
       }}
     >
-      <AlertDialogContent data-slot="change-address-dialog">
+      <AlertDialogContent data-slot={slot}>
         <AlertDialogHeader>
-          <AlertDialogTitle>Change the address?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Each paired device must open the new address and pair again.
-          </AlertDialogDescription>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{line}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            onClick={() => {
-              if (asking !== null) onConfirm(asking)
-            }}
-          >
-            Change
-          </AlertDialogAction>
+          <AlertDialogAction onClick={onConfirm}>{action}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -601,6 +601,8 @@ function PhoneGroups({ door }: { door: Door }) {
   const [pairing, setPairing] = React.useState(false)
   // A change of the address that waits for the owner, as it signs phones out.
   const [asking, setAsking] = React.useState<AddressChange | null>(null)
+  // The end of the Tailscale rule waits too, as it takes their address away.
+  const [ending, setEnding] = React.useState(false)
   // Another window or the command can turn the access off too.
   const [wasOn, setWasOn] = React.useState(door.on)
 
@@ -629,6 +631,8 @@ function PhoneGroups({ door }: { door: Door }) {
   const origin = originOf(shown)
   const nextPort = port === null ? door.port : Number(port)
   const portValid = doorPatchSchema.shape.port.safeParse(nextPort).success
+  // A list that did not load can hold phones.
+  const hasPhones = phones.data?.length !== 0
 
   const send = (what: string, patch: DoorPatch, onSuccess?: () => void) =>
     change.mutate(patch, {
@@ -653,20 +657,24 @@ function PhoneGroups({ door }: { door: Door }) {
       address.current?.focus()
       return
     }
-    // A list that did not load can hold phones.
-    const signsOut =
-      door.origin !== null && next !== door.origin && phones.data?.length !== 0
+    const signsOut = door.origin !== null && next !== door.origin && hasPhones
     if (signsOut) setAsking({ origin: next, turnOn })
     else sendAddress({ origin: next, turnOn })
   }
 
-  const serveTailscale = (next: boolean) => {
+  const serveTailscale = (next: boolean, stored: string | null = null) => {
     setError(null)
     setWantsCode(false)
     serve.mutate(next, {
       onError: failed(next ? "turn on Tailscale" : "turn off Tailscale"),
       onSuccess: (answer) => {
         const { origin: own, on: open } = answer.door
+        // The owner's own server can answer at the stored address, so the
+        // access goes on there also when Tailscale does not serve it.
+        if (stored !== null && !open) {
+          sendAddress({ origin: stored, turnOn: true })
+          return
+        }
         if (!next || !open || own !== answer.tailscale.origin) return
         setTyped(null)
         if (answer.problem === null) setWantsCode(true)
@@ -709,14 +717,15 @@ function PhoneGroups({ door }: { door: Door }) {
             checked={on}
             disabled={busy}
             onCheckedChange={(next) => {
-              // With no address, Tailscale gives one.
-              if (
-                next &&
-                shown.trim() === "" &&
-                tailscale.data?.state === "ready"
-              ) {
-                serveTailscale(true)
-              } else if (next) changeAddress(origin, true)
+              // With no address, Tailscale gives one. The stored address can
+              // be the one of Tailscale too, with its rule gone.
+              const lost =
+                tailscale.data?.state === "ready" &&
+                (door.origin === null
+                  ? shown.trim() === ""
+                  : origin === door.origin && byTailscale)
+              if (next && lost) serveTailscale(true, door.origin)
+              else if (next) changeAddress(origin, true)
               else {
                 setWantsCode(false)
                 send("turn off the access", { on: false })
@@ -770,7 +779,11 @@ function PhoneGroups({ door }: { door: Door }) {
           pending={serve.isPending}
           problem={problem}
           disabled={busy}
-          onServe={serveTailscale}
+          onServe={(next) => {
+            if (!next && door.origin !== null && byTailscale && hasPhones) {
+              setEnding(true)
+            } else serveTailscale(next)
+          }}
           onUse={(next) => changeAddress(next, false)}
         />
       </SettingsGroup>
@@ -797,11 +810,27 @@ function PhoneGroups({ door }: { door: Door }) {
         <PairedFoldersRow />
       </SettingsGroup>
       <AddressDialog
-        asking={asking}
+        slot="change-address-dialog"
+        title="Change the address?"
+        line="Each paired device must open the new address and pair again."
+        action="Change"
+        open={asking !== null}
         onCancel={() => setAsking(null)}
-        onConfirm={(next) => {
+        onConfirm={() => {
           setAsking(null)
-          sendAddress(next)
+          if (asking !== null) sendAddress(asking)
+        }}
+      />
+      <AddressDialog
+        slot="end-tailscale-dialog"
+        title="Turn off Tailscale?"
+        line="The phone access goes off, and your paired devices lose this address. If Tailscale gives the same address later, they work again. At another address, each one must pair again."
+        action="Turn off"
+        open={ending}
+        onCancel={() => setEnding(false)}
+        onConfirm={() => {
+          setEnding(false)
+          serveTailscale(false)
         }}
       />
       <PairingSheet
