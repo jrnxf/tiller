@@ -2254,7 +2254,8 @@ describe("the subagents of a turn", () => {
           exitCode: null,
           command: null,
           durationMs: 5 * s,
-          output: "API Error: the connection to the model closed",
+          output:
+            "Agent terminated early due to an API error: API Error: 400 the connection to the model closed",
         },
       },
       works(6 * s, [], "error"),
@@ -2276,6 +2277,41 @@ describe("the subagents of a turn", () => {
     )
     expect(ended?.subagents).toEqual([])
     expect(ended?.lines).toMatchObject([{ kind: "taskFailed" }])
+  })
+
+  // Bug: the row began with the words that Claude Code puts before each
+  // error, so the reason was cut off on a phone.
+  test("the reason of a failed subagent has no prefix, and is never empty", () => {
+    const early = "Agent terminated early due to an API error: "
+    const json =
+      '{"type":"error","error":{"type":"x","message":"Bad \\"id\\""}}'
+    const cases = [
+      [`${early}API Error: 400 due to tool use.`, "· due to tool use."],
+      [`${early}No such model`, "· No such model"],
+      [`API Error: 400 ${json}`, '· Bad "id"'],
+      [`${early}API Error: 529`, "· API error 529"],
+      [early, "· API error"],
+      ["400 files are too many", "· 400 files are too many"],
+    ]
+    for (const [output, argument] of cases) {
+      const ended: Line = {
+        turn: null,
+        at: 6 * s,
+        body: {
+          type: "task.ended",
+          task: "agent-1",
+          kind: "agent",
+          description: "Send each split to the page",
+          status: "failed",
+          exitCode: null,
+          command: null,
+          durationMs: 5 * s,
+          output,
+        },
+      }
+      const turn = at([...one, ended, works(6 * s, [], "error")], 9 * s)
+      expect(turn?.subagents[0]?.line.argument).toBe(argument)
+    }
   })
 
   // Bug: the reason went by the title, so the first of two subagents with

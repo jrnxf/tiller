@@ -95,12 +95,24 @@ function messageOf(step: StreamStep): Span["message"] {
   return { step: step.step, text: firstLine(text) }
 }
 
-/** The words of an error, on one line and with no "API error: " before them. */
+/** What Claude Code puts before the words of an error, with its status. */
+const ERROR_PREFIX =
+  /^\s*(?:Agent terminated early due to an API error:\s*)?(?:API Error:?\s*(\d{3}\b)?[\s:]*)?/i
+
+/**
+ * Why a subagent failed, on one line. Claude Code sends "Agent terminated
+ * early due to an API error: API Error: 400 …", and the words can be the
+ * JSON of the API. With no words left, the line names the API error.
+ */
 function reasonOf(text: string | null | undefined): string {
-  return firstLine(text ?? "").replace(
-    /^(Agent terminated early due to an )?(API )?error: /i,
-    "",
-  )
+  const all = text ?? ""
+  const prefix = ERROR_PREFIX.exec(all)
+  const rest = all.slice(prefix?.[0].length ?? 0)
+  const json = /^\{.*?"message"\s*:\s*"((?:[^"\\]|\\.)+)/s.exec(rest)?.[1]
+  const words = firstLine(json?.replace(/\\(.)/g, "$1") ?? rest)
+  if (words !== "" || firstLine(all) === "") return words
+  const status = prefix?.[1]
+  return status === undefined ? "API error" : `API error ${status}`
 }
 
 /**
