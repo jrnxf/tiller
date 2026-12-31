@@ -21,8 +21,9 @@ import {
 } from "./failed-turn"
 import {
   EMPTY_QUIET_FOLD,
+  endsSilently,
+  quietTurn,
   foldQuiet,
-  quietReason,
   type QuietFold,
 } from "./quiet-run"
 import {
@@ -172,7 +173,11 @@ export type SummaryFold = {
   subagents: SubagentFold
   /** The run of a quiet automation (automations spec 5.7). */
   quiet: QuietFold
+  /** The thread before the last card turn (`QuietRun.card`). */
+  beforeCard: BeforeCard | null
 }
+
+type BeforeCard = ReturnType<typeof beforeCard>
 
 export function emptySummaryFold(): SummaryFold {
   return {
@@ -195,6 +200,7 @@ export function emptySummaryFold(): SummaryFold {
     looseEnd: null,
     reply: null,
     quiet: EMPTY_QUIET_FOLD,
+    beforeCard: null,
   }
 }
 
@@ -843,8 +849,7 @@ function endFacts(
     return { lastResult: null, lastCardAnswer: null, limit: null }
   }
   const { cancelled, limit, answer } = end.fold
-  const quiet =
-    fold.quiet.run?.turn === turn && quietReason(fold.quiet) !== null
+  const quiet = turn !== null && quietTurn(fold.quiet) === turn
   return {
     lastResult: {
       turn,
@@ -872,6 +877,29 @@ function endFacts(
   }
 }
 
+/** What the end of a card turn must leave as it was, from its start. */
+function beforeCard({ ends, facts, looseEnd, newest }: SummaryFold) {
+  return {
+    ends: { newest: ends.newest, lastEnded: ends.lastEnded },
+    latest: facts.latestEvent,
+    looseEnd,
+    newest,
+  }
+}
+
+/**
+ * A turn that opened only for the card of a sub-agent ended silently: the
+ * thread is again as it was before that turn. So the last result, its card
+ * answer, its limit, the row and the state `failed` (`lastTurnFailed`) are
+ * those of the turn before it. Gives the latest event of the row.
+ */
+function dropCard(fold: SummaryFold, before: BeforeCard): LatestEvent | null {
+  Object.assign(fold.ends, before.ends)
+  fold.looseEnd = before.looseEnd
+  fold.newest = before.newest
+  return before.latest
+}
+
 /**
  * Folds one more entry of the log, in `seq` order, and gives the four facts
  * after it. It changes `fold` in place, as `noteTurnEntry` does: the runner
@@ -885,7 +913,12 @@ function endFacts(
  */
 export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
   const { event } = entry
+  const before = fold.quiet.run
   fold.quiet = foldQuiet(fold.quiet, entry)
+  const { run } = fold.quiet
+  if (run?.card === true && run.turn !== before?.turn) {
+    fold.beforeCard = beforeCard(fold)
+  }
   if (event.type === "approval") {
     const { id, toolName } = event as ApprovalEvent
     fold.tools.set(id, toolName)
@@ -911,7 +944,15 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
     fold.segment = { fold: EMPTY_TURN_FOLD, more: { resultAt: null } }
   }
   noteSpent(fold.spent, event)
-  const latest = latestAfter(fold, entry)
+  let latest = latestAfter(fold, entry)
+  if (
+    event.type === "result" &&
+    turn === run?.turn &&
+    fold.beforeCard !== null &&
+    endsSilently(fold.quiet)
+  ) {
+    latest = dropCard(fold, fold.beforeCard)
+  }
   const { usd, steps } = fold.spent
   const spent =
     usd === fold.facts.spent.usd && steps === fold.facts.spent.steps

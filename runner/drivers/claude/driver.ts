@@ -1659,7 +1659,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         // A message of the owner took the messages of the turn first.
         if (turn.waiting === null || turn.finished) return
         // The run.start of the turn names the model of the live query.
-        took(await sink.begin(id, q.options.model))
+        took(await sink.begin(id, q.options.model, "task"))
       })
       .catch(() => took(false))
   }

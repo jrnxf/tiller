@@ -5,6 +5,7 @@
 import {
   fromSdkName,
   isDeviceFrom,
+  silentTurns,
   type Entry,
   type MessageFrom,
 } from "@jrnxf/tiller/chat/protocol"
@@ -241,7 +242,11 @@ function readThread(
       return fail("The before cursor names no turn of this thread.")
     }
   }
-  const from = Math.max(0, end - options.turns)
+  // A silent turn holds no message and no answer. It would push the last real
+  // answer out of the read. A cursor can still name one.
+  const silent = silentTurns(entries)
+  const older = ids.slice(0, end).filter((id) => !silent.has(id))
+  const from = Math.max(0, older.length - options.turns)
   const header = {
     thread,
     title: summary?.title ?? (start?.title as string | undefined) ?? null,
@@ -252,8 +257,8 @@ function readThread(
     parent: summary?.parent ?? (start?.parent as string | undefined) ?? null,
     archived: summary?.archived ?? false,
   }
-  const turns = ids
-    .slice(from, end)
+  const turns = older
+    .slice(from)
     .map((id) =>
       readTurn(
         id,
@@ -324,11 +329,19 @@ export function turnAnswer(
   return last
 }
 
-/** The newest turn of a log that has a `result`, or null. */
+/**
+ * The newest turn of a log that has a `result`, or null. A turn that opened
+ * only for the card of a sub-agent does not count: it has no answer.
+ */
 export function lastEndedTurn(entries: readonly Entry[]): string | null {
+  const silent = silentTurns(entries)
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i]
-    if (entry?.event.type === "result" && entry.turn !== undefined) {
+    if (
+      entry?.event.type === "result" &&
+      entry.turn !== undefined &&
+      !silent.has(entry.turn)
+    ) {
       return entry.turn
     }
   }

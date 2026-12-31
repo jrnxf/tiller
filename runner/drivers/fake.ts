@@ -21,6 +21,7 @@ import type {
   DeltaEvent,
   Draft,
   ResultEvent,
+  RunOrigin,
   SlashCommand,
   StoredEventBody,
   ThreadTask,
@@ -47,8 +48,11 @@ export type FakeStep =
   | { kind: "live"; delta: DeltaEvent }
   | { kind: "saved"; data: DriverData }
   | { kind: "process"; pid: number }
-  /** Asks the sink, and waits for the answer, the close or a stop. */
-  | { kind: "approval"; request: ApprovalAsk }
+  /**
+   * Asks the sink, and waits for the answer, the close or a stop. The agent
+   * takes the ask back at an abort of `withdrawn`.
+   */
+  | { kind: "approval"; request: ApprovalAsk; withdrawn?: AbortSignal }
   /**
    * Stands still until `release()` or a stop. With `until`, it also goes on
    * when that file exists, for a test outside the process of the runner.
@@ -77,9 +81,9 @@ export type FakeDriver = Driver & {
   /**
    * Starts a turn by itself, as Claude Code does at the end of a task in
    * the background (runner spec 5.13). It gives the id of the turn, or
-   * null when the sink did not take it.
+   * null when the sink did not take it. `origin` says why it opened.
    */
-  task(): Promise<string | null>
+  task(origin?: RunOrigin): Promise<string | null>
   /** Reports the list of the live tasks to the sink. */
   reportTasks(list: readonly ThreadTask[]): void
   /** Reports the options that wait for a new process to the sink. */
@@ -202,7 +206,9 @@ export function makeFakeDriver(options: {
           break
         case "approval":
           await Promise.race([
-            sink.approval(turn.id, step.request).catch(() => undefined),
+            sink
+              .approval(turn.id, step.request, step.withdrawn)
+              .catch(() => undefined),
             new Promise<void>((resolve) => {
               turn.cancelAsk = resolve
             }),
@@ -323,9 +329,9 @@ export function makeFakeDriver(options: {
         hold.resolve(took)
       }
     },
-    async task() {
+    async task(origin = "task") {
       const id = crypto.randomUUID()
-      if (!(await sink.begin(id))) return null
+      if (!(await sink.begin(id, undefined, origin))) return null
       begin(id, "task", "")
       return id
     },

@@ -494,6 +494,100 @@ describe("the child thread tools", () => {
     })
   })
 
+  // Bug: a sub-agent of a child outlived its turn and asked the owner. The
+  // turn of that card has no answer, so the parent then read an empty answer
+  // in place of the last one, and the row of the child said "Done".
+  test("the card of a sub-agent hides the last answer of a child", async () => {
+    const s = setup()
+    const parent = await ownerThread(s, "default")
+    const reply = "The bug is in the login form."
+    let fails = false
+    s.script = (text) => {
+      const noAnswer = { ...holdTurn().result, text: null }
+      if (text === "") return { ...askTurn(), result: noAnswer }
+      if (fails) {
+        return { steps: [], result: { ...noAnswer, status: "error" } }
+      }
+      const own = { step: 1, kind: "text" } as const
+      return {
+        steps: [
+          { kind: "event", event: { type: "step.start", ...own } },
+          {
+            kind: "event",
+            event: {
+              type: "step.end",
+              ...own,
+              status: "done",
+              durationMs: 1,
+              text: reply,
+            },
+          },
+          { kind: "hold" },
+        ],
+        result: noAnswer,
+      }
+    }
+    const child = await startChild(s, parent)
+    const first = s.runner.caller(child)?.turn
+    await endTurn(s, child)
+    const read = async () => ({
+      waited: (await call(s, parent, "wait", { threads: [child] })).value,
+      read: (await call(s, parent, "read", { thread: child, turns: 1 })).value,
+    })
+
+    const card = await s.drivers.get(child)?.task("approval")
+    const state = () => s.runner.thread(child)?.state
+    await waitFor(() => state() === "waiting", "the card opens")
+    expect(await read()).toMatchObject({
+      waited: { threads: [{ state: "waiting", turn: first, answer: reply }] },
+      read: { state: "waiting", turns: [{ turn: card, status: "running" }] },
+    })
+
+    const answerCard = () => {
+      const ask = s.runner
+        .log(child)
+        ?.findLast(({ event }) => event.type === "approval")
+      return s.runner.command({
+        id: crypto.randomUUID(),
+        thread: child,
+        type: "approval.answer",
+        approval: String((ask?.event as { id?: string } | undefined)?.id),
+        answer: "approve",
+      })
+    }
+    await answerCard()
+    await waitFor(() => state() === "idle", "the turn of the card ends")
+    expect(await read()).toMatchObject({
+      waited: { threads: [{ state: "idle", turn: first, answer: reply }] },
+      read: { state: "idle", turns: [{ turn: first, answer: reply }] },
+    })
+    expect(s.runner.thread(child)?.latestEvent).toMatchObject({ text: reply })
+    // The turn of a card is no turn of a real read, but its id is a cursor.
+    const older = await call(s, parent, "read", { thread: child, before: card })
+    expect(older.value).toMatchObject({ turns: [{ turn: first }] })
+
+    // Bug: a failed child read as "idle" for its parent after such a card.
+    fails = true
+    await s.runner.command({
+      id: crypto.randomUUID(),
+      thread: child,
+      type: "message.send",
+      draft: { id: crypto.randomUUID(), text: "Go on." },
+      how: "auto",
+    })
+    await waitFor(() => state() === "failed", "the turn fails")
+    const failed = s.runner.thread(child)?.lastResult?.turn
+    await s.drivers.get(child)?.task("approval")
+    await waitFor(() => state() === "waiting", "the second card opens")
+    await answerCard()
+    await waitFor(() => state() !== "waiting", "the second card closes")
+    await waitFor(() => s.runner.caller(child) === null, "its turn ends")
+    expect(await read()).toMatchObject({
+      waited: { threads: [{ state: "failed", turn: failed }] },
+      read: { state: "failed", turns: [{ turn: failed }] },
+    })
+  })
+
   // Bug: rule 5 asks the owner before work goes to a thread in a wider mode.
   test("a default-mode agent sends work to a bypass thread with no approval", async () => {
     const s = setup()

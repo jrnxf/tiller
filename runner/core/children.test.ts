@@ -88,6 +88,21 @@ test("a clock that steps back before a start keeps the lost notice", async () =>
   expect(sent.map((one) => one.id)).toEqual([causeId(`notice:${child}:c1`)])
 })
 
+// Bug: a turn that opened for the card of a sub-agent told the parent that the
+// child finished, and hid the lost notice of the turn before it.
+test("the card of a sub-agent of a child sends the parent a notice", async () => {
+  const card = (seq: number, type: string) =>
+    ({ seq, at: 20, turn: "c2", event: { type, origin: "approval" } }) as Entry
+  const log = [
+    result(1, 10, "c1"),
+    card(2, "run.start"),
+    card(3, "approval"),
+    result(4, 30, "c2"),
+  ]
+  const sent = await recovered([], log, 4)
+  expect(sent.map((one) => one.id)).toEqual([causeId(`notice:${child}:c1`)])
+})
+
 // Bug: the start compared the time of a stored wait of the parent with the
 // time of the child result, so after a clock step back an older wait, which
 // gave an earlier turn, hid the lost notice of the last turn.
@@ -143,4 +158,15 @@ test("a turn of a child that Send now cut sends no notice", async () => {
   }
   expect(await recovered([], cut("send_now"), 2)).toHaveLength(0)
   expect(await recovered([], cut("stop"), 2)).toHaveLength(1)
+
+  // Bug: the turn of a card of a sub-agent passed for the turn of the message.
+  // The message could not start, and the parent never heard of the stop.
+  const card = ["run.start", "approval", "result"].map((type, index) => ({
+    seq: 3 + index,
+    at: 12 + index,
+    turn: "c2",
+    event: { type, origin: "approval", status: "success" },
+  })) as Entry[]
+  const log = [...cut("send_now").slice(0, 2), ...card]
+  expect(await recovered([], log, 5)).toHaveLength(1)
 })

@@ -649,7 +649,7 @@ export function makeQueue(options: {
         )
         return { entries: doing.entries, state: state() }
       }),
-    task: (id, from) =>
+    task: (id, from, origin) =>
       serial(async () => {
         const doing: Doing = { entries: [], called: false }
         // A turn of the queue ran first: the driver gives the steps of its
@@ -659,7 +659,7 @@ export function makeQueue(options: {
         write(
           doing,
           id,
-          { type: "run.start", ...from, resumed: false, origin: "task" },
+          { type: "run.start", ...from, resumed: false, origin },
           false,
         )
         return { entries: doing.entries, state: state(), taken: true }

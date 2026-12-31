@@ -1,12 +1,14 @@
-// The one rule of a quiet run (automations spec 5.7): the agent of an
-// automation said that it had nothing to report. The runner raises the seen
-// mark with it, the summary names the quiet turn with it, and the run tracker
-// writes the history with it, so the three never disagree.
+// The one rule of a turn whose end is no news. A quiet run (automations spec
+// 5.7): the agent of an automation said that it had nothing to report. A card
+// turn (more drivers spec 5.5): it opened only for the card of a sub-agent,
+// which still works. The runner raises the seen mark with the rule, the
+// summary names the turn with it, and the run tracker writes the history of a
+// quiet run with it, so they never disagree.
 
 import { isAutomationFrom } from "./session"
 import { movesThread } from "./thread"
 
-import type { ResultEvent, RunStartEvent } from "./events"
+import type { ResultEvent, RunStartEvent, StepStartEvent } from "./events"
 import type { AutomationQuietEvent } from "./schema"
 import type { UserMessageEvent } from "./session"
 import type { Entry } from "./thread"
@@ -23,19 +25,37 @@ const NO_NEWS: ReadonlySet<string> = new Set([
   "tasks.ended",
 ])
 
+/** The id of the step of a line that the runner writes into a turn. */
+export function runnerLineId(turn: string, about: string, count: number) {
+  return `${turn}:${about}:runner:${count}`
+}
+
+function isRunnerLine({ kind, toolUseId }: StepStartEvent): boolean {
+  return kind === "tool" && /:runner:\d+$/.test(toolUseId)
+}
+
 type QuietRun = {
   /** The turn that does the work of the run now. */
   turn: string
+  /** The turn opened for the card of a sub-agent. No automation started it. */
+  card: boolean
+  /** A card came in it. A card turn with none holds a line for the owner. */
+  asked: boolean
+  /** The run from before a card turn, which its silent end gives back. */
+  before: QuietRun | null
   /** The reason of the last call of `quiet`, or null. */
   reason: string | null
-  /** It asked the owner, the owner wrote in it, or it did not end well. */
+  /**
+   * The owner wrote in it or stopped it, or it did not end well. An
+   * automation asked the owner. The main agent worked in a card turn.
+   */
   loud: boolean
   ended: boolean
 }
 
 /** What the rule keeps of a log. `foldQuiet` gives a new one. */
 export type QuietFold = {
-  /** The run of a quiet automation that the last turn belongs to, or null. */
+  /** The quiet run or the card turn that the last turn belongs to, or null. */
   run: QuietRun | null
   /** The `seq` of the last news of that run, or 0. */
   own: number
@@ -49,13 +69,34 @@ export const EMPTY_QUIET_FOLD: QuietFold = Object.freeze({
   other: 0,
 })
 
+function isSilent(run: QuietRun): boolean {
+  return run.card && run.asked && run.ended && !run.loud
+}
+
+/** The last run that did the work: a silent card turn is as if it never was. */
+function workOf(run: QuietRun | null): QuietRun | null {
+  if (run === null || !run.card) return run
+  return isSilent(run) ? run.before : null
+}
+
 /** The run that starts with the first entry of another turn, or null. */
 function startOf(before: QuietRun | null, turn: string, event: Entry["event"]) {
-  const fresh: QuietRun = { turn, reason: null, loud: false, ended: false }
+  const fresh: QuietRun = {
+    turn,
+    card: false,
+    asked: false,
+    before: null,
+    reason: null,
+    loud: false,
+    ended: false,
+  }
   if (event.type !== "user.message") {
+    if ((event as RunStartEvent).origin === "approval") {
+      return { ...fresh, card: true, before: workOf(before) }
+    }
     // The answer to a background task that ended has no message, and is new
     // work of the same automation: it needs a `quiet` of its own.
-    return before === null ? null : fresh
+    return workOf(before) === null ? null : fresh
   }
   const { from } = event as UserMessageEvent
   return from !== undefined && isAutomationFrom(from) && from.quiet === true
@@ -67,8 +108,18 @@ function step(run: QuietRun, event: Entry["event"]): QuietRun {
   switch (event.type) {
     case "automation.quiet":
       return { ...run, reason: (event as AutomationQuietEvent).reason }
-    // An ask with an answer counts too: the owner was in the run.
+    // An ask with an answer counts too: the owner was in the run. The card
+    // of a sub-agent is all that a card turn is for.
     case "approval":
+      return run.card ? { ...run, asked: true } : { ...run, loud: true }
+    // The message starts the run of an automation, and joins a card turn.
+    case "user.message":
+      return run.card ? { ...run, loud: true } : run
+    // The main agent works. A line of the runner is no work.
+    case "step.start":
+      return run.card && !isRunnerLine(event as StepStartEvent)
+        ? { ...run, loud: true }
+        : run
     case "question":
     case "run.cancel":
     // A message into the turn that runs.
@@ -99,7 +150,8 @@ export function foldQuiet(fold: QuietFold, entry: Entry): QuietFold {
     const goesOn =
       event.type === "run.start" && (event as RunStartEvent).resumed === true
     if (goesOn) {
-      run = run === null ? null : { ...run, turn }
+      // The main agent goes on after a restart: that is no card turn.
+      run = run === null || run.card ? null : { ...run, turn }
     } else {
       run = startOf(run, turn, event)
       other = Math.max(other, own)
@@ -117,9 +169,43 @@ export function foldQuiet(fold: QuietFold, entry: Entry): QuietFold {
     : { run, own, other }
 }
 
+/** Why a run had nothing to report, or null when it was not quiet. */
+function reasonOf(run: QuietRun | null): string | null {
+  return run !== null && !run.card && run.ended && !run.loud ? run.reason : null
+}
+
 /** Why the last turn had nothing to report, or null when it was not quiet. */
 export function quietReason({ run }: QuietFold): string | null {
-  return run !== null && run.ended && !run.loud ? run.reason : null
+  return reasonOf(run)
+}
+
+/** The last turn that ended a quiet run, also with a silent turn after it. */
+export function quietTurn({ run }: QuietFold): string | null {
+  const work = workOf(run)
+  return reasonOf(work) === null ? null : (work?.turn ?? null)
+}
+
+/**
+ * The turn opened only for the card of a sub-agent, and ended well. The
+ * sub-agent still works, so the end tells the owner nothing, and each fact
+ * about the thread stays as it was before the turn (`summaryFacts`). A turn
+ * with no card holds a line that the owner did not see: it is no such turn.
+ */
+export function endsSilently({ run }: QuietFold): boolean {
+  return run !== null && isSilent(run)
+}
+
+/** The turns of a log that ended silently (`endsSilently`). */
+export function silentTurns(entries: Iterable<Entry>): Set<string> {
+  const silent = new Set<string>()
+  let fold = EMPTY_QUIET_FOLD
+  for (const entry of entries) {
+    fold = foldQuiet(fold, entry)
+    if (entry.turn === undefined || entry.turn !== fold.run?.turn) continue
+    if (endsSilently(fold)) silent.add(entry.turn)
+    else silent.delete(entry.turn)
+  }
+  return silent
 }
 
 /**
@@ -127,11 +213,13 @@ export function quietReason({ run }: QuietFold): string | null {
  * after it. A run that may be quiet leaves the thread in its place until it
  * has news: an ask, a message of the owner, a failure, or an end with no call
  * of `quiet`. So a row does not go up at the start of a run and down again
- * at its quiet end.
+ * at its quiet end. Only its card moves the thread in a card turn, or the end
+ * of one that had no card.
  */
 function movesUp({ run }: QuietFold, { turn, event }: Entry): boolean {
   if (!movesThread(event)) return false
   if (run === null || turn !== run.turn || run.loud) return true
+  if (run.card) return event.type === "approval" || (run.ended && !run.asked)
   return run.ended && run.reason === null
 }
 
@@ -145,7 +233,7 @@ type Place = {
   before?: number | null
 }
 
-/** The place of a thread, with and without the entries of a quiet run. */
+/** The place of a thread, without and with the entries of a quiet run. */
 export type PlaceFold = { news: Place; work: Place }
 
 export const EMPTY_PLACE_FOLD: PlaceFold = Object.freeze({
@@ -178,9 +266,16 @@ export function foldPlace(
   quiet: QuietFold,
   entry: Entry,
 ): PlaceFold {
-  const next = placeAfter(work, entry, movesThread(entry.event))
+  const moves = movesUp(quiet, entry)
+  const { run } = quiet
+  const inCard = run?.card === true && run.turn === entry.turn
+  const next = placeAfter(
+    work,
+    entry,
+    inCard ? moves : movesThread(entry.event),
+  )
   return {
-    news: placeAfter(news, entry, movesUp(quiet, entry)),
+    news: placeAfter(news, entry, moves),
     // A failed restart has no turn and keeps the place, but it is a new
     // failure while the thread is `failed`.
     work:
@@ -200,13 +295,14 @@ export function placeOf({ news, work }: PlaceFold, state: string) {
 }
 
 /**
- * The seen mark after an entry, with the fold after it. A quiet run raises
- * the mark to its end, but only when the owner saw all that came before the
- * run: a mark covers each entry under it, so it would hide the news of an
- * earlier run.
+ * The seen mark after an entry, with the fold after it. A quiet run and a
+ * silent card turn raise the mark to their end, but only when the owner saw
+ * all that came before the run: a mark covers each entry under it, so it
+ * would hide the news of an earlier run.
  */
 export function seenOfQuiet(fold: QuietFold, seen: number, seq: number) {
-  return quietReason(fold) !== null && seen >= fold.other
+  return (quietReason(fold) !== null || endsSilently(fold)) &&
+    seen >= fold.other
     ? Math.max(seen, seq)
     : seen
 }
