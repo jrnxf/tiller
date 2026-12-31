@@ -4,8 +4,8 @@
 // have each refusal. No lower test has the page of a real door.
 //
 // The bugs: the browser offers the form while the owner has the switch off. A
-// refused path is lost. After the add, my task text is gone, or the thread
-// starts with no project.
+// refused path is lost. Esc closes the form and the folder is trusted anyway.
+// After the add, my task text is gone, or the thread starts with no project.
 import { expect, test } from "@playwright/test"
 import { mkdir } from "node:fs/promises"
 
@@ -54,7 +54,12 @@ test("a browser adds a folder only while the switch is on, and keeps the draft",
   await expect(form.getByRole("alert")).toContainText("It does not exist")
   await expect(path).toHaveValue(`${folder}-gone`)
   await path.fill(folder)
-  await path.press("Enter")
+  // Esc closes nothing while the runner works: the mark would come unseen.
+  await runner.silent(async () => {
+    await path.press("Enter")
+    await path.press("Escape")
+    await expect(form.getByRole("button", { name: "Cancel" })).toBeDisabled()
+  })
   await expect(form).toHaveCount(0)
   await expect(chip).toContainText("shop")
   await expect(task).toHaveText("Fix the totals")

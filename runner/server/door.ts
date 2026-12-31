@@ -621,7 +621,8 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     if (named instanceof Response) return named
     const added = await folders.add(named, {
       data: folder,
-      may: () => now() === null,
+      // A page that no longer waits says that the add failed.
+      may: () => now() === null && !request.signal.aborted,
     })
     if ("refused" in added) {
       return added.refused === "stopped"

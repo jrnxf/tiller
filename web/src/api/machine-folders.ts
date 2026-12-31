@@ -73,6 +73,9 @@ export function useAddsAtDoor(machine: string): boolean | null {
   return here ? (data ?? null) : null
 }
 
+/** The most time that a done write waits for the new list. */
+const READ_MS = 3000
+
 /** Runs one write on the machine, then reads its list again. */
 function useMachineWrite<Input, Answer>(
   machine: string,
@@ -104,7 +107,12 @@ function useMachineWrite<Input, Answer>(
         machine === HOME &&
           queries.invalidateQueries(protocolRepositoriesQuery),
       ])
-      if (error === null) await reads
+      // The write is done. A machine that goes silent now holds no form.
+      if (error === null)
+        await Promise.race([
+          reads,
+          new Promise((done) => setTimeout(done, READ_MS)),
+        ])
     },
   })
 }
