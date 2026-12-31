@@ -135,6 +135,10 @@ test.each<[string, boolean, (own: string, home: string) => object]>([
       GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
       PATH: "/usr/bin:/bin",
       LANG: "en_US.UTF-8",
+      // As Homebrew and Nix set them.
+      MANPATH: ":/opt/homebrew/share/man",
+      INFOPATH: "/opt/homebrew/share/info:",
+      NIX_PATH: "nixpkgs=flake:nixpkgs:/nix/channels",
     }),
   ],
   [
@@ -143,6 +147,11 @@ test.each<[string, boolean, (own: string, home: string) => object]>([
     (own) => ({ GIT_SSH_COMMAND: `sh ${own}/ssh` }),
   ],
   ["a relative entry of PATH", false, () => ({ PATH: "/usr/bin:tools" })],
+  [
+    "an empty entry of a library path",
+    false,
+    () => ({ LD_LIBRARY_PATH: ":/opt/x/lib" }),
+  ],
   [
     "a link that leads into the work tree",
     false,

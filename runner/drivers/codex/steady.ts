@@ -169,6 +169,16 @@ async function textOf(folder: string, args: readonly string[]) {
  */
 const PLAIN = new Set(["TMPDIR", "PWD", "OLDPWD"])
 
+/**
+ * The variables that hold a list of folders or files, such as `PATH`,
+ * `LD_LIBRARY_PATH` and `PERL5LIB`. An empty or a relative entry counts from
+ * the folder of the command, and the agent can make a file that is not there
+ * yet. No program loads code by the three after them, and Homebrew and Nix
+ * put such an entry in them.
+ */
+const PATH_LIST = /(?:PATH|LIB)$|^(?:LD|DYLD)_|^BASH_ENV$/
+const HARMLESS_LIST = new Set(["MANPATH", "INFOPATH", "NIX_PATH"])
+
 /** A value that a shell turns into another text, such as `$PWD/ssh`. */
 const EXPANDS = /\$\{?(?:OLD)?PWD|\$\(|`/
 
@@ -201,10 +211,10 @@ function holdsEnvironment(folder: string, env: NodeJS.ProcessEnv): boolean {
     if (value === undefined || PLAIN.has(name)) continue
     if (EXPANDS.test(value) || value.includes(folder + sep)) return false
     const listed = value.split(":")
-    // An empty or a relative entry counts from the folder of the command, and
-    // the agent can make a file that is not there yet.
-    const run = name === "PATH" || name === "BASH_ENV"
-    if (run && !listed.every((one) => isAbsolute(one))) return false
+    // An empty value is no list, but an empty `PATH` is the folder itself.
+    const list = PATH_LIST.test(name) && !HARMLESS_LIST.has(name)
+    const none = value === "" && name !== "PATH"
+    if (list && !none && !listed.every((one) => isAbsolute(one))) return false
     const words = value.split(/[\s:;,="']+/)
     for (const word of new Set([...listed, ...words])) {
       if (word !== "" && leadsInside(folder, home, word)) return false
