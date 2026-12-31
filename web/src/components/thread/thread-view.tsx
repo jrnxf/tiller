@@ -2327,11 +2327,9 @@ export function ThreadView({
                   {terminalOn && slots.terminal}
                 </div>
                 {!phone && panelOpen && slots.panel !== undefined && (
-                  <div className={beside ? "hidden" : "contents"}>
-                    <ThreadPanelSide onClose={togglePanel}>
-                      {slots.panel}
-                    </ThreadPanelSide>
-                  </div>
+                  <ThreadPanelSide hidden={beside} onClose={togglePanel}>
+                    {slots.panel}
+                  </ThreadPanelSide>
                 )}
               </div>
               {phone && slots.panel !== undefined && (

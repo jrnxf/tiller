@@ -2080,9 +2080,12 @@ const panelCss = (width: number) => cssWidth(PANEL, width, PANEL_ROOM_CSS)
  * sidebar, and the panel keeps the width it had before the drag.
  */
 export function ThreadPanelSide({
+  hidden = false,
   onClose,
   children,
 }: {
+  /** Out of view, and the state of the panel stays. */
+  hidden?: boolean
   onClose: () => void
   children: React.ReactNode
 }) {
@@ -2106,34 +2109,39 @@ export function ThreadPanelSide({
     <div
       ref={box}
       data-slot="thread-panel-side"
-      className="relative flex min-h-0 w-(--panel-width) shrink-0 data-closed:w-0"
+      className={cn(
+        "relative min-h-0 w-(--panel-width) shrink-0 data-closed:w-0",
+        hidden ? "hidden" : "flex",
+      )}
       data-closed={closed ? "" : undefined}
       style={{ "--panel-width": panelCss(width) } as React.CSSProperties}
     >
       <div className={closed ? "hidden" : "contents"}>{children}</div>
-      <WidthEdge
-        slot="thread-panel-edge"
-        label="Width of the panel"
-        side="right"
-        width={width}
-        min={PANEL.min}
-        maxAt={() => PANEL.max}
-        measure={() => box.current?.offsetWidth ?? width}
-        onDrag={(next) => {
-          const row = box.current?.parentElement?.clientWidth ?? 0
-          const close = closesAt(PANEL, next)
-          show(close ? width : clampWidth(PANEL, next, row - CHAT_MIN))
-          live.current.closed = close
-          setClosed(close)
-        }}
-        onDone={() => {
-          if (live.current.closed) onClose()
-          else if (live.current.width !== width) keep(live.current.width)
-        }}
-        onReset={() => keep(PANEL.initial)}
-        // A closed panel has no width, so its edge stays inside the window.
-        className={closed ? "-left-2 z-20" : "-left-1 z-20"}
-      />
+      {!hidden && (
+        <WidthEdge
+          slot="thread-panel-edge"
+          label="Width of the panel"
+          side="right"
+          width={width}
+          min={PANEL.min}
+          maxAt={() => PANEL.max}
+          measure={() => box.current?.offsetWidth ?? width}
+          onDrag={(next) => {
+            const row = box.current?.parentElement?.clientWidth ?? 0
+            const close = closesAt(PANEL, next)
+            show(close ? width : clampWidth(PANEL, next, row - CHAT_MIN))
+            live.current.closed = close
+            setClosed(close)
+          }}
+          onDone={() => {
+            if (live.current.closed) onClose()
+            else if (live.current.width !== width) keep(live.current.width)
+          }}
+          onReset={() => keep(PANEL.initial)}
+          // A closed panel has no width, so its edge stays inside the window.
+          className={closed ? "-left-2 z-20" : "-left-1 z-20"}
+        />
+      )}
     </div>
   )
 }
