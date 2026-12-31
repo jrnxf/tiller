@@ -17,12 +17,12 @@ These points come from the second check of [issue 01](01-runner.md). They are bu
 
 1. "Branch from here" in the ⋯ menu under a message of the owner. The button shows on hover and on focus, and always on a touch screen. A long press on the message opens the same menu there. It takes the place of the text selection, so the menu has "Copy message" too.
 2. The menu shows only when `can.branch` is true and the `user.message` has `branchable: true`. A steer has no menu.
-3. A press sends `thread.branch` with a new thread id, opens the new thread, and puts the text, the files and the notes of the message in its composer. On a desktop the field has the focus.
-4. While the runner works, a mark turns in the place of the ⋯ button, and nothing moves. A second press does nothing. After a lost answer, "Try again" sends the same command, so there is one new thread. When the owner went to another page meanwhile, a toast says "The branch is ready", with "Open".
+3. A press sends `thread.branch` with a new thread id, opens the new thread, and puts the text, the files and the notes of the message in its composer. On a desktop the field has the focus. Words, notes and files that stand in the composer already stay: the message comes first, then a blank line, then the words of the owner. This holds also when the owner opened the branch from the list before the answer came, and in a second window. The caret stays where it was, and an undo takes only the words of the owner.
+4. While the runner works, a mark turns in the place of the ⋯ button, and nothing moves. A second press does nothing. After a lost answer, "Try again" sends the same command, so there is one new thread. When the owner sent a message in that branch or archived it, a new press makes a new branch. A press in the menu also makes a new one when words or notes stand in the branch. When the owner went to another page meanwhile, a toast says "The branch is ready", with "Open".
 5. After the copied turns, the new thread shows "Branched from <title>", with a link, and under it "The files are as they are now, not as they were then." The title is the one of now. An archived thread keeps its link. For a deleted one the line says "Branched from a deleted thread".
 6. A refusal shows its plain sentence in a toast. The toast has "Try again" when a second press can help.
-7. The menu of the row in the sidebar has "Open the first thread".
-8. A copied turn has no "Retry".
+7. The menu of the row in the sidebar has "Open the first thread". An archived first thread keeps the item. A deleted one has none. While the app does not know yet, the item stays, and no item moves in an open menu.
+8. A copied turn has no "Retry". A copied message has no "Branch from here" after its first thread is deleted, also through a branch of a branch, because the runner refuses it.
 9. The fake source takes the command, and has a fixture of each state of the first thread.
 
 The first thread shows nothing new. A reload or a change of the thread drops the files from the draft, as for each draft. The words and the notes stay.
@@ -41,3 +41,4 @@ The owner wants to say a message again in other words, and to keep the first thr
 ## Tests
 
 - "I pressed Branch from here, and my message was gone from both threads." With "The connection dropped, I pressed again, and I had two branches." it is `e2e/branch-message.spec.ts`.
+- "The answer was slow, I typed in the branch, and the message replaced my words or never came." It is in the same file.

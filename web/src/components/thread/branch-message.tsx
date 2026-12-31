@@ -11,7 +11,6 @@ import { CopyIcon, EllipsisIcon, GitBranchIcon } from "lucide-react"
 import * as React from "react"
 
 import { handOffMessage } from "./branch-handover"
-import { storedText } from "./draft-files"
 import { useCanBranch, useThreadActions } from "./thread-actions"
 import { handOffPrimedLog } from "./thread-composer"
 import { HOME } from "@/api/other-machines"
@@ -93,14 +92,57 @@ function fail(description: string, again: (() => void) | null): null {
   return null
 }
 
+/** The machine says in this time what a branch holds. */
+const LOOK_MS = 1500
+
+/**
+ * Whether the owner works in the branch of a command whose answer got lost.
+ * The message must not come between, so the next press makes a new branch.
+ * `again`: a press of "Try again" ends the first press, so own words in the
+ * field do not count, and the message comes before them.
+ */
+async function inUse(
+  client: ProtocolClient,
+  thread: string,
+  again: boolean,
+): Promise<boolean> {
+  const draft = appDrafts.read(thread)
+  if (!again && (draft.text.trim() !== "" || draft.notes.length > 0)) {
+    return true
+  }
+  const late = new Promise<never>((_resolve, reject) => {
+    setTimeout(() => reject(new Error("No answer.")), LOOK_MS)
+  })
+  const look = async () => {
+    for (const list of ["exclude", "only"] as const) {
+      const row = (await client.threads(list)).find(({ id }) => id === thread)
+      // The copied entries do not move a branch, so the time of its last work
+      // is the time of its start until the owner sends a message there.
+      if (row !== undefined) {
+        return (
+          row.archived || row.turn !== undefined || row.lastAt !== row.firstAt
+        )
+      }
+    }
+    return false
+  }
+  // With no answer, the same command goes again: that never makes two.
+  return Promise.race([look(), late]).catch(() => false)
+}
+
 /** Makes the thread. Gives its id, or null after a toast that says why not. */
 async function makeBranch(
   client: ProtocolClient,
   key: string,
   { source, entry }: Pick<ThreadBranch, "source" | "entry">,
-  again: () => void,
+  { again, retry }: { again: boolean; retry: () => void },
 ): Promise<string | null> {
-  const command = branches.get(key)?.command ?? {
+  let kept = branches.get(key)?.command
+  if (kept !== undefined) {
+    setBranch(key, { command: kept, busy: true })
+    if (await inUse(client, kept.thread, again)) kept = undefined
+  }
+  const command = kept ?? {
     type: "thread.branch",
     id: crypto.randomUUID(),
     thread: crypto.randomUUID(),
@@ -115,14 +157,14 @@ async function makeBranch(
     // new one.
     setBranch(key, null)
     if (answer.state !== "refused") {
-      return fail("The machine did not answer. Try again.", again)
+      return fail("The machine did not answer. Try again.", retry)
     }
     const { code, message } = answer.reason
-    return fail(message, code === "branch_failed" ? again : null)
+    return fail(message, code === "branch_failed" ? retry : null)
   } catch (error) {
     // The thread can be there: the next press asks with the same command.
     setBranch(key, { command, busy: false })
-    return fail(reasonOf(error), again)
+    return fail(reasonOf(error), retry)
   }
 }
 
@@ -142,7 +184,7 @@ export function useBranchMessage(
   message: OwnMessage,
   entry: number | null,
 ): BranchAction | null {
-  const can = useCanBranch()
+  const can = useCanBranch(entry)
   const actions = useThreadActions()
   const machine = useMachineKey()
   const list = useThreadList()
@@ -156,19 +198,21 @@ export function useBranchMessage(
   if (!can || actions === null || entry === null) return null
   const { client } = actions
 
-  async function run(entry: number) {
+  async function run(entry: number, again = false) {
     if (branches.get(key)?.busy === true) return
     const page = router.state.location.pathname
-    const thread = await makeBranch(client, key, { source, entry }, () =>
-      run(entry),
+    const thread = await makeBranch(
+      client,
+      key,
+      { source, entry },
+      { again, retry: () => void run(entry, true) },
     )
     if (thread === null) return
-    // The draft first: the words are safe also when this page closes now.
-    appDrafts.write(thread, {
-      text: storedText(message.text),
-      notes: message.notes ?? [],
-    })
-    handOffMessage(thread, message)
+    if (handOffMessage(thread, message)) {
+      // The owner is in the branch already, and sees the message come.
+      setBranch(key, null)
+      return
+    }
     // The log up to `live`, so the thread draws in its first frame.
     const log = await primeThreadLog(client.thread(thread), PRIME_TIMEOUT_MS)
     if (log !== null) handOffPrimedLog(thread, log)

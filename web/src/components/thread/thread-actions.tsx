@@ -49,13 +49,14 @@ const EditContext = React.createContext<{
 }>({ edit: null, serve: () => undefined })
 
 /**
- * Whether the agent of the thread can branch now (`can.branch`). Apart from
- * the view, which changes with each word of an answer.
+ * The first entry of the thread that a branch can start at, or null while the
+ * agent cannot branch (`can.branch`). Apart from the view, which changes with
+ * each word of an answer.
  */
 const BranchContext = React.createContext<{
-  can: boolean
-  serve: (can: boolean) => void
-}>({ can: false, serve: () => undefined })
+  from: number | null
+  serve: (from: number | null) => void
+}>({ from: null, serve: () => undefined })
 
 export function ThreadActionsProvider({
   client,
@@ -89,10 +90,10 @@ export function ThreadActionsProvider({
     [],
   )
   const edits = React.useMemo(() => ({ edit, serve }), [edit, serve])
-  const [canBranch, serveBranch] = React.useState(false)
+  const [branchFrom, serveBranch] = React.useState<number | null>(null)
   const branches = React.useMemo(
-    () => ({ can: canBranch, serve: serveBranch }),
-    [canBranch],
+    () => ({ from: branchFrom, serve: serveBranch }),
+    [branchFrom],
   )
   return (
     <ThreadActionsContext value={value}>
@@ -125,18 +126,22 @@ export function useReportFieldEmpty(empty: boolean): void {
   }, [empty, report])
 }
 
-/** Whether a message can have "Branch from here". */
-export function useCanBranch(): boolean {
-  return React.use(BranchContext).can
+/** Whether the message at this entry can have "Branch from here". */
+export function useCanBranch(entry: number | null): boolean {
+  const { from } = React.use(BranchContext)
+  return from !== null && entry !== null && entry >= from
 }
 
-/** Tells the messages whether the agent can branch (`can.branch`). */
-export function useServeBranch(can: boolean): void {
+/**
+ * Tells the messages whether the agent can branch, and after which entry:
+ * `closed` is the last one that came from a deleted thread, or 0.
+ */
+export function useServeBranch(can: boolean, closed: number): void {
   const { serve } = React.use(BranchContext)
   React.useLayoutEffect(() => {
-    serve(can)
-    return () => serve(false)
-  }, [can, serve])
+    serve(can ? closed + 1 : null)
+    return () => serve(null)
+  }, [can, closed, serve])
 }
 
 /** What the pencil of a message does, or null for no pencil. */

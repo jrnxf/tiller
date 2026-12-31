@@ -35,6 +35,7 @@ import {
   sendHowOf,
   sendPlace,
   steerQueuedCommand,
+  threadStartOf,
   uniqueNotes,
   withOutbox,
   type Delivery,
@@ -48,13 +49,19 @@ import {
   filesOutOfText,
   plainFiles,
   REFUSAL,
+  type BranchOf,
   type Draft,
 } from "@jrnxf/tiller/chat/protocol"
 import { useQueryClient } from "@tanstack/react-query"
 import { ShieldIcon } from "lucide-react"
 import * as React from "react"
 
-import { dropHandedMessage, handedMessageOf } from "./branch-handover"
+import {
+  afterMessage,
+  dropHandedMessage,
+  handedMessageOf,
+  onHandedMessage,
+} from "./branch-handover"
 import { type SendEnd, useComposerDock, useIsLent } from "./composer-dock"
 import {
   COMPOSER_COLUMN,
@@ -74,6 +81,7 @@ import {
 } from "./draft-files"
 import { fileBytes, keepSentFile } from "./file-bytes"
 import { useFileViewer } from "./file-viewer"
+import { useClosedCopies } from "./first-thread"
 import { QueueSender } from "./notice-row"
 import { Pick } from "./pick"
 import { useStopKey } from "./stop-key"
@@ -206,11 +214,14 @@ export function ThreadComposer({
   client,
   threadId,
   pending,
+  branchOf,
 }: {
   client: ProtocolClient
   threadId: string
   /** The options of the summary that wait for a new process. */
   pending?: readonly string[]
+  /** The first thread, from the summary: a tail of the log has no start. */
+  branchOf?: BranchOf
 }) {
   const machineKey = useMachineKey()
   const { log, turns, toEnd, provider, viewState, showEarly, showSteers } =
@@ -913,24 +924,51 @@ export function ThreadComposer({
     returned.current = { text: words, back: sentIntoField(message, null) }
   }
   useServeEdit(editStopped, !controls.off)
-  useServeBranch(state?.can.branch === true)
+  const closedCopies = useClosedCopies(
+    branchOf ?? threadStartOf(log.entries)?.branchOf,
+    { machine: machineKey, client: () => Promise.resolve(client) },
+  )
+  useServeBranch(state?.can.branch === true, closedCopies)
 
-  // A new branch opens with its message in the field, ready to edit. The draft
-  // has the words already, and the files come from the message.
+  // The message of a new branch comes to the field, ready to edit, when the
+  // branch opens, or later when the owner was here first. The words of the
+  // owner stay after it.
   const takeHanded = React.useEffectEvent(() => {
-    const message = handedMessageOf(threadId)
-    if (message === null) return
+    const one = handedMessageOf(threadId)
+    if (one === null) return
     dropHandedMessage(threadId)
-    const { attachments = [], text: words } = message
-    if (attachments.length > 0) {
-      const now = inField.current
-      // The files must go up again if the first thread is gone by the send.
-      const back = draftFiles.restoreSent(attachments, words, Date.now())
-      setText(
-        [back, now === storedText(words) ? "" : now]
-          .filter((part) => part !== "")
-          .join("\n\n"),
-      )
+    const { attachments = [], notes: own = [], text: words } = one.message
+    const plain = storedText(words)
+    const now = inField.current
+    const draft = appDrafts.read(threadId)
+    // The draft had the words, and another window took them out since.
+    const edited =
+      one.inDraft && plain !== "" && afterMessage(draft.text, plain) === null
+    const rest = edited
+      ? now
+      : // A field with the files has their links, and the message plain names.
+        (afterMessage(now, plain) ?? afterMessage(storedText(now), plain))
+    const held = draftFiles.filesNow()
+    const files = attachments.filter(
+      ({ id }) => !held.some(({ ref }) => ref?.id === id),
+    )
+    // The files must go up again if the first thread is gone by the send.
+    const back = (text: string) =>
+      files.length === 0
+        ? storedText(text)
+        : draftFiles.restoreSent(files, text, Date.now())
+    if (rest === null) {
+      const first = back(words)
+      const lead = first === "" || now.trim() === "" ? first : `${first}\n\n`
+      if (editor.current === null) setText(`${lead}${now}`)
+      else editor.current.prepend(lead)
+    } else if (files.length > 0) {
+      setText(edited ? back(now) : `${back(words)}${rest}`)
+    }
+    if (own.length > 0) {
+      appDrafts.write(threadId, {
+        notes: uniqueNotes([...own, ...draft.notes]),
+      })
     }
   })
   const [opensHanded] = React.useState(() => handedMessageOf(threadId) !== null)
@@ -941,7 +979,11 @@ export function ThreadComposer({
   React.useLayoutEffect(() => {
     takeHanded()
     focusHanded()
-  }, [])
+    return onHandedMessage(threadId, () => {
+      if (editor.current === null) takeHanded()
+      else editor.current.afterComposing(takeHanded)
+    })
+  }, [threadId])
 
   /** "Take back" of a message that waits on this device. */
   async function takeBack(message: Outgoing) {
