@@ -200,6 +200,7 @@ function offerUndo({ machine, change }: WaitingChange, title: string) {
     description:
       change.automation === null ? nameOfChange(change) : "Your edit is gone.",
     timeout: UNDO_MS,
+    data: { undo: true },
     actionProps: {
       children: "Undo",
       onClick: () => {

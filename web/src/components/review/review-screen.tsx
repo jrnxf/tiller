@@ -428,6 +428,7 @@ export function ReviewScreen({
         title: "Viewed",
         description: nameOf(path),
         timeout: 5_000,
+        data: { undo: true },
         actionProps: {
           children: "Undo",
           onClick: () => {

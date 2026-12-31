@@ -77,6 +77,7 @@ function useDiscard() {
       title: "Draft discarded",
       description: titleOf(draft),
       timeout: 5_000,
+      data: { undo: true },
       actionProps: {
         children: "Undo",
         onClick: () => {
