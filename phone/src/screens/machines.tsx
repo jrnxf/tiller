@@ -113,7 +113,12 @@ function MachineCard({ machine }: { machine: MachineView }) {
   async function remove() {
     setLeaving(true)
     const wasListed = state !== "signed-out"
-    const ended = await pairing.remove(runner)
+    const ended = await pairing.remove(runner).catch(() => null)
+    if (ended === null) {
+      setLeaving(false)
+      Alert.alert(`${name} is still here`, "Unlock this phone, then try again.")
+      return
+    }
     // The alert before it said this already for a machine that was away.
     if (ended || !wasListed || state === "away") return
     Alert.alert(

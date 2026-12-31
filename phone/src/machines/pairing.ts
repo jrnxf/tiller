@@ -51,7 +51,7 @@ export type Pairing = {
   pair(target: PairTarget): Promise<PairAnswer>
   /**
    * Removes a machine from this phone. False: the machine did not answer, so
-   * this phone is still in its list.
+   * this phone is still in its list. It rejects when the Keychain is closed.
    */
   remove(runner: string): Promise<boolean>
 }
@@ -223,17 +223,37 @@ export function createPairing({
     }
   }
 
+  /** False: the pairing of this answer is gone, so the answer is too old. */
+  const isTrue = (answer: PairAnswer, origin: string) =>
+    !answer.ok ||
+    machines
+      .all()
+      .some(
+        (one) =>
+          one.runner === answer.runner &&
+          one.url === origin &&
+          !one.signedOut &&
+          !one.replaced,
+      )
+
+  async function pair(target: PairTarget): Promise<PairAnswer> {
+    // The runner ignores the case, the dashes and the spaces of a code.
+    const code = readPairingCode(target.code) ?? target.code
+    const key = `${target.origin}#${code}`
+    const before = answers.get(key)
+    if (before !== undefined) {
+      const answer = await before
+      if (isTrue(answer, target.origin)) return answer
+      if (answers.get(key) === before) answers.delete(key)
+      return pair(target)
+    }
+    const answer = pairOnce(target, () => answers.delete(key))
+    answers.set(key, answer)
+    return answer
+  }
+
   return {
-    pair(target) {
-      // The runner ignores the case, the dashes and the spaces of a code.
-      const code = readPairingCode(target.code) ?? target.code
-      const key = `${target.origin}#${code}`
-      const before = answers.get(key)
-      if (before !== undefined) return before
-      const answer = pairOnce(target, () => answers.delete(key))
-      answers.set(key, answer)
-      return answer
-    },
+    pair,
 
     async remove(runner) {
       const facts = machines.all().find((one) => one.runner === runner)
@@ -252,12 +272,6 @@ export function createPairing({
           (answer.status === 204 || (await saysSignedOut(answer)))
       }
       machines.drop(runner)
-      // The answers of its codes are of a pairing that is gone.
-      for (const key of answers.keys()) {
-        if (facts !== undefined && key.startsWith(`${facts.url}#`)) {
-          answers.delete(key)
-        }
-      }
       return ended
     },
   }
