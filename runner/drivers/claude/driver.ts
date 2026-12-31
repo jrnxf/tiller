@@ -332,6 +332,8 @@ type Turn = {
   result: ResultEvent | null
   /** The last result counts no queued turn. */
   final: boolean
+  /** Claude Code ended while a subagent worked in the background. */
+  lostAgents: boolean
   /** The query gave the result of a prompt of the turn. */
   answered: boolean
   /** A model call of the main agent came since the last result. */
@@ -1328,7 +1330,10 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   // The last events of the turn, and the step count of the session.
   function settle(turn: Turn) {
     if (turn.mapper === null) return
-    for (const event of turn.mapper.endBackground()) take(turn, event)
+    for (const event of turn.mapper.endBackground()) {
+      if (event.type === "background.agents") turn.lostAgents = true
+      take(turn, event)
+    }
     if (session !== null) {
       session = { ...session, nextStep: turn.mapper.state().nextStep }
       sink.saved({ ...session })
@@ -2004,6 +2009,28 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     return causeOf(failure, config.folderless)
   }
 
+  /**
+   * The result of a turn whose Claude Code ended while a subagent still
+   * worked in the background. The answer came before the report of the
+   * subagent, so the turn is not done. It keeps the usage and the cost.
+   */
+  function lostAgentsResult(
+    result: ResultEvent,
+    failure: unknown,
+  ): ResultEvent {
+    const lost = "Claude Code ended before its subagent was done"
+    return {
+      ...result,
+      status: "error",
+      subtype: "driver_failed",
+      stopReason: null,
+      terminalReason: null,
+      errors: [
+        failure === null ? `${lost}.` : `${lost}: ${startFailure(failure)}`,
+      ],
+    }
+  }
+
   // The turn fails and names each message that Claude Code never read.
   // A failure of Claude Code comes first: the thread shows the first error,
   // and Claude Code, the Agent SDK and Codex CLI each lead with the cause.
@@ -2031,7 +2058,9 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     } else if (!turn.stopped && turn.unread.has(turn.prompt)) {
       unanswered(turn, failure)
     } else if (result !== null && turn.final) {
-      finish(turn, result)
+      // An abort of the runner is no failure: it ended Claude Code itself.
+      const lost = turn.lostAgents && !turn.live.abort.signal.aborted
+      finish(turn, lost ? lostAgentsResult(result, failure) : result)
     } else if (turn.stopped) {
       finish(
         turn,
@@ -2504,6 +2533,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       mapper: null,
       result: null,
       final: false,
+      lostAgents: false,
       answered: false,
       called: false,
       toDefault: isDefaultCommand(message?.content),

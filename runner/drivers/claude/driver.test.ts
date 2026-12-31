@@ -1086,21 +1086,25 @@ describe("the Claude driver", () => {
     await driver.endTasks()
   })
 
+  /** Turn 1, whose tool call starts a subagent in the background. */
+  function backgroundTurn(tasks: Parameters<typeof turnOne>[0]) {
+    const call = liveQuery.findIndex((m) => m.type === "assistant")
+    return turnOne(tasks).map((m, i) => {
+      if (i !== call || m.type !== "assistant") return m
+      const content = m.message.content.map((c) =>
+        c.type === "tool_use" ? { ...c, name: "Agent" } : c,
+      )
+      return { ...m, message: { ...m.message, content } } as SDKMessage
+    })
+  }
+
   // Bug: a stop of a turn that had its final result and waited only for a
   // background subagent got no interrupt result, as Claude Code was idle.
   // A shell kept the input open, so the turn hung for the stop grace, and
   // then the abort killed the shell too.
   test("a stop of a turn that waits for a background subagent ends at once", async () => {
     const record = recordingSink()
-    const bash = liveQuery.findIndex((m) => m.type === "assistant")
-    // The tool call of turn 1 starts a subagent in the background.
-    const messages = turnOne([shellTask, agentTask]).map((m, i) => {
-      if (i !== bash || m.type !== "assistant") return m
-      const content = m.message.content.map((c) =>
-        c.type === "tool_use" ? { ...c, name: "Agent" } : c,
-      )
-      return { ...m, message: { ...m.message, content } } as SDKMessage
-    })
+    const messages = backgroundTurn([shellTask, agentTask])
     const { fake, driver } = make(
       [{ messages, holdAt: messages.length, quiet: true }],
       record.sink,
@@ -1116,6 +1120,22 @@ describe("the Claude driver", () => {
     // The shell lives on.
     expect(fake.calls[0]?.options.abortController?.signal.aborted).toBe(false)
     await driver.endTasks()
+  })
+
+  // Bug: Claude Code died while a background subagent worked, and the turn
+  // read as done, with no word of the lost subagent.
+  test("a turn fails when Claude Code ends before its background subagent", async () => {
+    const record = recordingSink()
+    const messages = backgroundTurn([agentTask])
+    const { driver } = make([{ messages, exit: true }], record.sink)
+    await driver.start("turn-1", { id: "d1", text: "Explore." })
+    const { result } = await record.ended("turn-1")
+    expect(result.status).toBe("error")
+    expect(result.errors).toEqual([
+      "Claude Code ended before its subagent was done.",
+    ])
+    // The cost of the answer stays.
+    expect(result.totalCostUsd).not.toBeNull()
   })
 
   // Bug: a message of the owner that the queue started while a task turn
