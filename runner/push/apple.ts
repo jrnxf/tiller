@@ -13,15 +13,19 @@ import {
   type ClientHttp2Stream,
 } from "node:http2"
 
+import {
+  APPLE_ANSWER_CHARS,
+  APPLE_HOSTS,
+  appleHeaders,
+  applePath,
+  outcomeOf,
+  type AppleEnvironment,
+  type AppleHosts,
+  type AppleOutcome,
+  type AppleRequest,
+} from "../../shared/notify/apple-request"
+
 import type { AppleKey } from "./apple-key"
-
-export type AppleEnvironment = "sandbox" | "production"
-export type AppleHosts = Record<AppleEnvironment, string>
-
-const HOSTS: AppleHosts = {
-  sandbox: "https://api.sandbox.push.apple.com",
-  production: "https://api.push.apple.com",
-}
 
 /**
  * The life of a token. Apple refuses one older than 60m, and a new one more
@@ -34,35 +38,6 @@ const SEND_LIMIT_MS = 15_000
 
 /** A connection with no request for this long closes. */
 const IDLE_MS = 60_000
-
-/** An error answer of Apple is a short JSON. */
-const ANSWER_CHARS = 4096
-
-export type AppleRequest = {
-  environment: AppleEnvironment
-  /** The device token, in hex. */
-  token: string
-  topic: string
-  type: "alert" | "liveactivity"
-  priority: 5 | 10
-  /** When Apple stops to try, in ms. */
-  expiresAt: number
-  /** An alert with the same id takes the place of the older one. Apple reads it. */
-  collapseId?: string
-  /** The id of the send, a UUID. */
-  id: string
-  payload: string
-}
-
-/**
- * How a send ended. `gone`: the token works no more. `since` is the time when
- * Apple says that it ended, in ms, or null when the token never was good.
- * `again`: a later try can work.
- */
-export type AppleOutcome =
-  | { state: "sent" }
-  | { state: "gone"; reason: string; since: number | null }
-  | { state: "failed"; message: string; again: boolean }
 
 export type AppleSender = {
   /** It never rejects. No message holds a token or a key. */
@@ -107,26 +82,6 @@ function tokenOf({ keyId, sign: key, teamId }: AppleKey, at: number): string {
   return `${text}.${signature.toString("base64url")}`
 }
 
-function outcomeOf({ body, status }: Answer): AppleOutcome {
-  if (status === 200) return { state: "sent" }
-  let reason = ""
-  let since: number | null = null
-  try {
-    const answer = JSON.parse(body) as { reason?: unknown; timestamp?: unknown }
-    // It goes to the log and to Settings, so it must be a word.
-    if (/^\w{1,64}$/.test(String(answer.reason))) reason = String(answer.reason)
-    if (typeof answer.timestamp === "number") since = answer.timestamp
-  } catch {
-    // An answer with no JSON: the status says enough.
-  }
-  if (status === 410 && since !== null) return { state: "gone", reason, since }
-  if (reason === "BadDeviceToken") return { state: "gone", reason, since: null }
-  return failed(
-    `status ${status}${reason === "" ? "" : ` ${reason}`}`,
-    status === 429 || status >= 500,
-  )
-}
-
 export function openAppleSender(options: {
   key: () => AppleKey | null
   hosts?: AppleHosts
@@ -134,7 +89,7 @@ export function openAppleSender(options: {
   limitMs?: number
   idleMs?: number
 }): AppleSender {
-  const hosts = options.hosts ?? HOSTS
+  const hosts = options.hosts ?? APPLE_HOSTS
   const now = options.now ?? Date.now
   const limitMs = options.limitMs ?? SEND_LIMIT_MS
   const idleMs = options.idleMs ?? IDLE_MS
@@ -212,17 +167,8 @@ export function openAppleSender(options: {
       try {
         stream = session.request({
           ":method": "POST",
-          ":path": `/3/device/${request.token}`,
-          authorization: `bearer ${token}`,
-          "apns-id": request.id,
-          "apns-topic": request.topic,
-          "apns-push-type": request.type,
-          "apns-priority": String(request.priority),
-          "apns-expiration": String(Math.floor(request.expiresAt / 1000)),
-          ...(request.collapseId === undefined
-            ? {}
-            : { "apns-collapse-id": request.collapseId }),
-          "content-type": "application/json",
+          ":path": applePath(request),
+          ...appleHeaders(request, token),
         })
       } catch {
         drop(host, session)
@@ -236,7 +182,7 @@ export function openAppleSender(options: {
         status = Number(headers[":status"] ?? 0)
       })
       stream.on("data", (text: string) => {
-        if (body.length < ANSWER_CHARS) body += text
+        if (body.length < APPLE_ANSWER_CHARS) body += text
       })
       stream.on("error", () => {
         // `close` follows, with the code.

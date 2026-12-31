@@ -22,9 +22,12 @@ import {
 import { randomUUID } from "node:crypto"
 
 import {
+  LIVE_TOPIC_SUFFIX,
+  type AppleOutcome,
+} from "../../shared/notify/apple-request"
+import {
   buildLivePayload,
   LIVE_STALE_MS,
-  LIVE_TOPIC_SUFFIX,
   liveStateOf,
 } from "../../shared/notify/live-push"
 
@@ -32,7 +35,7 @@ import type { LiveStart, PushState } from "@jrnxf/tiller/chat/protocol"
 
 import type { Runner } from "../core/core"
 import type { LiveRow } from "../store/live"
-import type { AppleOutcome, AppleSender } from "./apple"
+import type { AppleSender } from "./apple"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE

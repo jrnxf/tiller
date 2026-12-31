@@ -34,7 +34,7 @@ import {
   type VapidDetails,
 } from "../../shared/notify/web-push"
 import { makePushAgent } from "./address"
-import { openAppleSender, type AppleHosts } from "./apple"
+import { openAppleSender } from "./apple"
 import { openAppleKey } from "./apple-key"
 import { openPushKeys, type PushKeyFile } from "./keys"
 import { startLive, type Live, type LiveTimes } from "./live"
@@ -51,6 +51,7 @@ import type {
   PushSubscribe,
 } from "@jrnxf/tiller/chat/protocol"
 
+import type { AppleHosts } from "../../shared/notify/apple-request"
 import type { AutomationNews, Taken } from "../clock/clock"
 import type { Runner } from "../core/core"
 import type {

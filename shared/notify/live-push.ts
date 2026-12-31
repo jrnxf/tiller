@@ -12,9 +12,6 @@ import type { RunnerCounts } from "@jrnxf/tiller/chat/protocol"
 /** The name of the Swift type of the attributes. */
 export const LIVE_ATTRIBUTES_TYPE = "MachineActivityAttributes"
 
-/** Apple wants this after the bundle id in the topic. */
-export const LIVE_TOPIC_SUFFIX = ".push-type.liveactivity"
-
 /**
  * How long the counts of a push are true. After it, the phone shows them grey,
  * with the time of `at`. The runner sends them again before that.
