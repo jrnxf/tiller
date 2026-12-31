@@ -98,6 +98,11 @@ export function useCompose({
   const giveBack = (words: string) =>
     setText(wordsAfter(words, drafts.read(key).text))
   const [error, setError] = useState<string | null>(null)
+  // A stop that failed says so only while its turn runs.
+  const [unstopped, setUnstopped] = useState<{
+    turn: string
+    words: string
+  } | null>(null)
   const run = (command: Command) => sendCommandTo(machine, name, command)
 
   // A message that the stream returned goes from the list for good. A queued
@@ -195,6 +200,11 @@ export function useCompose({
     setError(null)
   }
 
+  /** The owner opened the keyboard again, so the next letters are theirs. */
+  function focus() {
+    closedAt.current = -Infinity
+  }
+
   function submit(how: SendHow) {
     // The store and not the last draw: a second press finds an empty field.
     const words = drafts.read(key).text
@@ -248,16 +258,18 @@ export function useCompose({
       : stopTurn?.running === true
         ? stopTurn.id
         : ""
-  const cancelled = (failure: Failure) => {
-    setError(failure === null ? null : notDone("Not stopped.", failure))
-    if (failure !== null) haptic("failed")
+  const cancelled = (id: string, failure: Failure) => {
+    if (failure !== null) {
+      setUnstopped({ turn: id, words: notDone("Not stopped.", failure) })
+      haptic("failed")
+    }
     setStopNext(null)
     setStopping(false)
   }
   const cancel = useEffectEvent((id: string) => {
     const out: Promise<Failure> =
       id === "" ? Promise.resolve(null) : run(cancelCommand(thread, id))
-    void out.then(cancelled)
+    void out.then((failure) => cancelled(id, failure))
   })
   useEffect(() => {
     if (stopId !== null) cancel(stopId)
@@ -268,8 +280,11 @@ export function useCompose({
     if (turn === null || Date.now() - leftAt.current < STILL_MS) return
     setStopping(true)
     setError(null)
+    setUnstopped(null)
     if (!isEarlyTurn(turn)) {
-      return void run(cancelCommand(thread, turn)).then(cancelled)
+      return void run(cancelCommand(thread, turn)).then((failure) =>
+        cancelled(turn, failure),
+      )
     }
     // The machine does not know the turn yet: the stop goes once it does.
     setStopNext(
@@ -380,8 +395,11 @@ export function useCompose({
   return {
     text,
     type,
+    focus,
     isEmpty,
-    error,
+    error:
+      error ??
+      (unstopped !== null && unstopped.turn === turn ? unstopped.words : null),
     setError,
     controls,
     primary,
