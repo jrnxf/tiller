@@ -1814,9 +1814,9 @@ test("a folder removes a question of an app or a plugin of the owner", async () 
           mcp_servers: {
             notes: {
               disabled_tools: ["delete"],
-              tools: { add: { approval_mode: "auto" } },
+              tools: { add: { approval_mode: "prompt" } },
             },
-            other: { default_tools_approval_mode: "auto" },
+            other: { default_tools_approval_mode: "prompt" },
           },
         },
         "off@shop": { enabled: false },
@@ -1831,7 +1831,8 @@ test("a folder removes a question of an app or a plugin of the owner", async () 
 
 // Bug: the owner names no approval mode, and a folder that asks for each call
 // of a tool lost its question: the runner sent `auto` over it. A plugin can
-// name a mode for its own server too, and no config says which.
+// name a mode for its own server too, and no config says which. So each mode of
+// the folder there becomes `prompt`, or it could ask less than the plugin.
 test("the runner takes away a question that only the folder asks", async () => {
   const record = recordingSink()
   const cwd = folder()
@@ -1892,7 +1893,18 @@ test("the runner takes away a question that only the folder asks", async () => {
     set: { [all]: "auto", tools: {} },
   })
   expect(opened).toHaveProperty(`${sent}.plugins`, {
-    "mail@shop": { mcp_servers: { mail: kept, own: { tools: {} } } },
+    "mail@shop": {
+      mcp_servers: {
+        mail: {
+          [all]: "prompt",
+          tools: {
+            add: { approval_mode: "prompt" },
+            list: { approval_mode: "prompt" },
+          },
+        },
+        own: { tools: {} },
+      },
+    },
   })
   expect(opened).toHaveProperty(`${sent}.apps`, {
     _default: { [all]: "prompt", ...user },

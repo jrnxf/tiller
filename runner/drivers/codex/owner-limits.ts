@@ -55,8 +55,10 @@ const keysOf = (table: unknown): string[] =>
  * too. An entry holds no other value of the owner. A server that only the
  * folder defines gets no entry. `loaded` is the table that Codex loads: only
  * that one can pick a mode. A plain server always gets a mode: the file of a
- * folder can change after the runner read it. A server of a plugin gets one
- * only when a config names it, as the plugin can name one for its own server.
+ * folder can change after the runner read it.
+ *
+ * A plugin can name modes for its own server, and no config says which. So a
+ * mode of the folder there becomes `prompt`, and with no mode there is no entry.
  */
 export function approvalConfig(
   owner: McpServers,
@@ -71,9 +73,12 @@ export function approvalConfig(
       const mode = server[all]
       const rest = asking(at(theirs, all)) ?? DEFAULT_APPROVAL_MODE
       const modeOf = (key: string, mine: unknown, named: unknown) =>
-        ofPlugin && !(mine ?? mode ?? named)
+        ofPlugin && !(mine ?? named)
           ? {}
-          : { [key]: mine ?? mode ?? asking(named) ?? rest }
+          : {
+              [key]:
+                mine ?? (ofPlugin ? "prompt" : (mode ?? asking(named) ?? rest)),
+            }
       const tools = [server, ...folders.map((own) => at(own, name))].flatMap(
         (own) => keysOf(at(own, "tools")),
       )
@@ -104,8 +109,8 @@ export function approvalConfig(
 
 /**
  * The `plugins` entries for each plugin that the folder names. A plugin comes
- * from the Codex folder of the owner, so each of its servers follows the rule
- * for a server of the owner, also when the owner names no mode for it.
+ * from the Codex folder of the owner, so each of its servers is a server of
+ * the owner, also when the owner does not name it.
  */
 function pluginConfig(owner: unknown, folder: unknown) {
   return Object.fromEntries(
