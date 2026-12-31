@@ -294,7 +294,7 @@ runner ──POST /m/<machine>/push: token slot, sealed alert──▶ relay ─
 - The runner registers each push token at the relay, signed with its signing key. The relay keeps at most 16 for a machine.
 - A send is a plain request to the Worker, not a frame on the socket. The object answers the token and the limit in one short call. The Worker then waits for Apple. So the wait costs no object duration.
 - The payload is the one of PR 1270: the box, the id of the send and fixed words. The relay adds the topic and the provider token.
-- A 410 or `BadDeviceToken` of Apple removes the token. Three tokens in a day that Apple never knew stop the pushes of that machine for the day. A 410 does not count, because each Live Activity ends with one.
+- A 410 or `BadDeviceToken` of Apple removes the token. Three tokens in a day that Apple never knew stop the pushes of that machine for the day. A token of another app counts too. A 410 does not count, because each Live Activity ends with one.
 - The Live Activity and the widget use the same route. Their counts stay readable for Apple, and now for the relay too.
 - When the relay is down, the runner tries again after 5s, 30s, 2m and 10m, as it does for Apple.
 
@@ -323,6 +323,7 @@ Money is not the main risk. The risks are a use as a free tunnel for other data,
 | Phone sockets of a machine at one time | 8 | More than a person has |
 | A frame | 128 KiB | Twice a data frame |
 | Pushes of a machine | 60 a minute, 2,000 a day | A heavy day has 600 |
+| Updates of the Live Activity | Three quarters of each push limit | So an update never takes the place of an alert. Ten busy agents with two phones make about 1,750 pushes in 8 hours |
 | New machines from one network | About 5 a minute | The rate limit binding has no period longer than a minute. Not exact |
 | Sockets from one IP address | 60 a minute | The same |
 | A machine with no runner for 90 days | Removed | So old tokens do not stay |
@@ -514,7 +515,8 @@ The web app in a browser. Android. A relay that stores messages for a machine th
 
 ## 11. Not verified
 
-- Everything in 6.5.
+- The lines in 6.5 that still need a real deploy.
+- The answer of Apple for the token of a Live Activity that ended. If it is `BadDeviceToken` and not 410, three of them stop the pushes of a machine until 00:00 UTC. The first test with a real key must check it.
 - An iPhone: the speed of CryptoKit there, and a page on a URL scheme of the app through the real tunnel (5.6). iOS 18, the lowest version of the app, was not tried either.
 - The one-shot request of 5.4.
 - The limits of 5.9: no number comes from real use.
