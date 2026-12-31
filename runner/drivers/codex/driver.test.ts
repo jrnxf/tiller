@@ -109,7 +109,9 @@ function fakeClock() {
 
 // --- The wire of the fake Codex ------------------------------------------
 
-const thread = "thr-1"
+// Unique, as in Codex: a stop looks for the processes of the thread on the
+// whole machine, and another run of this file can be there.
+const thread = `thr-${crypto.randomUUID()}`
 const note = (method: string, params: unknown) => ({ method, params })
 const turnOf = (id: string, status = "inProgress", error: unknown = null) => ({
   id,

@@ -37,7 +37,10 @@ export type FakeCodexStep = ({ method: string } | { reply: unknown }) & {
    * Codex does for `thread/backgroundTerminals/terminate`.
    */
   command?: "start" | "end"
-  /** The id of the item of that command. Codex puts it in the environment. */
+  /**
+   * The id of the item of that command. Codex puts it in the environment, with
+   * the id of the thread.
+   */
   commandItem?: string
   /**
    * Before the answer, calls this tool of the `thread` server of the
@@ -182,8 +185,12 @@ if (import.meta.main) {
   for await (const line of console) {
     if (!line) continue
     appendFileSync(join(folder, "received.jsonl"), line + "\n")
-    const message = JSON.parse(line) as { id?: number; method?: string }
-    const { id, method } = message
+    const message = JSON.parse(line) as {
+      id?: number
+      method?: string
+      params?: { threadId?: string }
+    }
+    const { id, method, params } = message
     const used = readUsed(usedPath)
     const index = steps.findIndex(
       (step, at) =>
@@ -229,7 +236,11 @@ if (import.meta.main) {
       const path = join(folder, "command.pids")
       const shell = Bun.spawn([process.execPath, "-e", commandSource, path], {
         detached: true,
-        env: { ...process.env, CODEX_TOOL_CALL_ID: step.commandItem ?? "" },
+        env: {
+          ...process.env,
+          CODEX_THREAD_ID: params?.threadId ?? "",
+          CODEX_TOOL_CALL_ID: step.commandItem ?? "",
+        },
         stdio: ["ignore", "pipe", "ignore"],
       })
       await shell.stdout.getReader().read()

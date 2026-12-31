@@ -100,7 +100,7 @@ import {
   toolWish,
   type Wish,
 } from "./wishes"
-import { isIdle, makeWorkLog, type Work, type WorkLog } from "./work"
+import { isIdle, itemKey, makeWorkLog, type Work, type WorkLog } from "./work"
 
 import type {
   Draft,
@@ -356,8 +356,6 @@ const newTurn = (id: string, options: CodexOptions): Turn => ({
 })
 
 /** The key of an item of a sub-agent. */
-const itemKey = (threadId: string, itemId: string) => `${threadId}:${itemId}`
-
 type Deferred<T> = {
   promise: Promise<T>
   resolve: (value: T) => void
@@ -1133,7 +1131,7 @@ export function makeCodexDriver(
           )
           cursor = page.nextCursor ?? null
           for (const { itemId, processId } of page.data) {
-            if (!mine.has(itemId)) continue
+            if (!mine.has(itemKey(threadId, itemId))) continue
             const { terminated } = await p.rpc.read(
               "thread/backgroundTerminals/terminate",
               { threadId, processId },
@@ -1146,7 +1144,7 @@ export function makeCodexDriver(
       return ended
     }
     await endCommands(p.pid, terminate, over)
-    for (const id of mine.keys()) work.commands.delete(id)
+    for (const key of mine.keys()) work.commands.delete(key)
   }
 
   // Something started for a turn that was cut: a sub-agent whose first notice
