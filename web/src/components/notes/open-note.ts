@@ -19,6 +19,19 @@ export type OpenNote = {
   parked: boolean
 }
 
+/**
+ * The path that has the lines of a note now. The path of the lines comes
+ * first: a rename can end. A commit ends the rename for good, and the file
+ * then has only its new path. Undefined when no path is in the list.
+ */
+export function pathOfNote(
+  note: Pick<OpenNote, "file" | "on">,
+  at: (path: string) => string,
+  has: (path: string) => boolean,
+): string | undefined {
+  return [at(note.on.file), at(note.file), note.file].find(has)
+}
+
 /** The start and the end of the selection in the field. */
 export type Caret = readonly [number, number]
 

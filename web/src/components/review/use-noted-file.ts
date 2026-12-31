@@ -16,8 +16,7 @@ import {
   type ReviewFile,
   rowsAnswer,
 } from "@/api/review"
-
-import type { OpenNote } from "@/components/notes/open-note"
+import { type OpenNote, pathOfNote } from "@/components/notes/open-note"
 
 /** A file with rows, as the page showed it last under the field. */
 type Kept = { era: number; file: ReviewFile; answer: FileDiff } | null
@@ -54,16 +53,10 @@ export function useNotedFile({
   const open = note !== null && !note.parked
   const [held, setHeld] = React.useState<Kept>(null)
   let kept = held?.era === era ? held : null
-  // The path of the lines is the first one to look for: a rename can end. A
-  // commit ends the rename for good, and the file then has only its new path.
-  const paths =
-    note === null
-      ? []
-      : [at(note.on.file), at(note.file), note.file, open && kept?.file.path]
-  const listed =
-    paths
-      .map((path) => files.find((file) => file.path === path))
-      .find((file) => file !== undefined) ?? null
+  const has = (path: string) => files.some((file) => file.path === path)
+  const now = note === null ? undefined : pathOfNote(note, at, has)
+  const path = now ?? (open ? kept?.file.path : undefined)
+  const listed = files.find((file) => file.path === path) ?? null
   const own = listed === null ? undefined : reads.get(listed.path)
   const answer = open ? rowsAnswer(own) : null
   if (listed !== null && open) {

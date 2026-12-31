@@ -168,6 +168,13 @@ function rangeName(
   return `Line ${lines[lo]?.kind === "removed" ? "−" : ""}${anchor.end}`
 }
 
+/** The same name for an anchor with no rows here. */
+function anchorName(on: DiffAnchor): string {
+  const two = on.start !== on.end || (on.startSide ?? on.side) !== on.side
+  if (two) return `Lines ${diffLineRange(on)}`
+  return `Line ${on.side === "old" ? "−" : ""}${on.end}`
+}
+
 /** The next line of a file from `from`, one step in `step`, or `from`. */
 function nextCodeLine(
   lines: readonly DiffLine[],
@@ -337,7 +344,11 @@ function NotedRows({
           ),
     [note, lines],
   )
-  const gone = open && range === null
+  const lost = open && range === null
+  // Old rows can have no line of the note, and no new rows come. The note is
+  // then on the lines as the owner picked them.
+  const kept = lost && over !== null ? note.on : null
+  const gone = lost && kept === null
   // The picked rows while no field is open.
   const [bare, setBare] = React.useState<Pick | null>(null)
   // The open field takes the pick. So when the field parks or goes to another
@@ -454,7 +465,7 @@ function NotedRows({
 
   // The first row of the lines to show. It draws with this render, also in a
   // long diff, as a pinned line.
-  const near = note === null || !gone ? -1 : nearestRow(lines, note.on)
+  const near = note === null || !lost ? -1 : nearestRow(lines, note.on)
   const targetAt =
     target === null
       ? null
@@ -472,7 +483,7 @@ function NotedRows({
   const picking = pick !== null
   // On a phone the pick shows in a sheet, and a press in the sheet keeps it.
   const sheet = React.useRef<HTMLDivElement | null>(null)
-  const sheetOpen = phone && (pick !== null || gone) && !dragging
+  const sheetOpen = phone && (pick !== null || lost) && !dragging
   React.useEffect(() => {
     if (sheetOpen) onSheet?.()
   }, [sheetOpen, onSheet])
@@ -595,7 +606,7 @@ function NotedRows({
     onPointerDown(event, index, side) {
       if (event.button !== 0) return
       // The field of the phone sheet is open: the pick and its comment stay.
-      if (phone && open && !gone) return
+      if (phone && open && !lost) return
       // No text selection: the press picks lines. It stops the focus move
       // too, so the focus goes to the gutter by hand, for Escape.
       event.preventDefault()
@@ -670,7 +681,7 @@ function NotedRows({
       const start = tap.current
       tap.current = null
       // The field of the sheet is open: a tap on a row keeps the pick.
-      if (start === null || (open && !gone)) return
+      if (start === null || (open && !lost)) return
       // The gutter picks by itself, a move is a scroll, and a long press
       // selects text.
       const target = event.target
@@ -747,15 +758,15 @@ function NotedRows({
   const lo = pick === null ? -1 : Math.min(pick.a, pick.b)
   const hi = pick === null ? -1 : Math.max(pick.a, pick.b)
   const anchor = React.useMemo(
-    () => (pick === null ? null : diffAnchorOf(lines, pick.a, pick.b, place)),
-    [pick, lines, place],
+    () => (pick === null ? kept : diffAnchorOf(lines, pick.a, pick.b, place)),
+    [pick, kept, lines, place],
   )
   const sheetPick = React.useMemo(
     () =>
-      gone
+      lost
         ? {
             id: "gone",
-            name: "New note",
+            name: kept === null ? "New note" : anchorName(kept),
             file: place.file,
             quote: "",
             can: { up: false, down: false, next: false },
@@ -773,13 +784,13 @@ function NotedRows({
                 next: nextCodeLine(lines, hi, 1) !== hi,
               },
             },
-    [gone, place, pick, anchor, lines, lo, hi],
+    [lost, kept, place, pick, anchor, lines, lo, hi],
   )
   // The popover opens under the last picked row, 4px in from the block.
   // The anchor reads the cell when the popover places itself, after the
   // cells of the pick exist. Another row, layout or diff is another anchor:
   // the popover places itself again for a new object alone.
-  const under = gone ? near : hi
+  const under = lost ? near : hi
   const popoverAnchor = React.useMemo(() => {
     const row = () => cells.current.get(`lead:${under}`)
     return {
@@ -791,7 +802,7 @@ function NotedRows({
         const box = row()?.getBoundingClientRect() ?? new DOMRect()
         // A field with no lines asks for a press on a number, so it stands
         // beside the numbers.
-        const numbers = gone
+        const numbers = lost
           ? ["button:r:", "button:u:", "button:l:"]
               .map((key) => cells.current.get(`${key}${under}`))
               .find((cell) => cell !== undefined)
@@ -805,7 +816,7 @@ function NotedRows({
         )
       },
     }
-  }, [under, layout, lines, gone])
+  }, [under, layout, lines, lost])
 
   function add(text: string, send: boolean) {
     if (anchor === null) return
@@ -888,14 +899,16 @@ function NotedRows({
               <b className="font-semibold whitespace-nowrap">
                 {anchor === null
                   ? "New note"
-                  : rangeName(lines, lo, hi, anchor)}
+                  : lost
+                    ? anchorName(anchor)
+                    : rangeName(lines, lo, hi, anchor)}
               </b>
               <span className="min-w-0 truncate font-mono meta-size text-muted-foreground">
                 {note.on.file}
               </span>
             </div>
           }
-          copy={gone ? "" : quoteOf(lines, lo, hi)}
+          copy={lost ? "" : quoteOf(lines, lo, hi)}
           mode="add"
           text={field.words()}
           onText={field.say}

@@ -864,13 +864,15 @@ export function ReviewScreen({
   React.useEffect(() => {
     if (goneFile && document.activeElement === document.body) toDiffs()
   }, [goneFile, toDiffs])
-  // The note is added or dropped, and its file goes with the field.
+  // The note is added or dropped, and its file or its old rows go with the
+  // field.
+  const goesAfter = lingers || notedOver !== null
   React.useEffect(() => {
-    if (!lingers) return
+    if (!goesAfter) return
     return () => {
       if (document.activeElement === document.body) toDiffs()
     }
-  }, [lingers, toDiffs])
+  }, [goesAfter, toDiffs])
 
   return (
     <div
