@@ -25,6 +25,7 @@ import {
   SETTLED_FIRST,
   SETTLED_STEP,
   type ThreadItem,
+  type WaitingItem,
 } from "../home/rows"
 import { HomeSkeleton } from "../home/skeleton"
 import {
@@ -33,8 +34,10 @@ import {
   type ShownItem,
   type Stage,
 } from "../home/stage"
-import { threads } from "../machines"
+import { WaitingRow } from "../home/waiting-row"
+import { threads, waiting } from "../machines"
 import { useMachines, useMachineViews } from "../machines/use-machines"
+import { endSplash } from "../splash"
 import { color, motion, usePlainColors } from "../ui/theme"
 
 import type { LegendListRef, ViewToken } from "@legendapp/list/react-native"
@@ -69,18 +72,26 @@ function look({ viewableItems }: { viewableItems: ViewToken<ShownItem>[] }) {
 function useHomeItems(query: string, settledShown: number) {
   const facts = useMachines()
   const lists = useSyncExternalStore(threads.subscribe, threads.snapshot)
+  const unmade = useSyncExternalStore(waiting.subscribe, waiting.snapshot)
   const now = useSlowNow(5000)
   return useMemo(() => {
     const machines = facts.map((machine) =>
       homeMachine(
         machine,
         lists.find(({ key }) => key === machine.key)?.source,
-        threads.of(machine.key)?.heardAt(machine.key) ?? null,
+        threads.readAt(machine.key),
         now,
       ),
     )
-    return homeItems({ machines, lists, now, query, settledShown })
-  }, [facts, lists, now, query, settledShown])
+    return homeItems({
+      machines,
+      lists,
+      waiting: unmade,
+      now,
+      query,
+      settledShown,
+    })
+  }, [facts, lists, unmade, now, query, settledShown])
 }
 
 // The event of a scroll has no system insets. These are the heights of the
@@ -196,6 +207,10 @@ export function Home() {
   const { top } = useSafeAreaInsets()
   const isWaiting = items.some(({ kind }) => kind === "skeleton")
   const [isPlaced, setPlaced] = useState(false)
+  // The splash goes when the rows are on the screen, or for the skeleton.
+  useEffect(() => {
+    if (isWaiting || isPlaced) endSplash()
+  }, [isWaiting, isPlaced])
   const { list, moved, scrolled } = useEnd(isWaiting, isSearch)
   const { isScrolling, scrolls } = useScrolls()
   const shown = useRef(items)
@@ -213,6 +228,14 @@ export function Home() {
       router.push({
         pathname: "/thread/[machine]/[id]",
         params: { machine: machine.runner, id: thread.summary.id },
+      }),
+    [router],
+  )
+  const openWaiting = useCallback(
+    ({ machine, thread }: WaitingItem) =>
+      router.push({
+        pathname: "/thread/[machine]/[id]",
+        params: { machine: machine.runner, id: thread },
       }),
     [router],
   )
@@ -244,6 +267,12 @@ export function Home() {
               <ThreadRow item={item} onOpen={openThread} />
             </Arrive>
           )
+        case "waiting":
+          return (
+            <Arrive itemKey={item.key}>
+              <WaitingRow item={item} onOpen={openWaiting} />
+            </Arrive>
+          )
         case "label":
           return <Label item={item} />
         case "banner":
@@ -261,7 +290,7 @@ export function Home() {
           return null
       }
     },
-    [openMachines, openNew, openThread],
+    [openMachines, openNew, openThread, openWaiting],
   )
 
   return (

@@ -63,7 +63,7 @@ function withLeaving(view: View, next: readonly HomeItem[], of: string): View {
   const gone = view.items.flatMap((item): LeavingItem[] => {
     if (keys.has(item.key) || view.swept.includes(item.key)) return []
     if (item.kind === "leaving") return [item]
-    if (!("thread" in item)) return []
+    if (!("section" in item) || item.kind === "label") return []
     return [{ kind: "leaving", key: item.key, item }]
   })
   const swept = view.swept.filter((key) => keys.has(key))

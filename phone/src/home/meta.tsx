@@ -1,7 +1,5 @@
 // The line over a title: the machine, the repository and the age.
 import {
-  clockTime,
-  repositoryLabel,
   shortAge,
   thinStatusOf,
   type OpenCard,
@@ -17,7 +15,7 @@ import { oklch } from "../ui/oklch"
 import { font, Text } from "../ui/text"
 import { color, radius, space } from "../ui/theme"
 import { useClockValue } from "./clock"
-import { wakeText, type HomeMachine, type ThreadItem } from "./rows"
+import { copyTime, wakeText, type HomeMachine, type ThreadItem } from "./rows"
 import { WorkRing } from "./work-ring"
 
 import type { ReactNode } from "react"
@@ -77,16 +75,16 @@ export const RepoMark = memo(function RepoMark({
 /** The machine and the repository. `start`: a part before them. */
 export function MetaLine({
   machine,
-  thread,
+  label,
   start,
   end,
 }: {
   machine: HomeMachine
-  thread: ListThread
+  /** Its repository, or null with no project. */
+  label: string | null
   start?: ReactNode
   end: ReactNode
 }) {
-  const label = repositoryLabel(thread.summary.place)
   return (
     <View style={styles.line}>
       {start}
@@ -131,7 +129,7 @@ const statusText = (
   }
   // The time counts only while the machine says that the agent works.
   if (machine.isOff && summary.state === "running") {
-    return machine.heardAt === null ? "" : clockTime(new Date(machine.heardAt))
+    return machine.heardAt === null ? "" : copyTime(machine.heardAt, now)
   }
   return thinStatusOf(summary, openCard, now)?.text ?? ""
 }

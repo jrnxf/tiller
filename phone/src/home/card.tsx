@@ -7,6 +7,7 @@ import {
   type OpenApprovalCard,
   type OwnerLabel,
   type PhoneCardKind,
+  repositoryLabel,
 } from "@jrnxf/tiller/chat/client"
 import { approvalFit } from "@shared/notify/approval-fit"
 import { approvalButtons } from "@shared/thread/approval-view"
@@ -194,7 +195,7 @@ export const ThreadCard = memo(function ThreadCard({
           >
             <MetaLine
               machine={machine}
-              thread={thread}
+              label={repositoryLabel(thread.summary.place)}
               start={
                 <>
                   <Icon as={icons[view.kind]} size={14} tone="attn" />
