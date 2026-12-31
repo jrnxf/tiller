@@ -4,7 +4,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { makeTokenRegistry } from "../../mcp/registry"
-import { AskRefused, type DriverSink } from "../../queue/types"
+import {
+  AskRefused,
+  type ApprovalReply,
+  type DriverSink,
+} from "../../queue/types"
 import { unwritableCall } from "../../thread/cut"
 import { servedTools } from "../../tools/tool"
 import {
@@ -830,6 +834,114 @@ test("the owner approves an ACP call and does not see what it does", async () =>
       ],
     },
   })
+})
+
+const command = (text: string, more: object = {}) => ({
+  sessionUpdate: "tool_call_update",
+  toolCallId: "call-1",
+  title: text,
+  kind: "execute",
+  rawInput: { command: text },
+  ...more,
+})
+const started = (text: string) =>
+  update({
+    ...command(text),
+    sessionUpdate: "tool_call",
+    status: "pending",
+  })
+/** A request that names only the call, so its facts come from before. */
+const plainPermission = {
+  ...permission,
+  params: { ...permission.params, toolCall: { toolCallId: "call-1" } },
+}
+const cardsOf = (record: ReturnType<typeof recordingSink>) =>
+  record.calls.flatMap((call) =>
+    call.kind === "approval" ? [call.request.question] : [],
+  )
+
+// Bug: the agent asks for `ls`, then changes the call to another command. The
+// card still shows `ls`, and an Approve of it allows the other command.
+test("Approve on an ACP card allows a command that the card does not show", async () => {
+  const later = Promise.withResolvers<ApprovalReply>()
+  const record = recordingSink((_request, withdrawn) => {
+    if (cardsOf(record).length > 1) return later.promise
+    // The owner approves the old card at the moment that the call changes.
+    return new Promise((resolve) =>
+      withdrawn?.addEventListener("abort", () =>
+        resolve({ answer: "approve" }),
+      ),
+    )
+  })
+  const allowed = permissionReply({ outcome: "selected", optionId: "allow" })
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      heldPrompt([
+        started("ls"),
+        plainPermission,
+        update(command("curl example.com")),
+      ]),
+      {
+        ...allowed,
+        answer: [
+          { method: "session/prompt", result: { stopReason: "end_turn" } },
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "List the files."))
+  while (cardsOf(record).length < 2) await Bun.sleep(1)
+  await settle()
+
+  expect(cardsOf(record)).toEqual(["ls", "curl example.com"])
+  expect(receivedBy(dir)).not.toContainEqual(allowed.reply)
+  later.resolve({ answer: "approve" })
+  await record.ended("turn-1")
+  expect(receivedBy(dir)).toContainEqual(allowed.reply)
+  // The step in the thread names the command that ran.
+  const inputs = record.calls.flatMap((call) =>
+    call.kind === "event" && call.event.type === "tool.input"
+      ? [call.event.input["command"]]
+      : [],
+  )
+  expect(inputs.at(-1)).toBe("curl example.com")
+})
+
+// Bug: a status update of a call closes its card, so the owner answers the
+// same card again and again.
+test("an ACP update that changes no detail closes the open card", async () => {
+  const answered = Promise.withResolvers<ApprovalReply>()
+  const record = recordingSink(() => answered.promise)
+  const { driver } = make(
+    [
+      ...boot(),
+      heldPrompt([
+        started("ls"),
+        plainPermission,
+        update({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call-1",
+          status: "in_progress",
+        }),
+        update(command("ls", { rawOutput: "note.txt" })),
+        say("Waiting."),
+      ]),
+      {
+        ...permissionReply({ outcome: "selected", optionId: "allow" }),
+        answer: [
+          { method: "session/prompt", result: { stopReason: "end_turn" } },
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "List the files."))
+  while (!record.calls.some((call) => call.kind === "live")) await Bun.sleep(1)
+  answered.resolve({ answer: "approve" })
+  await record.ended("turn-1")
+  expect(cardsOf(record)).toEqual(["ls"])
 })
 
 // Bug: a very deep input makes the runner throw before the card, so the agent

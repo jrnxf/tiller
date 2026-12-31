@@ -4,6 +4,8 @@
 //
 // A text or a thought streams as deltas. Its step ends, with the whole text,
 // when the next kind of update comes, or at the end of the turn.
+import { isDeepStrictEqual } from "node:util"
+
 import { writable } from "../../thread/cut"
 
 import type {
@@ -35,15 +37,20 @@ type ModelStep = {
   startedAt: number
 }
 
+/** All that the agent said so far of one call. */
+export type SaidCall = {
+  call: ToolCallUpdate
+  /** The items of its content that the SDK could not read, and dropped. */
+  lost: number
+}
+
 type ToolStep = {
   step: number
   toolUseId: string
   toolName: string
   startedAt: number
   /** The fields of the call so far: an update holds only what changed. */
-  call: ToolCallUpdate
-  /** The items of its content that the SDK could not read, and dropped. */
-  lost: number
+  said: SaidCall
   /** True once the `tool.input` went out. */
   inputSent: boolean
   /** The text of the content of the call so far. */
@@ -247,6 +254,37 @@ function merge(
   return { ...known, ...Object.fromEntries(given) } as ToolCallUpdate
 }
 
+/** What the agent said of a call, with one more message about it. */
+export function saidMore(
+  { call, lost }: SaidCall,
+  next: ToolCall | ToolCallUpdate,
+): SaidCall {
+  return { call: merge(call, next), lost: lostOf(next) ?? lost }
+}
+
+/** The fields of a call that say what it does. The status is none of them. */
+const detailsOf = ({ call, lost }: SaidCall) => [
+  call.title,
+  call.kind,
+  call.name,
+  call.rawInput,
+  call.content,
+  call.locations,
+  lost,
+]
+
+/**
+ * True when both say that the call does the same. An input that is too deep
+ * to compare counts as a change: its card is refused.
+ */
+export function sameCall(one: SaidCall, other: SaidCall): boolean {
+  const details = [detailsOf(one), detailsOf(other)]
+  return (
+    details.every((input) => writable({ input })) &&
+    isDeepStrictEqual(details[0], details[1])
+  )
+}
+
 export function makeAcpMap(options: {
   now: () => number
   /** The number of the first step. Steps count across the turns. */
@@ -318,7 +356,7 @@ export function makeAcpMap(options: {
   // its folder, and fill it in an update. A second `tool.input` would restart the call time of the step.
   function sendInput(tool: ToolStep, force: boolean): MapOut[] {
     if (tool.inputSent) return []
-    const { call } = tool
+    const { call } = tool.said
     const raw = isObject(call.rawInput) ? call.rawInput : {}
     const given =
       (call.kind === "execute"
@@ -353,8 +391,7 @@ export function makeAcpMap(options: {
     const out = flush()
     const known = tools.get(call.toolCallId)
     if (known !== undefined) {
-      known.call = merge(known.call, call)
-      known.lost = lostOf(call) ?? known.lost
+      known.said = saidMore(known.said, call)
       return out
     }
     const { name } = toolView(call)
@@ -364,8 +401,7 @@ export function makeAcpMap(options: {
       toolUseId: call.toolCallId,
       toolName: name,
       startedAt: now(),
-      call: merge({ toolCallId: call.toolCallId }, call),
-      lost: lostOf(call) ?? 0,
+      said: saidMore({ call: { toolCallId: call.toolCallId }, lost: 0 }, call),
       inputSent: false,
       output: "",
       live: "",
@@ -391,7 +427,7 @@ export function makeAcpMap(options: {
     const content = call.content ? contentText(call.content) : ""
     if (content !== "") tool.output = content
     // The result of the call holds the last content.
-    const status = tool.call.status
+    const status = tool.said.call.status
     const ends = status === "completed" || status === "failed"
     const live = ends ? null : liveOf(tool.live, content)
     if (live !== null) {
@@ -409,7 +445,7 @@ export function makeAcpMap(options: {
     }
     if (!ends) return out
     tools.delete(call.toolCallId)
-    const code = exitOf(tool.call)
+    const code = exitOf(tool.said.call)
     const isError = status === "failed" || code !== null
     const output = tool.output || rawText(call.rawOutput)
     out.push(
@@ -478,19 +514,27 @@ export function makeAcpMap(options: {
      * The step and all that the agent said so far of a call that asks for
      * permission, starting it when the agent named it first here.
      */
-    ask(call: ToolCallUpdate): {
-      step: number | null
-      call: ToolCallUpdate
-      lost: number
-      out: MapOut[]
-    } {
+    ask(
+      call: ToolCallUpdate,
+    ): SaidCall & { step: number | null; out: MapOut[] } {
       const out = beginTool(call)
       const tool = tools.get(call.toolCallId)
       if (tool === undefined) {
         return { step: null, call, lost: lostOf(call) ?? 0, out }
       }
       out.push(...sendInput(tool, true))
-      return { step: tool.step, call: tool.call, lost: tool.lost, out }
+      return { step: tool.step, ...tool.said, out }
+    },
+    /**
+     * The new input of a call that changed while it asked for permission, so
+     * its step shows the call that the owner answers. An approval holds the
+     * call, so its time does not restart.
+     */
+    askAgain(id: string): MapOut[] {
+      const tool = tools.get(id)
+      if (tool === undefined) return []
+      tool.inputSent = false
+      return sendInput(tool, true)
     },
     /**
      * A line for the owner, as a tool step that failed: the runner

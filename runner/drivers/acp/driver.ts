@@ -35,7 +35,15 @@ import { endProcessGroup, killGroup } from "../claude/process"
 import { liveOutputSink } from "../live-output"
 import { scrubSecrets } from "../scrub"
 import { approvalAsk } from "./asks"
-import { countContent, makeAcpMap, noTokens, type MapOut } from "./map"
+import {
+  countContent,
+  makeAcpMap,
+  noTokens,
+  sameCall,
+  saidMore,
+  type MapOut,
+  type SaidCall,
+} from "./map"
 
 import type {
   Draft,
@@ -247,6 +255,14 @@ type Proc = {
   stderr: () => string
 }
 
+/** A permission request that waits for the owner. */
+type Asking = {
+  /** The call as the agent describes it now. */
+  now: SaidCall
+  /** Closes the card, which shows the call as it was. */
+  changed: () => void
+}
+
 type Turn = {
   id: string
   options: AcpOptions
@@ -257,6 +273,8 @@ type Turn = {
   prompting: boolean
   /** Each answers one permission request that waits, as a stop does. */
   cancels: Set<() => void>
+  /** The permission requests that wait for the owner. */
+  asking: Set<Asking>
   stopTimer: unknown
   done: ReturnType<typeof Promise.withResolvers<void>>
 }
@@ -371,6 +389,22 @@ function chosen(
   }
   return null
 }
+
+/** True when an answer of the owner lets the call run. */
+function allows(
+  { answer }: ApprovalReply,
+  options: readonly acp.PermissionOption[],
+): boolean {
+  if (typeof answer === "string") return answer === "approve"
+  const kind = options.find((one) => one.optionId === answer.option)?.kind
+  return kind?.startsWith("reject") !== true
+}
+
+/**
+ * The most cards of one permission request. An agent that changes the call
+ * again and again would else fill the thread with cards.
+ */
+const CARDS_MAX = 5
 
 /** Why an answer of the owner names no option of the agent. */
 function unmatched(reply: ApprovalReply) {
@@ -598,7 +632,61 @@ export function makeAcpDriver(
     // the updates of a prompt belong to a turn.
     const turn = turnOn(p)
     if (turn === null || !turn.prompting) return
+    if (
+      update.sessionUpdate === "tool_call" ||
+      update.sessionUpdate === "tool_call_update"
+    ) {
+      follow(turn, update)
+    }
     emit(turn, map.update(update))
+  }
+
+  // A message about a call whose card is open. The card goes when the call is
+  // no longer the one that it shows: Approve must allow only what it showed.
+  function follow(turn: Turn, call: acp.ToolCall | acp.ToolCallUpdate) {
+    for (const asking of turn.asking) {
+      if (asking.now.call.toolCallId !== call.toolCallId) continue
+      const next = saidMore(asking.now, call)
+      if (sameCall(asking.now, next)) continue
+      asking.now = next
+      asking.changed()
+    }
+  }
+
+  /**
+   * The answer of the owner to the call as it is at the answer. A call that
+   * changed meanwhile gets a new card, also after an Approve of the old one.
+   */
+  async function answerOf(
+    turn: Turn,
+    step: number | null,
+    asking: Asking,
+    options: acp.PermissionOption[],
+    stopped: Promise<null>,
+  ): Promise<ApprovalReply | null> {
+    for (let cards = 1; cards <= CARDS_MAX; cards += 1) {
+      const shown = asking.now
+      const stale = new AbortController()
+      const changed = Promise.withResolvers<"changed">()
+      asking.changed = () => {
+        changed.resolve("changed")
+        stale.abort()
+      }
+      const ask = approvalAsk(agent.name, { step, ...shown }, options)
+      const answer = sink.approval(turn.id, ask, stale.signal)
+      const reply = await Promise.race([answer, changed.promise, stopped])
+      // The host rejects the card that closes.
+      answer.catch(() => undefined)
+      if (reply === null || turn.stopped || turn.finished) return null
+      if (reply !== "changed") {
+        // A deny of the old card still denies the call.
+        if (asking.now === shown || !allows(reply, options)) return reply
+      }
+      emit(turn, map.askAgain(shown.call.toolCallId))
+    }
+    throw new AskRefused(
+      `The runner denied this call: it changed ${CARDS_MAX} times while it waited for an answer.`,
+    )
   }
 
   async function onPermission(
@@ -610,18 +698,23 @@ export function makeAcpDriver(
       return cancelled
     }
     const call = params.toolCall
-    const { out, ...asked } = map.ask(call)
+    follow(turn, call)
+    const { out, step, ...now } = map.ask(call)
     emit(turn, out)
+    const asking: Asking = { now, changed: () => undefined }
+    turn.asking.add(asking)
     const stop = Promise.withResolvers<null>()
     const cancelAsk = () => stop.resolve(null)
     turn.cancels.add(cancelAsk)
     try {
-      const ask = approvalAsk(agent.name, asked, params.options)
-      const reply = await Promise.race([
-        sink.approval(turn.id, ask),
+      const reply = await answerOf(
+        turn,
+        step,
+        asking,
+        params.options,
         stop.promise,
-      ])
-      if (reply === null || turn.stopped || turn.finished) return cancelled
+      )
+      if (reply === null) return cancelled
       const optionId = chosen(reply, params.options)
       if (optionId === null) {
         log(
@@ -656,6 +749,7 @@ export function makeAcpDriver(
       return cancelled
     } finally {
       turn.cancels.delete(cancelAsk)
+      turn.asking.delete(asking)
     }
   }
 
@@ -1116,6 +1210,7 @@ export function makeAcpDriver(
       proc: null,
       prompting: false,
       cancels: new Set(),
+      asking: new Set(),
       stopTimer: null,
       done: Promise.withResolvers<void>(),
     }
