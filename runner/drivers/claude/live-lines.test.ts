@@ -80,7 +80,7 @@ async function running(taskOutput: Play["taskOutput"], held = play) {
     },
   })
   await driver.start("turn-1", { id: "d1", text: "Run the commands." })
-  await fake.held()
+  if (held.holdAt !== undefined) await fake.held()
   await settle()
   return {
     driver,
@@ -219,6 +219,33 @@ test("a second task of a call does not block the other commands", async () => {
   expect(turn.shown()).toEqual({ [childCall]: "again\n", [ownCall]: "own\n" })
   turn.fake.release()
   await turn.record.ended("turn-1")
+})
+
+// Bug: the row of the page names a command that waits. Claude Code can begin
+// the call of a subagent before the message with its input comes.
+test("each call tells its begin once, after its input", async () => {
+  const hook = (toolUseID: string, at: number) => ({
+    at,
+    toolName: "Bash",
+    toolUseID,
+    permissionMode: "default",
+  })
+  const turn = await running(undefined, {
+    messages: recorded,
+    hooks: [hook(childCall, childAsks - 1), hook(ownCall, ownStarts)],
+  })
+  await turn.record.ended("turn-1")
+  const told = turn.record
+    .eventsOf("turn-1")
+    .filter((e) => e.type === "tool.input" || e.type === "tool.start")
+    .filter((e) => e.toolUseId === childCall || e.toolUseId === ownCall)
+    .map((e) => [e.type, e.toolUseId])
+  expect(told).toEqual([
+    ["tool.input", childCall],
+    ["tool.start", childCall],
+    ["tool.input", ownCall],
+    ["tool.start", ownCall],
+  ])
 })
 
 // Bug: the questions go on after the command, for as long as its turn does.

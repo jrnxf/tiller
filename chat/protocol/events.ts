@@ -122,6 +122,16 @@ export type ToolInputEvent = {
   input: JsonObject
 }
 
+/**
+ * The agent began a call, which can wait after its input: Claude Code runs the
+ * commands of one message in turn. Only the Claude driver writes it.
+ */
+export type ToolStartEvent = {
+  type: "tool.start"
+  step: number
+  toolUseId: string
+}
+
 export type ToolResultEvent = {
   type: "tool.result"
   /** Null when the mapper does not know the call, as after a lost state. */
@@ -693,6 +703,7 @@ export type StoredEventBody =
   | StepStartEvent
   | StepEndEvent
   | ToolInputEvent
+  | ToolStartEvent
   | ToolResultEvent
   | ApprovalRequestEvent
   | ApprovalEvent

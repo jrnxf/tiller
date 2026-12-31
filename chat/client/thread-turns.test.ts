@@ -368,6 +368,41 @@ describe("threadTurns", () => {
     expect(second).toBeGreaterThan(clear?.place ?? 0)
   })
 
+  test("the live row shows the command that runs, not the one that waits", () => {
+    // Bug: Claude Code runs the commands of one message in turn, and the row
+    // named the last one, which had not started, with the time of its wait.
+    const starts = (step: number, at: number): Line => ({
+      turn: "a",
+      at,
+      body: { type: "tool.start", step, toolUseId: `tool-${step}` },
+    })
+    const [open, ends] = [
+      bash("a", 1, "bun run build", 2 * s),
+      bash("a", 1, "bun run build", 2 * s, 20 * s).slice(2),
+    ]
+    const both: Line[] = [
+      { turn: "a", at: 0, body: message("Build and test it.") },
+      { turn: "a", at: 0, body: runStart() },
+      ...open,
+      ...bash("a", 2, "bun test", 2 * s),
+      starts(1, 2 * s),
+    ]
+    const row = (lines: Line[], now: number) =>
+      threadTurns({ log: play(lines), now, clock })[0]?.liveStep
+    expect(row(both, 12 * s)).toMatchObject({
+      argument: "bun run build",
+      ms: 10 * s,
+    })
+    expect(row([...both, ...ends, starts(2, 20 * s)], 25 * s)).toMatchObject({
+      argument: "bun test",
+      ms: 5 * s,
+    })
+    // Two that run at once: the newest.
+    expect(row([...both, starts(2, 3 * s)], 12 * s)).toMatchObject({
+      argument: "bun test",
+    })
+  })
+
   test("the live row says Thinking only while a thinking step streams", () => {
     // The owner's bug: "Thinking" showed from Send and in each gap, then
     // went away when a word or a call came, so it showed only to go away.

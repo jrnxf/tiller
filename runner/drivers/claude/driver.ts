@@ -322,6 +322,10 @@ type Turn = {
   readTimer: ReturnType<typeof setTimeout> | undefined
   /** The step of each tool call, for the step of an approval. */
   steps: Map<string, number>
+  /** The calls that Claude Code began before their input came. */
+  began: Set<string>
+  /** The calls with their input that Claude Code did not begin yet. */
+  asked: Set<string>
   /** A mapper of its own, made when its query takes its message. */
   mapper: Mapper | null
   /** The last result of the turn. */
@@ -1018,6 +1022,30 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       return {}
     }
 
+  /**
+   * Tells when Claude Code begins a call. The commands of one message run in
+   * turn, and only this hook says which one runs. The call of a subagent can
+   * begin before the message with its input comes.
+   */
+  const beginHook =
+    (q: Live): HookCallback =>
+    async (input) => {
+      if (input.hook_event_name !== "PreToolUse" || q.turn === null) return {}
+      const { turn } = q
+      const call = input.tool_use_id
+      if (turn.asked.has(call)) began(turn, call)
+      else turn.began.add(call)
+      return {}
+    }
+
+  function began(turn: Turn, call: string) {
+    turn.asked.delete(call)
+    turn.began.delete(call)
+    const step = turn.steps.get(call)
+    if (step === undefined || turn.stopped || turn.finished) return
+    sink.event(turn.id, { type: "tool.start", step, toolUseId: call })
+  }
+
   /** Keeps the folder and the mode of a Bash call: an ask names neither. */
   const placeHook: HookCallback = async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {}
@@ -1291,6 +1319,10 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       turn.steps.set(body.toolUseId, body.step)
     }
     sink.event(turn.id, body)
+    if (body.type === "tool.input") {
+      turn.asked.add(body.toolUseId)
+      if (turn.began.has(body.toolUseId)) began(turn, body.toolUseId)
+    }
   }
 
   // The last events of the turn, and the step count of the session.
@@ -2176,6 +2208,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       canUseTool: canUseTool(q),
       hooks: {
         PreToolUse: [
+          { hooks: [beginHook(q)] },
           { matcher: TOOL_MATCHER, hooks: [modeHook(q)] },
           { matcher: RUN_MATCHER, hooks: [runHook(q)] },
           { matcher: "^Bash$", hooks: [placeHook] },
@@ -2466,6 +2499,8 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       grace: undefined,
       readTimer: undefined,
       steps: new Map(),
+      began: new Set(),
+      asked: new Set(),
       mapper: null,
       result: null,
       final: false,
