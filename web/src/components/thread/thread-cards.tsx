@@ -26,7 +26,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
-import { useApprovalKeys, type Subject } from "./approval-keys"
+import { useAllowDelay, useApprovalKeys, type Subject } from "./approval-keys"
 import { ChildMark } from "./child-mark"
 import { QuestionCardView, type QuestionAnswer } from "./question-card"
 import { useThreadActions } from "./thread-actions"
@@ -216,21 +216,23 @@ type SubjectPlace =
   | "head"
 
 // The rows of the runner about the ask itself: why it comes, how long a
-// grant lasts, and what the card cut.
-const ASIDES = new Set(["Why", "Session", "Cut"])
+// grant lasts, what the card cut or does not show, the name of the tool, and
+// the whole text of a long title or answer ("Option 2"). An agent can make
+// these long, and what the call does comes after them.
+const ASIDES = /^(?:Why|Session|Cut|Not shown|Tool|Title|Option \d+)$/
 
 /**
  * What must be in view for ⌘↵. The command has rows above it that the agent
  * can make long (the network hosts), so it goes before the first row.
  */
-function subjectOf(card: OpenApprovalCard): SubjectPlace {
+export function subjectOf(card: OpenApprovalCard): SubjectPlace {
   const fields = card.fields ?? []
   const command = fields.findIndex(
     (field) => field.raw !== true && field.label === "Command",
   )
   if (command !== -1) return command
   const first = fields.findIndex(
-    (field) => field.raw === true || !ASIDES.has(field.label),
+    (field) => field.raw === true || !ASIDES.test(field.label),
   )
   if (first !== -1) return first
   if ((card.pullRequest ?? null) !== null) return "pull request"
@@ -337,6 +339,9 @@ function ApprovalFacts({
 const touchArea =
   "relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:top-1/2 pointer-coarse:after:h-[calc(100%+2px)] pointer-coarse:after:min-h-11 pointer-coarse:after:-translate-y-1/2"
 
+/** The card and its content: an approval can come again with another command. */
+const markOf = (card: OpenApprovalCard) => `${card.id} ${card.seq}`
+
 /** One answer of a card: its key, its label, and if it leads. */
 type AnswerButton = {
   key: string
@@ -344,6 +349,8 @@ type AnswerButton = {
   /** The label in pieces, with each hidden character apart. */
   labelParts?: readonly TextPart[]
   answer: ApprovalAnswer
+  /** It lets the call run, so it waits for `ALLOW_DELAY_MS`. */
+  allows: boolean
   primary: boolean
   /** The key that presses it. A lasting grant has none. */
   shortcut?: "approve" | "deny"
@@ -361,6 +368,7 @@ export function approvalButtons(card: OpenApprovalCard): AnswerButton[] {
         key: "approve",
         label: "Approve",
         answer: "approve",
+        allows: true,
         primary: true,
         shortcut: "approve",
       },
@@ -368,6 +376,7 @@ export function approvalButtons(card: OpenApprovalCard): AnswerButton[] {
         key: "deny",
         label: "Deny",
         answer: "deny",
+        allows: false,
         primary: false,
         shortcut: "deny",
       },
@@ -383,6 +392,7 @@ export function approvalButtons(card: OpenApprovalCard): AnswerButton[] {
       label: option.label,
       ...(labelParts === undefined ? {} : { labelParts }),
       answer: { option: option.id },
+      allows: option.kind !== "reject_once" && option.kind !== "reject_always",
       primary: option === lead,
       ...(option === lead ? { shortcut: "approve" as const } : {}),
       ...(option === no ? { shortcut: "deny" as const } : {}),
@@ -551,9 +561,10 @@ export function ApprovalCardView({
     ref: subjectRef,
     starts: place === "effect" ? EFFECT_START : TEXT_START,
   }
+  const mark = markOf(card)
+  const allowed = useAllowDelay(mark)
   const live = useApprovalKeys({
-    // The same approval can come again with another command.
-    mark: `${card.id} ${card.seq}`,
+    mark,
     on: !phone,
     composer: useThreadActions()?.field,
     card: cardRef,
@@ -592,7 +603,8 @@ export function ApprovalCardView({
                     ref: button.shortcut === "approve" ? approveRef : denyRef,
                     "aria-keyshortcuts": keyAria(keyRow(button.shortcut).chord),
                   })}
-              onClick={() => {
+              onClick={(event) => {
+                if (button.allows && !allowed(event)) return
                 const text = note.trim()
                 onAnswer(button.key, button.answer, text === "" ? null : text)
               }}
@@ -781,6 +793,7 @@ function PlanCardView({
   error: string | null
 }) {
   const [picked, setPicked] = React.useState<string | null>(null)
+  const allowed = useAllowDelay(markOf(card))
   const busy = pending !== null
   const build =
     plan.builds.find((option) => option.id === picked) ?? plan.builds[0]
@@ -800,7 +813,9 @@ function PlanCardView({
             size="xs"
             className={touchArea}
             disabled={busy}
-            onClick={() => answer(build)}
+            onClick={(event) => {
+              if (allowed(event)) answer(build)
+            }}
           >
             {pending === build.id && (
               <Spinner aria-label="Sending" className="size-3.5" />

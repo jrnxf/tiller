@@ -147,8 +147,10 @@ export type SinkCall =
  * never settles, as an owner who does not answer.
  */
 export function recordingSink(
-  answer: (request: ApprovalAsk) => Promise<ApprovalReply> = () =>
-    Promise.resolve({ answer: "approve" }),
+  answer: (
+    request: ApprovalAsk,
+    withdrawn?: AbortSignal,
+  ) => Promise<ApprovalReply> = () => Promise.resolve({ answer: "approve" }),
   reply: (request: QuestionAsk) => Promise<QuestionAnswer> = () =>
     Promise.resolve("skip"),
   begin: (turn: string) => Promise<boolean> = () => Promise.resolve(true),
@@ -164,11 +166,11 @@ export function recordingSink(
       for (const resolve of waiters.get(turn) ?? []) resolve(outcome)
       waiters.delete(turn)
     },
-    approval(turn, request): Promise<ApprovalReply> {
+    approval(turn, request, withdrawn): Promise<ApprovalReply> {
       calls.push({ kind: "approval", turn, request })
       for (const resolve of askWaiters) resolve()
       askWaiters = []
-      return answer(request)
+      return answer(request, withdrawn)
     },
     question(turn, request): Promise<QuestionAnswer> {
       calls.push({ kind: "question", turn, request })

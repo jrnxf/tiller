@@ -20,6 +20,7 @@ import type {
   ApprovalPullRequest,
   ApprovalRequestEvent,
   ApprovalState,
+  ApprovalRefusedEvent,
   ApprovalUpdateEvent,
   AttachmentRef,
   BackgroundAgentsEvent,
@@ -521,6 +522,12 @@ export const approvalUpdateEventSchema = z.looseObject({
   option: z.string().nullable().optional(),
 })
 
+export const approvalRefusedEventSchema = z.looseObject({
+  type: z.literal("approval.refused"),
+  title: z.string(),
+  reason: z.string(),
+})
+
 // Version 2 also accepts questions with no choices (more drivers, 5.12).
 export const questionOptionSchema = z.looseObject({
   label: z.string(),
@@ -663,6 +670,7 @@ export const storedEventSchemas = {
   "approval.request": approvalRequestEventSchema,
   approval: approvalEventSchema,
   "approval.update": approvalUpdateEventSchema,
+  "approval.refused": approvalRefusedEventSchema,
   question: questionEventSchema,
   "question.update": questionUpdateEventSchema,
   "step.usage": stepUsageEventSchema,
@@ -697,6 +705,7 @@ export const storedEventBodySchema = z.union([
   approvalRequestEventSchema,
   approvalEventSchema,
   approvalUpdateEventSchema,
+  approvalRefusedEventSchema,
   questionEventSchema,
   questionUpdateEventSchema,
   stepUsageEventSchema,
@@ -1466,6 +1475,7 @@ export type SchemaProofs = [
   Expect<Proof<ApprovalParts, typeof approvalPartsSchema>>,
   Expect<Proof<ApprovalEvent, typeof approvalEventSchema>>,
   Expect<Proof<ApprovalUpdateEvent, typeof approvalUpdateEventSchema>>,
+  Expect<Proof<ApprovalRefusedEvent, typeof approvalRefusedEventSchema>>,
   Expect<Proof<QuestionOption, typeof questionOptionSchema>>,
   Expect<Proof<QuestionItem, typeof questionItemSchema>>,
   Expect<Proof<QuestionReply, typeof questionReplySchema>>,
