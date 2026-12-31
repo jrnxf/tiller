@@ -70,8 +70,8 @@ export type Children = {
   /** The owner deleted a thread: the turn of each child that runs stops. */
   deleted(parent: string): void
   /**
-   * Sends each notice that a crash lost: the last child turn that ended
-   * before this start of the runner, with no receipt of its notice in the
+   * Sends each notice that a crash lost: the last child turn that ended, or
+   * that a stop cut, before this start of the runner, with no receipt of its notice in the
    * parent, and no stored result of a wait of the parent that gave its end.
    * `startSeqs` holds the last seq of each log at the start, so the log
    * order, not the clock, says which turn ended before it. A stored wait
@@ -309,9 +309,15 @@ export function makeChildren(deps: ChildDeps): Children {
         // Only the last turn before this start: a crash loses at most the
         // notice of the turn that ended last.
         const before = startSeqs.get(child.id) ?? 0
+        // A crash can come between a cancel and its result. The start then
+        // wrote the result, and that turn ended before it all the same.
+        const cancelled = new Set<string | undefined>()
         let last: Entry | undefined
         for (const entry of deps.log(child.id) ?? []) {
-          if (entry.event.type === "result" && entry.seq <= before) {
+          const early = entry.seq <= before
+          const { type } = entry.event
+          if (type === "run.cancel" && early) cancelled.add(entry.turn)
+          if (type === "result" && (early || cancelled.has(entry.turn))) {
             last = entry
           }
         }

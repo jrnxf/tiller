@@ -1193,6 +1193,66 @@ describe("a wait for a thread with a queued message", () => {
       expect(notices(child)).toBe(1)
   })
 
+  // Bug: the runner died between a cut and the result of the cut turn. The
+  // start wrote that result, and no notice went for it, so a child that then
+  // started no turn left its parent waiting for ever.
+  test("a crash right after a stop of a child leaves the parent with no notice", async () => {
+    const clock = { t: 1_767_225_600_000 }
+    const a = setup({ clock })
+    const parent = await ownerThread(a, "default")
+    const send = (s: Setup, command: Record<string, unknown>) =>
+      s.runner.command({ id: crypto.randomUUID(), ...command } as Command)
+    // The agent of each child never gives the result of its cut turn.
+    const cut = async (child: string, now: boolean) => {
+      const driver = a.drivers.get(child)
+      if (driver === undefined) throw new Error("No driver")
+      driver.stop = () => Promise.resolve()
+      const draft = { id: crypto.randomUUID(), text: "Now." }
+      const sent = await send(a, {
+        thread: child,
+        ...(now
+          ? { type: "message.send", draft, how: "interrupt" }
+          : { type: "turn.cancel", turn: a.runner.caller(child)?.turn }),
+      })
+      expect(sent.state).toBe("accepted")
+    }
+    const goes = await startChild(a, parent)
+    const stopped = await startChild(a, parent)
+    const removed = await startChild(a, parent)
+    const fails = await startChild(a, parent)
+    const children = [goes, stopped, removed, fails]
+    await cut(goes, true)
+    await cut(stopped, false)
+    a.runner.changeSettings({ paused: true })
+    await cut(removed, true)
+    await cut(fails, true)
+    const counts = (s: Setup) =>
+      children.map((child) => noticesOf(s, parent, child).length)
+    expect(counts(a)).toEqual([0, 0, 0, 0])
+
+    const b = setup({ folder: killCopy(a.folder), clock, resume: false })
+    await b.runner.recovered
+    // The held messages can still start.
+    expect(counts(b)).toEqual([0, 1, 0, 0])
+    const queued = b.runner.state(removed)?.queued[0]?.id
+    await send(b, { thread: removed, type: "queue.remove", queued })
+    await waitFor(() => counts(b)[2] === 1, "the notice after the remove")
+    const driver = b.drivers.get(fails)
+    if (driver === undefined) throw new Error("No driver")
+    driver.start = () => Promise.reject(new Error("It is gone."))
+    b.runner.changeSettings({ paused: false })
+    await waitFor(() => counts(b)[3] === 1, "the notice after the start")
+    for (const child of [stopped, removed, fails]) {
+      expect(noticesOf(b, parent, child)[0]).toContain("was stopped: ")
+    }
+
+    // A second crash: each notice has its receipt, so none goes again.
+    const c = setup({ folder: killCopy(b.folder), clock, resume: false })
+    await c.runner.recovered
+    await c.runner.ready
+    expect(counts(c)).toEqual([0, 1, 1, 1])
+  })
+
   // Bug: a failed step opens the thread again with a new host, which lost
   // the mark of a failed start and started no queued message, so a wait for
   // the child held to its time limit (follow-up of PR 699). The new host
