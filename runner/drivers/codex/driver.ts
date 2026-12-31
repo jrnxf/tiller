@@ -83,6 +83,8 @@ import type { ThreadSettings } from "../../thread/host"
 const defaultIdleMs = 120_000
 const defaultStopGraceMs = 5_000
 const defaultStartupMs = 60_000
+const ENDED_EARLIER_LINE =
+  "Codex did not stop the turn, so the runner ended Codex. What an earlier turn left running in the background ended too."
 /** The time between two looks at the sub-agents that a stop interrupted. */
 const lookMs = 20
 
@@ -706,12 +708,22 @@ export function makeCodexDriver(
     await p.rpc.close()
   }
 
+  // Ends Codex because it did not stop the turn. All that it runs ends with
+  // it, so the owner reads that the work of an earlier turn ended too.
+  async function endCodex(p: Proc, turn: Turn | null) {
+    const own = turn?.codexTurn ?? null
+    if (own !== null && p.work.runs(p.work.of(own))) {
+      notice(turn, "stop", ENDED_EARLIER_LINE)
+    }
+    await kill(p)
+  }
+
   // A turn that does not end in time ends with its process.
   function limitEnd(turn: Turn) {
     timers.clear(turn.stopTimer)
     turn.stopTimer = timers.set(() => {
       const p = turn.proc ?? proc
-      if (!turn.finished && p !== null) void kill(p)
+      if (!turn.finished && p !== null) void endCodex(p, turn)
     }, stopGraceMs)
   }
 
@@ -741,7 +753,7 @@ export function makeCodexDriver(
       // turn resumes the thread in a new process.
       if (p.gone) return
       log(`runner: ended Codex to stop its commands (${messageOf(error)})`)
-      await kill(p)
+      await endCodex(p, turnOn(p))
     } finally {
       work.ending = false
     }
@@ -789,7 +801,7 @@ export function makeCodexDriver(
     await endWork(p, work, () => p.gone || Date.now() > end)
     if (p.gone || isIdle(work)) return
     log("runner: ended Codex to stop a sub-agent of a stopped turn")
-    await kill(p)
+    await endCodex(p, turnOn(p))
   }
 
   // The id comes only from the answer of `turn/start` or a `turn/started`
