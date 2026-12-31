@@ -33,15 +33,15 @@ This spec changes item 6 of decision [0013](../../decisions/0013-product-scope.m
 
 The connection part can come back when people ask for it. Its design stays here as a record: sections 4, 5.2 to 5.7 and 6, and the tasks 3, 5, 6 and 7. The alerts part does not depend on it.
 
-**The price of alerts only, for the publisher**, a month, above the 5 USD of the paid plan. It is calculated from the prices of 2.3, with 1ms of CPU a push. The use is assumed: 120 pushes a day for each person, or 600 on a heavy day.
+**The price of alerts only, for the publisher**, a month, above the 5 USD of the paid plan. It is calculated from the prices of 2.3 and the measured cost of one push (6.5): one Worker request, one object request, 1.2ms of CPU and 0.02 rows written. One million pushes cost about 0.52 USD. The use is assumed: 120 pushes a day for each person, or 600 on a heavy day.
 
 | People | Normal | Heavy |
 | --- | --- | --- |
 | 1,000 | under 1 USD | about 5 USD |
 | 10,000 | about 13 USD | about 81 USD |
-| 100,000 | about 165 USD | about 842 USD |
+| 100,000 | about 167 USD | about 849 USD |
 
-This holds only if a push writes no row to storage. One row for each push adds up to 1,750 USD in the last line. Alerts are free, with a daily limit for each machine. Look at a payment near 1,000 people.
+This holds because most pushes write no row to storage. One row for each push would add up to 1,750 USD in the last line. Alerts are free, with a daily limit for each machine. Look at a payment near 1,000 people.
 
 ## 1. Objective
 
@@ -294,9 +294,9 @@ runner ──POST /m/<machine>/push: token slot, sealed alert──▶ relay ─
 - The runner registers each push token at the relay, signed with its signing key. The relay keeps at most 16 for a machine.
 - A send is a plain request to the Worker, not a frame on the socket. The object answers the token and the limit in one short call. The Worker then waits for Apple. So the wait costs no object duration.
 - The payload is the one of PR 1270: the box, the id of the send and fixed words. The relay adds the topic and the provider token.
-- A 410 or `BadDeviceToken` of Apple removes the token. Three of them in a day stop the pushes of that machine for the day.
+- A 410 or `BadDeviceToken` of Apple removes the token. Three tokens in a day that Apple never knew stop the pushes of that machine for the day. A 410 does not count, because each Live Activity ends with one.
 - The Live Activity and the widget use the same route. Their counts stay readable for Apple, and now for the relay too.
-- A relay that is down gives no alert. The runner keeps an alert for 60s and then drops it, as an old alert is worse than none.
+- When the relay is down, the runner tries again after 5s, 30s, 2m and 10m, as it does for Apple.
 
 ### 5.9 Abuse with no account
 
@@ -323,7 +323,7 @@ Money is not the main risk. The risks are a use as a free tunnel for other data,
 | Phone sockets of a machine at one time | 8 | More than a person has |
 | A frame | 128 KiB | Twice a data frame |
 | Pushes of a machine | 60 a minute, 2,000 a day | A heavy day has 600 |
-| New machines from one IP address | 10 an hour | The rate limit binding. Not exact |
+| New machines from one network | About 5 a minute | The rate limit binding has no period longer than a minute. Not exact |
 | Sockets from one IP address | 60 a minute | The same |
 | A machine with no runner for 90 days | Removed | So old tokens do not stay |
 
@@ -428,17 +428,33 @@ Both directions count, because each frame comes in at the object.
 | 61s idle with two streams, with the keepalive of the door | 2 to 15 | 80 to 516 |
 | 30s with no phone, the runner socket open | 0 | 0 |
 
-### 6.5 What needs a real deploy
+### 6.5 The alerts part on a real deploy
+
+Measured on 2026-12-31 on a test address, from one Mac on a home network, with a fake Apple as a second Worker.
+
+| Case | Pushes | Failed | Median | p95 | Slowest |
+| --- | --- | --- | --- | --- | --- |
+| Busy machine | 440 | 0 | 39ms | 46ms to 64ms | 189ms |
+| One push each 20s | 40 | 0 | 45ms | 120ms | 140ms |
+| During a deploy (older code) | 85 | 0 | 69ms | not kept | 467ms |
+
+- The first request of a new machine took 287ms to 421ms.
+- A push uses 1.2ms of Worker CPU at the median, reads 1 row and writes 0.02 rows.
+- The Worker reached the sandbox host of Apple, which answered `403 MissingProviderToken`, as it must with no key. No push with a real key went out.
+
+**What still needs a real deploy.** Only the lines about Apple apply to the alerts part:
 
 - The delay through the Cloudflare network, also with the phone far from the Mac. The object lives near the one that made it.
 - The wake of an object that hibernates, and that it does hibernate with open sockets.
 - The billed duration for each frame. Section 7 assumes 1ms.
 - The speed of a file on a real uplink, and the memory of one object.
-- A push from a Worker to Apple, and the rule of Apple for a new token with many copies of a Worker.
+- A push with a real key from a Worker to Apple, and the rule of Apple for a new token with many copies of a Worker.
 - What a deploy of new code does to open sockets.
 - A phone on a mobile network, and a change from Wi-Fi to mobile.
 
 ## 7. Price
+
+This section is the price of the two parts together, before the connection part was dropped. The price of alerts only is on the two-minute page.
 
 No data exists on how much a person uses the phone. So two days are assumptions, and the frame counts in them are measured.
 
