@@ -39,14 +39,23 @@ export type AskedCall = Pick<
   ApprovalEvent,
   "toolName" | "effect" | "options" | "pullRequest"
 > &
-  Partial<Pick<ApprovalEvent, "calls" | "fields" | "input">>
+  Partial<Pick<ApprovalEvent, "calls" | "fields" | "grant" | "input">>
 
 /** The thread that asks. */
 export type AskingThread = Pick<ThreadSummary, "place" | "provider">
 
 /** The command alone, or null when it is not the whole of the request. */
 function wholeCommand(
-  { calls, effect, fields, input, options, pullRequest, toolName }: AskedCall,
+  {
+    calls,
+    effect,
+    fields,
+    grant,
+    input,
+    options,
+    pullRequest,
+    toolName,
+  }: AskedCall,
   { place, provider }: AskingThread,
 ): string | null {
   const command = input?.command
@@ -60,6 +69,8 @@ function wholeCommand(
     // One answer for more than one call, or for a pull request.
     calls !== 1 ||
     (pullRequest ?? null) !== null ||
+    // The call runs in another folder than the one of the thread.
+    grant?.folder !== undefined ||
     // An approve also picks the mode that comes next.
     options?.some((option) => option.mode !== undefined) === true
   ) {
