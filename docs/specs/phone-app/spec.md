@@ -158,9 +158,21 @@ phone: Approve --(approval.answer over HTTPS)--> runner
 ### 5.6 The Live Activity and the widget
 
 - The counts are "3 working · 1 needs you". A tap opens the thread that needs the owner, else Home.
-- The runner starts the activity when a thread works, updates it at a change of a count, and ends it when both counts are 0.
-- **Several machines.** No hub exists, so no runner knows the counts of another. Each machine that works has its own activity. The widget asks each machine and shows the sum.
-- A new count goes out with priority 5. A thread that begins to need the owner goes out with priority 10.
+- The runner starts the activity when a thread works for 10s, updates it at a change of a count, and ends it when both counts are 0 for 5m. A thread that only needs the owner starts none. These times are guesses, with no measurement.
+- In those 5m the counts of 0 go out as an update, and the phone shows "Nothing works". A next turn then updates the same activity. An end after each turn would make each turn a new start, and Apple limits the starts (it gives no number).
+- The counts come from `phoneCountsOf` in `chat/client/threads/phone-counts.ts`: the sections of Home.
+- **The tokens.** The app sends the token that starts an activity, and then the token of each activity. The attributes hold the id of the runner and of the activity. The end removes the token of the activity. An answer 410 or `BadDeviceToken` removes only the token that it is about.
+- **One activity.** The answer of `/v1/push` names the open activity of this runner. The app ends each other one of the same runner.
+- Apple keeps a start for a phone with no connection as long as the activity can live, because no second start follows. It keeps a count for 15m.
+- The same counts go out again each 5m. After 15m with no push, iOS marks the activity as stale.
+- Apple ends an activity after 8h. The runner ends it 10m before, and starts a new one if a thread still works.
+- The Alerts switch of a machine off, or a removed phone, ends the activity.
+- **The phone access off** ends each activity and starts none. The door closes at once, and the ends go out after it, with the normal retries. On again, one starts for the work that runs.
+- **The push key removed** ends each activity first, because no end can go out with no key. The removal waits 3s at the most, so a dead Apple does not hold it.
+- When the owner swipes the activity away, no new one starts until both counts were 0 for 5m, or the 8h passed.
+- The exact payloads are in `shared/notify/live-push.fixture.json`. The Swift code decodes the same file.
+- **Several machines.** No hub exists, so no runner knows the counts of another. Each machine that works has its own activity. The widget asks each machine with `GET /v1/counts` and shows the sum. The answer has the form of the content state, so Swift decodes both with one type.
+- A new count goes out with priority 5. A thread that begins to need the owner goes out with priority 10, and so do the start and the end. The changes inside 15s go out as one.
 
 ### 5.7 The version
 

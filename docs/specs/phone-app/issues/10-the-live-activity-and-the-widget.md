@@ -1,6 +1,6 @@
 # The Live Activity and the widget
 
-Status: open.
+Status: the runner side is built (`runner/push/live.ts`). The Swift views, the tokens of the app and the widget are open.
 
 Wave 9. Spec: [the native phone app](../spec.md).
 

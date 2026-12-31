@@ -1,0 +1,40 @@
+{
+  "start": {
+    "aps": {
+      "timestamp": 1798700000,
+      "event": "start",
+      "content-state": { "needsYou": 0, "working": 1, "at": 1798700000 },
+      "stale-date": 1798700900,
+      "relevance-score": 50,
+      "attributes-type": "MachineActivityAttributes",
+      "attributes": {
+        "runner": "0b0f4f6e-3d0c-4d0a-9a53-3f0b8a1c2d4e",
+        "activity": "c1a7a1de-54a5-4c57-9d0b-6f1b7e1f3a22"
+      },
+      "input-push-token": 1,
+      "alert": { "title": "tiller", "body": "A thread is working" }
+    }
+  },
+  "update": {
+    "aps": {
+      "timestamp": 1798700060,
+      "event": "update",
+      "content-state": {
+        "needsYou": 1,
+        "working": 3,
+        "thread": "7d1f0a52-6f4f-4a55-8f0e-5d5c1b9f2a10",
+        "at": 1798700060
+      },
+      "stale-date": 1798700960,
+      "relevance-score": 100
+    }
+  },
+  "end": {
+    "aps": {
+      "timestamp": 1798703600,
+      "event": "end",
+      "content-state": { "needsYou": 0, "working": 0, "at": 1798703600 },
+      "dismissal-date": 1798703599
+    }
+  }
+}

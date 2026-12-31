@@ -2,6 +2,8 @@
 // device that its credential proved, so a device reaches only its own row.
 import {
   applePushSubscribeSchema,
+  liveStartSchema,
+  liveTokenSchema,
   pushPatchSchema,
   pushReportSchema,
   pushSubscribeSchema,
@@ -32,6 +34,39 @@ export type PushRequest = {
   body: unknown
 }
 
+const LIVE = "/v1/push/live"
+
+/**
+ * The Live Activity of the phone that asks (phone app spec 5.6). An activity
+ * that is not open is no error: the answer names the open one, and the app ends
+ * each other one.
+ */
+function livePath(push: Push, request: PushRequest): Response {
+  const { body, device, method, pathname } = request
+  const activity = pathname.slice(LIVE.length + 1)
+  if (method === "DELETE") {
+    if (activity === "") push.live.unsubscribe(device)
+    else push.live.dropToken(device, activity)
+  } else if (activity === "") {
+    const start = liveStartSchema.safeParse(body)
+    if (!start.success) {
+      return problem(
+        400,
+        "body_invalid",
+        "The body must be { token, environment, topic }.",
+      )
+    }
+    if (!push.live.subscribe(device, start.data)) return removed()
+  } else {
+    const update = liveTokenSchema.safeParse(body)
+    if (!update.success) {
+      return problem(400, "body_invalid", "The body must be { token }.")
+    }
+    push.live.setToken(device, activity, update.data.token)
+  }
+  return Response.json(push.state(device))
+}
+
 export function pushPath(push: Push, request: PushRequest): Response {
   const { body, device, method, origin, pathname } = request
   if (pathname === "/v1/push/report") {
@@ -42,6 +77,9 @@ export function pushPath(push: Push, request: PushRequest): Response {
     return push.report(device, report.data)
       ? new Response(null, { status: 204 })
       : off()
+  }
+  if (pathname === LIVE || pathname.startsWith(`${LIVE}/`)) {
+    return livePath(push, request)
   }
   switch (method) {
     case "PUT": {

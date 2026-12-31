@@ -841,6 +841,25 @@ CREATE TABLE IF NOT EXISTS apple_push_subscriptions (
 ) STRICT;
 `
 
+// Version 35: the Live Activity of each phone (phone app spec 5.6). To go back
+// to version 34: `DROP TABLE live_activities;` and `PRAGMA user_version = 34;`.
+// An open activity then turns grey on the phone, and iOS ends it.
+const VERSION_35 = `
+CREATE TABLE IF NOT EXISTS live_activities (
+  device TEXT PRIMARY KEY,
+  start_token TEXT NOT NULL UNIQUE,
+  environment TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  made_at INTEGER NOT NULL,
+  activity TEXT,
+  token TEXT,
+  token_at INTEGER,
+  started_at INTEGER,
+  told TEXT,
+  told_at INTEGER
+) STRICT;
+`
+
 /** One step: SQL text, or a function that runs in the same transaction. */
 type Step = string | ((orm: BunSQLiteDatabase, now: number) => void)
 
@@ -880,6 +899,7 @@ export const STEPS: readonly Step[][] = [
   [VERSION_32],
   [VERSION_33],
   [VERSION_34],
+  [VERSION_35],
 ]
 
 /** The schema version that this code reads and writes: the last step. */

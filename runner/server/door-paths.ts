@@ -70,6 +70,8 @@ export const DOOR_PATHS: readonly DoorPath[] = [
   { method: "GET", path: "/v1/limits" },
   // Numbers only: no path, no user and no process.
   { method: "GET", path: "/v1/machine" },
+  // Two numbers, a thread id and a time, for the widget of the phone app.
+  { method: "GET", path: "/v1/counts" },
   { method: "GET", path: "/v1/search" },
   { method: "GET", path: "/v1/threads" },
   { method: "GET", path: "/v1/threads/events", serve: "stream" },
@@ -121,6 +123,12 @@ export const DOOR_PATHS: readonly DoorPath[] = [
   { method: "PUT", path: "/v1/push", serve: "push", maxBody: 4 * KIB },
   { method: "PATCH", path: "/v1/push", serve: "push", maxBody: KIB },
   { method: "DELETE", path: "/v1/push", serve: "push" },
+  // The Live Activity of the phone that asks: its token to start one, and the
+  // token of the one that is open.
+  { method: "PUT", path: "/v1/push/live", serve: "push", maxBody: 4 * KIB },
+  { method: "DELETE", path: "/v1/push/live", serve: "push" },
+  { method: "PUT", path: "/v1/push/live/:id", serve: "push", maxBody: 4 * KIB },
+  { method: "DELETE", path: "/v1/push/live/:id", serve: "push" },
   { method: "POST", path: "/v1/push/report", serve: "push", maxBody: KIB },
   { method: "GET", path: "/v1/automations" },
   { method: "POST", path: "/v1/automations", maxBody: 64 * KIB },
