@@ -59,7 +59,7 @@ export const space = {
   cardGap: 8,
   buttonGap: 8,
   metaGap: 6,
-  composerX: 10,
+  composerX: 16,
 } as const
 
 export const radius = {
@@ -71,7 +71,7 @@ export const radius = {
   field: 12,
   card: 14,
   bubble: 14,
-  composer: 18,
+  composer: 24,
 } as const
 
 /** Each one is a least height: larger text makes the part higher. */

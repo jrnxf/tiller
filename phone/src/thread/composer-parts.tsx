@@ -10,7 +10,7 @@ import { Icon } from "../ui/icon"
 import { Press } from "../ui/press"
 import { Ring } from "../ui/ring"
 import { font, Text } from "../ui/text"
-import { color, radius } from "../ui/theme"
+import { color, radius, TOUCH } from "../ui/theme"
 import { PickMenu } from "./pick-menu"
 import { composerLine, sendOff } from "./tints"
 
@@ -174,7 +174,18 @@ export function SendCircle({
   )
 }
 
-export const goSlop = { top: 6, bottom: 8, right: 9, left: 4 }
+/** From the line of the box to its words. */
+export const composerText = 17
+
+/** A pick takes a touch over its row too, and the row stays low. */
+const touch = { minHeight: TOUCH, marginVertical: -6 }
+
+/** The room under the box, and under the line of the plan. */
+export const roomUnder = (bottom: number, limit: string | null) =>
+  limit === null ? bottom : Math.max(bottom - 2, 8)
+
+/** The circle takes a touch in 44 by 44, and stays in the box. */
+export const goSlop = { top: 5, bottom: 7, right: 8, left: 4 }
 
 export const composer = StyleSheet.create({
   box: {
@@ -186,34 +197,33 @@ export const composer = StyleSheet.create({
     boxShadow: "0 4px 20px rgba(0, 0, 0, 0.045)",
   },
   field: {
-    paddingHorizontal: 16,
+    paddingHorizontal: composerText,
     paddingTop: 13,
-    paddingBottom: 7,
+    paddingBottom: 8,
     // Six lines, and then it scrolls.
-    maxHeight: 6 * 22 + 20,
+    maxHeight: 6 * 22 + 21,
     color: color.fg,
     fontFamily: font.regular,
     fontSize: 16,
     lineHeight: 22,
   },
   row: {
-    minHeight: 44,
+    minHeight: 39,
     flexDirection: "row",
     alignItems: "center",
-    paddingLeft: 9,
-    paddingRight: 9,
-    paddingBottom: 4,
+    paddingHorizontal: 7,
+    paddingBottom: 7,
   },
   space: { flex: 1 },
   pick: {
-    minHeight: 40,
+    ...touch,
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
     paddingHorizontal: 7,
   },
   model: {
-    minHeight: 40,
+    ...touch,
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 7,
@@ -229,5 +239,5 @@ export const composer = StyleSheet.create({
     backgroundColor: color.primary,
   },
   goOff: { backgroundColor: sendOff },
-  limit: { marginTop: 6, marginHorizontal: 16 },
+  limit: { marginTop: 4, marginHorizontal: composerText + 1 },
 })

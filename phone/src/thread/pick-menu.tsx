@@ -1,6 +1,6 @@
 // A system menu that a tap opens. The keyboard stays up under it.
 import { MenuView, type MenuAction } from "@react-native-menu/menu"
-import { View, type ViewStyle } from "react-native"
+import { View, type StyleProp, type ViewStyle } from "react-native"
 
 import type { ReactNode } from "react"
 
@@ -37,7 +37,7 @@ export function PickMenu({
   label: string
   groups: readonly PickGroup[]
   disabled?: boolean
-  style?: ViewStyle
+  style?: StyleProp<ViewStyle>
   children: ReactNode
 }) {
   const look = (

@@ -89,7 +89,7 @@ import { FirstMessage, useWaitingThread, WaitingThread } from "./waiting-thread"
 import type { LegendListRef } from "@legendapp/list/react-native"
 
 /** The composer with one line of text, before it gives its own height. */
-const COMPOSER = 132
+const COMPOSER = 84
 
 type Row =
   | { kind: "earlier"; key: string; earlier: EarlierTurns }
@@ -261,6 +261,7 @@ function OpenThread({
 }: OpenThreadProps) {
   const router = useRouter()
   const insets = useSafeAreaInsets()
+  const bottom = Math.max(insets.bottom, 12)
   const key = draftKey(open.key, id)
   const summary = listed?.summary ?? null
   const children = useMemo(
@@ -313,7 +314,7 @@ function OpenThread({
 
   const list = useRef<LegendListRef>(null)
   const dock = useRef<ComponentRef<typeof View>>(null)
-  const [first] = useState(COMPOSER + insets.bottom)
+  const [first] = useState(COMPOSER + bottom)
   const { contentInsetEndAdjustment, onComposerLayout } =
     useKeyboardChatComposerInset(list, dock, first)
   const { freeze, scrollMessageToEnd } = useKeyboardScrollToEnd({
@@ -552,7 +553,7 @@ function OpenThread({
         {isShown ? (
           <KeyboardGestureArea
             interpolator="ios"
-            offset={COMPOSER}
+            offset={COMPOSER + 8}
             style={[styles.area, { marginTop: bar }]}
           >
             <KeyboardAwareLegendList
@@ -571,7 +572,7 @@ function OpenThread({
               maintainScrollAtEnd
               maintainVisibleContentPosition={{ data: true, size: true }}
               contentInsetEndAdjustment={contentInsetEndAdjustment}
-              keyboardOffset={insets.bottom - 8}
+              keyboardOffset={bottom - 8}
               keyboardLiftBehavior="whenAtEnd"
               freeze={freeze}
               keyboardDismissMode="interactive"
@@ -617,7 +618,7 @@ function OpenThread({
         <View style={[styles.bar, { height: bar }]} />
         {isShown ? (
           <KeyboardStickyView
-            offset={{ closed: 0, opened: insets.bottom - 8 }}
+            offset={{ closed: 0, opened: bottom - 8 }}
             style={styles.dock}
             pointerEvents="box-none"
           >
@@ -659,7 +660,7 @@ function OpenThread({
                       ? "Or say what to change"
                       : "Message"
                 }
-                bottom={Math.max(insets.bottom, 12)}
+                bottom={bottom}
               />
             </View>
           </KeyboardStickyView>
@@ -683,8 +684,8 @@ const styles = StyleSheet.create({
   },
   over: { position: "absolute", left: 0, right: 0, bottom: 0 },
   dock: { position: "absolute", left: 0, right: 0, bottom: 0 },
-  list: { paddingTop: 24, paddingBottom: 16 },
+  list: { paddingTop: 24 },
   turn: { paddingHorizontal: space.column, paddingBottom: 20 },
   // The space over a card is 12, and a turn leaves 20.
-  card: { paddingHorizontal: space.screen, marginTop: -8, paddingBottom: 8 },
+  card: { paddingHorizontal: space.screen, marginTop: -8, paddingBottom: 16 },
 })

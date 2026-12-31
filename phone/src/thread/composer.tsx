@@ -10,9 +10,11 @@ import { Text } from "../ui/text"
 import { color, space } from "../ui/theme"
 import {
   composer,
+  composerText,
   goSlop,
   ModelPick,
   ModePick,
+  roomUnder,
   SendCircle,
   useLimitText,
 } from "./composer-parts"
@@ -94,7 +96,7 @@ export function Composer({
                   },
                 },
               ]}
-              style={composer.pick}
+              style={[composer.pick, styles.way]}
             >
               <Text look="step" tone="mutedFg" style={composer.pickText}>
                 {compose.primary?.label ?? "Send"}
@@ -122,9 +124,7 @@ export function Composer({
           {limit}
         </Text>
       )}
-      <View
-        style={{ height: limit === null ? bottom : Math.max(bottom - 4, 8) }}
-      />
+      <View style={{ height: roomUnder(bottom, limit) }} />
     </View>
   )
 }
@@ -164,7 +164,9 @@ function SendButton({ compose }: { compose: Compose }) {
 }
 
 const styles = StyleSheet.create({
-  line: { paddingHorizontal: 16, paddingBottom: 6 },
+  line: { paddingHorizontal: composerText, paddingBottom: 6 },
+  // Its words start under the words of the message.
+  way: { marginLeft: 3 },
   square: {
     width: 11,
     height: 11,

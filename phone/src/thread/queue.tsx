@@ -6,6 +6,7 @@ import { Button } from "../ui/button"
 import { Icon } from "../ui/icon"
 import { Press } from "../ui/press"
 import { font, Text } from "../ui/text"
+import { radius } from "../ui/theme"
 import { fromWords } from "./child"
 import { useThreadParts } from "./context"
 import { composerLine, queueGround } from "./tints"
@@ -110,14 +111,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderBottomWidth: 0,
     borderColor: composerLine,
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
+    borderTopLeftRadius: radius.card,
+    borderTopRightRadius: radius.card,
     borderCurve: "continuous",
     backgroundColor: queueGround,
   },
   head: { flexDirection: "row", alignItems: "center", gap: 6 },
   medium: { fontFamily: font.medium },
-  row: { flexDirection: "row", alignItems: "center", minHeight: 44, gap: 4 },
+  // Each part takes a touch of 44, and the rows stay close.
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 44,
+    marginVertical: -3,
+    gap: 4,
+  },
   words: { flex: 1, minHeight: 44, justifyContent: "center" },
   waiting: { opacity: 0.6 },
   remove: {

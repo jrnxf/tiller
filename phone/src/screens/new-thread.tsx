@@ -20,6 +20,7 @@ import {
   ModelPick,
   ModePick,
   PickText,
+  roomUnder,
   SendCircle,
   useLimitText,
 } from "../thread/composer-parts"
@@ -115,14 +116,15 @@ export function NewThread() {
 }
 
 function Composer({ field }: { field: React.RefObject<FieldRef | null> }) {
-  const { bottom } = useSafeAreaInsets()
+  const insets = useSafeAreaInsets()
+  const bottom = Math.max(insets.bottom, 12)
   const view = useNewThreadView()
   const { agentPick, modePick, modelPick, isBusy, provider } = view
   const limit = useLimitText(view.reads, provider?.id ?? null)
   return (
     <KeyboardStickyView
       offset={{ closed: 0, opened: bottom - 8 }}
-      style={[styles.dock, { paddingBottom: Math.max(bottom, 12) }]}
+      style={[styles.dock, { paddingBottom: roomUnder(bottom, limit) }]}
       pointerEvents="box-none"
     >
       <View style={composer.box}>
