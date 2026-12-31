@@ -19,6 +19,8 @@ test("a page leaves only for an address that has a screen in the app", () => {
   })
   // The web review closes to its thread, which is under the screen already.
   expect(at("/threads/t1", "t1")).toEqual({ to: "leave" })
+  // A broken address stays with the web app, which says what is wrong.
+  expect(at("/threads/%")).toBeNull()
   // The web app closes Usage to its first page.
   expect(at("/")).toEqual({ to: "leave" })
 })
