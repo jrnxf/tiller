@@ -986,6 +986,8 @@ test("an ACP request with only a title opens a card", async () => {
       prompt,
     ],
     record.sink,
+    // Each request waits a real 250 ms for late details, all at once.
+    { timers: undefined },
   )
   const words = ["Test it.", "/compact", "Go on.", "Thanks."]
   for (const [index, text] of words.entries()) {
@@ -1018,6 +1020,48 @@ test("an ACP request with only a title opens a card", async () => {
   expect(prompts.map((blocks) => blocks.length)).toEqual([1, 1, 2, 1])
   expect(prompts[2]?.[1]?.text).toContain("not from the user")
   expect(prompts[2]?.[1]?.text).not.toContain("Run tests")
+})
+
+// Bug: OpenCode asks for a skill with an empty input and sends the input in
+// the next message, so the runner denies normal work.
+test("an ACP request whose input comes just after it is denied", async () => {
+  const record = recordingSink(() => Promise.resolve({ answer: "approve" }))
+  const skill = { toolCallId: "call-1", title: "skill", kind: "other" }
+  const allowed = permissionReply({ outcome: "selected", optionId: "allow" })
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      heldPrompt([
+        update({ ...skill, sessionUpdate: "tool_call", rawInput: {} }),
+        {
+          ...permission,
+          params: {
+            ...permission.params,
+            toolCall: { ...skill, rawInput: {} },
+          },
+        },
+        update({
+          ...skill,
+          sessionUpdate: "tool_call_update",
+          rawInput: { name: "release-notes" },
+        }),
+      ]),
+      {
+        ...allowed,
+        answer: [
+          { method: "session/prompt", result: { stopReason: "end_turn" } },
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Write the notes."))
+  await record.ended("turn-1")
+  expect(receivedBy(dir)).toContainEqual(allowed.reply)
+  const fields = record.calls.flatMap((call) =>
+    call.kind === "approval" ? (call.request.fields ?? []) : [],
+  )
+  expect(fields.map((field) => field.value)).toEqual(["release-notes"])
 })
 
 // Bug: a very deep input makes the runner throw before the card, so the agent

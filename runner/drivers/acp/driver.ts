@@ -419,6 +419,13 @@ function unmatched(reply: ApprovalReply) {
 /** Why the runner denies a request with only a title, for the owner. */
 const NO_DETAILS = "The agent sent no details"
 
+/**
+ * How long a request with only a title waits for the details of its call.
+ * OpenCode asks for a skill or a to-do list with an empty input, and sends
+ * the input in the next message, before it has an answer.
+ */
+const LATE_DETAILS_MS = 250
+
 /** The most titles of denied requests that a turn names, each on a line. */
 const DENIED_LINES_MAX = 10
 
@@ -723,6 +730,26 @@ export function makeAcpDriver(
     )
   }
 
+  // Waits for the details of a call that has only a title. It stops at the
+  // first detail, at a stop of the turn, or when the time is over.
+  async function lateDetails(turn: Turn, now: SaidCall) {
+    const over = Promise.withResolvers<void>()
+    const end = () => over.resolve()
+    const asking: Asking = {
+      now,
+      changed: () => {
+        if (!onlyTitle(asking.now)) end()
+      },
+    }
+    const timer = timers.set(end, LATE_DETAILS_MS)
+    turn.asking.add(asking)
+    turn.cancels.add(end)
+    await over.promise
+    timers.clear(timer)
+    turn.asking.delete(asking)
+    turn.cancels.delete(end)
+  }
+
   // Denies a request that has only a title. An agent that sends it again and
   // again gets the same answer, and the turn shows one line for each title.
   // New titles without end share the last line.
@@ -766,8 +793,12 @@ export function makeAcpDriver(
     }
     const call = params.toolCall
     follow(turn, call)
-    const said = map.said(call)
-    if (onlyTitle(said)) return denyBare(turn, said, params.options)
+    if (onlyTitle(map.said(call))) {
+      await lateDetails(turn, map.said(call))
+      if (turn.stopped || turn.finished) return cancelled
+      const said = map.said(call)
+      if (onlyTitle(said)) return denyBare(turn, said, params.options)
+    }
     const { out, step, ...now } = map.ask(call)
     emit(turn, out)
     const asking: Asking = { now, changed: () => undefined }
