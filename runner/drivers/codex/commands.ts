@@ -15,10 +15,8 @@
 // its thread in `CODEX_THREAD_ID`, and a child inherits both. So the
 // environment of a process proves which command started it.
 //
-// Two limits. A child in a session of its own can survive a stop that comes in
-// about the first 150ms of its command (measured 146 to 151ms, 12 of 12). And
-// macOS hides the environment of an Apple binary such as /bin/sleep, so such a
-// child is not found there.
+// One limit: macOS hides the environment of an Apple binary such as
+// /bin/sleep, so such a child is not found there.
 
 import { readdir } from "node:fs/promises"
 
