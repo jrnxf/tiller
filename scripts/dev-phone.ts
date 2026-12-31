@@ -3,7 +3,7 @@
 // It prints a pairing link that the simulator can open (phone/README.md).
 //
 //   bun run dev:phone [--name Studio] [--alert-after 5] [--live]
-//     [--stale-after 30]
+//     [--stale-after 30] [--empty]
 //
 // Each line on stdin is a command, so a check can drive it through a pipe:
 //
@@ -37,6 +37,8 @@ const { values } = parseArgs({
     live: { type: "boolean", default: false },
     /** The seconds until its counts are stale. The runner says 15m. */
     "stale-after": { type: "string" },
+    /** Starts with no thread, so the counts can go back to 0. */
+    empty: { type: "boolean", default: false },
   },
 })
 
@@ -125,7 +127,7 @@ async function listen() {
 
 try {
   await giveKey()
-  await addSamples(runner)
+  if (!values.empty) await addSamples(runner)
   console.log(`${values.name} runs at ${runner.url}`)
   console.log("The simulator trusts it after this command:")
   console.log(

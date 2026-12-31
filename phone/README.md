@@ -45,8 +45,8 @@ The start of the extension by iOS needs a real iPhone and a real push key.
 
 The simulator takes no push of a Live Activity. With `bun run dev:phone --live`, the test runner sends each one as an alert, and a Debug build does what iOS does with it:
 
-1. Keep the app in front, and start a thread with the word `watch`. The runner starts an activity after 10s.
-2. Start a thread with the word `deploy`. The new counts come 5s after the push, so you can close the app first. `--alert-after 10` gives more time.
+1. Keep the app in front, and give the runner `start Please watch it`. The runner starts an activity after 10s.
+2. Give it `start Please deploy the site`. The new counts come 5s after the push, so you can close the app first. `--alert-after 10` gives more time.
 3. To see old counts, use `--stale-after 30`. The runner says 15m.
 
 A short banner shows for each push. A Release build has none of this code. A push from Apple needs a real iPhone and a real push key.
