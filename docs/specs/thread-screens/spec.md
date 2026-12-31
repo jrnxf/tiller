@@ -516,7 +516,7 @@ Round 12 shows the new thread as a page in the main area: "New thread" in the to
 **The trust step.** Before the first thread in a folder that the owner has not trusted, the app shows a dialog:
 
 - The title: "Trust this folder?"
-- The body: the path of the folder, and one sentence: "The agent runs the hooks and the MCP servers of this repository on its first turn. Its settings can also give the agent more access. Only trust a folder whose code you know." When the repository has a setup script (runner issue 30), the body also lists its steps, and "Trust and start" approves them.
+- The body: the path of the folder, and one sentence: "The agent runs the hooks and the MCP servers of this repository on its first turn. Its settings can also give the agent more access, or let it run commands with no question. Only trust a folder whose code you know." When the repository has a setup script (runner issue 30), the body also lists its steps, and "Trust and start" approves them.
 - The buttons: "Trust and start" (primary) and "Cancel".
 - Trust is kept for each folder, on the Mac of the runner. A folder inside a trusted folder is trusted.
 - "Cancel" keeps the draft and closes the dialog.

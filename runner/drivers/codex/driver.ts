@@ -19,7 +19,7 @@ import {
 } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
-import { basename, dirname, join, resolve, sep } from "node:path"
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 
 import { redactedSink, tokenRedactor } from "../../mcp/redact"
 import {
@@ -54,6 +54,7 @@ import {
   UNFIT_QUESTION_LINE,
 } from "./asks"
 import { endCommands, endLeftovers } from "./commands"
+import { configFault } from "./config-fault"
 import {
   codexServerName,
   makeCodexMap,
@@ -63,6 +64,7 @@ import {
 } from "./map"
 import { startCodex } from "./rpc"
 import {
+  configLayers,
   configRead,
   rateLimitSnapshot,
   terminalEnd,
@@ -70,6 +72,7 @@ import {
   threadOpened,
   turnNotice,
   turnStarted,
+  type McpServers,
 } from "./schema"
 import { holdsGrant } from "./steady"
 import { isIdle, makeWorkLog, type Work, type WorkLog } from "./work"
@@ -205,6 +208,8 @@ type Proc = {
   model: string
   /** The access that the owner's Codex config gives (`readOwnerAccess`). */
   access: OwnerAccess
+  /** Whether a lasting answer can hold in this process (`canLast`). */
+  lasting: boolean
   /** The settings that Codex holds for the thread. */
   applied: CodexOptions
   /** The last turn that used it. */
@@ -296,10 +301,12 @@ const autoPreset: Preset = {
 type OwnerAccess = {
   writableRoots: string[]
   networkAccess: boolean
-  /** The `TMPDIR` that the owner sets for each command, or null. */
-  tmpdir: string | null
+  /** The variables that the owner sets for each command. */
+  variables: Record<string, string>
   /** Who answers an approval: `user`, or the model reviewer of Codex. */
   reviewer: string
+  /** The MCP servers of the owner. An entry can hold a secret. */
+  servers: McpServers
   /** The texts that the owner gives the model reviewer. Empty means none. */
   reviewPolicy: string
   reviewHistory: string
@@ -309,8 +316,9 @@ type OwnerAccess = {
 const noAccess: OwnerAccess = {
   writableRoots: [],
   networkAccess: false,
-  tmpdir: null,
+  variables: {},
   reviewer: "user",
+  servers: {},
   reviewPolicy: "",
   reviewHistory: "",
 }
@@ -322,20 +330,98 @@ const noAccess: OwnerAccess = {
  * the runner and reach its socket, with no card. `config/read` with no `cwd`
  * gives the config of the owner and of the system, and no config of a folder.
  * A failed read fails the start, so the owner's access is never lost silently.
+ * The error names the config file of the owner, `file`.
  */
-async function readOwnerAccess(rpc: Rpc): Promise<OwnerAccess> {
-  const { config } = await rpc.read("config/read", {}, configRead)
+async function readOwnerAccess(rpc: Rpc, file: string): Promise<OwnerAccess> {
+  const { config } = await rpc
+    .read("config/read", {}, configRead)
+    .catch((error: unknown) => {
+      throw configFault(error, "your", file)
+    })
   const own = config.sandbox_workspace_write
   return {
     writableRoots: own?.writable_roots ?? noAccess.writableRoots,
     networkAccess: own?.network_access ?? noAccess.networkAccess,
-    tmpdir: config.shell_environment_policy?.set?.TMPDIR ?? noAccess.tmpdir,
+    variables: config.shell_environment_policy?.set ?? noAccess.variables,
     reviewer: config.approvals_reviewer ?? noAccess.reviewer,
+    servers: config.mcp_servers ?? noAccess.servers,
     reviewPolicy: config.auto_review?.policy ?? noAccess.reviewPolicy,
     reviewHistory:
       config.auto_review?.experimental_conversation_history_prompt ??
       noAccess.reviewHistory,
   }
+}
+
+/** What the `.codex/config.toml` files of a thread folder set. */
+type FolderConfig = {
+  /** Whether one sets how a command gets its variables. */
+  setsVariables: boolean
+  /** The `mcp_servers` table of each file. */
+  servers: unknown[]
+  /** The one of the thread folder itself: Codex loads no file above it. */
+  nearest: unknown
+}
+
+/** The value of a key in a table of any shape. */
+function at(table: unknown, key: string): unknown {
+  return typeof table === "object" &&
+    table !== null &&
+    Object.hasOwn(table, key)
+    ? (table as Record<string, unknown>)[key]
+    : undefined
+}
+
+/**
+ * Reads what the folder of a thread sets in its own Codex config, before
+ * Codex loads it. It counts in an untrusted folder too: that costs only the
+ * lasting answer. A failed read fails the start, as a tool that only the
+ * folder names would else keep the mode of the folder.
+ */
+async function readFolderConfig(rpc: Rpc, cwd: string): Promise<FolderConfig> {
+  const dots = join(resolve(cwd), ".codex")
+  const { layers } = await rpc
+    .read("config/read", { cwd, includeLayers: true }, configLayers)
+    .catch((error: unknown) => {
+      const file = join(dots, "config.toml")
+      throw configFault(error, "this folder's", file)
+    })
+  const own = layers.filter(({ name }) => name.type === "project")
+  return {
+    setsVariables: own.some(({ config }) =>
+      Object.hasOwn(config, "shell_environment_policy"),
+    ),
+    servers: own.map(({ config }) => at(config, "mcp_servers")),
+    nearest: at(
+      own.find(({ name }) => at(name, "dotCodexFolder") === dots)?.config,
+      "mcp_servers",
+    ),
+  }
+}
+
+/**
+ * True when the agent can write its thread folder and its own temp folder
+ * only. In a further folder it could change what a granted command runs
+ * outside the sandbox: a hook of a local remote, a program that `PATH`
+ * finds, or the thread folder itself, which it moves away with the folder
+ * above it. A test of what each root holds would miss a way (a credential
+ * helper, a file that the ssh config includes), so each root counts. The
+ * roots count in each mode: Codex keeps them, and the grant, when the mode
+ * changes.
+ *
+ * The folder must also set no variable of a command: with `GIT_SSH_COMMAND`
+ * or `PATH` it names a program that its agent can write. No test of the name
+ * or the value is safe, as each program reads its own variables. A session
+ * override cannot take such a key away: Codex merges the tables.
+ */
+function canLast(
+  { writableRoots, variables }: OwnerAccess,
+  { setsVariables }: FolderConfig,
+): boolean {
+  return (
+    writableRoots.length === 0 &&
+    variables["TMPDIR"] === undefined &&
+    !setsVariables
+  )
 }
 
 /**
@@ -347,7 +433,7 @@ async function readOwnerAccess(rpc: Rpc): Promise<OwnerAccess> {
  * else `temp`, the one of the process.
  */
 function sandboxConfig(
-  { writableRoots, networkAccess, tmpdir }: OwnerAccess,
+  { writableRoots, networkAccess, variables }: OwnerAccess,
   temp: string,
 ) {
   return {
@@ -355,7 +441,7 @@ function sandboxConfig(
     "sandbox_workspace_write.network_access": networkAccess,
     "sandbox_workspace_write.exclude_slash_tmp": true,
     "sandbox_workspace_write.exclude_tmpdir_env_var": false,
-    "shell_environment_policy.set.TMPDIR": tmpdir ?? temp,
+    "shell_environment_policy.set.TMPDIR": variables["TMPDIR"] ?? temp,
   }
 }
 
@@ -457,12 +543,89 @@ export function holdsDataFolder(
 /** The time limit of a tool call, above the longest `thread.wait` of 60m. */
 const toolTimeoutSec = 3900
 
+/** How Codex asks for a tool when no config names a mode. */
+const DEFAULT_APPROVAL_MODE = "auto"
+
 /**
- * The servers of the tools for threads, as `config` entries of `thread/start`
- * and `thread/resume` (tools for threads spec, section 5.4). Each key is a
- * dotted path, as a `-c` override of the Codex CLI, so it sets one server
- * and names no other. The name of each has a prefix, so it does not merge
- * with a server of the owner's Codex config (`codexServerName`). `approve`
+ * The approval modes and the tool limits of the MCP servers of the owner, as `mcp_servers`
+ * entries. A folder could say `approve` where the owner says `prompt`, and
+ * the tool of the owner then ran with no question. Codex merges the tables
+ * key by key, so each tool that the folder names gets the mode of the owner
+ * too. A limit goes along only when the owner sets it, so a folder can still
+ * turn a server or a tool off. An entry holds no other value of the owner. A
+ * server that only the folder defines gets no entry.
+ */
+function approvalConfig(
+  owner: McpServers,
+  { servers }: FolderConfig,
+): McpServers {
+  return Object.fromEntries(
+    Object.entries(owner).map(([name, server]) => {
+      const mode = server.default_tools_approval_mode ?? DEFAULT_APPROVAL_MODE
+      const tools = [server, ...servers.map((own) => at(own, name))].flatMap(
+        (own) => Object.keys(at(own, "tools") ?? {}),
+      )
+      return [
+        name,
+        {
+          default_tools_approval_mode: mode,
+          ...(server.enabled === false && { enabled: false }),
+          ...(server.enabled_tools && { enabled_tools: server.enabled_tools }),
+          ...(server.disabled_tools && {
+            disabled_tools: server.disabled_tools,
+          }),
+          tools: Object.fromEntries(
+            tools.map((tool) => [
+              tool,
+              { approval_mode: server.tools?.[tool]?.approval_mode ?? mode },
+            ]),
+          ),
+        },
+      ]
+    }),
+  )
+}
+
+/**
+ * The folder of each MCP server with a relative `cwd`, as `mcp_servers`
+ * entries. Codex takes such a folder from the folder of its process, which is
+ * `/`, so the server would not start, with no error in the thread. The file of
+ * the thread folder wins, then the one of the owner. A file that Codex does
+ * not load must give no entry: a server with a `cwd` only fails the start.
+ */
+function cwdConfig(
+  owner: McpServers,
+  folder: FolderConfig,
+  loads: boolean,
+  cwd: string,
+): McpServers {
+  const tables = [loads ? folder.nearest : undefined, owner]
+  const names = new Set(tables.flatMap((table) => Object.keys(table ?? {})))
+  return Object.fromEntries(
+    [...names].flatMap((name) => {
+      const given = tables
+        .map((table) => at(at(table, name), "cwd"))
+        .find((one) => typeof one === "string")
+      return typeof given !== "string" || isAbsolute(given)
+        ? []
+        : [[name, { cwd: resolve(cwd, given) }]]
+    }),
+  )
+}
+
+/** Two tables of `mcp_servers` entries as one, key by key. */
+function joined(one: McpServers, other: McpServers): McpServers {
+  const names = [...Object.keys(one), ...Object.keys(other)]
+  return Object.fromEntries(
+    names.map((name) => [name, { ...one[name], ...other[name] }]),
+  )
+}
+
+/**
+ * The servers of the tools for threads, as `mcp_servers` entries of the
+ * `config` of `thread/start` and `thread/resume` (tools for threads spec,
+ * section 5.4). The name of each has a prefix, so it does not merge with a
+ * server of the owner's Codex config (`codexServerName`). `approve`
  * pre-approves the tools, as `allowedTools` does for Claude: the tool server
  * refuses a change in the narrowest mode itself.
  */
@@ -478,10 +641,29 @@ function mcpConfig(
   })
   return Object.fromEntries(
     servedTools(tools).map(({ name, url }) => [
-      `mcp_servers.${codexServerName(name)}`,
+      codexServerName(name),
       server(url),
     ]),
   )
+}
+
+/**
+ * The environment of a Codex process. The process does not start in the thread
+ * folder, so a relative folder of Codex becomes the path that it had there.
+ */
+function codexEnv(cwd: string, temp: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: temp }
+  for (const name of ["CODEX_HOME", "CODEX_SQLITE_HOME"]) {
+    const given = env[name]
+    if (given) env[name] = resolve(cwd, given)
+  }
+  return env
+}
+
+/** The config file of the owner, for the environment of `codexEnv`. */
+function ownerConfigFile(env: NodeJS.ProcessEnv): string {
+  const home = env["CODEX_HOME"] || join(env["HOME"] || homedir(), ".codex")
+  return join(home, "config.toml")
 }
 
 /**
@@ -518,14 +700,14 @@ function trustConfig(cwd: string, untrusted: boolean): Record<string, unknown> {
 
 /**
  * True when the owner's own Codex config marks the thread folder untrusted.
- * The table of `trustConfig` wins over the owner's file, so without this
- * read the runner would trust a folder that the owner told Codex not to
- * trust. It reads `config.toml` in the folder that Codex itself reads:
- * `CODEX_HOME` of `env`, the env that the driver gives Codex, relative to the
- * thread folder, which is the cwd of Codex; or `~/.codex` when `CODEX_HOME`
- * is unset or empty (`find_codex_home` in `codex-rs/utils/home-dir`). It
- * reads only the `trust_level` of `projects`. It looks the folder
- * up as Codex does (`ProjectTrustContext::decision_for_dir` in
+ * The table of `trustConfig` wins over the owner's file, so without this read
+ * the runner would trust a folder that the owner told Codex not to trust. It
+ * reads `config.toml` in the folder that Codex itself reads: `CODEX_HOME` of
+ * `env`, the env that the driver gives Codex (`codexEnv`); or `~/.codex` when
+ * `CODEX_HOME` is unset or empty (`find_codex_home` in
+ * `codex-rs/utils/home-dir`). It reads only the `trust_level` of `projects`.
+ * It looks the folder up as Codex does
+ * (`ProjectTrustContext::decision_for_dir` in
  * `codex-rs/config/src/loader/mod.rs`): the folder of the thread, then the
  * root of its checkout, then, for a linked worktree, its main checkout. Each
  * one by its real path first, then by its given path, with exact, case
@@ -536,13 +718,9 @@ function trustConfig(cwd: string, untrusted: boolean): Record<string, unknown> {
  * function.
  */
 function ownerUntrusts(cwd: string, env: NodeJS.ProcessEnv): boolean {
-  const given = env["CODEX_HOME"]
-  const home = given
-    ? resolve(cwd, given)
-    : join(env["HOME"] || homedir(), ".codex")
   let projects: unknown
   try {
-    const text = readRegular(join(home, "config.toml"))
+    const text = readRegular(ownerConfigFile(env))
     if (text === null) return false
     const parsed: unknown = Bun.TOML.parse(text)
     projects =
@@ -1071,7 +1249,12 @@ export function makeCodexDriver(
         ? askedCommand(params)
         : null
     const own =
-      command !== null && (await holdsGrant(config.cwd, command))
+      command !== null &&
+      p.lasting &&
+      (await holdsGrant(config.cwd, command, {
+        ...process.env,
+        ...p.access.variables,
+      }))
         ? config.cwd
         : null
     const asked = approvalAsk(method, params, map.lookup, own)
@@ -1332,13 +1515,16 @@ export function makeCodexDriver(
     if (proc !== null && !proc.gone) return proc
     let p: Proc | null = null
     const temp = await makeTemp()
-    const env = { ...process.env, TMPDIR: temp.path }
+    const env = codexEnv(config.cwd, temp.path)
     let rpc: Rpc
     // Before the start of the process, at whole seconds, as `ps` gives it.
     const since = Math.floor(Date.now() / 1_000) * 1_000
     try {
       rpc = startCodex(config.path, {
-        cwd: config.cwd,
+        // Codex reads the config of its own folder for the whole process, so
+        // the thread folder could name the folder of its databases and logs.
+        // Each call names the thread folder instead.
+        cwd: "/",
         env,
         handle: (message) => (p === null ? false : handle(p, message)),
         log,
@@ -1363,6 +1549,7 @@ export function makeCodexDriver(
       work: makeWorkLog(),
       model: "",
       access: noAccess,
+      lasting: false,
       applied: { ...turn.options },
       owner: turn.id,
       gone: false,
@@ -1382,7 +1569,9 @@ export function makeCodexDriver(
       })
       started.limits = limits
       if (refused !== null) throw new Error(refused.reason)
-      started.access = await readOwnerAccess(rpc)
+      started.access = await readOwnerAccess(rpc, ownerConfigFile(env))
+      const folder = await readFolderConfig(rpc, config.cwd)
+      started.lasting = canLast(started.access, folder)
       const { model, mode } = turn.options
       const preset = presetOf(mode, config.holdsData?.() === true)
       // Both are read at each process start, as Codex reads its config.
@@ -1401,7 +1590,15 @@ export function makeCodexDriver(
         config: {
           ...sandboxConfig(started.access, temp.path),
           ...reviewConfig(started.access),
-          ...mcpConfig(config.threadTools),
+          // One table: a server name can hold a dot, which splits a dotted
+          // key, and Codex takes the keys of `config` in no fixed order.
+          mcp_servers: {
+            ...joined(
+              approvalConfig(started.access.servers, folder),
+              cwdConfig(started.access.servers, folder, !untrusted, config.cwd),
+            ),
+            ...mcpConfig(config.threadTools),
+          },
           ...trustConfig(config.cwd, untrusted),
         },
       }

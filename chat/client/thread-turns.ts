@@ -1680,7 +1680,9 @@ export function threadTurns(
           steps: main,
           waits,
           startedAt,
-          endedAt: stopAt ?? view?.endedAt ?? null,
+          // A restart cuts a turn with no end of its background subagents, so
+          // the view still counts them and has no end.
+          endedAt: stopAt ?? view?.endedAt ?? endedAt,
         },
         subagentOf,
         live: running,

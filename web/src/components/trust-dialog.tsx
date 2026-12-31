@@ -18,7 +18,7 @@ import type { RepositorySetup } from "@jrnxf/tiller/chat/protocol"
 
 /** What the trust of a folder allows. */
 export const TRUST_WARNING =
-  "The agent runs the hooks and the MCP servers of this repository on its first turn. Its settings can also give the agent more access. Only trust a folder whose code you know."
+  "The agent runs the hooks and the MCP servers of this repository on its first turn. Its settings can also give the agent more access, or let it run commands with no question. Only trust a folder whose code you know."
 
 export function TrustDialog({
   folder,
