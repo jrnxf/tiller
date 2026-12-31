@@ -123,6 +123,7 @@ test("the renderer can reach Node", async () => {
       "getRunnerUpdate",
       "getShowIn",
       "getUpdate",
+      "isOwnerHere",
       "listEditors",
       "notify",
       "onGo",

@@ -143,6 +143,7 @@ The terms of the protocol spec (section 3) and the runner spec (section 3) hold.
 | `openExternal(url)` | Opens an `https:` or `mailto:` link in the browser. Each other scheme is refused | 01 |
 | `setTheme(theme)` | Writes the theme to the copy of the main process (section 5.20) | 01 |
 | `notify({ thread, title, line })` | Shows an alert (section 5.18). The target is a thread, a section or an automation. The answer says whether the system showed it | 12 |
+| `isOwnerHere()` | Whether the owner used this Mac in the last 2 minutes with the screen not locked (`powerMonitor.getSystemIdleState`). The window asks when a reminder comes, so the phone gets the push of a Mac that the owner left | None: reminders in the Mac app |
 | `setNeedsYou({ count, threads })` | Sets the count and the threads that need you (at most 5). The main process draws the Dock badge, the Dock menu and the menu bar item from it | 12. Issues 11 and 16 read it |
 | `onGo(callback)` | The main process tells the window to open a path: from an alert, the Dock menu, the menu bar item, a link or the global shortcut | 12. Issues 10, 11, 13 and 16 send it |
 | `onMenu(callback)` | The main process sends a menu command that the web UI does | 11 |
