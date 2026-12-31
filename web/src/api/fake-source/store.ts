@@ -20,6 +20,7 @@ import {
   summaryFactsOf,
   threadStateSchema,
   threadSummarySchema,
+  type BranchOf,
   type DeltaEvent,
   type Entry,
   type KeptCommand,
@@ -131,6 +132,7 @@ export function runnerState(
       cancel: state === "running" || state === "waiting",
       approvals: true,
       attachments: fakeFiles,
+      branch: true,
     },
     options: [
       {
@@ -177,6 +179,7 @@ type Facts = {
   model: string
   parent?: string
   startedBy?: { id: string; name: string }
+  branchOf?: BranchOf
 }
 
 function factsOf(entries: readonly Entry[]): Facts | null {
@@ -191,6 +194,7 @@ function factsOf(entries: readonly Entry[]): Facts | null {
         provider: start.provider,
         model: start.model,
         ...(start.parent === undefined ? {} : { parent: start.parent }),
+        ...(start.branchOf === undefined ? {} : { branchOf: start.branchOf }),
       }
     } else if (event.type === "thread.update" && facts !== null) {
       const update = event as {
@@ -290,6 +294,7 @@ export function makeFakeStore(options: { runner: string }) {
       model: facts.model,
       ...(facts.parent === undefined ? {} : { parent: facts.parent }),
       ...(facts.startedBy === undefined ? {} : { startedBy: facts.startedBy }),
+      ...(facts.branchOf === undefined ? {} : { branchOf: facts.branchOf }),
       ...(turn === null ? {} : { turn }),
       firstAt: thread.entries[0]?.at ?? null,
       ...placeOf(listPlaceOf(thread.entries), state),

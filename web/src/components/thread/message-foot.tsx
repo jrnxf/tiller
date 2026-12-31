@@ -5,6 +5,7 @@ import { addDraftNote, type ThreadEntry } from "@jrnxf/tiller/chat/client"
 import { PencilIcon, ReplyIcon } from "lucide-react"
 import { flushSync } from "react-dom"
 
+import { MessageMenu, type MessageMenuOf } from "./branch-message"
 import { TimeText } from "./quiet-row"
 import { useThreadActions } from "./thread-actions"
 import { appDrafts } from "@/api/thread-drafts"
@@ -47,6 +48,7 @@ export function MessageFoot({
   reply = null,
   own = false,
   edit,
+  menu,
   hidden = false,
 }: {
   /** What "Copy" copies. Empty for a message of files alone. */
@@ -57,6 +59,8 @@ export function MessageFoot({
   own?: boolean
   /** Puts the message of the owner back in the field. Unset: no pencil. */
   edit?: (() => void) | undefined
+  /** The menu of a message of the owner. Unset: none. */
+  menu?: MessageMenuOf | undefined
   /** The message is not complete: the line only holds its space. */
   hidden?: boolean
 }) {
@@ -67,7 +71,7 @@ export function MessageFoot({
       data-slot="message-foot"
       className={cn(
         // The icons, not their buttons, line up with the edge of the text.
-        "mt-0.5 flex h-6 items-center gap-0.5 opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none pointer-coarse:opacity-100",
+        "mt-0.5 flex h-6 items-center gap-0.5 opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 has-aria-busy:opacity-100 has-aria-expanded:opacity-100 motion-reduce:transition-none pointer-coarse:opacity-100",
         own ? "-mr-1.25 self-end" : "-ml-1.25",
       )}
     >
@@ -82,7 +86,7 @@ export function MessageFoot({
               className={cn(
                 touchArea,
                 own
-                  ? edit === undefined
+                  ? edit === undefined && menu === undefined
                     ? ownArea
                     : ownCopyArea
                   : cn(answerArea, copyArea),
@@ -101,6 +105,18 @@ export function MessageFoot({
             >
               <PencilIcon />
             </Button>
+          )}
+          {menu !== undefined && (
+            <MessageMenu
+              {...menu}
+              text={text}
+              className={cn(
+                touchArea,
+                text === "" && edit === undefined ? ownArea : editArea,
+                // After Edit, or the two areas would share the gap.
+                edit !== undefined && "pointer-coarse:ml-4.5",
+              )}
+            />
           )}
           {reply !== null && <ReplyAction source={reply} />}
           {!own && time}

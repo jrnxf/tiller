@@ -1077,6 +1077,21 @@ export const threadPlaceSchema = z.looseObject({
 })
 export type ThreadPlace = z.infer<typeof threadPlaceSchema>
 
+/** What a branch keeps of the thread that it was copied from. */
+export const branchOfSchema = z.looseObject({
+  /** The id of the thread that it was copied from. */
+  thread: z.uuid(),
+  /** The `seq` of the message there that the branch starts before. */
+  entry: z.number().int().positive(),
+  /**
+   * The last `seq` of the copy in this log. Each entry from 2 to it is old: it
+   * has its time of then, it is no news, and its cost counts in the first
+   * thread only.
+   */
+  copied: z.number().int().positive(),
+})
+export type BranchOf = z.infer<typeof branchOfSchema>
+
 /** The first entry of the log of a thread. */
 export const threadStartEventSchema = z.looseObject({
   type: z.literal("thread.start"),
@@ -1097,20 +1112,7 @@ export const threadStartEventSchema = z.looseObject({
    * child of that thread: a settle or a snooze of one does not reach the
    * other.
    */
-  branchOf: z
-    .looseObject({
-      /** The id of the thread that it was copied from. */
-      thread: z.uuid(),
-      /** The `seq` of the message there that the branch starts before. */
-      entry: z.number().int().positive(),
-      /**
-       * The last `seq` of the copy in this log. Each entry from 2 to it is
-       * old: it has its time of then, it is no news, and its cost counts in
-       * the first thread only.
-       */
-      copied: z.number().int().positive(),
-    })
-    .optional(),
+  branchOf: branchOfSchema.optional(),
 })
 export type ThreadStartEvent = z.infer<typeof threadStartEventSchema>
 
