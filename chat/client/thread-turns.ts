@@ -6,6 +6,7 @@
 // stopped turn writes its end after the message of the next turn. No React
 // and no DOM, so `bun test` covers it.
 import {
+  isSessionCommand,
   EXIT_PLAN_TOOL,
   askedWords,
   causeOf,
@@ -2095,10 +2096,11 @@ export function threadTitle(
   }
   title ??= plainTitle(summary?.title)
   if (title !== null) return title
-  const first = entries.find((e) => isUserMessage(e.event))?.event
-  const line =
-    first !== undefined && isUserMessage(first) ? firstLine(first.text) : ""
-  return plainTitle(line)
+  const texts = entries.flatMap(({ event }) =>
+    isUserMessage(event) ? [event.text] : [],
+  )
+  const first = texts.find((text) => !isSessionCommand(text)) ?? texts[0]
+  return plainTitle(firstLine(first ?? ""))
 }
 
 /**

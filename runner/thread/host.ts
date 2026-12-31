@@ -66,6 +66,7 @@ import {
   WORKTREE_FAILED,
   emptySummaryFold,
   firstLine,
+  isSessionCommand,
   foldQuiet,
   isAutomationFrom,
   isDeviceFrom,
@@ -680,14 +681,18 @@ type Facts = {
   title?: string
   /**
    * The first line of the first `user.message`, the title of a thread with
-   * none (thread screens spec 5.2). Empty when that message has no words.
+   * none (thread screens spec 5.2). Empty when that message has no words. A
+   * session command such as `/model haiku` counts only until another message.
    */
   firstLine?: string
+  /** A message came that is no session command. */
+  askedWork: boolean
   /** The title that the agent wrote (spec 5.2), or null. */
   written: string | null
   /**
    * The count of turns that succeeded. A turn that failed, or that a stop or
-   * a restart of the runner cut, has no work to name the thread by.
+   * a restart of the runner cut, has no work to name the thread by. Neither
+   * has a turn before the first message that is no session command.
    */
   turnsDone: number
   archived: boolean
@@ -808,6 +813,7 @@ function emptyFacts(): Facts {
     provider: "",
     place: {},
     written: null,
+    askedWork: false,
     turnsDone: 0,
     archived: false,
     archivedAt: null,
@@ -950,7 +956,7 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       return
     case "result":
       endSteers(facts, turn)
-      if (event.status === "success") facts.turnsDone += 1
+      if (event.status === "success" && facts.askedWork) facts.turnsDone += 1
       if (
         facts.turnOptions?.turn === turn &&
         event.subtype !== RESTART_SUBTYPE.resume
@@ -963,7 +969,11 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       if (OWNER_WAITS.has(event.subtype)) facts.ownerWaitSeq = entry.seq
       return
     case "user.message":
-      facts.firstLine ??= firstLine(event.text)
+      if (!facts.askedWork) {
+        facts.askedWork = !isSessionCommand(event.text)
+        if (facts.askedWork) facts.firstLine = firstLine(event.text)
+        else facts.firstLine ??= firstLine(event.text)
+      }
       if (facts.origin === undefined) facts.origin = automationOf(event.from)
       facts.lastMessage = {
         id: event.draftId ?? crypto.randomUUID(),
@@ -1695,8 +1705,9 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       if (closed) return
       const title = cleanTitle(text)
       if (title === null) return
-      if (facts.turnsDone === 0) sessionTitle = title
-      else writeTitle(title)
+      if (facts.turnsDone > 0) writeTitle(title)
+      // A title of a session command alone names no work.
+      else if (facts.askedWork) sessionTitle = title
     },
     commands(list) {
       if (closed) return
