@@ -12,7 +12,11 @@ import {
   type ThreadList,
   type ThreadListSnapshot,
 } from "@jrnxf/tiller/chat/client"
-import { needsYouOf as needsYouOfSummary } from "@jrnxf/tiller/chat/protocol"
+import {
+  isSettled,
+  isSnoozeHeld,
+  needsYouOf as needsYouOfSummary,
+} from "@jrnxf/tiller/chat/protocol"
 
 import { appThreadList } from "../api/thread-sources"
 import { followOwner, ownerInFront, type Owner } from "./owner-here"
@@ -105,15 +109,17 @@ function rowOf(snapshot: ThreadListSnapshot, thread: string) {
   return source?.connection === "open" && !source.saved ? row : undefined
 }
 
-/** Whether the news of an alert is over: answered, or read elsewhere. */
+/** Whether the news of an alert is over: answered, read or put away elsewhere. */
 function isOver(late: LateAlert, snapshot: ThreadListSnapshot): boolean {
   const summary = rowOf(snapshot, late.alert.thread)?.summary
   if (summary === undefined) return Date.now() - late.at > LATE_KEEP_MS
+  const now = Date.now()
+  if (isSnoozeHeld(summary, now) || isSettled(summary)) return true
   const seenSeq = summary.seenSeq ?? 0
   // The seen mark of the source counts, not the one of this window. An ask can
   // change its state and stay: a restart of the runner cuts a turn that waits.
   const ended = isAsk(late)
-    ? !needsYouOfSummary(summary, { seenSeq, now: Date.now() })
+    ? !needsYouOfSummary(summary, { seenSeq, now })
     : summary.state !== late.state
   return ended || (seenSeq > late.seenSeq && seenSeq >= late.seq)
 }

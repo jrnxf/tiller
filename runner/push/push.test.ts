@@ -883,6 +883,19 @@ test("an alert waits while an owner makes no input, then goes once", async () =>
   await quiet(read, 0)
   await waits(0)
 
+  // The owner put it away on the phone in the wait.
+  for (const put of [
+    { type: "thread.snooze", until: Date.now() + 3_600_000 },
+    { type: "thread.settle", settled: true },
+  ] as const) {
+    const away = await openThread(h, "Away", (thread) => quiet(thread, 60_000))
+    await waits(1)
+    const id = crypto.randomUUID()
+    await h.core().command({ id, thread: away, ...put })
+    await quiet(away, 0)
+    await waits(0)
+  }
+
   const locked = await openThread(h, "Bash", async (thread) => {
     await quiet(thread, 60_000)
     await quiet(thread, 60_000, "other mac")

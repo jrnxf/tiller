@@ -10,7 +10,11 @@
 //
 // The log names a device by its id and a push service by its host. No key, no
 // endpoint and no text of a thread goes there.
-import { QUIET_MAX_MS } from "@jrnxf/tiller/chat/protocol"
+import {
+  isSettled,
+  isSnoozeHeld,
+  QUIET_MAX_MS,
+} from "@jrnxf/tiller/chat/protocol"
 import { randomUUID } from "node:crypto"
 
 import {
@@ -382,15 +386,18 @@ export function startPush(options: PushOptions): Push {
     row: PushSubscriptionRow,
   ): string | null {
     if (fact === null) return notice.body
+    const summary = core.thread(fact.thread)
+    if (summary === null) return null
+    // The owner put the thread away in the wait.
+    if (isSnoozeHeld(summary, now()) || isSettled(summary)) return null
     // The fact can be over, and the device can have its switch off.
     const found = pushOf(fact.thread, [row])
     if (found?.push.key === fact.key) {
       // The owner came back to the computer and saw it.
       return found.read ? null : notice.body
     }
-    const summary = core.thread(fact.thread)
     const log = core.push.log(fact.thread)
-    if (summary === null || log === null) return null
+    if (log === null) return null
     const { id: logId, seq, entries } = log
     const seenSeq = summary.seenSeq ?? 0
     return cutCardText({ summary, logId, seq, seenSeq, entries }, fact.key)
