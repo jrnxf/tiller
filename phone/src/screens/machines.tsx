@@ -7,6 +7,8 @@ import { pairing } from "../machines"
 import { machines } from "../machines"
 import { NotDeleted } from "../machines/store"
 import { useMachineViews, type MachineView } from "../machines/use-machines"
+import { newThread } from "../new-thread"
+import { forgetDrafts } from "../thread/drafts"
 import { Button } from "../ui/button"
 import { cardRow, CardRow, RowCard } from "../ui/card"
 import { Icon } from "../ui/icon"
@@ -124,7 +126,7 @@ function Note({
 
 function MachineCard({ machine }: { machine: MachineView }) {
   const [isLeaving, setLeaving] = useState(false)
-  const { name, runner, state, words } = machine
+  const { key, name, runner, state, words } = machine
 
   async function remove() {
     setLeaving(true)
@@ -142,6 +144,9 @@ function MachineCard({ machine }: { machine: MachineView }) {
       )
       return
     }
+    // A machine that signed this phone out keeps them for the next pairing.
+    forgetDrafts(key)
+    newThread.forget(key)
     // The alert before it said this already for a machine that was away.
     if (ended || !wasListed || state === "away") return
     Alert.alert(

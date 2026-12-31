@@ -1,6 +1,7 @@
 import {
   CHECKOUT,
   CLAUDE_PROVIDER,
+  DRAFTS_KEY,
   draftStore,
   memoryStorage,
   type NewThreadDraft,
@@ -109,4 +110,22 @@ test("A lost pairing gives the words back to the draft, and leaves them in no ot
   expect(store.state().error).toContain("may have started")
   expect(drafts.read(WORDS).text).toBe(draft.text)
   expect(storage.get("tiller.new-thread.v1")).not.toContain(draft.text)
+})
+
+// The bug: the owner removes a machine, and the words and the folder names of
+// its threads stay on the phone.
+test("The drafts and the choices of a removed machine go, and the ones of another machine stay.", () => {
+  const { start, storage } = phone(() => new Response())
+  const { store, drafts } = start()
+  drafts.write("runner:studio/1", { text: "words for studio" })
+  drafts.write("runner:studio-2/1", { text: "words for the other" })
+  store.pick("runner:studio", { folder: "/home/user/race-timer" })
+  store.pick("runner:studio-2", { folder: "/home/user/games" })
+  drafts.forget("runner:studio/")
+  store.forget("runner:studio")
+  const kept = `${storage.get(DRAFTS_KEY)}${storage.get("tiller.new-thread.v1")}`
+  expect(kept).not.toContain("words for studio")
+  expect(kept).not.toContain("race-timer")
+  expect(kept).toContain("words for the other")
+  expect(kept).toContain("/home/user/games")
 })
