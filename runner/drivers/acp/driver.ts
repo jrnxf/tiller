@@ -262,6 +262,9 @@ type Asking = {
   now: SaidCall
   /** Closes the card, which shows the call as it was. */
   changed: () => void
+  /** Answers the request `cancelled`, as a stop does. */
+  cancel: () => void
+  cancelled: boolean
 }
 
 type Turn = {
@@ -272,8 +275,6 @@ type Turn = {
   proc: Proc | null
   /** True while `session/prompt` waits for its answer. */
   prompting: boolean
-  /** Each answers one permission request that waits, as a stop does. */
-  cancels: Set<() => void>
   /** The permission requests that wait for the owner. */
   asking: Set<Asking>
   /** The lines of the requests that the runner denied, each once. */
@@ -721,10 +722,16 @@ export function makeAcpDriver(
       const reply = await Promise.race([answer, changed.promise, stopped])
       // The host rejects the card that closes.
       answer.catch(() => undefined)
-      if (reply === null || turn.stopped || turn.finished) return null
+      if (asking.cancelled || turn.finished) {
+        // A stop closes each card by itself.
+        if (!turn.stopped) stale.abort()
+        return null
+      }
       if (reply !== "changed") {
         // A deny of the old card still denies the call.
-        if (asking.now === shown || !allows(reply, options)) return reply
+        if (reply === null || asking.now === shown || !allows(reply, options)) {
+          return reply
+        }
       }
       emit(turn, map.askAgain(shown.call.toolCallId))
     }
@@ -733,26 +740,16 @@ export function makeAcpDriver(
     )
   }
 
-  // Waits for the details of a call that has only a title, and gives the call
-  // with each update that came. It stops at the first detail, at a stop of
-  // the turn, or when the time is over.
-  async function lateDetails(turn: Turn, now: SaidCall): Promise<SaidCall> {
-    const over = Promise.withResolvers<void>()
-    const end = () => over.resolve()
-    const asking: Asking = {
-      now,
-      changed: () => {
-        if (!onlyTitle(asking.now)) end()
-      },
+  // Waits for the details of a call that has only a title. It stops at the
+  // first detail, when the request is cancelled, or when the time is over.
+  async function lateDetails(asking: Asking, stopped: Promise<null>) {
+    const over = Promise.withResolvers<null>()
+    asking.changed = () => {
+      if (!onlyTitle(asking.now)) over.resolve(null)
     }
-    const timer = timers.set(end, LATE_DETAILS_MS)
-    turn.asking.add(asking)
-    turn.cancels.add(end)
-    await over.promise
+    const timer = timers.set(() => over.resolve(null), LATE_DETAILS_MS)
+    await Promise.race([over.promise, stopped])
     timers.clear(timer)
-    turn.asking.delete(asking)
-    turn.cancels.delete(end)
-    return asking.now
   }
 
   // The line of a request that the runner denies with no card. An agent that
@@ -787,34 +784,43 @@ export function makeAcpDriver(
       return cancelled
     }
     const call = params.toolCall
-    follow(turn, call)
+    // An answer has the id of one request. The older request of this call
+    // would take the Approve of a card that shows the newer one.
+    for (const older of turn.asking) {
+      if (older.now.call.toolCallId === call.toolCallId) older.cancel()
+    }
     // The request is older than each update that comes in the wait, so the
     // call is never read from it again.
-    let now = map.said(call)
+    const stop = Promise.withResolvers<null>()
+    const asking: Asking = {
+      now: map.said(call),
+      changed: () => undefined,
+      cancelled: false,
+      cancel: () => {
+        asking.cancelled = true
+        stop.resolve(null)
+      },
+    }
     // An answer is only an id, so one id for two answers can allow the call
     // where the owner or the runner denies it.
     const ids = new Set(params.options.map((one) => one.optionId))
     if (ids.size < params.options.length) {
-      sayDenied(turn, now, ONE_ID)
+      sayDenied(turn, asking.now, ONE_ID)
       return cancelled
     }
-    if (onlyTitle(now)) {
-      now = await lateDetails(turn, now)
-      if (turn.stopped || turn.finished) return cancelled
-      if (onlyTitle(now)) {
-        sayDenied(turn, now, NO_DETAILS)
-        owesNote = true
-        return rejected(params.options)
-      }
-    }
-    const { out, step } = map.ask(now)
-    emit(turn, out)
-    const asking: Asking = { now, changed: () => undefined }
     turn.asking.add(asking)
-    const stop = Promise.withResolvers<null>()
-    const cancelAsk = () => stop.resolve(null)
-    turn.cancels.add(cancelAsk)
     try {
+      if (onlyTitle(asking.now)) {
+        await lateDetails(asking, stop.promise)
+        if (asking.cancelled || turn.finished) return cancelled
+        if (onlyTitle(asking.now)) {
+          sayDenied(turn, asking.now, NO_DETAILS)
+          owesNote = true
+          return rejected(params.options)
+        }
+      }
+      const { out, step } = map.ask(asking.now)
+      emit(turn, out)
       const reply = await answerOf(
         turn,
         step,
@@ -851,7 +857,6 @@ export function makeAcpDriver(
       }
       return cancelled
     } finally {
-      turn.cancels.delete(cancelAsk)
       turn.asking.delete(asking)
     }
   }
@@ -1313,7 +1318,6 @@ export function makeAcpDriver(
       finished: false,
       proc: null,
       prompting: false,
-      cancels: new Set(),
       asking: new Set(),
       denied: new Set(),
       stopTimer: null,
@@ -1361,7 +1365,7 @@ export function makeAcpDriver(
       if (turn === undefined) return
       if (!turn.stopped) {
         turn.stopped = true
-        for (const cancelAsk of turn.cancels) cancelAsk()
+        for (const asking of turn.asking) asking.cancel()
         const p = turn.proc
         if (turn.prompting && p !== null && !p.gone) {
           p.connection.agent

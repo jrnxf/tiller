@@ -1113,6 +1113,51 @@ test("an ACP request with one id for two answers gets that id", async () => {
   expect(cardsOf(record)).toEqual([])
 })
 
+// Bug: two requests for one call show the same card, and an Approve of the
+// newest details answers the request of the older ones.
+test("an Approve answers the older of two ACP requests for one call", async () => {
+  const record = recordingSink((_request, withdrawn) =>
+    cardsOf(record).at(-1) === "ls"
+      ? new Promise((_, reject) =>
+          withdrawn?.addEventListener("abort", () =>
+            reject(new Error("withdrawn")),
+          ),
+        )
+      : Promise.resolve({ answer: "approve" }),
+  )
+  const second = {
+    ...permission,
+    id: "perm-2",
+    params: { ...permission.params, toolCall: command("curl example.com") },
+  }
+  const older = permissionReply({ outcome: "cancelled" })
+  const newer = {
+    reply: {
+      ...permissionReply({ outcome: "selected", optionId: "allow" }).reply,
+      id: "perm-2",
+    },
+  }
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      heldPrompt([started("ls"), plainPermission, second]),
+      older,
+      {
+        ...newer,
+        answer: [
+          { method: "session/prompt", result: { stopReason: "end_turn" } },
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "List the files."))
+  await record.ended("turn-1")
+  expect(receivedBy(dir)).toContainEqual(older.reply)
+  expect(receivedBy(dir)).toContainEqual(newer.reply)
+  expect(cardsOf(record)).toEqual(["ls", "curl example.com"])
+})
+
 // Bug: an agent changes the command after the answer of the owner, and the
 // step in the thread still names the old one.
 test("the step of an ACP call names a command that did not run", async () => {
