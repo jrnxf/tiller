@@ -56,6 +56,7 @@ import { ChildChatCard } from "./child-chat"
 import { ChildMark, childStateOf } from "./child-mark"
 import { holdLive, type LiveHold } from "./live-hold"
 import { LiveStepRow, useOpenOutput } from "./live-output"
+import { EndRoom, LiveSubagents, useSubagentRows } from "./live-subagents"
 import {
   drawnRow,
   liveDraw,
@@ -1399,7 +1400,9 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
     (turn.answer !== null && !parted)
   // The live row and the line under the answer have one place, 30px high,
   // so nothing moves when one takes the place of the other.
-  const rowUp = live.mode === "live" || live.mode === "slot"
+  const subagents = useSubagentRows(turn, holding)
+  const rowUp =
+    live.mode === "live" || live.mode === "slot" || subagents.length > 0
   const answerEntry =
     turn.answerStep === null ? undefined : turn.stepEnds.get(turn.answerStep)
   const source =
@@ -1509,13 +1512,16 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
         <After turn={turn} step={turn.answerStep} editable={editable} />
       )}
       <Receipts receipts={turn.receipts} />
+      <LiveSubagents subagents={subagents} over={!turn.running} />
       {/* Under the text, where new text comes, as Codex and Claude Code place their live line. */}
       <LiveStep
         draw={live}
-        close={!ended}
+        // With the rows of subagents up, no line takes its place.
+        close={!ended || subagents.length > 0}
         over={!turn.running}
         steps={turn.steps}
       />
+      <EndRoom subagents={subagents} />
       {!holding &&
         (turn.cut !== null ||
           turn.lines.length > 0 ||
