@@ -25,7 +25,11 @@ export type ThreadContext = {
  * local mark of this device (protocol 5.8).
  */
 export function seenSeqOf(summary: ThreadRow, marks: LocalMarks): number {
-  return Math.max(summary.seenSeq ?? 0, marks.seen[summary.id] ?? 0)
+  return Math.max(
+    summary.seenSeq ?? 0,
+    marks.seen[summary.id] ?? 0,
+    marks.looked?.[summary.id] ?? 0,
+  )
 }
 
 /**

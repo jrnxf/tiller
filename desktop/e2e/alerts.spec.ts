@@ -90,6 +90,7 @@ function mac(
         if (now.state === "locked") return "locked"
         return now.idle >= threshold ? "idle" : "active"
       }
+      powerMonitor.getSystemIdleTime = () => now.idle
     },
     { idle, state },
   )
@@ -340,6 +341,77 @@ test("a thread that asks on a Mac that the owner left waits as not seen", async 
   await expect.poll(seen).toBe(asks)
   expect((await alerts()).slice(shown)).toHaveLength(1)
 
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false })
+  await cdp.detach()
+})
+
+// "I left the Mac, the open thread asked a minute later, and neither the Mac nor
+// my phone ever said so", also after a restart of the runner. The Mac still
+// counted me as there, and a mark for that card ends the push for good. Value
+// score: 80.
+test("a thread that asks just after the owner left alerts when they count as away", async () => {
+  const open = thread("gone", { state: "running" })
+  runner.write(open)
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true })
+  const before = listStreams()
+  await page.goto(`app://app/threads/${open.id}`)
+  await listFollows(before)
+  const row = () => runner.threads.find((one) => one.id === open.id) ?? open
+  const seen = () => row().seenSeq ?? 0
+  await expect.poll(seen).toBe(open.seq)
+  const shown = (await alerts()).length
+  const quiet = () =>
+    runner.requests.filter(
+      ({ method, path, body }) =>
+        method === "PUT" &&
+        path === `/v1/threads/${open.id}/seen` &&
+        body.includes('"quiet"'),
+    ).length
+
+  await mac(119, "unlocked")
+  const holds = quiet()
+  runner.write({ ...row(), state: "waiting", seq: open.seq + 1 })
+  // The runner of the phone hears that the push has to wait.
+  await expect.poll(quiet).toBeGreaterThan(holds)
+  // A write of the mark waits up to 2s.
+  await page.waitForTimeout(2_500)
+  expect(seen()).toBe(open.seq)
+  expect((await alerts()).slice(shown)).toEqual([])
+
+  // The runner restarts in the wait, which cancels the card and cuts the turn.
+  const at = Date.now()
+  const subtype = "runner_restart_approval"
+  runner.write({
+    ...row(),
+    state: "idle",
+    stateSince: at,
+    needsYou: true,
+    seq: open.seq + 2,
+    lastResult: { status: "deferred", subtype, turn: null, at },
+  })
+  await mac(120, "unlocked")
+  await expect
+    .poll(async () => (await alerts()).slice(shown))
+    .toEqual([
+      "Thread gone: The runner restarted while this turn waited for you.",
+    ])
+  await mac(0, "unlocked")
+  await expect.poll(seen).toBe(open.seq + 2)
+
+  // The next card finds the owner still there: an input marks it as seen.
+  runner.write({ ...row(), state: "running", seq: open.seq + 3 })
+  await expect.poll(seen).toBe(open.seq + 3)
+  await mac(119, "unlocked")
+  runner.write({ ...row(), state: "waiting", seq: open.seq + 4 })
+  await page.waitForTimeout(1_500)
+  await mac(0, "unlocked")
+  await expect.poll(seen).toBe(open.seq + 4)
+  await mac(120, "unlocked")
+  await page.waitForTimeout(2_500)
+  expect((await alerts()).slice(shown)).toHaveLength(1)
+
+  await mac(0, "unlocked")
   await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false })
   await cdp.detach()
 })

@@ -70,7 +70,8 @@ import {
   type KeyRow,
 } from "@/lib/keys"
 import { ChatTakesLetters } from "@/lib/new-thread-key"
-import { keepAskingForOwner, whenOwnerInFront } from "@/lib/owner-here"
+import { keepAskingForOwner } from "@/lib/owner-here"
+import { markWhenRead } from "@/lib/quiet-reads"
 import {
   BESIDE_FROM,
   drawerNow,
@@ -241,9 +242,10 @@ function useWindowFocused(): boolean {
  * The owner saw the open thread of this Mac up to its last entry: the view
  * is open, the window has the focus and the last entry is in view
  * (protocol 5.16). A window in the background writes no mark. The window of
- * the Mac app also waits until the owner is at the Mac: a mark with nobody
- * there keeps the push from the phone. A browser cannot tell. The store
- * writes to the source at most once each 2s for each thread.
+ * the Mac app also waits until the owner is at the Mac, and until they make an
+ * input after the entry came (quiet-reads.ts): a mark with nobody there keeps
+ * the push from the phone. A browser cannot tell. The store writes to the
+ * source at most once each 2s for each thread.
  */
 function useMarkSeen(thread: string | undefined) {
   const list = useThreadList()
@@ -258,6 +260,8 @@ function useMarkSeen(thread: string | undefined) {
       ? undefined
       : snapshot.threads.find((row) => row.summary.id === thread)
   const seq = open?.summary.seq
+  // A stop of the runner can change the state with no new entry.
+  const asks = open?.summary.state !== "running"
   const reads = focused && atEnd
   React.useEffect(() => {
     if (shell === undefined || !reads) return undefined
@@ -266,15 +270,14 @@ function useMarkSeen(thread: string | undefined) {
   React.useEffect(() => {
     if (thread === undefined || seq === undefined) return undefined
     if (!reads) return undefined
-    const mark = () => {
-      list.markSeen(thread).catch(() => {
-        // The local mark is kept. Only a source write can fail.
-      })
+    if (shell !== undefined) {
+      return markWhenRead({ list, shell, thread, asks })
     }
-    if (shell !== undefined) return whenOwnerInFront(shell, mark)
-    mark()
+    list.markSeen(thread).catch(() => {
+      // The local mark is kept. Only a source write can fail.
+    })
     return undefined
-  }, [list, seq, thread, reads])
+  }, [list, seq, asks, thread, reads])
 }
 
 /**

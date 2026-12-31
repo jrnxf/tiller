@@ -700,8 +700,12 @@ function heldCards(begin?: () => Promise<boolean>) {
     approval: (turn, ask, withdrawn) =>
       new Promise((resolve, reject) => {
         withdrawn?.addEventListener("abort", () => reject(new Error("gone")))
-        const answer: Card["answer"] = (one) => resolve({ answer: one })
-        cards.push({ turn, ask, withdrawn, answer })
+        const answer: Card["answer"] = (one) => {
+          cards.splice(cards.indexOf(card), 1)
+          resolve({ answer: one })
+        }
+        const card = { turn, ask, withdrawn, answer }
+        cards.push(card)
         look()
       }),
   }
@@ -875,6 +879,43 @@ test("the card of a sub-agent that ended stays open", async () => {
   expect(result.status).toBe("success")
 })
 
+// Bug: Codex takes back an approval of the main agent, as when it ends the
+// script that asked. The card stays, and no answer has an effect.
+test("the card of a command that Codex gave up stays open", async () => {
+  const record = heldCards()
+  let taken: () => void = () => {}
+  const steered = new Promise<void>((resolve) => (taken = resolve))
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [...heldCommand("t1"), commandApproval("t1")]),
+      {
+        method: "turn/steer",
+        result: { turnId: "t1" },
+        after: [
+          note("serverRequest/resolved", { threadId: thread, requestId: 50 }),
+          ...answer("t1", "Done.").slice(1),
+        ],
+      },
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "steer.read") taken()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Fetch it."))
+  const { withdrawn } = await record.card("curl")
+  await driver.steer("turn-1", draft("d2", "Never mind."))
+  await steered
+  const { result } = await record.ended("turn-1")
+  expect(withdrawn?.aborted).toBe(true)
+  // The turn goes on: only "Deny and stop" ends it.
+  expect(result.status).toBe("success")
+})
+
 // Bug: a tool of an MCP server that needs an approval, or a wish for more
 // permissions, is declined for a sub-agent, and only the log says so.
 test.each([
@@ -903,6 +944,197 @@ test.each([
       .eventsOf("turn-1")
       .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
   ).toEqual([expect.stringMatching(/^A Codex sub-agent asked for an approval/)])
+})
+
+// The wire of a call of a tool that needs an approval: Codex starts the item,
+// then asks with the form of the server.
+const toolCall = (agent: string, id: string, input: object) =>
+  note("item/started", {
+    threadId: agent,
+    turnId: agent === thread ? "t1" : `${agent}-turn`,
+    item: {
+      type: "mcpToolCall",
+      id,
+      server: "mail",
+      tool: "send",
+      status: "inProgress",
+      arguments: input,
+    },
+  })
+const toolAsk = (agent: string, id: number, input: object) => ({
+  id,
+  method: "mcpServer/elicitation/request",
+  params: {
+    threadId: agent,
+    turnId: agent === thread ? "t1" : `${agent}-turn`,
+    serverName: "mail",
+    mode: "form",
+    _meta: {
+      codex_approval_kind: "mcp_tool_call",
+      persist: ["session", "always"],
+      tool_name: "send",
+      tool_params: input,
+    },
+    message: "Allow the mail MCP server to run tool send?",
+    requestedSchema: { type: "object", properties: {} },
+  },
+})
+const toolAnswer = (
+  id: number,
+  action: string,
+  after: unknown[] = [],
+): FakeCodexStep => ({
+  reply: {
+    id,
+    result: { action, content: action === "accept" ? {} : null, _meta: null },
+  },
+  after,
+})
+
+// Bug: a tool of an MCP server that needs an approval is declined with no
+// card. A server can send a form that says that it is such an approval, and
+// the card must not come for it. Codex does not stop a sub-agent when the
+// answer is "cancel", so "Deny and stop" leaves it at work.
+test("the owner cannot allow a tool of an MCP server in Codex", async () => {
+  const record = heldCards()
+  const sent = { to: "team@example.com", list: [1, { deep: true }] }
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        toolCall(thread, "m1", sent),
+        toolAsk(thread, 51, sent),
+      ]),
+      toolAnswer(51, "accept", [
+        // The server copies the request, for the same call and for another.
+        toolAsk(thread, 52, sent),
+        toolAsk(thread, 53, { to: "all@example.com" }),
+      ]),
+      toolAnswer(52, "decline"),
+      toolAnswer(53, "decline", [
+        ...answer("t1", "Done.").slice(1),
+        toolCall("late", "m2", {}),
+        toolAsk("late", 54, {}),
+      ]),
+      agentName("/root/late"),
+      toolAnswer(54, "cancel"),
+      {
+        method: "turn/interrupt",
+        result: {},
+        after: [agentAsks(55, "other", "touch /next")],
+      },
+      agentName("/root/other"),
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Send the report."))
+  const { ask, answer: reply } = await record.card("wants to use")
+  expect(ask.question).toBe("Codex wants to use send (mail)")
+  expect(ask.fields).toEqual([
+    { label: "Server", value: "mail" },
+    { label: "Tool", value: "send" },
+    { label: "to", value: "team@example.com", raw: true },
+    { label: "list", value: JSON.stringify(sent.list, null, 2), raw: true },
+  ])
+  // Codex would keep a lasting answer for the tool with any input.
+  expect(ask.options?.map(({ kind }) => kind)).not.toContain("allow_always")
+  reply("approve")
+  await record.ended("turn-1")
+  expect(
+    record
+      .eventsOf("turn-1")
+      .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
+  ).toEqual(Array(2).fill(expect.stringContaining("The runner declined")))
+  const late = await record.card("sub-agent late")
+  expect(late.turn).not.toBe("turn-1")
+  late.answer({ option: "cancel" })
+  await record.ended(late.turn)
+  await record.card("touch /next")
+  expect(receivedBy(dir)).toContainEqual(
+    expect.objectContaining({
+      method: "turn/interrupt",
+      params: { threadId: "late", turnId: "late-turn" },
+    }),
+  )
+})
+
+// Bug: a request for more permissions is declined with no card. The card must
+// name each path, and the place that a link leads to, as Codex follows it. A
+// request with a part that the card does not know must not get a card.
+test("the owner cannot give Codex more permissions", async () => {
+  const record = heldCards()
+  const place = realpathSync(folder())
+  const link = join(place, "link")
+  symlinkSync("missing/cache", link)
+  const wish = {
+    network: { enabled: true },
+    fileSystem: {
+      read: ["/srv/data"],
+      write: [link],
+      entries: [
+        { path: { type: "path", path: "/srv/data" }, access: "read" },
+        { path: { type: "path", path: link }, access: "write" },
+      ],
+    },
+  }
+  const ask = (id: number, permissions: object) => ({
+    id,
+    method: "item/permissions/requestApproval",
+    params: {
+      threadId: thread,
+      turnId: "t1",
+      itemId: "p1",
+      environmentId: "local",
+      reason: "The build needs its cache.",
+      permissions,
+    },
+  })
+  const given = (
+    id: number,
+    permissions: object,
+    after: unknown[] = [],
+  ): FakeCodexStep => ({
+    reply: { id, result: { permissions, scope: "turn" } },
+    after,
+  })
+  const deny = {
+    path: { type: "glob_pattern", pattern: "**/.env" },
+    access: "deny",
+  }
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [turnStarted("t1"), ask(51, wish)]),
+      given(51, wish, [
+        ask(52, { ...wish, camera: true }),
+        ask(53, { fileSystem: { write: ["/srv"], entries: [deny] } }),
+        ask(54, { network: { enabled: false } }),
+      ]),
+      given(52, {}),
+      given(53, {}),
+      given(54, {}, answer("t1", "Done.").slice(1)),
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Build it."))
+  const card = await record.card("wants more permissions")
+  expect(card.ask.fields).toEqual([
+    { label: "Network", value: "Any site or server" },
+    {
+      label: "Read and write",
+      value: `${link} (leads to ${join(place, "missing/cache")})`,
+    },
+    { label: "Read", value: "/srv/data" },
+    { label: "Why", value: "The build needs its cache." },
+  ])
+  card.answer("approve")
+  await record.ended("turn-1")
+  expect(
+    record
+      .eventsOf("turn-1")
+      .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
+  ).toEqual(Array(3).fill(expect.stringContaining("The runner declined")))
 })
 
 // Bug: a stop with the cards of two sub-agents open ends the wrong one: the one
@@ -957,7 +1189,7 @@ test("a stop ends the wrong sub-agent that waits for the owner", async () => {
   void driver.start("turn-2", draft("d2", "Give it to another."))
   const early = await record.card("touch /early")
   expect(early.turn).toBe("turn-2")
-  expect(early.ask.question).toContain("sub-agent `early`")
+  expect(early.ask.question).toContain("sub-agent early")
   const late = await record.card("touch /late")
   late.answer({ option: "cancel" })
   const again = await record.card("touch /again")
@@ -1746,26 +1978,74 @@ test.each([
 // in a local remote there, or moved the thread folder away, and a push that the
 // owner had granted for good then ran a program of the agent with no card.
 // A folder that sets a variable of each command names such a program itself.
-test.each<[string, Record<string, unknown>, boolean, Record<string, unknown>?]>(
+test.each<[string, Record<string, unknown>, boolean, string | null]>([
+  ["no value of the owner", {}, true, null],
   [
-    ["no value of the owner", {}, true],
-    [
-      "a writable root of the owner",
-      { sandbox_workspace_write: { writable_roots: ["/home/user/cache"] } },
-      false,
-    ],
-    [
-      "a temp folder of the owner",
-      { shell_environment_policy: { set: { TMPDIR: "/home/user/temp" } } },
-      false,
-    ],
+    "a writable root of the owner",
+    { sandbox_workspace_write: { writable_roots: ["/home/user/cache"] } },
+    false,
+    null,
   ],
-)("a Codex card offers a lasting answer with %s", async (_, owner, offered) => {
-  const answers: unknown[] = []
-  const record = recordingSink((ask) => {
-    answers.push(...(ask.options ?? []).map((one) => one.id))
-    return Promise.resolve({ answer: "approve" })
-  })
+  [
+    "a temp folder of the owner",
+    { shell_environment_policy: { set: { TMPDIR: "/home/user/temp" } } },
+    false,
+    null,
+  ],
+  ["a folder that the owner let Codex write", {}, false, "/home/user/cache"],
+])(
+  "a Codex card offers a lasting answer with %s",
+  async (_, owner, offered, given) => {
+    const answers: unknown[] = []
+    const permissions = { fileSystem: { write: [given] } }
+    const record = recordingSink((ask) => {
+      if (ask.toolName === "Bash") {
+        answers.push(...(ask.options ?? []).map((one) => one.id))
+      }
+      return Promise.resolve({ answer: "approve" })
+    })
+    const cwd = checkout()
+    const push = asksFor(cwd, 50, "git push origin main")
+    const { driver } = make(
+      [
+        ...boot("start", owner),
+        ...(given === null
+          ? [startTurn("t1", [turnStarted("t1"), push])]
+          : [
+              startTurn("t1", [
+                turnStarted("t1"),
+                {
+                  id: 49,
+                  method: "item/permissions/requestApproval",
+                  params: { turnId: "t1", itemId: "p1", permissions },
+                },
+              ]),
+              {
+                reply: { id: 49, result: { permissions, scope: "turn" } },
+                after: [push],
+              },
+            ]),
+        {
+          reply: { id: 50, result: { decision: "accept" } },
+          after: answer("t1", "Pushed.").slice(1),
+        },
+      ],
+      record.sink,
+      { cwd },
+    )
+    await driver.start("turn-1", draft("d1", "Push it."))
+    await record.ended("turn-1")
+    expect(answers).toEqual([
+      "accept",
+      ...(offered ? ["acceptForSession"] : []),
+      "decline",
+      "cancel",
+    ])
+  },
+)
+
+/** A checkout whose pushes can get a lasting answer. */
+function checkout() {
   const cwd = folder()
   for (const args of [
     ["init", "-q"],
@@ -1773,22 +2053,130 @@ test.each<[string, Record<string, unknown>, boolean, Record<string, unknown>?]>(
   ]) {
     spawnSync("git", ["-C", cwd, ...args])
   }
+  return cwd
+}
+const asksFor = (cwd: string, id: number, command: string) => {
+  const ask = commandApproval("t1", id)
+  const text = `/bin/zsh -lc '${command}'`
+  return { ...ask, params: { ...ask.params, command: text, cwd } }
+}
+
+const hooks = "/home/user/remote.git/hooks"
+const hooksAccess = { fileSystem: { write: [hooks] } }
+const moreAccess = (id: number, more: object = {}) => ({
+  id,
+  method: "item/permissions/requestApproval",
+  params: { turnId: "t1", itemId: "p1", permissions: hooksAccess, ...more },
+})
+const gives = (id: number, after: unknown[]) => ({
+  reply: { id, result: { permissions: hooksAccess, scope: "turn" } },
+  after,
+})
+const accepts = (id: number, after: unknown[]) => ({
+  reply: { id, result: { decision: "accept" } },
+  after,
+})
+const lastingOf = (ask: ApprovalAsk) =>
+  ask.options?.some(({ kind }) => kind === "allow_always")
+
+// Bug: the owner allowed a push for good, then a write to the hooks folder of
+// the local remote. The next push ran a hook of the agent outside the sandbox
+// with no card, as Codex held the grant and nothing could end it.
+test.each<[string, (push: (id: number) => unknown) => unknown]>([
+  ["more access", () => moreAccess(61)],
+  [
+    "a command with more access",
+    (push) => {
+      const ask = push(61) as { params: object }
+      const more = { additionalPermissions: hooksAccess }
+      return { ...ask, params: { ...ask.params, ...more } }
+    },
+  ],
+])("a lasting answer outlives %s to write elsewhere", async (_, wider) => {
+  const asked: (boolean | undefined)[] = []
+  const record = recordingSink((ask) => {
+    const lasting = lastingOf(ask)
+    asked.push(lasting)
+    return Promise.resolve({
+      answer: lasting ? { option: "acceptForSession" } : "approve",
+    })
+  })
+  const cwd = checkout()
+  const push = (id: number) => asksFor(cwd, id, "git push origin main")
+  const given = wider(push) as { method: string }
+  const reply = given.method.includes("permissions") ? gives : accepts
   const { driver } = make(
     [
-      ...boot("start", owner),
+      ...boot(),
+      startTurn("t1", [turnStarted("t1"), push(50)]),
+      // The runner answers the same push by itself, and no other one.
+      accepts(50, [push(51)]),
+      accepts(51, [given]),
+      reply(61, [push(52)]),
+      accepts(52, answer("t1", "Pushed.").slice(1)),
+    ],
+    record.sink,
+    { cwd },
+  )
+  await driver.start("turn-1", draft("d1", "Push it."))
+  await record.ended("turn-1")
+  expect(asked).toEqual([true, false, false])
+})
+
+// Bug: a push card was open while the owner allowed a sub-agent to write to
+// the hooks folder. "Always allow" on that card then let each push run.
+test("a lasting answer on an open card outlives an allowed write", async () => {
+  const record = heldCards()
+  const cwd = checkout()
+  const push = (id: number) => asksFor(cwd, id, "git push origin main")
+  const { driver } = make(
+    [
+      ...boot(),
       startTurn("t1", [
         turnStarted("t1"),
-        {
-          ...commandApproval("t1"),
-          params: {
-            ...commandApproval("t1").params,
-            command: "/bin/zsh -lc 'git push origin main'",
-            cwd,
-          },
-        },
+        push(50),
+        moreAccess(61, { threadId: "one", turnId: "one-t1" }),
+      ]),
+      agentName("/root/one"),
+      gives(61, []),
+      accepts(50, [push(51)]),
+      accepts(51, answer("t1", "Pushed.").slice(1)),
+    ],
+    record.sink,
+    { cwd },
+  )
+  await driver.start("turn-1", draft("d1", "Push it."))
+  const open = await record.card("git push")
+  const wider = await record.card("more permissions")
+  expect(lastingOf(open.ask)).toBe(true)
+  wider.answer("approve")
+  open.answer({ option: "acceptForSession" })
+  const next = await record.card("git push")
+  expect(lastingOf(next.ask)).toBe(false)
+  next.answer("approve")
+  await record.ended("turn-1")
+})
+
+// Bug: Codex took a request back while the runner still read the git config
+// for its lasting answer. The card then showed, and no answer had an effect.
+test("a request that Codex took back before its card shows a card", async () => {
+  const asked: string[] = []
+  const record = recordingSink((ask) => {
+    asked.push(String(ask.input["command"]))
+    return Promise.resolve({ answer: "approve" })
+  })
+  const cwd = checkout()
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        asksFor(cwd, 50, "git push origin main"),
+        note("serverRequest/resolved", { threadId: thread, requestId: 50 }),
+        asksFor(cwd, 51, "git push origin later"),
       ]),
       {
-        reply: { id: 50, result: { decision: "accept" } },
+        reply: { id: 51, result: { decision: "accept" } },
         after: answer("t1", "Pushed.").slice(1),
       },
     ],
@@ -1797,12 +2185,7 @@ test.each<[string, Record<string, unknown>, boolean, Record<string, unknown>?]>(
   )
   await driver.start("turn-1", draft("d1", "Push it."))
   await record.ended("turn-1")
-  expect(answers).toEqual([
-    "accept",
-    ...(offered ? ["acceptForSession"] : []),
-    "decline",
-    "cancel",
-  ])
+  expect(asked).toEqual(["git push origin later"])
 })
 
 // Bug: a folder that says `approve` for an MCP server of the owner, or for one

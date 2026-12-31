@@ -1,9 +1,11 @@
-// isOwnerHere() of the preload (automations spec 5.6). A window can have the
+// readOwner() of the preload (automations spec 5.6). A window can have the
 // focus on a Mac that nobody uses, so the window asks before it says that the
-// owner saw a reminder or a thread.
+// owner saw a reminder or a thread. An owner with no input since a thread asked
+// may have left just before it, so the window also hears of their last input.
 
 import { powerMonitor } from "electron"
 
+import { type OwnerAtMac } from "../contract"
 import { type Feature } from "./feature"
 
 /** A Mac with no input for this long is one that the owner left. */
@@ -40,23 +42,28 @@ function isAsleepSinceInput(): boolean {
 }
 
 /**
- * The owner used this Mac in the last 2 minutes, and its screen is not locked.
+ * The owner at this Mac: they used it in the last 2 minutes, and its screen is
+ * not locked. Else null, for away.
  * One call reads both: Electron gives `locked` first, then `idle` from the
  * time of `getSystemIdleTime`. On macOS a running screen saver is `locked`
  * too. Electron hears of a lock from its own start on, so for an earlier lock
  * only the idle time counts. Each state but `active` counts as away. So does a
  * wake from sleep until new input.
  */
-function isOwnerHere(): boolean {
-  return (
-    !isAsleepSinceInput() &&
-    powerMonitor.getSystemIdleState(AWAY_AFTER_SECONDS) === "active"
-  )
+function readOwner(): OwnerAtMac | null {
+  if (
+    isAsleepSinceInput() ||
+    powerMonitor.getSystemIdleState(AWAY_AFTER_SECONDS) !== "active"
+  ) {
+    return null
+  }
+  const idle = powerMonitor.getSystemIdleTime()
+  return { idle, left: Math.max(AWAY_AFTER_SECONDS - idle, 0) }
 }
 
 export const ownerFeature: Feature = {
   name: "owner",
-  handlers: { isOwnerHere },
+  handlers: { readOwner },
   start() {
     powerMonitor.on("suspend", () => {
       slept = { wokeAt: null }

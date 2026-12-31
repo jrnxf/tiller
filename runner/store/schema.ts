@@ -559,9 +559,9 @@ export const pushRetries = sqliteTable("push_retries", {
   notice: text("notice", { mode: "json" }).$type<PushNotice>().notNull(),
   /** The thread and the key of the fact that the push tells, or null. */
   fact: text("fact", { mode: "json" }).$type<{ thread: string; key: string }>(),
-  /** How many tries failed. */
+  /** How many tries failed. 0: it waits until its owner counts as away. */
   tries: integer("tries").notNull(),
-  /** The time of the first try, in ms. */
+  /** The time of the first try, in ms. It can be to come. */
   at: integer("at").notNull(),
 })
 

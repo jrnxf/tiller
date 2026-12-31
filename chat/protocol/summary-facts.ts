@@ -947,6 +947,10 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
     fold.looseEnd = turn === undefined ? fold.segment : null
     fold.segment = { fold: EMPTY_TURN_FOLD, more: { resultAt: null } }
   }
+  if (event.type === "result" && turn !== run?.turn && fold.beforeCard) {
+    // The late end of an older turn holds after the card turn too.
+    fold.beforeCard.ends.lastEnded = fold.ends.lastEnded
+  }
   noteSpent(fold.spent, event)
   let latest = latestAfter(fold, entry)
   if (

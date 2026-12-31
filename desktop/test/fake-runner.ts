@@ -546,7 +546,8 @@ export const ROUTES: FakeRoute[] = [
   },
   {
     // The seen mark (protocol 5.16), as the real runner: it keeps the larger
-    // mark, never past the last `seq`, and answers the mark it holds.
+    // mark, never past the last `seq`, and answers the mark it holds. A write
+    // with `quiet` moves no mark.
     method: "PUT",
     path: /^\/v1\/threads\/([^/]+)\/seen$/,
     handle: ({ request, response, match, runner }) => {
@@ -563,7 +564,9 @@ export const ROUTES: FakeRoute[] = [
         problem(response, 400, "body_invalid", "The body must be { seq }.")
         return
       }
-      const seq = raiseSeen(summary.seenSeq ?? 0, body.seq, summary.seq)
+      const held = summary.seenSeq ?? 0
+      const seq =
+        body.quiet === undefined ? raiseSeen(held, body.seq, summary.seq) : held
       json(response, 200, { seq })
       // A raise sends the summary again on the list stream.
       if (seq > (summary.seenSeq ?? 0))

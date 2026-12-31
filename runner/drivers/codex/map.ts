@@ -59,6 +59,10 @@ const runnerServers = new Map<string, string>(
   TOOL_SERVERS.map((name) => [codexServerName(name), name]),
 )
 
+/** The name of a tool of an MCP server in the events, as Claude has it. */
+export const toolName = (server: string, tool: string) =>
+  `mcp__${runnerServers.get(server) ?? server}__${tool}`
+
 /** The notifications of a turn, each with the turn id it names. */
 export const turnMethods = new Set([
   "item/started",
@@ -216,7 +220,7 @@ function toolOf(
       if (!one.success) return null
       const { server, tool, result, error, status } = one.data
       return {
-        name: `mcp__${runnerServers.get(server) ?? server}__${tool}`,
+        name: toolName(server, tool),
         input: asObject(one.data.arguments),
         output:
           error?.message ??

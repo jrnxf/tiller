@@ -18,6 +18,8 @@ export type FirstThread = {
   state: "found" | "asks" | "deleted" | "unknown"
   /** The last title that this device saw, or null. */
   title: string | null
+  /** The archive is read now, so the state can change in a moment. */
+  reads: boolean
 }
 
 type Archive = {
@@ -37,7 +39,11 @@ function listedThread(
   return (all.find(here) ?? archived.find(here))?.summary
 }
 
-/** The archive of the machine, for a thread that its list does not hold. */
+/**
+ * The archive of the machine, for a thread that its list does not hold. It is
+ * read again at each return to the window, and the last answer stands in that
+ * time and after a read that failed.
+ */
 function useArchive(
   missing: string | null,
   { machine, client, enabled = true }: Archive,
@@ -48,7 +54,7 @@ function useArchive(
     const own = sources.find(({ config }) => config.key === machine)
     return own?.loaded === true && own.saved !== true
   })
-  return useQuery({
+  const { data, isError, isFetching } = useQuery({
     queryKey: ["protocol", "archive-of-first-thread", machine, missing],
     queryFn: async () => {
       const source = await client()
@@ -58,6 +64,7 @@ function useArchive(
     enabled: enabled && loaded && missing !== null,
     staleTime: 0,
   })
+  return { rows: data, isError, isFetching }
 }
 
 /** The first thread of a branch, with its title of now. */
@@ -79,14 +86,15 @@ export function useFirstThread(
   // last title stands in between.
   const [last, setLast] = React.useState(listed)
   if (listed !== null && listed !== last) setLast(listed)
-  if (listed !== null) return { state: "found", title: listed }
-  if (answer.isSuccess && !answer.isFetching) {
-    const row = answer.data.find(({ id }) => id === threadId)
+  if (listed !== null) return { state: "found", title: listed, reads: false }
+  const reads = answer.isFetching
+  if (answer.rows !== undefined) {
+    const row = answer.rows.find(({ id }) => id === threadId)
     return row === undefined
-      ? { state: "deleted", title: null }
-      : { state: "found", title: titleOf(row) }
+      ? { state: "deleted", title: null, reads }
+      : { state: "found", title: titleOf(row), reads }
   }
-  return { state: answer.isError ? "unknown" : "asks", title: last }
+  return { state: answer.isError ? "unknown" : "asks", title: last, reads }
 }
 
 /**
@@ -131,10 +139,9 @@ export function useClosedCopies(
     return missing === null ? null : `${missing.copied} ${missing.id}`
   })
   const [through = "0", missing = null] = end?.split(" ") ?? []
-  const answer = useArchive(missing, archive)
-  const rows = answer.isSuccess && !answer.isFetching ? answer.data : null
+  const { rows } = useArchive(missing, archive)
   return useThreadListValue((snapshot) => {
-    if (missing === null || rows === null) return 0
+    if (missing === null || rows === undefined) return 0
     const gone = walk(
       (id) =>
         listedThread(snapshot, machine, id) ??

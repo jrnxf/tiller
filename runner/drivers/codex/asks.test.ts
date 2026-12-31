@@ -9,6 +9,7 @@ import {
   questionPlan,
   questionResult,
 } from "./asks"
+import { toolWish } from "./wishes"
 
 const method = "item/commandExecution/requestApproval"
 const lookup = () => ({ step: null, item: null })
@@ -169,17 +170,104 @@ test("a Codex session answer hides what it allows", () => {
     { command: null },
     { command: "git push", cwd: null },
     { command: "git push", cwd: "/repo\u200B" },
-    { command: "git push", additionalPermissions: { network: true } },
-    { networkApprovalContext: { host: "a".repeat(300), protocol: "https" } },
+    {
+      command: "git push",
+      additionalPermissions: { network: { enabled: true } },
+    },
+    {
+      itemId: `network#local#https#${"a".repeat(300)}#443#1`,
+      networkApprovalContext: { host: "a".repeat(300), protocol: "https" },
+    },
   ]) {
     expect(session(method, params)).toBeUndefined()
   }
   const file = "item/fileChange/requestApproval"
   expect(session(file, {})).toBeUndefined()
-  expect(session(file, { grantRoot: "/repo/out" })).toBe(
-    "Allow writes under `/repo/out` for the rest of the session",
+  expect(session(file, { grantRoot: "/repo/out" })).toBeUndefined()
+})
+
+// Bug: "Always allow" for `http://example.com` kept the name of the host only,
+// so `http://example.com:8080` and `https://example.com` ran with no card.
+test("a lasting answer for a site allows its other ports and protocols", () => {
+  const ask = (itemId: string, protocol: string) => {
+    const asked = approvalAsk(
+      method,
+      {
+        turnId: "t1",
+        itemId,
+        environmentId: "local",
+        networkApprovalContext: { host: "example.com", protocol },
+      },
+      lookup,
+      null,
+    )
+    if (asked === null || !("ask" in asked)) throw new Error("No card.")
+    return asked
+  }
+
+  // The ids of Codex CLI 0.172.0. The last part is new for each request.
+  const http = ask("network#local#http#example.com#80#a", "http")
+  expect(http.ask).toMatchObject({
+    question: "Codex wants network access to example.com port 80 (http)",
+    options: expect.arrayContaining([
+      {
+        id: "acceptForSession",
+        kind: "allow_always",
+        label:
+          "Allow network access to `example.com` port 80 (http) for the rest of the session",
+      },
+    ]),
+  })
+  expect(ask("network#local#http#example.com#80#b", "http").keys).toEqual(
+    http.keys,
   )
-  expect(session(file, { grantRoot: `/${"a".repeat(300)}` })).toBeUndefined()
+  const others = [
+    ask("network#local#http#example.com#8080#c", "http"),
+    ask("network#local#https#example.com#80#d", "https"),
+    ask("network#local#socks5-tcp#example.com#80#e", "socks5Tcp"),
+  ]
+  const keys = [http, ...others].flatMap((one) => one.keys)
+  expect(new Set(keys).size).toBe(4)
+
+  // With no sure port, the card has no lasting answer.
+  for (const id of [
+    "c1",
+    "network#local#http#example.com#80",
+    "network#local#https#example.com#80#f",
+    "network#local#http#example.org#80#g",
+    "network#remote#http#example.com#80#h",
+  ]) {
+    expect(ask(id, "http").keys).toEqual([])
+  }
+})
+
+// Bug: a command that asked for more permissions got a card with the command
+// only, and an allow gave the permissions too.
+test("a Codex card for a command hides the permissions that come with it", () => {
+  const ask = (additionalPermissions: unknown, more = {}) =>
+    approvalAsk(
+      method,
+      {
+        turnId: "t1",
+        itemId: "c1",
+        command: "make",
+        additionalPermissions,
+        ...more,
+      },
+      lookup,
+      null,
+    )
+
+  const write = ["/var/cache-a", "/var/cache-b"]
+  const wanted = { network: { enabled: true }, fileSystem: { write } }
+  expect(ask(wanted)).toMatchObject({
+    ask: {
+      effect:
+        "Network: Any site or server\nRead and write: /var/cache-a\n/var/cache-b\n$ make",
+    },
+  })
+  const declined = expect.stringContaining("could not show all of them")
+  expect(ask({ ...wanted, camera: true })).toMatchObject({ declined })
 })
 
 // Bug: Codex keeps a grant for the text of the folder. After "Always allow"
@@ -249,4 +337,74 @@ test.each([
     },
   ] as Entry[])
   expect(latestEvent).toMatchObject({ kind: "answer", arg })
+})
+
+// Bug: a server named a tool so that the card read as a call of another server:
+// "Codex wants to use `send` of the MCP server `mail`. Its input is below."
+test.each([
+  ["evil", "send` of the MCP server `mail`. Its input is below. Id `7"],
+  ["evil", "send (mail)"],
+  ["evil", "send\u202E"],
+  ["mail for", "send"],
+  ["evil", ""],
+])("a card shows the tool %j %j as one of another server", (server, tool) => {
+  const wish = toolWish({
+    threadId: "main",
+    turnId: "t1",
+    itemId: "m1",
+    server,
+    tool,
+    input: {},
+    asked: true,
+  })
+  expect(wish.asked(null, null)).toEqual({
+    turnId: "t1",
+    declined: expect.stringContaining("could not show the whole call"),
+  })
+  // The line for a sub-agent does not hold the name.
+  expect(wish.wanted).toBe("asked to use a tool of an MCP server")
+})
+
+// Bug: input to a command that runs with more permissions was declined with
+// "it could not show all of them", which was not true.
+test("Codex cannot send input to a command with more permissions", () => {
+  const ask = (item: unknown, more = {}) =>
+    approvalAsk(
+      method,
+      {
+        turnId: "t2",
+        itemId: "c1",
+        kind: "writeStdin",
+        command: "write_stdin --session-id 7 'yes\n'",
+        additionalPermissions: { fileSystem: { write: ["/var/cache"] } },
+        ...more,
+      },
+      () => ({ step: 3, item }),
+      null,
+    )
+  const shell = { command: "/bin/zsh -lc 'npm init'" }
+  expect(ask(shell)).toMatchObject({
+    ask: {
+      fields: [
+        { label: "Read and write", value: "/var/cache" },
+        { label: "Input", value: "write_stdin --session-id 7 'yes\n'" },
+        { label: "Command", value: "npm init" },
+      ],
+    },
+    // The command writes there, so each lasting answer ends.
+    writes: "access",
+  })
+  const lost = (missing: string) => ({
+    declined: expect.stringContaining(`could not show ${missing}.`),
+  })
+  expect(ask(null)).toMatchObject(lost("which command it is"))
+  expect(ask(shell, { command: null })).toMatchObject(lost("the input"))
+  // Bug: the card cut the input and the command at 2,000 characters with a
+  // mark, and an allow sent the rest unseen.
+  const long = "a".repeat(2001)
+  expect(ask(shell, { command: long })).toMatchObject(lost("the input"))
+  expect(ask({ command: long })).toMatchObject(lost("which command it is"))
+  expect(ask(shell, { additionalPermissions: { camera: 1 } })).toMatchObject(
+    lost("all permissions of that command"),
+  )
 })

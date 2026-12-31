@@ -2357,9 +2357,9 @@ export function threadStatus(
   if (state === "failed") return { kind: "failed" }
   // After a limit resets, the runner state stays `idle`, and the last turn
   // ends with its failed line or its cut line with Retry (spec 5.8).
-  const last = turns.findLast(
-    ({ id }) => !isSilentTurn(log.entries.filter(({ turn }) => turn === id)),
-  )
+  // Grouped once: many silent turns in a row must not each read the whole log.
+  const grouped = byTurn(log.entries)
+  const last = turns.findLast(({ id }) => !isSilentTurn(grouped.get(id) ?? []))
   // A branch did nothing yet: the end of a copied turn is of its first thread.
   if (last?.copied === true) return { kind: "done" }
   const limited = last?.lines.some((line) => line.kind === "limit") === true

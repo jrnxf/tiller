@@ -249,6 +249,14 @@ export type RemoteRemoveResult =
 /** Ends a subscription of an `on…` call. */
 export type Unsubscribe = () => void
 
+/** The owner at this Mac. */
+export type OwnerAtMac = {
+  /** The whole seconds since their last input. */
+  idle: number
+  /** They count as away after this many seconds with no input. */
+  left: number
+}
+
 export type ShellApi = {
   // Issue 01.
   /** The version of the app. */
@@ -278,10 +286,11 @@ export type ShellApi = {
     ),
   ): Promise<boolean>
   /**
-   * The owner used this Mac in the last 2 minutes, and its screen is not
-   * locked. A window can have the focus while nobody is there.
+   * The owner, when they used this Mac in the last 2 minutes and its screen
+   * is not locked. Else null: they are away. A window can have the focus while
+   * nobody is there.
    */
-  isOwnerHere(): Promise<boolean>
+  readOwner(): Promise<OwnerAtMac | null>
   /** Sets the Dock badge to the count, with no badge at 0. */
   setNeedsYou(needsYou: NeedsYou): Promise<void>
   /** The main process asks the window to open a path. */

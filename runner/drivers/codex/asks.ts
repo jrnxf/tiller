@@ -8,8 +8,6 @@ import { z } from "zod"
 
 import { grantLabel, wholeName } from "../grant"
 import {
-  capped,
-  EFFECT_MAX,
   flat,
   join,
   line,
@@ -21,6 +19,7 @@ import {
   type ShownTexts,
 } from "../shown"
 import { innerCommand } from "./map"
+import { followed, permissionFields, WRITES } from "./permissions"
 
 import type {
   ApprovalOption,
@@ -66,17 +65,29 @@ export const defaultIdleMs = 120_000
 const IDLE = formatDuration(defaultIdleMs / 1000)
 
 /**
- * When "Always allow" of a command ends. Codex keeps the grant in its
- * process, and the driver ends that process some time after the last turn. A
- * new session, a turn with other tools and a stop that hangs end it before
- * that.
+ * When "Always allow" of a command ends. The driver keeps the grant for one
+ * Codex process, and ends that process some time after the last turn. A new
+ * session, a turn with other tools and a stop that hangs end it before that.
+ * An allowed write outside the folder and more write access do too: see `Writes`.
  */
-export const GRANT_ENDS = `Always allow ends ${IDLE} after the last turn of this thread, or sooner if Codex or the runner restarts.`
+export const GRANT_ENDS = `Always allow ends ${IDLE} after the last turn of this thread, or sooner if Codex or the runner restarts, you allow a write outside this folder, or you give more write access.`
 
 // The same end for the other cards. The line is a fact of the card, not a
 // line of the effect: the effect box scrolls, and a long command would hide
 // the line below its fold.
-export const SESSION_LINE = `A session grant lasts until the Codex process ends (${IDLE} after the last turn, or a runner restart), across turns.`
+export const SESSION_LINE = `A session grant lasts until the Codex process ends (${IDLE} after the last turn, or a runner restart), across turns, or until you give more write access.`
+
+/** The line for a lasting answer that came after such a write. */
+export const NOT_KEPT_LINE =
+  "The runner allowed this once and keeps no lasting answer, as you allowed a write outside this folder or gave more write access."
+
+/**
+ * What an allow lets the agent write. `access` is access to a place, which ends
+ * each lasting answer: the agent can change there what a granted command runs.
+ * Else it is the files of one change. Those outside the folder of the thread
+ * end the lasting answers of commands, as one can be a hook or a config of git.
+ */
+export type Writes = "access" | { files: string[] }
 
 const decisions: Partial<Record<string, Decision>> = {
   accept: "accept",
@@ -108,13 +119,19 @@ export function noteSteer(note: string) {
   return `My note on that approval: ${note}`
 }
 
+/** Codex sends the forms of an MCP server, and asks for its tools, as this. */
+export const ELICITATION = "mcpServer/elicitation/request"
+
+/** Codex asks for permissions beyond its sandbox with this. */
+export const PERMISSIONS = "item/permissions/requestApproval"
+
 // The lines that the thread shows when the runner answers by itself.
 export const SECRET_LINE =
   "Codex asked for a secret. Type it in Codex CLI, not here."
 export const declineLines: Partial<Record<string, string>> = {
-  "item/permissions/requestApproval":
-    "Codex asked for more permissions. The runner declined: it cannot ask for them yet.",
-  "mcpServer/elicitation/request":
+  [PERMISSIONS]:
+    "Codex asked for more permissions. The runner declined: it could not show the whole request.",
+  [ELICITATION]:
     "An MCP server asked for input through Codex. The runner declined: it cannot ask for it yet.",
   execCommandApproval:
     "Codex asked for an approval in its old form. The runner declined it.",
@@ -127,12 +144,8 @@ export const UNFIT_QUESTION_LINE =
 /** The decline of each request that the owner never sees. */
 export const declines: Partial<Record<string, unknown>> = {
   // Grants nothing, for this turn only.
-  "item/permissions/requestApproval": { permissions: {}, scope: "turn" },
-  "mcpServer/elicitation/request": {
-    action: "decline",
-    content: null,
-    _meta: null,
-  },
+  [PERMISSIONS]: { permissions: {}, scope: "turn" },
+  [ELICITATION]: { action: "decline", content: null, _meta: null },
   // The v1 answer (`ReviewDecision`): deny, and the turn goes on.
   execCommandApproval: {
     decision: { denied: { rejection: "The runner declined it." } },
@@ -154,6 +167,7 @@ const commandApproval = z.looseObject({
     .looseObject({ host: z.string(), protocol: z.string() })
     .nullish(),
   additionalPermissions: z.unknown().optional(),
+  environmentId: z.string().nullish(),
   // Not in the 0.167.1 types of this request, but in the auto review of a
   // stdin write: read it if it comes.
   stdin: z.string().nullish(),
@@ -189,10 +203,16 @@ const fileChanges = z.looseObject({
   changes: z.array(
     z.looseObject({
       path: z.string(),
-      kind: z.looseObject({ type: z.string() }),
+      kind: z.looseObject({
+        type: z.string(),
+        move_path: z.string().nullish(),
+      }),
     }),
   ),
 })
+
+/** The command that takes the input of a `writeStdin` approval. */
+const runningCommand = z.looseObject({ command: z.string() })
 
 /** The texts of a Codex card, in pieces. */
 type CodexTexts = Omit<ShownTexts, "options"> & {
@@ -214,6 +234,10 @@ function shown({ session, ...texts }: CodexTexts) {
 /** The kinds of a command approval that the card shows. */
 const commandKinds = new Set(["command", "humanCommand"])
 
+/** The line for a command that asks for permissions that no card can show. */
+const UNSHOWN_PERMISSIONS =
+  "Codex asked to run a command with more permissions. The runner declined: it could not show all of them."
+
 /** The line for a command approval of a kind that the card cannot show. */
 export function unknownKindLine(kind: string) {
   return `Codex asked to approve an action of the kind "${textOf(short(kind))}", which this app cannot show. The runner declined it.`
@@ -222,32 +246,44 @@ export function unknownKindLine(kind: string) {
 /** The sub-agent that asks, with the name that Codex gives it, if any. */
 export type AskingAgent = { name: string | null }
 
-/** Who asks, as the start of the title of a card. */
-function asker(agent: AskingAgent | null): TextPart[] {
+/**
+ * Who asks, as the start of the sentence of a card. A sentence has no marks
+ * around a value, as the list and an alert show it as plain text. So it ends
+ * with the value and no full stop: `rm -rf .` must not read as another command.
+ */
+export function asker(agent: AskingAgent | null): TextPart[] {
   if (agent === null) return ["Codex"]
   return agent.name === null
     ? ["A Codex sub-agent"]
-    : join("Codex sub-agent `", short(agent.name), "`")
+    : join("Codex sub-agent ", short(agent.name))
 }
 
 /**
  * The line for an approval of a sub-agent that gets no card. `hide` takes
  * the secrets out of a value before the cut, as half of one is no match.
+ * `wanted` says what it asked for when that is no command.
  */
 export function agentLine(
   params: unknown,
   hide: (text: string) => string,
+  wanted = "asked for an approval",
 ): string {
   const command = askedCommand(params)
   const wish =
     command === null
-      ? "asked for an approval"
+      ? hide(wanted)
       : `asked to run \`${textOf(short(hide(command)))}\``
   return `A Codex sub-agent ${wish}. The runner declined it: it could not show a card for it.`
 }
 
+/** The pieces of a text with lines, or null when the card would cut it. */
+function wholeLine(text: string): TextPart[] | null {
+  const parts = line(text)
+  return textOf(parts) === textOf(partsOf(text, true)) ? parts : null
+}
+
 /** The facts of a card: Codex's reason, apart from the title. */
-function whyField(reason: string | null | undefined) {
+export function whyField(reason: string | null | undefined) {
   const text = reason?.trim()
   return text ? [{ label: "Why", value: line(text) }] : []
 }
@@ -281,6 +317,38 @@ function commandSession(command: string | null, more: unknown) {
   return name === null ? null : [grantLabel(name)]
 }
 
+/** The protocols of a network approval, by their names in its item id. */
+const protocols: Partial<Record<string, string>> = {
+  http: "http",
+  https: "https",
+  "socks5-tcp": "socks5Tcp",
+  "socks5-udp": "socks5Udp",
+}
+
+/**
+ * The port and the key of a network approval. The request names the port only
+ * in its item id, `network#local#http#example.com#80#<id>` (measured on Codex
+ * CLI 0.172.0). Codex asks again for each other environment, protocol and
+ * port. Null when the id does not fit the rest of the request.
+ */
+function networkPlace(
+  itemId: string,
+  environmentId: string | null,
+  context: { host: string; protocol: string },
+) {
+  const found = /^network#([^#]+)#([^#]+)#([^#]+)#(\d{1,5})#[^#]+$/.exec(itemId)
+  const [, environment, name = "", host, port] = found ?? []
+  const same =
+    host === context.host &&
+    protocols[name] === context.protocol &&
+    (environmentId === null || environment === environmentId)
+  if (!same || port === undefined) return null
+  return {
+    port,
+    key: `host:${JSON.stringify([environment, name, host, port])}`,
+  }
+}
+
 /** The command that a command approval asks for, or null. */
 export function askedCommand(params: unknown): string | null {
   const one = commandApproval.safeParse(params)
@@ -291,8 +359,20 @@ export function askedCommand(params: unknown): string | null {
 
 /** A request that the card shows, or one that the runner declines. */
 export type Asked =
-  | { turnId: string; ask: ApprovalAsk }
+  | {
+      turnId: string
+      ask: ApprovalAsk
+      writes: Writes | null
+      /**
+       * What the lasting answer of the card allows. A later request whose keys
+       * are all kept needs no card. Empty when the card has no such answer.
+       */
+      keys: string[]
+    }
   | { turnId: string; declined: string }
+
+/** The keys of the lasting answers of commands. */
+export const COMMAND_KEY = "command:"
 
 /**
  * The card of a command approval or a file change approval, with the
@@ -301,14 +381,13 @@ export type Asked =
  * characters. A kind that the card cannot show is declined with a line.
  * Null when the request does not fit its shape. `own` is the folder of the
  * thread when a lasting grant of this command holds there (`holdsGrant`), else null. A
- * command gets the lasting answer only in that folder, by the same text:
- * Codex keeps the grant for the text of the folder, so a link or a folder
- * that the agent moves would take it to another repository.
+ * command gets the lasting answer only in that folder, by the same text: a link
+ * or a folder that the agent moves would take it to another repository.
  *
  * `agent` is the sub-agent that asks, or null for the main agent. Its card has
- * no session answer: Codex keeps such a grant for the thread of that sub-agent
- * only, so the main agent and each other sub-agent ask again (measured on
- * Codex CLI 0.172.0).
+ * no session answer: an answer for one sub-agent would say nothing about the
+ * others, and none about the main agent. `lasts` is false when no card can have
+ * one (`Proc.grants`).
  */
 export function approvalAsk(
   method: string,
@@ -316,67 +395,104 @@ export function approvalAsk(
   lookup: ItemLookup,
   own: string | null,
   agent: AskingAgent | null = null,
+  lasts = agent === null,
 ): Asked | null {
   const who = asker(agent)
   if (method === "item/commandExecution/requestApproval") {
     const one = commandApproval.safeParse(params)
     if (!one.success) return null
     const { turnId, itemId, reason, cwd, networkApprovalContext } = one.data
+    const environmentId = one.data.environmentId ?? null
     const more = one.data.additionalPermissions
     const kind = one.data.kind ?? "command"
     const command =
       typeof one.data.command === "string"
         ? innerCommand(one.data.command)
         : null
+    // Codex gives them to the command with an allow, so the card says each one.
+    const extra = more ? permissionFields(more) : []
     if (kind === "writeStdin") {
+      // The request names the shell only by its item, and sends the input as
+      // the command (measured on Codex CLI 0.172.0).
+      const found = lookup(itemId)
+      const shell = runningCommand.safeParse(found.item)
       const sent = one.data.stdin ?? command
+      const lost = (missing: string) => ({
+        turnId,
+        declined: `Codex asked to send input to a running command. The runner declined: it could not show ${missing}.`,
+      })
+      const running = shell.success
+        ? wholeLine(innerCommand(shell.data.command))
+        : null
+      const typed = sent === null ? null : wholeLine(sent)
+      if (running === null) return lost("which command it is")
+      if (sent === null || typed === null) return lost("the input")
+      if (extra === null) return lost("all permissions of that command")
       const texts = shown({
         question: join(who, " wants to send input to a running command."),
-        effect: lines([
-          cwd ? flat(`In ${cwd}`) : null,
-          sent === null
-            ? ["Codex did not show the input."]
-            : capped(join("Input: ", partsOf(sent)), EFFECT_MAX),
-        ]),
-        fields: whyField(reason),
+        effect: cwd ? flat(`In ${cwd}`) : [],
+        // Rows of their own, so no line of a value can pass for another one.
+        fields: [
+          ...extra,
+          { label: "Input", value: typed },
+          { label: "Command", value: running },
+          ...whyField(reason),
+        ],
         // Codex names no session grant for input.
         session: null,
       })
       return {
         turnId,
         ask: {
-          step: lookup(itemId).step,
+          step: found.step,
           toolName: "Bash",
           toolUseId: itemId,
-          input: {
-            ...(sent === null ? {} : { stdin: sent }),
-            ...(cwd ? { cwd } : {}),
-          },
+          input: { stdin: sent, ...(cwd ? { cwd } : {}) },
           reason: null,
           ...texts,
           body: null,
           calls: 1,
         },
+        // The input makes the command go on with its permissions.
+        writes: extra.some(({ label }) => label === WRITES) ? "access" : null,
+        keys: [],
       }
     }
+    if (extra === null) return { turnId, declined: UNSHOWN_PERMISSIONS }
     if (!commandKinds.has(kind)) {
       return { turnId, declined: unknownKindLine(kind) }
     }
     const host = networkApprovalContext?.host ?? null
+    const place = networkApprovalContext
+      ? networkPlace(itemId, environmentId, networkApprovalContext)
+      : null
+    // The words after the host: "port 80 (http)".
+    const by = networkApprovalContext
+      ? join(
+          place === null ? " " : ` port ${place.port} `,
+          "(",
+          short(networkApprovalContext.protocol),
+          ")",
+        )
+      : []
     const input: JsonObject = {
       ...(command === null ? {} : { command }),
       ...(cwd ? { cwd } : {}),
       ...(host === null ? {} : { host }),
+      ...Object.fromEntries(
+        extra.map(({ label, value }) => [label, textOf(value)]),
+      ),
     }
-    const lasting =
-      agent !== null
-        ? null
-        : host === null
-          ? commandSession(command, more)
+    const lasting = !lasts
+      ? null
+      : host === null
+        ? commandSession(command, more)
+        : place === null
+          ? null
           : namesWhole(
               "Allow network access to `",
               host,
-              "` for the rest of the session",
+              `\`${textOf(by)} for the rest of the session`,
             )
     const grant =
       host === null && lasting !== null && own !== null && cwd === own
@@ -386,18 +502,18 @@ export function approvalAsk(
     const texts = shown({
       question:
         command !== null
-          ? join(who, " wants to run `", short(command), "`.")
+          ? join(who, " wants to run ", short(command))
           : host !== null
-            ? join(who, " wants network access to `", short(host), "`.")
+            ? join(who, " wants network access to ", short(host), by)
             : join(who, " wants to run a command."),
       effect: lines([
         // A grant is only for the folder of the thread, so it needs no line.
         cwd && grant === null ? flat(`In ${cwd}`) : null,
+        // Above the command: the box scrolls, and a long command hides the end.
+        ...extra.map(({ label, value }) => join(`${label}: `, value)),
         command === null ? null : line(`$ ${command}`),
         networkApprovalContext
-          ? flat(
-              `Network access to ${networkApprovalContext.host} (${networkApprovalContext.protocol})`,
-            )
+          ? join("Network access to ", flat(networkApprovalContext.host), by)
           : null,
       ]),
       fields:
@@ -417,6 +533,16 @@ export function approvalAsk(
         body: null,
         calls: 1,
       },
+      writes: extra.some(({ label }) => label === WRITES) ? "access" : null,
+      keys:
+        session === null
+          ? []
+          : place === null
+            ? [
+                COMMAND_KEY +
+                  JSON.stringify([kind, one.data.command, cwd, environmentId]),
+              ]
+            : [place.key],
     }
   }
   if (method === "item/fileChange/requestApproval") {
@@ -427,32 +553,37 @@ export function approvalAsk(
     const found = lookup(itemId)
     const parsed = fileChanges.safeParse(found.item)
     const changes = parsed.success
-      ? parsed.data.changes.map(({ path, kind }) => ({ path, kind: kind.type }))
+      ? parsed.data.changes.map(({ path, kind }) => ({
+          path,
+          kind: kind.type,
+          ...(kind.move_path ? { to: kind.move_path } : {}),
+        }))
       : []
     const only = changes.length === 1 ? changes[0] : undefined
     // With no files on the card, "these files" names nothing.
+    // Below, a key is the real path, so a link that moves takes no answer along.
+    // Access to a whole place ends each lasting answer, so it is none itself.
     const session =
-      agent !== null
+      !lasts || grantRoot || changes.length === 0
         ? null
-        : grantRoot
-          ? namesWhole(
-              "Allow writes under `",
-              grantRoot,
-              "` for the rest of the session",
-            )
-          : changes.length === 0
-            ? null
-            : ["Allow changes to these files for the rest of the session"]
+        : ["Allow changes to these files for the rest of the session"]
+    const written = changes.flatMap(({ path, to }) =>
+      to === undefined ? [path] : [path, to],
+    )
     const texts = shown({
       question: only
-        ? join(who, " wants to change `", short(only.path), "`.")
+        ? join(who, " wants to change ", short(only.path))
         : changes.length > 1
           ? join(who, ` wants to change ${changes.length} files.`)
           : join(who, " wants to change files."),
       effect: lines([
         ...(changes.length === 0
           ? [["Codex did not name the files."]]
-          : changes.map(({ path, kind }) => flat(`${kind} ${path}`))),
+          : changes.map(({ path, kind, to }) =>
+              flat(
+                `${kind} ${path}${to === undefined ? "" : ` and move it to ${to}`}`,
+              ),
+            )),
         grantRoot ? flat(`Write access to ${grantRoot}`) : null,
       ]),
       fields: sessionFields(reason, session),
@@ -475,6 +606,9 @@ export function approvalAsk(
         body: null,
         calls: 1,
       },
+      writes: grantRoot ? "access" : { files: written },
+      keys:
+        session === null ? [] : written.map((path) => `file:${followed(path)}`),
     }
   }
   return null
