@@ -294,6 +294,17 @@ function fromThreads(entries: readonly Entry[] | null): Entry[] {
   )
 }
 
+/** The texts of the notices of a child that its parent has. */
+function noticesOf(s: Setup, parent: string, child: string): string[] {
+  return [
+    ...fromThreads(s.runner.log(parent)).map((entry) => entry.event),
+    ...(s.runner.state(parent)?.queued ?? []),
+  ].flatMap((one) => {
+    const { from, text } = one as { from?: { thread?: string }; text?: string }
+    return from?.thread === child ? [text ?? ""] : []
+  })
+}
+
 /** The texts that the driver of a thread got to start a turn. */
 function startTexts(s: Setup, thread: string): string[] {
   return (s.drivers.get(thread)?.requests ?? []).flatMap((request) =>
@@ -1089,13 +1100,8 @@ describe("a wait for a thread with a queued message", () => {
   test("a Send now that starts no turn leaves the parent with no notice", async () => {
     const s = setup()
     const parent = await ownerThread(s, "default")
-    const notices = (child: string) =>
-      [
-        ...fromThreads(s.runner.log(parent)).map((entry) => entry.event),
-        ...(s.runner.state(parent)?.queued ?? []),
-      ].filter(
-        (one) => (one as { from?: { thread?: string } }).from?.thread === child,
-      ).length
+    const texts = (child: string) => noticesOf(s, parent, child)
+    const notices = (child: string) => texts(child).length
     const sendNow = async (child: string) => {
       const sent = await s.runner.command({
         id: crypto.randomUUID(),
@@ -1149,13 +1155,14 @@ describe("a wait for a thread with a queued message", () => {
     const fails = await startChild(s, parent)
     const untrusted = await startChild(s, parent)
     const starts = await startChild(s, parent)
+    const deleted = await startChild(s, parent)
     refuseStart(fails)
     refuseStart(
       untrusted,
       new StartRefused({ code: "no_trust", message: "No." }, stoppedResult),
     )
     s.runner.changeSettings({ paused: true })
-    for (const child of [removed, fails, untrusted, starts]) {
+    for (const child of [removed, fails, untrusted, starts, deleted]) {
       await sendNow(child)
       expect(notices(child)).toBe(0)
     }
@@ -1166,6 +1173,14 @@ describe("a wait for a thread with a queued message", () => {
       queued: s.runner.state(removed)?.queued[0]?.id ?? "",
     })
     await waitFor(() => notices(removed) === 1, "the notice after the remove")
+    // The delete takes the log too, and the notice still names the stop.
+    await s.runner.command({
+      id: crypto.randomUUID(),
+      thread: deleted,
+      type: "thread.delete",
+    })
+    await waitFor(() => notices(deleted) === 1, "the notice after the delete")
+    expect(texts(deleted)[0]).toContain("was stopped: ")
     s.runner.changeSettings({ paused: false })
     for (const child of [fails, untrusted]) {
       await waitFor(() => notices(child) === 1, "the notice after the start")

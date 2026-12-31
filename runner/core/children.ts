@@ -196,15 +196,21 @@ export function makeChildren(deps: ChildDeps): Children {
     if (!wasCut && goesOn(thread, end)) return
     const waits = coversOf(parent, thread)
     for (const wait of waits) wait.ended.set(thread, end)
-    if (waits.length === 0) void send(child, parent, end)
+    if (waits.length === 0) void send(child, parent, end, wasCut)
   }
 
-  function send(child: ThreadSummary, parent: string, end: End) {
+  /** `wasCut`: a stop ended the turn. A delete takes the log that says it. */
+  function send(
+    child: ThreadSummary,
+    parent: string,
+    end: End,
+    wasCut = false,
+  ) {
     const { turn, result, place } = end
     const id = causeId(`notice:${child.id}:${turn}`)
     const log = deps.log(child.id) ?? []
     // The result of a stopped turn is an error, and the child did not fail.
-    const cancel = cancelOf(log, end)
+    const stopped = wasCut || cancelOf(log, end) !== undefined
     const answer = turnAnswer(log, turn)
     chains.set(id, place + 1)
     const command: Command = {
@@ -213,7 +219,7 @@ export function makeChildren(deps: ChildDeps): Children {
       type: "message.send",
       draft: {
         id,
-        text: noticeText(child.title, result, answer, cancel !== undefined),
+        text: noticeText(child.title, result, answer, stopped),
       },
       how: "auto",
       // A notice comes from no tool call of the child.
