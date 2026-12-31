@@ -20,12 +20,15 @@ push.title = "tiller"
 push.body = "A thread needs you"
 push.userInfo = ["runner": "runner-1", "id": sealed.id, "box": sealed.box]
 
-let alert = AlertBox(of: push.userInfo, key: sealed.key)?.content(from: push)
+let alert = AlertBox(of: push.userInfo, key: sealed.key)?.content(from: push, previews: .always)
 check(alert?.title == words["title"] as? String, "the title is the thread")
 check(alert?.subtitle == words["subtitle"] as? String, "the subtitle is the kind and the place")
 check(alert?.body == words["body"] as? String, "the body is the whole command")
 check(alert?.categoryIdentifier == AlertCategory.approval, "it has Approve and Deny")
 check(alert?.userInfo["thread"] as? String == words["thread"] as? String, "a tap knows the thread")
+
+let hidden = AlertBox(of: push.userInfo, key: sealed.key)?.content(from: push, previews: .never)
+check(hidden?.categoryIdentifier == AlertCategory.thread, "a phone that hides each text has no button")
 
 let otherKey = String(sealed.key.reversed())
 check(AlertBox(of: push.userInfo, key: otherKey) == nil, "another key opens nothing")

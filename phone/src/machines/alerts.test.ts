@@ -19,6 +19,8 @@ function phone() {
   const items = new Map<string, string>()
   const held = new Map<string, { token: string; key: string }>()
   const off = new Set<string>()
+  /** It does what the phone asks, and its answer does not arrive. */
+  const mute = new Set<string>()
   const says = { permission: "on" as Permission, token: TOKEN }
   const files = testPhone()
   const start = () => {
@@ -40,6 +42,7 @@ function phone() {
           const body: unknown = JSON.parse(String(init?.body))
           held.set(runner, applePushSubscribeSchema.parse(body))
         }
+        if (mute.has(runner)) throw new TypeError("The network request failed.")
         return Response.json({
           publicKey: "key",
           subscription: null,
@@ -73,7 +76,7 @@ function phone() {
       credential: `bearer-of-${runner}`,
     })
   }
-  return { held, off, says, start, machines, alerts }
+  return { held, off, mute, says, start, machines, alerts }
 }
 
 // The bug: the owner turns the alerts of a machine off while it sleeps, and it
@@ -92,6 +95,23 @@ test("a switch off reaches a machine that was away, and no other machine", async
   off.delete("studio")
   await tick()
   expect([...held]).toEqual([["laptop", laptop]])
+})
+
+// The bug: the machine takes the alerts, its answer gets lost, and the owner
+// turns the switch off again. The app thinks that the machine heard nothing.
+test("a switch off goes to a machine whose last answer got lost", async () => {
+  const { held, mute, machines, alerts } = phone()
+  machines.setAlerts("studio", false)
+  alerts.check()
+  await tick()
+  mute.add("studio")
+  machines.setAlerts("studio", true)
+  await tick()
+  expect(held.has("studio")).toBe(true)
+  machines.setAlerts("studio", false)
+  mute.delete("studio")
+  await tick()
+  expect(held.has("studio")).toBe(false)
 })
 
 // The bug: Apple gives the phone another token, or a machine lost its store,

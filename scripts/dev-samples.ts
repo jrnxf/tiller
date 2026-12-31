@@ -437,10 +437,15 @@ const cases: Case[] = [
   {
     has: "wide",
     shows: "an approval of the longest command that an alert shows whole",
-    steps: approvalSteps(`echo ${"W".repeat(FIT_CHARACTERS - 7)} Z`, {
-      question: "Print the line?",
-      effect: "It prints a wide line.",
-    }),
+    // A word that is a bit longer than half a line leaves the rest of it
+    // empty. So these words take more lines than one long word.
+    steps: approvalSteps(
+      `echo ${`${"W".repeat(13)} `.repeat(FIT_CHARACTERS).slice(0, FIT_CHARACTERS - 7)} Z`,
+      {
+        question: "Print the line?",
+        effect: "It prints a wide line.",
+      },
+    ),
   },
   {
     has: "too long",

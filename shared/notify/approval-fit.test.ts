@@ -62,6 +62,8 @@ test("a request fits only when one short line shows all of it", () => {
     ["a tab", claude("ls\trm")],
     ["a bidi mark", claude("rm \u202Etxt.exe")],
     ["a control character", claude("ls\u0007")],
+    ["letters that are too wide", claude("echo \u{1242B}; rm a")],
+    ["letters from right to left", claude("rm \u05D0 \u05D1")],
     ["a long blank", claude(`ls${" ".repeat(90)}; rm a`)],
     ["another tool", claude("ls", { toolName: "Edit" })],
     ["the words of another agent", claude("ls"), "acp"],

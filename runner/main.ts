@@ -12,7 +12,8 @@
 //   holds a text: the first one that fits plays.
 // - TILLER_RUNNER_NAME: a name in place of the computer name, for tests.
 // - TILLER_RUNNER_APPLE_HOST: a server in the place of Apple for the alerts of
-//   the phone app, for `bun run dev:phone`. It gets no real push key.
+//   the phone app, for `bun run dev:phone`. It gets no real push key, so only
+//   a runner with TILLER_RUNNER_FAKE_SCRIPT reads it.
 //
 // `runner mcp-bridge` runs the stdio bridge of the tools for threads
 // instead (`mcp-bridge/bridge.ts`), for an ACP agent that takes only stdio.
@@ -723,7 +724,8 @@ async function main() {
   const terminals = openTerminals({ core })
   let server: RunnerServer
   try {
-    const appleHost = process.env.TILLER_RUNNER_APPLE_HOST
+    const appleHost =
+      script === null ? undefined : process.env.TILLER_RUNNER_APPLE_HOST
     server = startServer({
       folder,
       core,

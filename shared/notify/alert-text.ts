@@ -93,5 +93,8 @@ export function threadAlert(
   if (card?.type === "question") return { ...box, body: questionText(card) }
   if (card?.type !== "approval") return box
   const { fits, text } = approvalFit(card, thread)
-  return { ...box, body: text, approval: card.id, answerable: fits }
+  // Apple reads a percent sign in the body of an alert as a format, and takes
+  // it out, so `date +%s` can show as another command.
+  const answerable = fits && !text.includes("%")
+  return { ...box, body: text, approval: card.id, answerable }
 }
