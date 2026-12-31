@@ -211,9 +211,12 @@ describe("threadTurns", () => {
     expect(turn?.steps[0]?.ms).toBe(10 * s)
   })
 
-  // Bug: a restart cut a turn while a background subagent worked, and the
-  // turn ended at its last step: "Worked for 1s" after 60s.
-  test("the time of a cut turn counts its background subagent", () => {
+  // Bugs: a restart cut a turn while a background subagent worked, and the
+  // turn ended at the last step of the main agent: "Worked for 1s" after 8s.
+  // Then it ended at the restart: a runner that was off for a night gave
+  // "Worked for 10h".
+  test("the time of a cut turn counts its subagent and not the time the runner was off", () => {
+    const night = 10 * 3600 * s
     const log = play([
       { turn: "a", at: 0, body: message("Count the orders") },
       { turn: "a", at: 0, body: runStart() },
@@ -224,14 +227,43 @@ describe("threadTurns", () => {
         body: { type: "background.agents", count: 1, ids: ["tool-1"] },
       },
       ...say("a", 2, "The subagent works.", 1 * s),
+      ...bash("a", 3, "wc -l orders", 8 * s).map((line) => ({
+        ...line,
+        body: { ...line.body, parentToolUseId: "tool-1" },
+      })),
+      // The runner writes these at its next start.
+      { turn: "a", at: night, body: { type: "steer.drop", id: "s1" } },
       {
         turn: "a",
-        at: 60 * s,
+        at: night,
         body: { ...result("error"), terminalReason: "runner_restart" },
       },
     ])
-    const [turn] = threadTurns({ log, now: 90 * s, clock })
-    expect(turn?.fold?.workMs).toBe(60 * s)
+    const [turn] = threadTurns({ log, now: night + 90 * s, clock })
+    expect(turn?.fold?.workMs).toBe(8 * s)
+    expect(turn?.endedAt).toBe(8 * s)
+  })
+
+  // Bug: a normal restart during a silent command of 5m gave "Worked for 1s".
+  test("the time of a cut turn goes on to the time of a normal stop", () => {
+    const night = 10 * 3600 * s
+    const log = play([
+      { turn: "a", at: 0, body: message("Build it") },
+      { turn: "a", at: 0, body: runStart() },
+      ...bash("a", 1, "make", 1 * s),
+      {
+        turn: "a",
+        at: night,
+        body: {
+          ...result("error"),
+          terminalReason: "runner_restart",
+          stoppedAt: 300 * s,
+        },
+      },
+    ])
+    const [turn] = threadTurns({ log, now: night + 90 * s, clock })
+    expect(turn?.fold?.workMs).toBe(300 * s)
+    expect(turn?.endedAt).toBe(300 * s)
   })
 
   test("a running turn shows a live fold, its text in view and the call that runs", () => {
@@ -1226,7 +1258,7 @@ describe("threadTurns", () => {
     expect(at(resetsAt * 1000 - 1)).toEqual([
       [
         {
-          at: 2 * s,
+          at: 1 * s,
           kind: "limit",
           text: "You hit the 5h limit. It resets 16:00.",
         },

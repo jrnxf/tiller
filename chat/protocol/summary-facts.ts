@@ -9,6 +9,7 @@ import {
   stripCd,
   toolArgument,
 } from "./call-class"
+import { cutEndOf, isCutWork } from "./cut-time"
 import {
   emptyTurnEnds,
   foldTurnEvent,
@@ -118,6 +119,10 @@ type TurnMore = {
   resultAt: number | null
   /** The cause of the last `run.cancel` of the turn. */
   cause?: string
+  /** The `at` of its last work, before any restart that cut it. */
+  lastWork?: number
+  /** When its work ended, when a restart cut it. */
+  cutAt?: number | null
 }
 
 /** The events since the last `result`, for a `result` outside a turn. */
@@ -651,7 +656,11 @@ function latestAfter(fold: SummaryFold, entry: Entry): LatestEvent | null {
 
 function noteMore(more: TurnMore, entry: Entry) {
   const { event } = entry
-  if (event.type === "result") more.resultAt = entry.at
+  if (event.type === "result") {
+    more.resultAt = entry.at
+    more.cutAt = cutEndOf(event, more.lastWork ?? null) ?? null
+  }
+  if (isCutWork(entry)) more.lastWork = entry.at
   if (event.type === "run.cancel") {
     const { cause } = event as RunCancelEvent
     if (cause === undefined) delete more.cause
@@ -723,7 +732,11 @@ function noteSubagents(
   fold: SubagentFold,
   facts: ThreadSubagents | null,
   { event, seq, at, turn }: Entry,
+  lastWork: number | null,
 ): ThreadSubagents | null {
+  // The `result` of a cut turn comes at the next start of the runner, and
+  // the time that the runner was off is no time of a subagent.
+  const endedAt = cutEndOf(event, lastWork) ?? at
   const change = (ids: readonly string[], to: Partial<Subagent>) =>
     facts === null || ids.length === 0
       ? facts
@@ -735,7 +748,7 @@ function noteSubagents(
         }
   const close = (ids: readonly string[], end?: string) => {
     for (const id of ids) fold.open.delete(id)
-    return change(ids, { endedAt: at, ...(end === undefined ? {} : { end }) })
+    return change(ids, { endedAt, ...(end === undefined ? {} : { end }) })
   }
   switch (event.type) {
     case "step.start": {
@@ -838,6 +851,7 @@ function endFacts(
       status: result.status,
       subtype: result.subtype,
       at: end.more.resultAt,
+      ...(typeof end.more.cutAt === "number" ? { cutAt: end.more.cutAt } : {}),
       ...(cancelled ? { cancelled: true } : {}),
       ...(cancelled && end.more.cause !== undefined
         ? { cause: end.more.cause }
@@ -907,7 +921,12 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
     latestEvent: latest ?? fold.facts.latestEvent,
     ...endFacts(fold),
     spent,
-    subagents: noteSubagents(fold.subagents, fold.facts.subagents, entry),
+    subagents: noteSubagents(
+      fold.subagents,
+      fold.facts.subagents,
+      entry,
+      (turn === undefined ? undefined : fold.more.get(turn)?.lastWork) ?? null,
+    ),
   }
   return fold.facts
 }

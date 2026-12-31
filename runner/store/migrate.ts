@@ -825,6 +825,15 @@ const VERSION_33 = `
 ALTER TABLE settings ADD COLUMN paired_devices_add_folders INTEGER NOT NULL DEFAULT 0;
 `
 
+// Version 34: the start and the normal stop of the last run (runner spec
+// 5.5). To go back to version 33: `ALTER TABLE runner DROP COLUMN
+// run_started_at;`, `ALTER TABLE runner DROP COLUMN stopped_at;` and `PRAGMA
+// user_version = 33;`.
+const VERSION_34 = `
+ALTER TABLE runner ADD COLUMN run_started_at INTEGER;
+ALTER TABLE runner ADD COLUMN stopped_at INTEGER;
+`
+
 /** One step: SQL text, or a function that runs in the same transaction. */
 type Step = string | ((orm: BunSQLiteDatabase, now: number) => void)
 
@@ -863,6 +872,7 @@ export const STEPS: readonly Step[][] = [
   [VERSION_31],
   [VERSION_32],
   [VERSION_33],
+  [VERSION_34],
 ]
 
 /** The schema version that this code reads and writes: the last step. */
