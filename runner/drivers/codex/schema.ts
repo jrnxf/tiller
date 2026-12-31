@@ -80,6 +80,11 @@ export const configRead = z.looseObject({
         network_access: z.boolean().nullish(),
       })
       .nullish(),
+    shell_environment_policy: z
+      .looseObject({
+        set: z.looseObject({ TMPDIR: z.string().nullish() }).nullish(),
+      })
+      .nullish(),
   }),
 })
 /** The answer of `thread/start` for a thread with no tools. */

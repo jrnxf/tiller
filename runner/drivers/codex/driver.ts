@@ -293,7 +293,12 @@ const autoPreset: Preset = {
 }
 
 /** What the owner's own Codex config adds to the workspace-write sandbox. */
-type OwnerAccess = { writableRoots: string[]; networkAccess: boolean }
+type OwnerAccess = {
+  writableRoots: string[]
+  networkAccess: boolean
+  /** The `TMPDIR` that the owner sets for each command, or null. */
+  tmpdir: string | null
+}
 
 /**
  * Reads the access that the owner gave in their Codex config. A trusted
@@ -309,27 +314,38 @@ async function readOwnerAccess(rpc: Rpc): Promise<OwnerAccess> {
   return {
     writableRoots: own?.writable_roots ?? [],
     networkAccess: own?.network_access ?? false,
+    tmpdir: config.shell_environment_policy?.set?.TMPDIR ?? null,
   }
 }
 
 /**
  * Each key of the workspace-write sandbox, as `-c` overrides of the Codex
  * CLI. They win over the config of the folder. Codex keeps the writable roots
- * of the start for the whole thread, in each later mode too.
+ * of the start for the whole thread, in each later mode too. On Linux the
+ * sandbox takes its temp folder from the `TMPDIR` of the command, which the
+ * folder can set to any path. So the command gets the one of the owner, or
+ * else `temp`, the one of the process.
  */
-function sandboxConfig({ writableRoots, networkAccess }: OwnerAccess) {
+function sandboxConfig(
+  { writableRoots, networkAccess, tmpdir }: OwnerAccess,
+  temp: string,
+) {
   return {
     "sandbox_workspace_write.writable_roots": writableRoots,
     "sandbox_workspace_write.network_access": networkAccess,
     "sandbox_workspace_write.exclude_slash_tmp": true,
     "sandbox_workspace_write.exclude_tmpdir_env_var": false,
+    "shell_environment_policy.set.TMPDIR": tmpdir ?? temp,
   }
 }
 
 /** The sandbox policy of a preset, with the access of the owner. */
-function policyOf({ sandboxPolicy }: Preset, access: OwnerAccess) {
+function policyOf(
+  { sandboxPolicy }: Preset,
+  { writableRoots, networkAccess }: OwnerAccess,
+) {
   return sandboxPolicy["type"] === "workspaceWrite"
-    ? { ...sandboxPolicy, ...access }
+    ? { ...sandboxPolicy, writableRoots, networkAccess }
     : sandboxPolicy
 }
 
@@ -1314,7 +1330,7 @@ export function makeCodexDriver(
       served: servedKey(config.threadTools),
       work: makeWorkLog(),
       model: "",
-      access: { writableRoots: [], networkAccess: false },
+      access: { writableRoots: [], networkAccess: false, tmpdir: null },
       applied: { ...turn.options },
       owner: turn.id,
       gone: false,
@@ -1349,7 +1365,7 @@ export function makeCodexDriver(
         // the call gives them. A saved root can come from the folder.
         runtimeWorkspaceRoots: [config.cwd, ...started.access.writableRoots],
         config: {
-          ...sandboxConfig(started.access),
+          ...sandboxConfig(started.access, temp.path),
           ...mcpConfig(config.threadTools),
           ...trustConfig(config.cwd, untrusted),
         },
