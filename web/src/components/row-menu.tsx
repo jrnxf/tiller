@@ -51,6 +51,7 @@ import {
   useShowFolder,
   useThreadHome,
 } from "@/components/thread-home"
+import { useFirstThread } from "@/components/thread/first-thread"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -515,6 +516,11 @@ function ArmedRowMenu({
   )
   const archived = summary.archived
   const first = summary.branchOf?.thread
+  const firstThread = useFirstThread(first, {
+    machine: thread.source,
+    client: () => sourceClient(thread),
+    enabled: open,
+  })
   const machine = useOwnMachine(thread.source)
   const { home, settled, refresh } = useThreadHome({
     thread: summary.id,
@@ -527,14 +533,33 @@ function ArmedRowMenu({
     home,
     thisMac: thread.source === HOME,
   })
-  // An item that comes into an open menu moves Delete under the pointer. So
-  // the menu waits a moment for the folder, and past that opens without it.
+  const known = settled && (first === undefined || firstThread.state !== "asks")
+  // An item that comes into an open menu, or leaves it, moves Delete under the
+  // pointer. So the menu waits a moment for the folder and the first thread,
+  // and keeps the items that it opened with.
   const [late, setLate] = React.useState(false)
   React.useEffect(() => {
-    if (!open || settled) return
+    if (!open || known) return
     const timer = setTimeout(() => setLate(true), HOME_WAIT_MS)
     return () => clearTimeout(timer)
-  }, [open, settled])
+  }, [open, known])
+  const shown = open && (known || late)
+  const [items, setItems] = React.useState({
+    shown: false,
+    folder: false,
+    first: false,
+  })
+  if (items.shown !== shown) {
+    setItems(
+      shown
+        ? {
+            shown,
+            folder: settled && home !== null,
+            first: first !== undefined && firstThread.state !== "deleted",
+          }
+        : { ...items, shown },
+    )
+  }
 
   const keys = useRowKeys(summary.id)
   const settleKey = keys && (
@@ -546,7 +571,7 @@ function ArmedRowMenu({
   return (
     <>
       <DropdownMenu
-        open={open && (settled || late)}
+        open={shown}
         onOpenChange={(next) => {
           setOpen(next)
           if (next) refresh()
@@ -586,7 +611,7 @@ function ArmedRowMenu({
             <SquareArrowOutUpRightIcon aria-hidden />
             Open
           </DropdownMenuItem>
-          {first !== undefined && (
+          {first !== undefined && items.first && (
             <DropdownMenuItem
               data-command="open-first-thread"
               onClick={() =>
@@ -618,7 +643,7 @@ function ArmedRowMenu({
           {pins && summary.parent === undefined && !archived && (
             <PinItem thread={summary.id} />
           )}
-          {home !== null && !late && (
+          {home !== null && items.folder && (
             <DropdownMenuItem data-slot={SHOW_FOLDER} onClick={folder.show}>
               <FolderOpenIcon aria-hidden />
               Show folder
