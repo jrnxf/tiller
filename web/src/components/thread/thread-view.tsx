@@ -1383,6 +1383,36 @@ function DockRoom({
   return null
 }
 
+/**
+ * Keeps the toasts over the composer and the cards of the thread, so none
+ * covers Send or Approve. All of them stand under the view of the turns, and
+ * each change of their height changes the height of that view.
+ */
+function ThreadFoot({
+  viewport,
+}: {
+  viewport: React.RefObject<HTMLDivElement | null>
+}) {
+  React.useEffect(() => {
+    const view = viewport.current
+    if (view === null) return
+    const page = document.documentElement
+    const observer = new ResizeObserver(() => {
+      const { bottom } = view.getBoundingClientRect()
+      page.style.setProperty(
+        "--thread-foot",
+        `${Math.max(0, page.clientHeight - bottom)}px`,
+      )
+    })
+    observer.observe(view)
+    return () => {
+      observer.disconnect()
+      page.style.removeProperty("--thread-foot")
+    }
+  }, [viewport])
+  return null
+}
+
 /** Gives `AfterComposer` the scroll to the end of the conversation. */
 function EndScroll({
   scrollRef,
@@ -1824,6 +1854,7 @@ function Turns({
         room={room}
         closed={outputClosed}
       />
+      <ThreadFoot viewport={viewport} />
     </ConversationProvider>
   )
 }
