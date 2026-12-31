@@ -195,8 +195,21 @@ extension PageView: WKNavigationDelegate {
   }
 
   func webView(_ web: WKWebView, didFinish navigation: WKNavigation?) {
-    onReady()
+    // The page is loaded, but its app draws later: 0.1s to 0.5s with nothing on
+    // the screen. So it is ready when its first text is drawn.
+    web.callAsyncJavaScript(Self.drawn, in: nil, in: .defaultClient) { [weak self] _ in
+      self?.onReady()
+    }
   }
+
+  /// A page that draws no text is ready after 3s.
+  private static let drawn = """
+    const frame = () => new Promise((done) => requestAnimationFrame(done))
+    const end = Date.now() + 3000
+    while (document.body.innerText.trim() === "" && Date.now() < end) await frame()
+    await frame()
+    await frame()
+    """
 
   func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?, withError error: any Error) {
     failed(error)

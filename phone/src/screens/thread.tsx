@@ -83,6 +83,7 @@ import { TurnView } from "../thread/turn"
 import { isOnItsWay, primedLogs, useThreadView } from "../thread/view"
 import { wordsAfter } from "../thread/words-after"
 import { BAR, color, space, usePlainColors } from "../ui/theme"
+import { useTry } from "../ui/use-try"
 import { FirstMessage, useWaitingThread, WaitingThread } from "./waiting-thread"
 
 import type { LegendListRef } from "@legendapp/list/react-native"
@@ -142,6 +143,7 @@ export function Thread() {
     machines.open().find((one) => one.key === key),
   )
   const [tries, setTries] = useState(0)
+  const { isTrying, start: startTry } = useTry()
   // A thread that waits on this phone keeps its screen until the thread is
   // ready to take its place.
   const unmade = useWaitingThread(key, id)
@@ -191,7 +193,11 @@ export function Thread() {
       }
       now={listed.now}
       made={made}
-      onReload={() => setTries((count) => count + 1)}
+      isTrying={isTrying}
+      onReload={() => {
+        startTry()
+        setTries((count) => count + 1)
+      }}
     />
   )
 }
@@ -208,6 +214,8 @@ type OpenThreadProps = {
   saved: SavedLog | null
   /** The message that just started it, which was on the screen before. */
   made: Outgoing["command"] | null
+  /** The owner asked for the thread again a moment ago. */
+  isTrying: boolean
   onReload: () => void
 }
 
@@ -248,6 +256,7 @@ function OpenThread({
   now,
   saved,
   made,
+  isTrying,
   onReload,
 }: OpenThreadProps) {
   const router = useRouter()
@@ -587,7 +596,7 @@ function OpenThread({
             text={`${machine.name} does not have it now.`}
             onRetry={null}
           />
-        ) : isFailed || (isOff && !isReady) ? (
+        ) : (isFailed || (isOff && !isReady)) && !isTrying ? (
           <NoThread
             title="The thread did not load"
             text={isOff ? machine.offWords : null}
