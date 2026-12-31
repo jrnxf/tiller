@@ -15,7 +15,12 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 import { makeTokenRegistry } from "../../mcp/registry"
-import { AskRefused, type DriverSink } from "../../queue/types"
+import {
+  AskRefused,
+  type ApprovalAsk,
+  type ApprovalReply,
+  type DriverSink,
+} from "../../queue/types"
 import {
   driverContract,
   recordingSink,
@@ -647,60 +652,221 @@ test.each([
   ])
 })
 
-// Bug: the runner declines a command of a sub-agent, and nothing in the thread
-// says so. A sub-agent can also ask after its turn ended: then the next turn
-// says it. A long command must not show the half of a secret at its cut.
-test("the owner never learns that a sub-agent got no approval", async () => {
-  const name = "TILLER_TEST_API_KEY"
-  const secret = "demo-9f8e7d6c5b4a3210"
-  const asks = (id: number, text: string) => {
-    const ask = commandApproval("a1", id)
-    const command = `/bin/zsh -lc '${text}'`
-    return { ...ask, params: { ...ask.params, threadId: "agent", command } }
+// The wire of a sub-agent: a thread of its own in the same Codex process.
+const agentTurn = (method: string, agent: string, status?: string) =>
+  note(method, { threadId: agent, turn: turnOf(`${agent}-turn`, status) })
+const agentStarted = (turn: string, agent: string) => [
+  item("started", turn, {
+    type: "subAgentActivity",
+    id: `call-${agent}`,
+    kind: "started",
+    agentThreadId: agent,
+  }),
+  agentTurn("turn/started", agent),
+]
+const agentAsks = (id: number, agent: string, text: string) => {
+  const ask = commandApproval(`${agent}-turn`, id)
+  const shell = `/bin/zsh -lc '${text}'`
+  return { ...ask, params: { ...ask.params, threadId: agent, command: shell } }
+}
+const agentName = (path: string): FakeCodexStep => ({
+  method: "thread/read",
+  result: {
+    thread: {
+      agentNickname: "Kant",
+      source: { subAgent: { thread_spawn: { agent_path: path } } },
+    },
+  },
+})
+const decided = (
+  id: number,
+  decision: string,
+  after: unknown[] = [],
+): FakeCodexStep => ({ reply: { id, result: { decision } }, after })
+
+/** A sink whose owner answers each card by hand, by a text of its question. */
+function heldCards(begin?: () => Promise<boolean>) {
+  type Card = {
+    turn: string
+    ask: ApprovalAsk
+    withdrawn: AbortSignal | undefined
+    answer: (answer: ApprovalReply["answer"]) => void
   }
-  const declined = (id: number): FakeCodexStep => ({
-    reply: { id, result: { decision: "decline" } },
-  })
-  const long = `echo ${"x".repeat(170)} ${secret} end`
-  const record = recordingSink()
-  let both: () => void = () => {}
-  const answered = new Promise<void>((resolve) => (both = resolve))
-  let count = 0
+  const cards: Card[] = []
+  let look: () => void = () => {}
+  const record = recordingSink(undefined, undefined, begin)
+  const sink: DriverSink = {
+    ...record.sink,
+    approval: (turn, ask, withdrawn) =>
+      new Promise((resolve, reject) => {
+        withdrawn?.addEventListener("abort", () => reject(new Error("gone")))
+        const answer: Card["answer"] = (one) => resolve({ answer: one })
+        cards.push({ turn, ask, withdrawn, answer })
+        look()
+      }),
+  }
+  async function card(text: string): Promise<Card> {
+    for (;;) {
+      const one = cards.find(({ ask }) => ask.question.includes(text))
+      if (one !== undefined) return one
+      await new Promise<void>((resolve) => (look = resolve))
+    }
+  }
+  return { ...record, sink, card }
+}
+
+// Bug: a sub-agent that needs an approval never gets one, as the owner sees no
+// card, or a card that does not say who asks and for which file. Its card goes
+// away when the main agent ends its turn first.
+test("the owner cannot answer a sub-agent of Codex", async () => {
+  const record = heldCards()
   const { driver } = make(
     [
       ...boot(),
-      startTurn("t1", [turnStarted("t1"), asks(51, long)]),
+      startTurn("t1", [
+        turnStarted("t1"),
+        ...agentStarted("t1", "one"),
+        ...agentStarted("t1", "two"),
+        agentAsks(51, "one", "touch /one"),
+      ]),
       {
-        ...declined(51),
-        after: [...answer("t1", "Done.").slice(1), asks(52, "touch /later")],
+        ...agentName("/root/check_tests"),
+        after: [
+          note("item/started", {
+            threadId: "two",
+            turnId: "two-turn",
+            item: {
+              type: "fileChange",
+              id: "f1",
+              status: "inProgress",
+              changes: [{ path: "/etc/hosts", kind: { type: "add" } }],
+            },
+          }),
+          {
+            id: 52,
+            method: "item/fileChange/requestApproval",
+            params: { threadId: "two", turnId: "two-turn", itemId: "f1" },
+          },
+        ],
       },
-      declined(52),
+      {
+        ...agentName("/root/fix_docs"),
+        after: answer("t1", "Done.").slice(1),
+      },
+      decided(51, "accept", [agentAsks(53, "one", "touch /two")]),
+      agentName("/root/check_tests"),
+      decided(53, "accept"),
+      decided(52, "decline"),
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Give it to two agents."))
+  const command = await record.card("check_tests")
+  const change = await record.card("fix_docs")
+  expect(command.ask.question).toContain("touch /one")
+  expect(change.ask.question).toContain("/etc/hosts")
+  // Codex would keep a lasting answer for this one sub-agent only.
+  for (const { ask } of [command, change]) {
+    expect(ask.options?.map(({ kind }) => kind)).not.toContain("allow_always")
+  }
+  command.answer("approve")
+  const second = await record.card("touch /two")
+  expect(second.turn).toBe("turn-1")
+  second.answer("approve")
+  change.answer("deny")
+  const { result } = await record.ended("turn-1")
+  expect(result).toMatchObject({ status: "success", text: "Done." })
+})
+
+// Bug: a sub-agent asks after its turn ended, and the owner gets no card. When
+// a message of the owner starts a turn at that moment, the ask is lost with no
+// word. The line of a long command must not show the half of a secret.
+test("the ask of a sub-agent with no turn is lost", async () => {
+  const name = "TILLER_TEST_API_KEY"
+  const secret = "demo-9f8e7d6c5b4a3210"
+  const long = `echo ${"x".repeat(170)} ${secret} end`
+  let free = true
+  let refused: () => void = () => {}
+  const declined = new Promise<void>((resolve) => (refused = resolve))
+  const record = heldCards(() => Promise.resolve(free))
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        ...answer("t1", "Done."),
+        agentAsks(51, "one", "touch /later"),
+      ]),
+      agentName("/root/one"),
+      decided(51, "accept", [agentAsks(52, "one", long)]),
+      agentName("/root/one"),
+      decided(52, "decline"),
       startTurn("t2", answer("t2", "Hi.")),
     ],
     record.sink,
     {
       log(text) {
-        if (text.includes("names no turn that runs") && ++count === 2) both()
+        if (text.includes("declined Codex")) refused()
       },
     },
   )
-  const saidIn = (turn: string) =>
-    record
-      .eventsOf(turn)
-      .flatMap((event) => (event.type === "tool.result" ? event.output : []))
   process.env[name] = secret
   try {
     await driver.start("turn-1", draft("d1", "Give it to an agent."))
     await record.ended("turn-1")
-    await answered
+    const later = await record.card("touch /later")
+    expect(later.turn).not.toBe("turn-1")
+    free = false
+    later.answer("approve")
+    const { result } = await record.ended(later.turn)
+    expect(result.status).toBe("success")
+    await declined
     await driver.start("turn-2", draft("d2", "Go on."))
     await record.ended("turn-2")
   } finally {
     delete process.env[name]
   }
-  expect(saidIn("turn-1")).toEqual([expect.stringContaining("echo xxx")])
-  expect(saidIn("turn-1").join()).not.toContain("demo-")
-  expect(saidIn("turn-2")).toEqual([expect.stringContaining("touch /later")])
+  const said = record
+    .eventsOf("turn-2")
+    .flatMap((event) => (event.type === "tool.result" ? event.output : []))
+  expect(said).toEqual([expect.stringContaining("echo xxx")])
+  expect(said.join()).not.toContain("demo-")
+})
+
+// Bug: the main agent interrupts a sub-agent that waits for the owner. Its card
+// stays, no answer has an effect, and the turn never ends.
+test("the card of a sub-agent that ended stays open", async () => {
+  const record = heldCards()
+  let taken: () => void = () => {}
+  const steered = new Promise<void>((resolve) => (taken = resolve))
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [turnStarted("t1"), agentAsks(51, "one", "touch /one")]),
+      agentName("/root/one"),
+      {
+        method: "turn/steer",
+        result: { turnId: "t1" },
+        after: [
+          note("serverRequest/resolved", { threadId: "one", requestId: 51 }),
+          ...answer("t1", "Done.").slice(1),
+        ],
+      },
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "steer.read") taken()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Give it to an agent."))
+  const { withdrawn } = await record.card("touch /one")
+  await driver.steer("turn-1", draft("d2", "Never mind."))
+  await steered
+  const { result } = await record.ended("turn-1")
+  expect(withdrawn?.aborted).toBe(true)
+  expect(result.status).toBe("success")
 })
 
 // Bug: a tool of an MCP server that needs an approval, or a wish for more
@@ -733,32 +899,11 @@ test.each([
   ).toEqual([expect.stringMatching(/^A Codex sub-agent asked for an approval/)])
 })
 
-// Bug: a sub-agent of an earlier turn asks while a later turn stops, and is
-// declined with no line. One of the stopped turn needs no line. Before Codex
-// names the later turn, the ask even got the card of that turn.
-test("an ask of an earlier sub-agent is lost in a later turn", async () => {
-  const asks = (id: number, agent: string, text: string) => {
-    const ask = commandApproval(`${agent}-turn`, id)
-    const command = `/bin/zsh -lc '${text}'`
-    return { ...ask, params: { ...ask.params, threadId: agent, command } }
-  }
-  const declined = (id: number): FakeCodexStep => ({
-    reply: { id, result: { decision: "decline" } },
-  })
-  const agentTurn = (method: string, agent: string, status?: string) =>
-    note(method, { threadId: agent, turn: turnOf(`${agent}-turn`, status) })
-  const agentStarted = (turn: string, agent: string) => [
-    item("started", turn, {
-      type: "subAgentActivity",
-      id: `call-${agent}`,
-      kind: "started",
-      agentThreadId: agent,
-    }),
-    agentTurn("turn/started", agent),
-  ]
-  const record = recordingSink()
-  let started: () => void = () => {}
-  const inTurn = new Promise<void>((resolve) => (started = resolve))
+// Bug: a stop with the cards of two sub-agents open ends the wrong one: the one
+// of an earlier turn runs on, and the one of this turn ends. A stop of a turn
+// that opened only for a card never ends it.
+test("a stop ends the wrong sub-agent that waits for the owner", async () => {
+  const record = heldCards()
   const { driver } = make(
     [
       ...boot(),
@@ -767,55 +912,42 @@ test("an ask of an earlier sub-agent is lost in a later turn", async () => {
         ...agentStarted("t1", "early"),
         turnCompleted("t1"),
       ]),
-      { method: "turn/start", send: [asks(51, "early", "touch /unnamed")] },
-      {
-        ...declined(51),
-        after: [
-          turnStarted("t2"),
-          ...agentStarted("t2", "late"),
-          item("started", "t2", command("c1", "inProgress")),
-        ],
-      },
+      startTurn("t2", [
+        turnStarted("t2"),
+        ...agentStarted("t2", "late"),
+        agentAsks(51, "early", "touch /early"),
+        agentAsks(52, "late", "touch /late"),
+      ]),
+      agentName("/root/early"),
+      agentName("/root/late"),
+      decided(51, "decline"),
+      decided(52, "cancel", [
+        agentTurn("turn/completed", "late", "interrupted"),
+      ]),
       {
         ...interruptTurn("t2"),
         after: [
-          asks(52, "early", "touch /early"),
-          asks(53, "late", "touch /late"),
-        ],
-      },
-      declined(52),
-      { method: "turn/interrupt", result: {} },
-      {
-        ...declined(53),
-        after: [
-          agentTurn("turn/completed", "late", "interrupted"),
           turnCompleted("t2", "interrupted"),
+          agentAsks(53, "early", "touch /again"),
         ],
       },
-      noTerminals,
+      { method: "turn/interrupt", result: {} },
+      agentName("/root/early"),
+      decided(53, "cancel"),
     ],
-    {
-      ...record.sink,
-      event(turn, event) {
-        record.sink.event(turn, event)
-        if (turn === "turn-2" && event.type === "tool.input") started()
-      },
-    },
+    record.sink,
   )
   await driver.start("turn-1", draft("d1", "Give it to an agent."))
   await record.ended("turn-1")
-  void driver.start("turn-2", draft("d2", "Go on."))
-  await inTurn
+  await driver.start("turn-2", draft("d2", "Give it to another."))
+  await record.card("touch /early")
+  await record.card("touch /late")
   await driver.stop("turn-2")
-  await record.ended("turn-2")
-  expect(
-    record
-      .eventsOf("turn-2")
-      .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
-  ).toEqual([
-    expect.stringContaining("touch /unnamed"),
-    expect.stringContaining("touch /early"),
-  ])
+  const again = await record.card("touch /again")
+  expect(again.turn).not.toBe("turn-2")
+  await driver.stop(again.turn)
+  const { result } = await record.ended(again.turn)
+  expect(result.terminalReason).toBe("aborted_streaming")
 })
 
 // Bug: a sub-agent runs on after "stopped" and starts its next command, as

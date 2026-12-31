@@ -9,6 +9,7 @@
 // or a cancel: a stop, a closed card and a lost answer never let a command
 // run.
 
+import { randomUUID } from "node:crypto"
 import {
   closeSync,
   constants,
@@ -43,6 +44,7 @@ import { hideSecrets, secretForms, secretsOf } from "../scrub"
 import {
   agentLine,
   approvalAsk,
+  type AskingAgent,
   askedCommand,
   decisionOf,
   declineLines,
@@ -67,9 +69,13 @@ import {
 import { approvalConfig, at, toolConfig } from "./owner-limits"
 import { CodexEnded, startCodex } from "./rpc"
 import {
+  agentRead,
+  agentSource,
   configLayers,
   configRead,
+  itemNotice,
   rateLimitSnapshot,
+  resolvedNotice,
   terminalEnd,
   terminalList,
   threadOpened,
@@ -208,6 +214,10 @@ type Proc = {
    * them. One can outlive its turn.
    */
   work: WorkLog
+  /** The file changes of the sub-agents that are open, by `itemKey`. */
+  changes: Map<string, unknown>
+  /** The approvals of sub-agents that wait, by the id of the request. */
+  agentAsks: Map<string | number, AgentAsk>
   model: string
   /** The access that the owner's Codex config gives (`readOwnerAccess`). */
   access: OwnerAccess
@@ -239,6 +249,18 @@ type Ask = {
   sent?: unknown
 }
 
+/** An approval of a sub-agent. */
+type AgentAsk = Ask & {
+  /** The thread of the sub-agent, and its turn. */
+  threadId: string
+  turnId: string
+  /** Aborts when Codex takes the request back. */
+  withdrawn: AbortController
+}
+
+/** How Codex ended a turn. */
+type CodexEnd = { status: string; error?: { message: string } | null }
+
 type Turn = {
   id: string
   options: CodexOptions
@@ -249,6 +271,12 @@ type Turn = {
   codexTurn: string | null
   /** Codex ended the turn, and the driver ends the work that it left. */
   ending: boolean
+  /**
+   * The end that Codex gave, while the turn stays open for the card of a
+   * sub-agent (`release`). A turn that the driver opened for such a card has
+   * it from the start.
+   */
+  held: CodexEnd | null
   /** True once `turn/start` went out. */
   requested: boolean
   /** The notifications of a turn that came before Codex named the turn. */
@@ -260,6 +288,26 @@ type Turn = {
   asks: Map<string | number, Ask>
   done: Deferred<void>
 }
+
+const newTurn = (id: string, options: CodexOptions): Turn => ({
+  id,
+  options,
+  stopped: false,
+  finished: false,
+  proc: null,
+  codexTurn: null,
+  ending: false,
+  held: null,
+  requested: false,
+  early: [],
+  error: null,
+  stopTimer: null,
+  asks: new Map(),
+  done: deferred(),
+})
+
+/** The key of an item of a sub-agent. */
+const itemKey = (threadId: string, itemId: string) => `${threadId}:${itemId}`
 
 type Deferred<T> = {
   promise: Promise<T>
@@ -787,11 +835,7 @@ function noAttachments(message: Draft) {
 }
 
 // Notifications that need no event.
-const quiet = new Set([
-  "thread/started",
-  "thread/status/changed",
-  "serverRequest/resolved",
-])
+const quiet = new Set(["thread/started", "thread/status/changed"])
 
 /** The answer that refuses a request: a cancel, or the decline of it. */
 function refusalOf(method: string, params: unknown): unknown {
@@ -838,6 +882,8 @@ export function makeCodexDriver(
   })
   let proc: Proc | null = null
   let live: Turn | null = null
+  // The turn that opens for the card of a sub-agent (`openTurn`).
+  let opening: Promise<Turn | null> | null = null
   const turns = new Map<string, Turn>()
   // The Codex turns that ended. A notification of one of them is late.
   const endedTurns = new Set<string>()
@@ -980,6 +1026,8 @@ export function makeCodexDriver(
     cancelAsks(turn)
     interrupt(turn)
     limitEnd(turn)
+    // Codex ended this turn before, so no end of it comes any more.
+    if (turn.held !== null) ended(turn, turn.held)
   }
 
   // Ends the work of a turn that was cut: Codex leaves the commands and the
@@ -1080,8 +1128,6 @@ export function makeCodexDriver(
     emit(turn, map.notification(method, params) ?? [])
   }
 
-  type CodexEnd = { status: string; error?: { message: string } | null }
-
   // The page says "stopped" for each open command of a turn that was cut, so
   // the turn ends only when they and its sub-agents ended.
   function ended(turn: Turn, codex: CodexEnd) {
@@ -1089,12 +1135,22 @@ export function makeCodexDriver(
     const wasCut = turn.stopped || codex.status === "interrupted"
     const work =
       p === null || turn.codexTurn === null ? null : p.work.of(turn.codexTurn)
+    // A sub-agent outlives the turn, and its card closes with the turn. So the
+    // turn stays open until the owner answered.
+    if (!wasCut && p !== null && !p.gone && p.agentAsks.size > 0) {
+      turn.held = codex
+      return
+    }
+    turn.held = null
     if (!wasCut || p === null || p.gone || work === null) {
       complete(turn, codex)
       return
     }
     // A stop did this already.
-    if (!turn.stopped) cut(p, work)
+    if (!turn.stopped) {
+      cancelAsks(turn)
+      cut(p, work)
+    }
     if (isIdle(work) && work.items.size === 0) {
       complete(turn, codex)
       return
@@ -1105,6 +1161,12 @@ export function makeCodexDriver(
       // The exit of a process that ended ends its turn.
       if (!turn.finished && !p.gone) complete(turn, codex)
     })
+  }
+
+  /** Ends a turn that stayed open for a sub-agent, once none waits. */
+  function release(turn: Turn) {
+    if (turn.held === null || turn.finished || turn.stopped) return
+    ended(turn, turn.held)
   }
 
   function complete(turn: Turn, codex: CodexEnd) {
@@ -1210,7 +1272,7 @@ export function makeCodexDriver(
     return typeof from === "string" && from !== p.threadId ? from : null
   }
 
-  // Tells the owner that a sub-agent got no approval: in the turn that runs,
+  // Tells the owner that a sub-agent got no card: in the turn that runs,
   // or else in the next one, as a sub-agent can outlive its turn.
   function tellAgentAsk(p: Proc, id: string, agent: string, params: unknown) {
     const turn = turnOn(p)
@@ -1253,10 +1315,7 @@ export function makeCodexDriver(
         ? config.cwd
         : null
     const asked = approvalAsk(method, params, map.lookup, own)
-    // A turn that Codex did not name yet would take the ask of a sub-agent.
-    const agent = agentOf(p, params)
-    const turn =
-      agent === null ? turnFor(p, asked?.turnId ?? turnIdOf(params)) : null
+    const turn = turnFor(p, asked?.turnId ?? turnIdOf(params))
     const ask: Ask = {
       proc: p,
       id,
@@ -1265,7 +1324,6 @@ export function makeCodexDriver(
     }
     if (turn === null || asked === null) {
       log(`runner: declined Codex ${method}, which names no turn that runs`)
-      if (agent !== null) tellAgentAsk(p, String(id), agent, params)
       return respond(null, ask, { decision: "decline" })
     }
     if (turn.stopped) return respond(null, ask, ask.cancel)
@@ -1289,46 +1347,233 @@ export function makeCodexDriver(
         notice(turn, String(id), error.message)
       }
     }
-    respond(turn, ask, { decision })
-    // A stop sent its cancel before the owner answered: the log says what
-    // Codex got, not what the owner tapped.
-    const sent = (ask.sent as { decision?: unknown } | undefined)?.decision
-    if (sent === decision) {
-      log(`runner: answered Codex approval ${id} with ${decision}`)
-    } else {
-      log(
-        `runner: Codex approval ${id} got ${String(sent)}, not the owner's ${decision}`,
-      )
-    }
-    // A note with "Deny and stop" would reach a turn that stops.
+    const ok = decide(turn, ask, decision)
     if (note !== "") {
-      const ok = sent === decision && decision !== "cancel"
-      sendNote(turn, asked.ask.toolUseId, note, ok)
+      const to = { threadId: p.threadId, turnId: turn.codexTurn }
+      void sendNote(turn, asked.ask.toolUseId, note, ok ? to : null)
     }
     // "Deny and stop" ends the turn, as a stop does.
     if (decision === "cancel" && !turn.finished) halt(turn)
   }
 
   /**
-   * Sends the owner's note after the answer, as a steer of the Codex turn:
-   * the Codex answer has no field for it. A note that cannot go gets a line.
+   * Sends the decision of the owner. True when Codex got it and a note can
+   * follow: a note with "Deny and stop" would reach a turn that stops.
    */
-  function sendNote(turn: Turn, toolUseId: string, note: string, ok: boolean) {
+  function decide(turn: Turn, ask: Ask, decision: string): boolean {
+    respond(turn, ask, { decision })
+    // A stop sent its cancel before the owner answered: the log says what
+    // Codex got, not what the owner tapped.
+    const sent = (ask.sent as { decision?: unknown } | undefined)?.decision
+    if (sent === decision) {
+      log(`runner: answered Codex approval ${ask.id} with ${decision}`)
+    } else {
+      log(
+        `runner: Codex approval ${ask.id} got ${String(sent)}, not the owner's ${decision}`,
+      )
+    }
+    return sent === decision && decision !== "cancel"
+  }
+
+  /** The sub-agent of a thread, with its name in Codex. */
+  async function agentNamed(p: Proc, agent: string): Promise<AskingAgent> {
+    const read = await p.rpc
+      .read("thread/read", { threadId: agent, includeTurns: false }, agentRead)
+      .catch(() => null)
+    const source = agentSource.safeParse(read?.thread.source)
+    const path = source.success
+      ? source.data.subAgent.thread_spawn.agent_path
+      : null
+    const name = path?.replace(/^\/root\//, "") || read?.thread.agentNickname
+    return { name: name || null }
+  }
+
+  /**
+   * The turn that shows the card of a sub-agent: the one that runs, or else a
+   * new one, as a sub-agent can outlive its turn. Null when a turn of the owner
+   * starts at this moment.
+   */
+  async function turnForAgent(p: Proc): Promise<Turn | null> {
+    const turn = turnOn(p)
+    if (turn !== null || live !== null || p.gone || disposed) return turn
+    opening ??= openTurn(p).finally(() => (opening = null))
+    return opening
+  }
+
+  async function openTurn(p: Proc): Promise<Turn | null> {
+    const turn = newTurn(randomUUID(), { ...p.applied })
+    turn.proc = p
+    turn.held = { status: "completed" }
+    // A stop of the owner can come before the queue answers here.
+    turns.set(turn.id, turn)
+    cancelIdle()
+    const taken = await sink
+      .begin(turn.id, p.applied.model || p.model)
+      .catch(() => false)
+    if (!taken) {
+      turns.delete(turn.id)
+      if (live === null && !p.gone) scheduleIdle()
+      return null
+    }
+    if (turn.finished) return turn
+    live = turn
+    p.owner = turn.id
+    map.reset()
+    // The exit of Codex found no turn to end.
+    if (p.gone) {
+      finish(
+        turn,
+        errorResult("error_during_execution", "Codex exited during the turn."),
+      )
+    }
+    return turn
+  }
+
+  // Whether a stop of the turn ends the sub-agent too. One of an earlier turn
+  // runs on, but a turn that opened for the card has no other work.
+  function endsWith(turn: Turn, p: Proc, agent: string): boolean {
+    return turn.codexTurn === null
+      ? !turn.requested && turn.held !== null
+      : p.work.of(turn.codexTurn).agents.has(agent)
+  }
+
+  /**
+   * Asks the owner an approval of a sub-agent, with the card of the main agent
+   * and the name of the sub-agent. An approval that can get no card is declined
+   * with a line.
+   */
+  async function approveAgent(
+    p: Proc,
+    method: string,
+    id: string | number,
+    agent: string,
+    params: unknown,
+  ) {
+    const ask: AgentAsk = {
+      proc: p,
+      id,
+      cancel: { decision: "cancel" },
+      answered: false,
+      threadId: agent,
+      turnId: turnIdOf(params) ?? "",
+      withdrawn: new AbortController(),
+    }
+    p.agentAsks.set(id, ask)
+    try {
+      await askForAgent(p, method, ask, params)
+    } finally {
+      if (p.agentAsks.get(id) === ask) p.agentAsks.delete(id)
+      const turn = turnOn(p)
+      if (turn !== null) release(turn)
+    }
+  }
+
+  async function askForAgent(
+    p: Proc,
+    method: string,
+    ask: AgentAsk,
+    params: unknown,
+  ) {
+    const { threadId: agent } = ask
+    const id = String(ask.id)
+    // The item can end while the name is on its way.
+    const lookup = (itemId: string) => ({
+      step: null,
+      item: p.changes.get(itemKey(agent, itemId)) ?? null,
+    })
+    const fits = approvalAsk(method, params, lookup, null, { name: null })
+    const named =
+      fits === null || "declined" in fits
+        ? fits
+        : approvalAsk(method, params, lookup, null, await agentNamed(p, agent))
+    const shows = named !== null && "ask" in named ? named.ask : null
+    const turn = shows === null || ask.answered ? null : await turnForAgent(p)
+    // Codex took the request back.
+    if (ask.answered || p.gone) return
+    if (shows === null || turn === null) {
+      log(`runner: declined Codex ${method} of a sub-agent`)
+      tellAgentAsk(p, id, agent, params)
+      return respond(null, ask, { decision: "decline" })
+    }
+    ask.cancel = {
+      decision: endsWith(turn, p, agent) ? "cancel" : "decline",
+    }
+    if (turn.stopped || turn.finished || turn.ending) {
+      tellAgentAsk(p, id, agent, params)
+      return respond(null, ask, ask.cancel)
+    }
+    turn.asks.set(ask.id, ask)
+    let decision: string
+    let note = ""
+    try {
+      const reply = await sink.approval(turn.id, shows, ask.withdrawn.signal)
+      decision = decisionOf(reply, shows.options ?? [])
+      note = reply.note?.trim() ?? ""
+    } catch (error) {
+      if (ask.withdrawn.signal.aborted) return
+      // The card closed with no answer. Only a "Deny and stop" of the owner
+      // stops the turn.
+      if (error instanceof AskRefused) notice(turn, id, error.message)
+      return respond(turn, ask, { decision: "decline" })
+    }
+    const ok = decide(turn, ask, decision)
+    // The turn can end with the answer, so the line of a lost note goes first.
+    if (note !== "") {
+      const to = { threadId: agent, turnId: ask.turnId }
+      await sendNote(turn, shows.toolUseId, note, ok ? to : null)
+    }
+    if (decision === "cancel" && !turn.finished) halt(turn)
+  }
+
+  // Codex takes back an approval of a sub-agent when that sub-agent ends, for
+  // example when the main agent interrupts it. The card then closes.
+  function withdraw(p: Proc, params: unknown) {
+    const one = resolvedNotice.safeParse(params)
+    if (!one.success) return
+    const ask = p.agentAsks.get(one.data.requestId)
+    if (ask === undefined || ask.answered) return
+    ask.answered = true
+    const turn = turnOn(p)
+    if (turn?.asks.get(ask.id) === ask) turn.asks.delete(ask.id)
+    ask.withdrawn.abort()
+  }
+
+  // The approval of a file change names only its item, which holds the files.
+  function keepChange(p: Proc, method: string, params: unknown) {
+    const one = itemNotice.safeParse(params)
+    if (!one.success || one.data.threadId === p.threadId) return
+    const { threadId: from, item } = one.data
+    if (item.type !== "fileChange") return
+    if (method === "item/started") p.changes.set(itemKey(from, item.id), item)
+    else p.changes.delete(itemKey(from, item.id))
+  }
+
+  /**
+   * Sends the owner's note after the answer, as a steer of the Codex turn that
+   * asked: the Codex answer has no field for it. A note that cannot go gets a
+   * line. Codex takes no steer for a sub-agent of its newer models (measured on
+   * Codex CLI 0.172.0).
+   */
+  async function sendNote(
+    turn: Turn,
+    toolUseId: string,
+    note: string,
+    to: { threadId: string | null; turnId: string | null } | null,
+  ) {
     const p = turn.proc
-    const codexTurn = turn.codexTurn
     const goes =
-      ok &&
+      to !== null &&
+      to.turnId !== null &&
       !turn.stopped &&
       !turn.finished &&
       p !== null &&
-      !p.gone &&
-      codexTurn !== null
+      !p.gone
     if (!goes) return notice(turn, toolUseId, NO_NOTE_LINE)
-    p.rpc
+    await p.rpc
       .request("turn/steer", {
-        threadId: p.threadId,
+        threadId: to.threadId,
         input: input(noteSteer(note)),
-        expectedTurnId: codexTurn,
+        expectedTurnId: to.turnId,
       })
       .catch(() => notice(turn, toolUseId, NO_NOTE_LINE))
   }
@@ -1378,7 +1623,7 @@ export function makeCodexDriver(
   ): boolean {
     // A request with the id of one that still waits gets its refusal, and
     // the first keeps its place.
-    const open = turnOn(p)?.asks.get(id)
+    const open = turnOn(p)?.asks.get(id) ?? p.agentAsks.get(id)
     if (open !== undefined && !open.answered) {
       const refusal = refusalOf(method, params)
       if (refusal === undefined) return false
@@ -1389,7 +1634,11 @@ export function makeCodexDriver(
       return true
     }
     if (approvalMethods.has(method)) {
-      void approve(p, method, id, params)
+      // First, as a turn that Codex did not name yet would take the ask of a
+      // sub-agent as its own.
+      const agent = agentOf(p, params)
+      if (agent === null) void approve(p, method, id, params)
+      else void approveAgent(p, method, id, agent, params)
       return true
     }
     if (method === "item/tool/requestUserInput") {
@@ -1418,6 +1667,13 @@ export function makeCodexDriver(
     const { method, id, params } = message
     if (id !== undefined) return request(p, method, id, params)
     if (quiet.has(method)) return true
+    if (method === "serverRequest/resolved") {
+      withdraw(p, params)
+      return true
+    }
+    if (method === "item/started" || method === "item/completed") {
+      keepChange(p, method, params)
+    }
     const work = p.work.note(method, params, p.threadId)
     if (work?.cut === true) void endLate(p, work)
     const turn = turnOn(p)
@@ -1556,6 +1812,8 @@ export function makeCodexDriver(
       threadId: null,
       served: servedKey(config.threadTools),
       work: makeWorkLog(),
+      changes: new Map(),
+      agentAsks: new Map(),
       model: "",
       access: noAccess,
       lasting: false,
@@ -1734,21 +1992,7 @@ export function makeCodexDriver(
     if (disposed) throw new Error("The Codex driver is closed.")
     if (turns.has(id)) throw new Error(`The turn ${id} exists already.`)
     if (live !== null) throw new Error(`The turn ${live.id} still runs.`)
-    const turn: Turn = {
-      id,
-      options: { ...config.options() },
-      stopped: false,
-      finished: false,
-      proc: null,
-      codexTurn: null,
-      ending: false,
-      requested: false,
-      early: [],
-      error: null,
-      stopTimer: null,
-      asks: new Map(),
-      done: deferred(),
-    }
+    const turn = newTurn(id, { ...config.options() })
     turns.set(id, turn)
     live = turn
     cancelIdle()

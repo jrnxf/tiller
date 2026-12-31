@@ -219,8 +219,19 @@ export function unknownKindLine(kind: string) {
   return `Codex asked to approve an action of the kind "${textOf(short(kind))}", which this app cannot show. The runner declined it.`
 }
 
+/** The sub-agent that asks, with the name that Codex gives it, if any. */
+export type AskingAgent = { name: string | null }
+
+/** Who asks, as the start of the title of a card. */
+function asker(agent: AskingAgent | null): TextPart[] {
+  if (agent === null) return ["Codex"]
+  return agent.name === null
+    ? ["A Codex sub-agent"]
+    : join("Codex sub-agent `", short(agent.name), "`")
+}
+
 /**
- * The line for an approval of a sub-agent, which gets no card. `hide` takes
+ * The line for an approval of a sub-agent that gets no card. `hide` takes
  * the secrets out of a value before the cut, as half of one is no match.
  */
 export function agentLine(
@@ -232,7 +243,7 @@ export function agentLine(
     command === null
       ? "asked for an approval"
       : `asked to run \`${textOf(short(hide(command)))}\``
-  return `A Codex sub-agent ${wish}. The runner declined it: it cannot ask for a sub-agent yet.`
+  return `A Codex sub-agent ${wish}. The runner declined it: it could not show a card for it.`
 }
 
 /** The facts of a card: Codex's reason, apart from the title. */
@@ -293,13 +304,20 @@ export type Asked =
  * command gets the lasting answer only in that folder, by the same text:
  * Codex keeps the grant for the text of the folder, so a link or a folder
  * that the agent moves would take it to another repository.
+ *
+ * `agent` is the sub-agent that asks, or null for the main agent. Its card has
+ * no session answer: Codex keeps such a grant for the thread of that sub-agent
+ * only, so the main agent and each other sub-agent ask again (measured on
+ * Codex CLI 0.172.0).
  */
 export function approvalAsk(
   method: string,
   params: unknown,
   lookup: ItemLookup,
   own: string | null,
+  agent: AskingAgent | null = null,
 ): Asked | null {
+  const who = asker(agent)
   if (method === "item/commandExecution/requestApproval") {
     const one = commandApproval.safeParse(params)
     if (!one.success) return null
@@ -313,7 +331,7 @@ export function approvalAsk(
     if (kind === "writeStdin") {
       const sent = one.data.stdin ?? command
       const texts = shown({
-        question: ["Codex wants to send input to a running command."],
+        question: join(who, " wants to send input to a running command."),
         effect: lines([
           cwd ? flat(`In ${cwd}`) : null,
           sent === null
@@ -351,13 +369,15 @@ export function approvalAsk(
       ...(host === null ? {} : { host }),
     }
     const lasting =
-      host === null
-        ? commandSession(command, more)
-        : namesWhole(
-            "Allow network access to `",
-            host,
-            "` for the rest of the session",
-          )
+      agent !== null
+        ? null
+        : host === null
+          ? commandSession(command, more)
+          : namesWhole(
+              "Allow network access to `",
+              host,
+              "` for the rest of the session",
+            )
     const grant =
       host === null && lasting !== null && own !== null && cwd === own
         ? { ends: GRANT_ENDS }
@@ -366,10 +386,10 @@ export function approvalAsk(
     const texts = shown({
       question:
         command !== null
-          ? join("Codex wants to run `", short(command), "`.")
+          ? join(who, " wants to run `", short(command), "`.")
           : host !== null
-            ? join("Codex wants network access to `", short(host), "`.")
-            : ["Codex wants to run a command."],
+            ? join(who, " wants network access to `", short(host), "`.")
+            : join(who, " wants to run a command."),
       effect: lines([
         // A grant is only for the folder of the thread, so it needs no line.
         cwd && grant === null ? flat(`In ${cwd}`) : null,
@@ -411,21 +431,24 @@ export function approvalAsk(
       : []
     const only = changes.length === 1 ? changes[0] : undefined
     // With no files on the card, "these files" names nothing.
-    const session = grantRoot
-      ? namesWhole(
-          "Allow writes under `",
-          grantRoot,
-          "` for the rest of the session",
-        )
-      : changes.length === 0
+    const session =
+      agent !== null
         ? null
-        : ["Allow changes to these files for the rest of the session"]
+        : grantRoot
+          ? namesWhole(
+              "Allow writes under `",
+              grantRoot,
+              "` for the rest of the session",
+            )
+          : changes.length === 0
+            ? null
+            : ["Allow changes to these files for the rest of the session"]
     const texts = shown({
       question: only
-        ? join("Codex wants to change `", short(only.path), "`.")
+        ? join(who, " wants to change `", short(only.path), "`.")
         : changes.length > 1
-          ? [`Codex wants to change ${changes.length} files.`]
-          : ["Codex wants to change files."],
+          ? join(who, ` wants to change ${changes.length} files.`)
+          : join(who, " wants to change files."),
       effect: lines([
         ...(changes.length === 0
           ? [["Codex did not name the files."]]
