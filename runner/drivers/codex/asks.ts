@@ -12,6 +12,7 @@ import {
   join,
   line,
   lines,
+  partsOf,
   short,
   shown as shownTexts,
   textOf,
@@ -275,6 +276,12 @@ export function agentLine(
   return `A Codex sub-agent ${wish}. The runner declined it: it could not show a card for it.`
 }
 
+/** The pieces of a text with lines, or null when the card would cut it. */
+function wholeLine(text: string): TextPart[] | null {
+  const parts = line(text)
+  return textOf(parts) === textOf(partsOf(text, true)) ? parts : null
+}
+
 /** The facts of a card: Codex's reason, apart from the title. */
 export function whyField(reason: string | null | undefined) {
   const text = reason?.trim()
@@ -414,8 +421,12 @@ export function approvalAsk(
         turnId,
         declined: `Codex asked to send input to a running command. The runner declined: it could not show ${missing}.`,
       })
-      if (!shell.success) return lost("which command it is")
-      if (sent === null) return lost("the input")
+      const running = shell.success
+        ? wholeLine(innerCommand(shell.data.command))
+        : null
+      const typed = sent === null ? null : wholeLine(sent)
+      if (running === null) return lost("which command it is")
+      if (sent === null || typed === null) return lost("the input")
       if (extra === null) return lost("all permissions of that command")
       const texts = shown({
         question: join(who, " wants to send input to a running command."),
@@ -423,8 +434,8 @@ export function approvalAsk(
         // Rows of their own, so no line of a value can pass for another one.
         fields: [
           ...extra,
-          { label: "Input", value: line(sent) },
-          { label: "Command", value: line(innerCommand(shell.data.command)) },
+          { label: "Input", value: typed },
+          { label: "Command", value: running },
           ...whyField(reason),
         ],
         // Codex names no session grant for input.

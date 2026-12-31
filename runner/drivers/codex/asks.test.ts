@@ -399,6 +399,11 @@ test("Codex cannot send input to a command with more permissions", () => {
   })
   expect(ask(null)).toMatchObject(lost("which command it is"))
   expect(ask(shell, { command: null })).toMatchObject(lost("the input"))
+  // Bug: the card cut the input and the command at 2,000 characters with a
+  // mark, and an allow sent the rest unseen.
+  const long = "a".repeat(2001)
+  expect(ask(shell, { command: long })).toMatchObject(lost("the input"))
+  expect(ask({ command: long })).toMatchObject(lost("which command it is"))
   expect(ask(shell, { additionalPermissions: { camera: 1 } })).toMatchObject(
     lost("all permissions of that command"),
   )
