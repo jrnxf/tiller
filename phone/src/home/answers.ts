@@ -14,6 +14,7 @@ import {
   type ListCommand,
 } from "@jrnxf/tiller/chat/client"
 import { REFUSAL } from "@jrnxf/tiller/chat/protocol"
+import { NotSentError } from "@shared/machine/machine-fetch"
 
 /** After this time the owner gets the buttons back. */
 export const ANSWER_LIMIT_MS = 10_000
@@ -85,10 +86,16 @@ export function createAnswers({
     const late = new Promise<"late">((resolve) => {
       timer = setTimeout(() => resolve("late"), limitMs)
     })
-    const fail = (words: string, isUnsure: boolean) => {
-      if (isUnsure) unsure.set(key, { choice, id })
+    const fail = (words: string) => {
       set(key, { state: "failed", choice, words })
       onEnd("failed")
+    }
+    const mayHaveIt = () => {
+      unsure.set(key, { choice, id })
+      const again = isApproval ? "Approve again" : "Send it again"
+      fail(
+        `No answer from ${machine.name}. It may have your answer already. ${again}: that is safe.`,
+      )
     }
     try {
       const receipt = await Promise.race([
@@ -102,29 +109,30 @@ export function createAnswers({
       ])
       if (receipt === "late") {
         stop.abort()
-        const again = isApproval ? "Approve again" : "Send it again"
-        fail(
-          `No answer from ${machine.name}. It may have your answer already. ${again}: that is safe.`,
-          true,
-        )
-      } else if (receipt.state === "accepted") {
+        mayHaveIt()
+        return
+      }
+      unsure.delete(key)
+      if (receipt.state === "accepted") {
         set(key, { state: "sent", choice })
         onEnd("done")
       } else if (CLOSED.has(receipt.reason.code)) {
         set(key, { state: "sent", choice })
       } else {
-        fail(receipt.reason.message, false)
+        fail(receipt.reason.message)
       }
     } catch (error) {
-      const said = error instanceof SourceError && error.status < 500
-      if (said) fail(error.message, false)
-      else {
+      if (error instanceof SourceError && error.status < 500) {
+        unsure.delete(key)
+        fail(error.message)
+      } else if (error instanceof NotSentError && !unsure.has(key)) {
         fail(
           isApproval
             ? `Not approved. No connection to ${machine.name}. The agent still waits.`
             : `Not sent. No connection to ${machine.name}.`,
-          true,
         )
+      } else {
+        mayHaveIt()
       }
     } finally {
       clearTimeout(timer)
@@ -144,7 +152,6 @@ export function createAnswers({
       const choice = choiceOf(asked.command)
       const again = unsure.get(key)
       const id = again?.choice === choice ? again.id : newId()
-      unsure.delete(key)
       set(key, { state: "sending", choice })
       void run(key, id, asked, fetch)
       return true

@@ -193,7 +193,12 @@ export const ThreadCard = memo(function ThreadCard({
               </Text>
             </View>
           ) : null}
-          <View style={[styles.buttons, fontScale > 1.35 && styles.stack]}>
+          {/* It takes a touch that a busy button does not. Without it, the second
+              tap of a double tap opens the thread. */}
+          <View
+            onStartShouldSetResponder={() => true}
+            style={[styles.buttons, fontScale > 1.35 && styles.stack]}
+          >
             {view.answers.map((answer) => (
               <AnswerButton
                 key={choiceOf(answer.command)}

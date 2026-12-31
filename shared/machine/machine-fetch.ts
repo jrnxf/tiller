@@ -23,6 +23,14 @@ const ASK_MS = 5000
 export const REPLACED =
   "Another machine answers at this address now. Pair this one again at its new address, or remove it."
 
+/** The machine did not say who it is, so the write never left. */
+export class NotSentError extends TypeError {
+  constructor(cause: unknown) {
+    super("The machine does not answer.", { cause })
+    this.name = "NotSentError"
+  }
+}
+
 const refusal = (status: number, code: string, message: string) =>
   new Response(JSON.stringify({ code, message }), {
     status,
@@ -183,6 +191,8 @@ export function machineFetch({
         headers: { [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION) },
         cache: "no-store",
         signal: init.signal ? AbortSignal.any([init.signal, limit]) : limit,
+      }).catch((error: unknown) => {
+        throw init.signal?.aborted === true ? error : new NotSentError(error)
       })
       if (!info.ok) return info
       if (sureAt === Number.NEGATIVE_INFINITY) {
