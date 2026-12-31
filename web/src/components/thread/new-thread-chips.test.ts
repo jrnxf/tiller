@@ -20,3 +20,27 @@ test("a search puts each folder that matches before No project", () => {
   expect(found("zzz")).toEqual([])
   expect(found(" ")).toEqual(["No project", "expenses", "prototype"])
 })
+
+// Bug: "api" took a newer folder that only has the text in its path, so Enter
+// after the whole name of a folder started the thread in another one.
+test("a search puts the folder of that name first, then the names, then the paths", () => {
+  const items = [
+    { folder: "/home/user/dev/api-work/web", label: "web" },
+    { folder: "/home/user/dev/old-api", label: "old-api" },
+    { folder: "/home/user/dev/api-docs", label: "api-docs" },
+    { folder: "/home/user/dev/api", label: "acme/api" },
+    { folder: "/home/user/dev/api-tools", label: "api-tools" },
+  ]
+  const [folders] = menuGroups(items, {
+    query: "API",
+    noFolder: true,
+    choose: false,
+  })
+  expect(folders?.items.map((item) => item.label)).toEqual([
+    "acme/api",
+    "api-docs",
+    "api-tools",
+    "old-api",
+    "web",
+  ])
+})

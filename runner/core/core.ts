@@ -12,6 +12,7 @@ import {
   placeOf,
   REFUSAL,
   repositoryKey,
+  isSessionCommand,
   isSettled,
   isSnoozeHeld,
   type HistoryPage,
@@ -1227,8 +1228,12 @@ export function startRunner(options: RunnerOptions): Runner {
     const ask = Object.hasOwn(titles, provider) ? titles[provider] : undefined
     const log = stopped || ask === undefined ? null : store.log(thread)
     if (ask === undefined || log === null) return
-    const first = log.entries.find(({ event }) => event.type === "user.message")
-    const { text } = (first?.event ?? {}) as { text?: unknown }
+    const texts = log.entries.flatMap(({ event }) =>
+      event.type === "user.message" && "text" in event ? [event.text] : [],
+    )
+    const text = texts.find(
+      (one) => typeof one === "string" && !isSessionCommand(one),
+    )
     const ended = new AbortController()
     titleCalls.set(thread, ended)
     const title = await titleWriter.write(

@@ -219,8 +219,8 @@ test("a deny gives Stopped only when the result after it is an error", () => {
 })
 
 // Bug: a stop of the owner, which ends the turn with an error, showed as a
-// failed run with Retry.
-test("a turn the owner stopped shows as failed", () => {
+// failed run with Retry, and later as "Done", as if the work was complete.
+test("a turn the owner stopped shows as failed or as done", () => {
   const owner = fromStream(
     "idle",
     [
@@ -230,7 +230,7 @@ test("a turn the owner stopped shows as failed", () => {
     ],
     { seenSeq: 0 },
   )
-  expect([owner.who, owner.label]).toEqual(["none", "Done"])
+  expect([owner.who, owner.label]).toEqual(["none", "Stopped"])
 
   // Bug: a stop of the last turn hid a later stop of the host (state failed).
   const host = fromStream(

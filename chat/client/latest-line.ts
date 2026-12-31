@@ -9,6 +9,7 @@ import {
   EXIT_PLAN_TOOL,
   knownLatestEvent,
   STEP_ARGUMENT_KEYS,
+  type LastResult,
   type SummaryLatestEvent,
 } from "../protocol"
 import { cutTurnLine } from "./owner-label"
@@ -20,6 +21,7 @@ import {
   callVerb,
   KEPT_PLANNING,
   kindVerb,
+  STOPPED_TURN,
   toolNameOf,
 } from "./thread-turns"
 
@@ -74,7 +76,12 @@ function answerLine(call: Call, state: string, asked: string | null): string {
 }
 
 /** The line of a `result`, as the end of a turn reads in the thread. */
-function resultLine(status: string, subtype: string): string {
+function resultLine(
+  { status, subtype }: { status: string; subtype: string },
+  cancelled: boolean,
+): string {
+  // A stop ends the turn with an error, and it is no failure.
+  if (cancelled) return STOPPED_TURN
   const cut = cutTurnLine(subtype)
   if (cut !== null) return cut
   if (status === "success") return "Done"
@@ -82,14 +89,21 @@ function resultLine(status: string, subtype: string): string {
   return "Failed"
 }
 
+/** What the line reads of a summary: `lastResult` says who ended the turn. */
+export type LatestLineInput = {
+  latestEvent?: SummaryLatestEvent | null | undefined
+  lastResult?: Pick<LastResult, "cancelled"> | null | undefined
+}
+
 /**
  * The latest event of a summary as one line, or "" for none and for a kind
  * that this app does not know (spec 5.17): the row then shows its title.
  */
-export function latestLineOf(
-  event: SummaryLatestEvent | null | undefined,
-): string {
-  const latest = knownLatestEvent(event)
+export function latestLineOf({
+  latestEvent,
+  lastResult,
+}: LatestLineInput): string {
+  const latest = knownLatestEvent(latestEvent)
   if (latest === null) return ""
   switch (latest.kind) {
     case "message":
@@ -103,6 +117,6 @@ export function latestLineOf(
     case "answer":
       return answerLine(latest, latest.state, latest.asked)
     case "result":
-      return resultLine(latest.status, latest.subtype)
+      return resultLine(latest, lastResult?.cancelled === true)
   }
 }

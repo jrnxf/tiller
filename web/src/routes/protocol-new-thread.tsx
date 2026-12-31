@@ -24,6 +24,7 @@ import {
   lastModel,
   pagePicks,
   placeOf,
+  projectFolder,
   providerIn,
   newThreadProviderPick,
   repositoryItems,
@@ -299,8 +300,7 @@ function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
             },
             (summary) =>
               item.repository === undefined
-                ? (summary.place.worktree?.main ?? summary.place.folder) ===
-                  item.folder
+                ? projectFolder(summary.place) === item.folder
                 : summary.place.repository === item.repository,
           ),
     [item, snapshot.threads, snapshot.marks, snapshot.openCards, minute],

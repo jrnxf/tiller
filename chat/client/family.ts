@@ -103,7 +103,7 @@ function threadOf(
     startedAt: summary.firstAt ?? null,
     endedAt: live ? null : lastAt,
     thread: summary.id,
-    ask: summary.state === "waiting" ? latestLineOf(summary.latestEvent) : "",
+    ask: summary.state === "waiting" ? latestLineOf(summary) : "",
     pullRequests: summary.pullRequests,
     place: summary.place,
     subagents: list.map((each) => ({
