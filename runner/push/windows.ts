@@ -25,8 +25,9 @@ const SHOW_MS = 10_000
 const KEEPALIVE_MS = 15_000
 
 /**
- * Who saw a reminder. `front`: the owner had the window in front. `shown`: the
- * alert showed behind other windows, or on a computer that nobody is at.
+ * Who saw a reminder. `front`: the owner had the window in front and was at the
+ * computer. `shown`: the alert showed behind other windows, or on a computer
+ * that nobody is at.
  */
 export type Seen = "front" | "shown" | "nobody"
 
