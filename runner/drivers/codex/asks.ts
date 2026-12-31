@@ -68,18 +68,18 @@ const IDLE = formatDuration(defaultIdleMs / 1000)
  * When "Always allow" of a command ends. The driver keeps the grant for one
  * Codex process, and ends that process some time after the last turn. A new
  * session, a turn with other tools and a stop that hangs end it before that.
- * An allowed write outside the folder does too: see `Writes`.
+ * An allowed write outside the folder and more write access do too: see `Writes`.
  */
-export const GRANT_ENDS = `Always allow ends ${IDLE} after the last turn of this thread, or sooner if Codex or the runner restarts or you allow a write outside this folder.`
+export const GRANT_ENDS = `Always allow ends ${IDLE} after the last turn of this thread, or sooner if Codex or the runner restarts, you allow a write outside this folder, or you give more write access.`
 
 // The same end for the other cards. The line is a fact of the card, not a
 // line of the effect: the effect box scrolls, and a long command would hide
 // the line below its fold.
-export const SESSION_LINE = `A session grant lasts until the Codex process ends (${IDLE} after the last turn, or a runner restart), across turns, or until you give access to write outside this folder.`
+export const SESSION_LINE = `A session grant lasts until the Codex process ends (${IDLE} after the last turn, or a runner restart), across turns, or until you give more write access.`
 
 /** The line for a lasting answer that came after such a write. */
 export const NOT_KEPT_LINE =
-  "The runner allowed this once and keeps no lasting answer, as you allowed a write outside this folder."
+  "The runner allowed this once and keeps no lasting answer, as you allowed a write outside this folder or gave more write access."
 
 /**
  * What an allow lets the agent write. `access` is access to a place, which ends
