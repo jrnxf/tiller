@@ -84,8 +84,9 @@ Production build with the fake data, headless Chromium with no GPU, 1440×900, o
 |---|---|---|---|---|---|---|
 | A diff of a normal size | 29ms | 3ms | 37 to 40ms | 17ms | 53 to 59ms | 17 to 20ms |
 | 200 files | 87ms | 6ms | 133ms | 22ms | 234ms | 34ms |
-| 10,000 lines, in the middle | 96ms | 47 to 54ms | 111 to 121ms | 41 to 47ms | 181 to 252ms | 64 to 132ms |
+| 10,000 lines, the diff open and its middle in view | 96ms | 41 to 54ms | 111 to 121ms | 41 to 47ms | 181 to 252ms | 64 to 132ms |
 
+- The 10,000 lines stand behind "Show diff" at first. With the diff closed, a step costs 3 to 4ms. At the top of the open diff it costs 21ms.
 - What is left at 10,000 lines is point 29 of [issue 10](10-detail-pass.md).
 - The line at the top of the 10,000 lines keeps its place to the pixel through six steps of expand and collapse, with and without wrap, in Chromium and in WebKit on Linux. In a drag of the edge by 200px and back it is at most 0.5px away in Chromium. In WebKit one step in some runs is 13px away, and the next one is right.
 - An open note keeps its words, its caret and its place.

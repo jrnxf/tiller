@@ -1,6 +1,6 @@
 # The detail pass
 
-Status: part 1 built. Of part 2, the small faults of the list, the header and the shared parts are built (PR 1259), points 1 to 5, 7 and 18 (PR 1263), and the open note of a file that leaves the review (PR 1264). A rename keeps the line of the reader, with an open note (point 20) and without one (point 25). Points 6, 19, 21 to 24 and 26 to 29 stay. [Issue 12](12-review-drawer.md) did the frame, its motion, its focus and its letter keys. See "What is left".
+Status: part 1 built. Of part 2, the small faults of the list, the header and the shared parts are built (PR 1259), points 1 to 5, 7 and 18 (PR 1263), and the open note of a file that leaves the review (PR 1264). A rename keeps the line of the reader, with an open note (point 20) and without one (point 25). Points 6, 19, 21 to 24 and 26 to 30 stay. [Issue 12](12-review-drawer.md) did the frame, its motion, its focus and its letter keys. See "What is left".
 
 Wave 5. Spec: [the review screen](../spec.md), sections 3.10, 3.11 and 7. Depends on: issues 05 to 09.
 
@@ -123,7 +123,8 @@ From the last review of PR 1293. A fourth point is fixed: a new file no longer t
 
 From the review of PR 1321:
 
-29. With 10,000 lines, a drag of the edge of the drawer still costs 47 to 54ms of style work in each step. A trace shows about 13 small passes of about 3ms in each step. They come from the code that holds the line at the top and sets the size of the blocks out of view (`use-review-scroll.ts`, `use-skip-out-of-view.ts`): it reads and writes in turn. A change there can break the hold of the line in WebKit, so it needs a piece of work of its own.
+29. With the diff of 10,000 lines open and its middle in view, a drag of the edge of the drawer still costs 41 to 54ms of style work in each step (a frame is 17ms in the median and 28 to 32ms at p95). At the top of the open diff it is 21ms. With the diff still closed behind "Show diff" it is 3 to 4ms. A trace shows about 13 small passes of about 3ms in each step. They come from the code that holds the line at the top and sets the size of the blocks out of view (`use-review-scroll.ts`, `use-skip-out-of-view.ts`): it reads and writes in turn. A change there can break the hold of the line in WebKit, so it needs a piece of work of its own.
+30. An open @ menu of the composer closes when the composer moves between the chat and the review (a press of expand or collapse in the middle of a file name). The next Enter then sends the text as it is, with the half name. An idea, not tested: open the menu again after the move, when the caret still stands in the same word.
 
 ## Why
 
