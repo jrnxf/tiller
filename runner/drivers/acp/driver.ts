@@ -276,7 +276,7 @@ type Turn = {
   cancels: Set<() => void>
   /** The permission requests that wait for the owner. */
   asking: Set<Asking>
-  /** The titles of the requests that the runner denied, each with one line. */
+  /** The lines of the requests that the runner denied, each once. */
   denied: Set<string>
   stopTimer: unknown
   done: ReturnType<typeof Promise.withResolvers<void>>
@@ -425,6 +425,9 @@ const NO_DETAILS = "The agent sent no details"
  * the input in the next message, before it has an answer.
  */
 const LATE_DETAILS_MS = 250
+
+/** Why the runner refuses a request with one id for two answers. */
+const ONE_ID = "The agent gave two answers the same id"
 
 /** The most titles of denied requests that a turn names, each on a line. */
 const DENIED_LINES_MAX = 10
@@ -752,27 +755,17 @@ export function makeAcpDriver(
     return asking.now
   }
 
-  // Denies a request that has only a title. An agent that sends it again and
-  // again gets the same answer, and the turn shows one line for each title.
-  // New titles without end share the last line.
-  function denyBare(
-    turn: Turn,
-    said: SaidCall,
-    options: readonly acp.PermissionOption[],
-  ) {
+  // The line of a request that the runner denies with no card. An agent that
+  // sends it again and again gets the same answer, and the turn shows one line
+  // for each title. New titles without end share the last line.
+  function sayDenied(turn: Turn, said: SaidCall, reason: string) {
+    log(`runner: denied a request of ${agent.name}: ${reason}`)
     const more = turn.denied.size >= DENIED_LINES_MAX
     const title = more ? "more requests" : shownTitle(said)
-    log(`runner: denied a request of ${agent.name} that has only a title`)
-    owesNote = true
-    if (!turn.denied.has(title)) {
-      turn.denied.add(title)
-      sink.event(turn.id, {
-        type: "approval.refused",
-        title,
-        reason: NO_DETAILS,
-      })
-    }
-    return rejected(options)
+    const line = `${title} · ${reason}`
+    if (turn.denied.has(line)) return
+    turn.denied.add(line)
+    sink.event(turn.id, { type: "approval.refused", title, reason })
   }
 
   // The text of the owner, and the note that the agent did not get yet. A
@@ -798,10 +791,21 @@ export function makeAcpDriver(
     // The request is older than each update that comes in the wait, so the
     // call is never read from it again.
     let now = map.said(call)
+    // An answer is only an id, so one id for two answers can allow the call
+    // where the owner or the runner denies it.
+    const ids = new Set(params.options.map((one) => one.optionId))
+    if (ids.size < params.options.length) {
+      sayDenied(turn, now, ONE_ID)
+      return cancelled
+    }
     if (onlyTitle(now)) {
       now = await lateDetails(turn, now)
       if (turn.stopped || turn.finished) return cancelled
-      if (onlyTitle(now)) return denyBare(turn, now, params.options)
+      if (onlyTitle(now)) {
+        sayDenied(turn, now, NO_DETAILS)
+        owesNote = true
+        return rejected(params.options)
+      }
     }
     const { out, step } = map.ask(now)
     emit(turn, out)

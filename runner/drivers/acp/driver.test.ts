@@ -1079,6 +1079,40 @@ test("a card misses or mixes up the details that come just after its ACP request
   })
 })
 
+// Bug: two answers of a request have one id, so the id of a deny also allows
+// the call.
+test("an ACP request with one id for two answers gets that id", async () => {
+  const record = recordingSink(() => Promise.resolve({ answer: "deny" }))
+  const twice = {
+    ...permission,
+    params: {
+      ...permission.params,
+      options: [
+        { optionId: "x", name: "Allow", kind: "allow_once" },
+        { optionId: "x", name: "Reject", kind: "reject_once" },
+      ],
+    },
+  }
+  const reply = permissionReply({ outcome: "cancelled" })
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      heldPrompt([started("ls"), twice]),
+      {
+        ...reply,
+        answer: [
+          { method: "session/prompt", result: { stopReason: "end_turn" } },
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "List the files."))
+  await record.ended("turn-1")
+  expect(receivedBy(dir)).toContainEqual(reply.reply)
+  expect(cardsOf(record)).toEqual([])
+})
+
 // Bug: a very deep input makes the runner throw before the card, so the agent
 // gets an error in place of a deny, and the owner sees no reason. A deep
 // output throws too, and its step never ends.
