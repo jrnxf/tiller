@@ -134,8 +134,18 @@ test.beforeAll(async () => {
         path: /^\/v1\/alerts\/[^/]+$/,
         handle({ request, response }) {
           const { state } = JSON.parse(request.body) as { state: string }
-          response.writeHead(200, { "content-type": "application/json" })
-          response.end(JSON.stringify({ show: state === "claim" }))
+          // An older runner does not know it.
+          const old = state === "away"
+          response.writeHead(old ? 400 : 200, {
+            "content-type": "application/json",
+          })
+          response.end(
+            JSON.stringify(
+              old
+                ? { code: "body_invalid", message: "No report." }
+                : { show: state === "claim" },
+            ),
+          )
         },
       },
     ],
@@ -272,6 +282,8 @@ test("a reminder on a Mac that the owner left does not count as seen", async () 
   await mac(0, "unlocked")
   remind("left")
   await expect.poll(() => fronts("left")).toEqual([false, false])
+  // The runner refused it, so the window did not say it again.
+  expect(ends("gone")).toEqual(["away"])
   // The Mac shows each one, also while nobody is there.
   expect(await alerts()).toHaveLength(5)
 

@@ -55,12 +55,19 @@ type Shown = {
 
 type Send = ReturnType<typeof runnerRequest>
 
+/** A refusal that a next try does not change: an older runner, say. */
+class Refused extends Error {}
+
 async function say(send: Send, run: string, body: AlertReport) {
   const response = await send(`/v1/alerts/${encodeURIComponent(run)}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   })
+  const { status } = response
+  if (status === 400 || status === 404) {
+    throw new Refused(`The runner answered ${status}.`)
+  }
   return alertAnswerSchema.parse(await response.json())
 }
 
@@ -116,10 +123,11 @@ export function startReminderAlerts(
       saying = true
       say(send, run, { state, machine })
         .then(end)
-        .catch(() => {
+        .catch((error: unknown) => {
           // The runner restarts, say. It hears it at the next answer.
           saying = false
-          if (performance.now() - wait.since > QUIET_MAX_MS) end()
+          const over = performance.now() - wait.since > QUIET_MAX_MS
+          if (over || error instanceof Refused) end()
         })
     })
     waits.set(run, stop)
