@@ -658,6 +658,36 @@ test("the owner never learns that a sub-agent got no approval", async () => {
   expect(saidIn("turn-2")).toEqual([expect.stringContaining("touch /later")])
 })
 
+// Bug: a tool of an MCP server that needs an approval, or a wish for more
+// permissions, is declined for a sub-agent, and only the log says so.
+test.each([
+  [
+    "mcpServer/elicitation/request",
+    { action: "decline", content: null, _meta: null },
+  ],
+  ["item/permissions/requestApproval", { permissions: {}, scope: "turn" }],
+])("the owner never learns of a declined %s", async (method, result) => {
+  const record = recordingSink()
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        { id: 51, method, params: { threadId: "agent", turnId: "a1" } },
+      ]),
+      { reply: { id: 51, result }, after: answer("t1", "Done.").slice(1) },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Give it to an agent."))
+  await record.ended("turn-1")
+  expect(
+    record
+      .eventsOf("turn-1")
+      .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
+  ).toEqual([expect.stringMatching(/^A Codex sub-agent asked for an approval/)])
+})
+
 // Bug: a sub-agent runs on after "stopped" and starts its next command, as
 // Codex interrupts only the turn of its parent. One that starts in the moment
 // of the stop must end too. A sub-agent of an earlier turn stays.

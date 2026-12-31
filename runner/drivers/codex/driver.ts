@@ -1384,8 +1384,14 @@ export function makeCodexDriver(
     }
     const decline = declines[method]
     if (decline === undefined) return false
-    const line = declineLines[method] ?? `The runner declined Codex ${method}.`
-    notice(turnFor(p, turnIdOf(params)), String(id), line)
+    if (ofAgent(p, params)) {
+      log(`runner: declined Codex ${method} of a sub-agent`)
+      tellAgentAsk(p, String(id), params)
+    } else {
+      const line =
+        declineLines[method] ?? `The runner declined Codex ${method}.`
+      notice(turnFor(p, turnIdOf(params)), String(id), line)
+    }
     respond(null, { proc: p, id, cancel: decline, answered: false }, decline)
     return true
   }
