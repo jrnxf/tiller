@@ -1,6 +1,6 @@
 // The hidden Electron check of the phone home list (thread screens spec
-// 5.12, issue 09), at 390px on the fake runner. Value score: 80. The answer
-// of a card away from the Mac is the main job of the phone, and two of its
+// 5.12, issue 09), at 390px on the fake runner. Value score: 80. The way
+// to a card away from the Mac is the main job of the phone, and two of its
 // parts break with no sign in a unit test: the card that waits for its tail
 // stream until it scrolls into view, and the back of the push stack.
 
@@ -99,7 +99,8 @@ test.afterEach(async () => {
   await runner?.stop()
 })
 
-test("an approval answered from the phone list leaves Needs you", async () => {
+// Bug: the phone list approved a command that it did not show.
+test("a phone card opens its approval, and leaves Needs you after the answer", async () => {
   if (first === undefined) throw new Error("No thread that waits.")
   // "Needs you" comes first, above the thread that runs.
   const working = page.locator('[data-slot="phone-working"]')
@@ -109,8 +110,15 @@ test("an approval answered from the phone list leaves Needs you", async () => {
     .evaluateAll((groups) => groups.map((group) => group.dataset.slot))
   expect(order).toEqual(["phone-needs-you", "phone-working"])
 
-  const approve = card(first.id).getByRole("button", { name: "Approve" })
-  await approve.dblclick()
+  const buttons = card(first.id).locator('[data-slot="owner-actions"] button')
+  await expect(buttons).toHaveText(["Open"])
+  await buttons.click()
+  await expect(page).toHaveURL(`app://app/threads/${first.id}`)
+  const approval = page.locator('[data-slot="approval-card"]')
+  await expect(approval).toBeInViewport()
+  expect(commands()).toEqual([])
+
+  await approval.getByRole("button", { name: "Approve" }).click()
   await expect.poll(() => commands().length).toBe(1)
   expect(commands()[0]).toMatchObject({
     thread: first.id,
@@ -121,15 +129,15 @@ test("an approval answered from the phone list leaves Needs you", async () => {
     },
   })
   // The thread runs again, so its card leaves the group.
+  await page.getByRole("button", { name: "Back" }).click()
   await expect(card(first.id)).toHaveCount(0)
   await expect(working.locator(`[data-thread="${first.id}"]`)).toBeVisible()
-  expect(commands()).toHaveLength(1)
 })
 
-test("the sixth card answers in place after a scroll brings it into view", async () => {
+test("the sixth card shows its approval after a scroll brings it into view", async () => {
   if (sixth === undefined) throw new Error("No sixth thread that waits.")
-  // In view with 5 newer cards, the sixth has no stream, so it can only
-  // open its thread.
+  // In view with 5 newer cards, the sixth has no stream, so it does
+  // not know what it waits for.
   await expect
     .poll(() => runner.openStreams("tail").length, { timeout: 10_000 })
     .toBe(5)
@@ -140,20 +148,7 @@ test("the sixth card answers in place after a scroll brings it into view", async
   await card(sixth.id).evaluate((element) =>
     element.scrollIntoView({ block: "start" }),
   )
-  const approve = card(sixth.id).getByRole("button", { name: "Approve" })
-  await expect(approve).toBeVisible()
-  await approve.click()
-  await expect
-    .poll(() => commands())
-    .toEqual([
-      {
-        thread: sixth.id,
-        body: expect.objectContaining({
-          type: "approval.answer",
-          approval: "approval-Waits 5",
-        }),
-      },
-    ])
+  await expect(card(sixth.id)).toHaveAttribute("data-kind", "Approval")
 })
 
 test("the back button and the back of the browser both go to the home list", async () => {

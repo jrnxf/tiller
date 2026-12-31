@@ -23,7 +23,7 @@ import {
 import { formatDuration } from "./duration"
 import { finishOf } from "./finish"
 import { resetLabel } from "./local-time"
-import { openCardOf, partsAt, type OpenCard } from "./open-card"
+import { openCardOf, type OpenCard } from "./open-card"
 
 // --- The pull request view model --------------------------------------------
 // The shape is on the wire now: the summary of a thread carries it
@@ -101,11 +101,6 @@ export type OwnerCase =
 /** A command of the thread that an action sends, with no id and no thread. */
 export type OwnerCommand =
   | {
-      type: "approval.answer"
-      approval: string
-      answer: "approve" | "deny" | { option: string }
-    }
-  | {
       type: "question.answer"
       question: string
       answer: { answers: [{ labels: [string] }] }
@@ -122,9 +117,6 @@ export type OwnerCommand =
  */
 export type OwnerAction = {
   kind:
-    | "approve"
-    | "deny"
-    | "option"
     | "answer"
     | "open"
     | "retry"
@@ -132,12 +124,6 @@ export type OwnerAction = {
     | "merge"
     | "merge-when-green"
   label: string
-  /**
-   * The label in pieces, with each hidden character apart, for a place
-   * that draws it as a chip. Absent: the label as it is. A place that shows
-   * plain text only (a notification, an accessible name) reads `label`.
-   */
-  labelParts?: readonly TextPart[]
   primary: boolean
   command: OwnerCommand | null
   /** The pull request that the action names, for the merge and fix actions. */
@@ -236,6 +222,13 @@ const OPEN: OwnerAction = {
   command: null,
 }
 
+/**
+ * The one action of an approval. A list never shows the whole command, so no
+ * list approves or denies: the button leads to the card in the thread. A
+ * thread that waits has the same button before its card is here.
+ */
+const OPEN_CARD: OwnerAction = { ...OPEN, primary: true }
+
 const RETRY: OwnerAction = {
   kind: "retry",
   label: "Retry",
@@ -307,52 +300,7 @@ function cardActions(card: OpenCard): OwnerAction[] {
       choice,
     }))
   }
-  const { options } = card
-  if (options === undefined) {
-    return [
-      {
-        kind: "approve",
-        label: "Approve",
-        primary: true,
-        command: {
-          type: "approval.answer",
-          approval: card.id,
-          answer: "approve",
-        },
-      },
-      {
-        kind: "deny",
-        label: "Deny",
-        primary: false,
-        command: { type: "approval.answer", approval: card.id, answer: "deny" },
-      },
-    ]
-  }
-  // The first `allow_once` option is primary (spec 5.4).
-  const primary = options.find((option) => option.kind === "allow_once")
-  // A row has room for two buttons. The card of a plan has the other modes.
-  // A row shows no whole command either, so a grant that lasts waits for the
-  // card.
-  const shown = options.filter((option) =>
-    card.plan === undefined
-      ? option.kind !== "allow_always"
-      : option === primary || option.id === card.plan.keep.id,
-  )
-  return shown.map((option) => {
-    const index = options.indexOf(option)
-    const labelParts = partsAt(card.parts?.options, index, options.length)
-    return {
-      kind: "option",
-      label: option.label,
-      ...(labelParts === undefined ? {} : { labelParts }),
-      primary: option === primary,
-      command: {
-        type: "approval.answer",
-        approval: card.id,
-        answer: { option: option.id },
-      },
-    }
-  })
+  return [OPEN_CARD]
 }
 
 /** A row of the table that gives `you` and "Needs you". */
@@ -425,7 +373,7 @@ export function ownerOf(input: OwnerInput): OwnerLabel {
   })
   switch (need) {
     case "waiting":
-      return needsYou("Waits for you", [OPEN], "waiting")
+      return needsYou("Waits for you", [OPEN_CARD], "waiting")
     case "cut-turn":
       return needsYou(
         cutTurnLine(result?.subtype ?? "") ?? "",

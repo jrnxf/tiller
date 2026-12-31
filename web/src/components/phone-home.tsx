@@ -160,9 +160,9 @@ function RepoLabel({ thread }: { thread: ListThread }) {
 
 /**
  * A card of "Needs you": the kind, the repository and the age, the title
- * (or the question), and the actions in place. Approve, Retry and the
- * choice of a one-question card send their command from here, as the rows
- * of the desktop do. Each other action opens the thread.
+ * (or the question), and the actions in place. Retry and the choice of a
+ * one-question card send their command from here, as the rows of the desktop
+ * do. Each other action opens the thread, where the card of an approval is.
  */
 function NeedCard({
   thread,
