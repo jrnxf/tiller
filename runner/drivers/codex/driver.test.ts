@@ -733,6 +733,91 @@ test.each([
   ).toEqual([expect.stringMatching(/^A Codex sub-agent asked for an approval/)])
 })
 
+// Bug: a sub-agent of an earlier turn asks while a later turn stops, and is
+// declined with no line. One of the stopped turn needs no line. Before Codex
+// names the later turn, the ask even got the card of that turn.
+test("an ask of an earlier sub-agent is lost in a later turn", async () => {
+  const asks = (id: number, agent: string, text: string) => {
+    const ask = commandApproval(`${agent}-turn`, id)
+    const command = `/bin/zsh -lc '${text}'`
+    return { ...ask, params: { ...ask.params, threadId: agent, command } }
+  }
+  const declined = (id: number): FakeCodexStep => ({
+    reply: { id, result: { decision: "decline" } },
+  })
+  const agentTurn = (method: string, agent: string, status?: string) =>
+    note(method, { threadId: agent, turn: turnOf(`${agent}-turn`, status) })
+  const agentStarted = (turn: string, agent: string) => [
+    item("started", turn, {
+      type: "subAgentActivity",
+      id: `call-${agent}`,
+      kind: "started",
+      agentThreadId: agent,
+    }),
+    agentTurn("turn/started", agent),
+  ]
+  const record = recordingSink()
+  let started: () => void = () => {}
+  const inTurn = new Promise<void>((resolve) => (started = resolve))
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        ...agentStarted("t1", "early"),
+        turnCompleted("t1"),
+      ]),
+      { method: "turn/start", send: [asks(51, "early", "touch /unnamed")] },
+      {
+        ...declined(51),
+        after: [
+          turnStarted("t2"),
+          ...agentStarted("t2", "late"),
+          item("started", "t2", command("c1", "inProgress")),
+        ],
+      },
+      {
+        ...interruptTurn("t2"),
+        after: [
+          asks(52, "early", "touch /early"),
+          asks(53, "late", "touch /late"),
+        ],
+      },
+      declined(52),
+      { method: "turn/interrupt", result: {} },
+      {
+        ...declined(53),
+        after: [
+          agentTurn("turn/completed", "late", "interrupted"),
+          turnCompleted("t2", "interrupted"),
+        ],
+      },
+      noTerminals,
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (turn === "turn-2" && event.type === "tool.input") started()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Give it to an agent."))
+  await record.ended("turn-1")
+  void driver.start("turn-2", draft("d2", "Go on."))
+  await inTurn
+  await driver.stop("turn-2")
+  await record.ended("turn-2")
+  expect(
+    record
+      .eventsOf("turn-2")
+      .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
+  ).toEqual([
+    expect.stringContaining("touch /unnamed"),
+    expect.stringContaining("touch /early"),
+  ])
+})
+
 // Bug: a sub-agent runs on after "stopped" and starts its next command, as
 // Codex interrupts only the turn of its parent. One that starts in the moment
 // of the stop must end too. A sub-agent of an earlier turn stays.

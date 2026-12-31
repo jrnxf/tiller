@@ -1205,17 +1205,21 @@ export function makeCodexDriver(
   }
 
   // Each sub-agent of Codex is a thread of its own, with turns of its own.
-  function ofAgent(p: Proc, params: unknown): boolean {
+  function agentOf(p: Proc, params: unknown): string | null {
     const from = (params as { threadId?: unknown } | undefined)?.threadId
-    return typeof from === "string" && from !== p.threadId
+    return typeof from === "string" && from !== p.threadId ? from : null
   }
 
   // Tells the owner that a sub-agent got no approval: in the turn that runs,
   // or else in the next one, as a sub-agent can outlive its turn.
-  function tellAgentAsk(p: Proc, id: string, params: unknown) {
+  function tellAgentAsk(p: Proc, id: string, agent: string, params: unknown) {
     const turn = turnOn(p)
-    // The stop of the owner ends the sub-agent too.
-    if (turn?.stopped === true) return
+    // The stop of the owner ends the sub-agents of the turn too. One of an
+    // earlier turn runs on.
+    const own = turn?.codexTurn ?? null
+    if (turn?.stopped === true && own !== null) {
+      if (p.work.of(own).agents.has(agent)) return
+    }
     const line = agentLine(params, (text) =>
       hideSecrets(text, secretForms(secretsOf(process.env))),
     )
@@ -1249,7 +1253,10 @@ export function makeCodexDriver(
         ? config.cwd
         : null
     const asked = approvalAsk(method, params, map.lookup, own)
-    const turn = turnFor(p, asked?.turnId ?? turnIdOf(params))
+    // A turn that Codex did not name yet would take the ask of a sub-agent.
+    const agent = agentOf(p, params)
+    const turn =
+      agent === null ? turnFor(p, asked?.turnId ?? turnIdOf(params)) : null
     const ask: Ask = {
       proc: p,
       id,
@@ -1258,7 +1265,7 @@ export function makeCodexDriver(
     }
     if (turn === null || asked === null) {
       log(`runner: declined Codex ${method}, which names no turn that runs`)
-      if (ofAgent(p, params)) tellAgentAsk(p, String(id), params)
+      if (agent !== null) tellAgentAsk(p, String(id), agent, params)
       return respond(null, ask, { decision: "decline" })
     }
     if (turn.stopped) return respond(null, ask, ask.cancel)
@@ -1391,9 +1398,10 @@ export function makeCodexDriver(
     }
     const decline = declines[method]
     if (decline === undefined) return false
-    if (ofAgent(p, params)) {
+    const agent = agentOf(p, params)
+    if (agent !== null) {
       log(`runner: declined Codex ${method} of a sub-agent`)
-      tellAgentAsk(p, String(id), params)
+      tellAgentAsk(p, String(id), agent, params)
     } else {
       const line =
         declineLines[method] ?? `The runner declined Codex ${method}.`
