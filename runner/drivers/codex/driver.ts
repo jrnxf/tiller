@@ -103,7 +103,7 @@ import {
   toolWish,
   type Wish,
 } from "./wishes"
-import { isIdle, makeWorkLog, type Work, type WorkLog } from "./work"
+import { isIdle, itemKey, makeWorkLog, type Work, type WorkLog } from "./work"
 
 import type {
   Draft,
@@ -373,9 +373,6 @@ const newTurn = (id: string, options: CodexOptions): Turn => ({
   asks: new Map(),
   done: deferred(),
 })
-
-/** The key of an item of a sub-agent. */
-const itemKey = (threadId: string, itemId: string) => `${threadId}:${itemId}`
 
 type Deferred<T> = {
   promise: Promise<T>
@@ -1131,11 +1128,12 @@ export function makeCodexDriver(
     work.ending = true
     try {
       do {
-        if (work.agents.size > 0) await Bun.sleep(lookMs)
-        else {
-          if (work.commands.size > 0) await endCommandsOf(p, work, over)
-          await endLeftovers(work.items, over)
-        }
+        while (work.agents.size > 0 && !over()) await Bun.sleep(lookMs)
+        if (over()) return
+        if (work.commands.size > 0) await endCommandsOf(p, work, over)
+        // Also when the last command ended during the wait: what it started
+        // in a session of its own can still run.
+        await endLeftovers(work.items, over)
       } while (!isIdle(work) && !over())
     } catch (error) {
       // A Codex with no such call. Its commands end with it, and the next
@@ -1162,7 +1160,7 @@ export function makeCodexDriver(
           )
           cursor = page.nextCursor ?? null
           for (const { itemId, processId } of page.data) {
-            if (!mine.has(itemId)) continue
+            if (!mine.has(itemKey(threadId, itemId))) continue
             const { terminated } = await p.rpc.read(
               "thread/backgroundTerminals/terminate",
               { threadId, processId },
@@ -1175,7 +1173,7 @@ export function makeCodexDriver(
       return ended
     }
     await endCommands(p.pid, terminate, over)
-    for (const id of mine.keys()) work.commands.delete(id)
+    for (const key of mine.keys()) work.commands.delete(key)
   }
 
   // Something started for a turn that was cut: a sub-agent whose first notice

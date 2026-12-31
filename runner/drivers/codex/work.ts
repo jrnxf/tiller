@@ -14,6 +14,14 @@
 
 import { activityItem, itemNotice, turnNotice } from "./schema"
 
+/**
+ * An item by its thread. The id alone can be the one of another thread: for a
+ * command that the model calls directly, it is the call id of the model, and
+ * a local model can count from 0 (measured on Codex CLI 0.172.0).
+ */
+export const itemKey = (threadId: string, itemId: string) =>
+  `${threadId}:${itemId}`
+
 type AgentTurn = { id: string; interrupted: boolean }
 
 /** The work of one turn of the main thread. */
@@ -24,9 +32,9 @@ export type Work = {
   ending: boolean
   /** The turns of sub-agents that are open, by thread id. */
   agents: Map<string, AgentTurn>
-  /** The commands that run: the item id and the thread id. */
+  /** The commands that run, by `itemKey`, with the thread id. */
   commands: Map<string, string>
-  /** The item id of each command that started, also of one that ended. */
+  /** The `itemKey` of each command that started, also of one that ended. */
   items: Set<string>
 }
 
@@ -97,14 +105,15 @@ export function makeWorkLog() {
     if (item.type !== "commandExecution") return null
     // A command in the background has no `item/completed` when its turn ends
     // (measured on Codex CLI 0.180.0).
+    const key = itemKey(threadId, item.id)
     if (method === "item/completed") {
-      for (const { commands } of works.values()) commands.delete(item.id)
+      for (const { commands } of works.values()) commands.delete(key)
       return null
     }
     if (root === undefined) return null
     const work = of(root)
-    work.commands.set(item.id, threadId)
-    work.items.add(item.id)
+    work.commands.set(key, threadId)
+    work.items.add(key)
     return work
   }
 
