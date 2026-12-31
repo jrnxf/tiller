@@ -77,9 +77,7 @@ function PlanLimitsSection() {
     meters !== null && !failed && codexSignInLine(providers, meters)
   return (
     <section data-panel="plan-limits" aria-busy={meters === null || undefined}>
-      <div className="flex h-7 items-center">
-        <SectionLabel>{words.label}</SectionLabel>
-      </div>
+      <SectionLabel className="mb-2">{words.label}</SectionLabel>
       {meters === null ? (
         <MetersSkeleton />
       ) : failed ? (
