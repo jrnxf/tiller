@@ -286,13 +286,13 @@ These are the four answers of T3 Code (section 2.5). The question of the approva
 
 A call of a tool of an MCP server gets the card too: "Codex wants to use send (mail)". The first rows name the server and the tool, and each value of the input is a row after them. The rules of this card are (measured on Codex CLI 0.172.0):
 
-- Codex asks with `mcpServer/elicitation/request`, the same request as a form of a server. A server can copy that form. So a request counts only for a call that Codex started (`item/started`) with the same server, tool and input, and once. The card shows that call.
+- Codex asks with `mcpServer/elicitation/request`, the same request as a form of a server. A server can copy that form. So a request counts only for a call that Codex started (`item/started`) with the same server, tool and input, and once. The card shows that call. Known limit: a server can send the form for its own call that already runs with no approval. The runner cannot tell that call from one that waits: Codex does not say which calls need an approval, and that depends on hints that the server gives about its own tool. The card is then for a call that runs, and "Deny" does not stop it. An allow gives the server nothing more, and the card shows the true server, tool and input.
 - Any other form, and a link, gets a decline and a line. A call whose input the card cannot show whole gets them too.
 - The name of a server and of a tool can hold only letters, digits and `_ . : / -`, and 200 characters. Any other name gets a decline and a line: a server picks the names of its tools, and a name with a space could go on as a sentence of the card and name another server.
 - It has no session answer: Codex keeps one for the tool with each other input too.
 - "Deny" answers `decline`. "Deny and stop" and a stop answer `cancel`, but no answer stops a sub-agent here, so the driver interrupts it.
 
-A request for more permissions (`item/permissions/requestApproval`) gets the card "Codex wants more permissions." with the title "Wants more permissions". The rows name each path to read and write, each path to read, and the network. The rules of this card are (measured on Codex CLI 0.172.0):
+A request for more permissions (`item/permissions/requestApproval`) gets the card "Codex wants more permissions." with the title "Wants more permissions". The rows name the network, each path to read and write, and each path to read, in this order, so a long list of paths does not hide the network. The rules of this card are (measured on Codex CLI 0.172.0):
 
 - An allow gives exactly what Codex asked for, with `scope: "turn"`. Codex keeps it until the turn of that agent ends, and a sub-agent does not share it with the main agent. A command keeps the permissions that it started with, so one that runs on after the turn still has them, until it ends. The card says so. It has no session answer.
 - A request that the card cannot show whole gets a decline and a line: a key that the driver does not know, a pattern, a path to deny (Codex drops both from the grant with no word), another environment, more than 100 paths, or more than 8000 characters.
