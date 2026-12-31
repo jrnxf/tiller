@@ -4,6 +4,15 @@ Status: not built.
 
 Spec: [edit and branch](../spec.md), section 6. Needs: [the runner](01-runner.md).
 
+## First, in the runner
+
+These points come from the second check of [issue 01](01-runner.md).
+
+1. Count the git commands of the thread itself, so its own push stops its archive.
+2. Let the stop of the runner wait for a branch in work, with a time limit.
+3. When a child waits for an approval, the refusal of an archive says "Answer it or stop it".
+4. When a commit waited for the removal of the folder, its refusal says that the folder is gone.
+
 ## What
 
 1. "Branch from here" in the menu of a message of the owner. It shows on hover and on focus, and in the long-press menu on the phone.

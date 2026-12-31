@@ -14,7 +14,7 @@ Spec: [edit and branch](../spec.md), section 5. Needs: nothing.
 6. The driver gets `fork(point, title)`. Claude copies the session file with `forkSession()`. Codex uses `thread/fork` with `lastTurnId`, in a process of its own. For the first message the session is empty. The runner checks the first thread before the copy and again after it. When the second check or the store refuses, `dropFork(data)` removes the copy, and only the copy.
 7. A message in the copied part of a branch forks the first thread, because the copy can have other message ids.
 8. The two threads share a worktree. The archive of the last one removes the folder, and an unarchive of either one brings it back for both. A delete keeps the folder while another thread has it. When it cut the setup script, another thread of the folder runs the script again.
-9. No archive removes a folder where a thread works: an archived one, a child of one, or a git command of the owner. The runner refuses the archive (`turn_running`) and names the thread. A delete does the same, but the turns of its own children stop. Background tasks and setup scripts of the idle threads end before the removal. A turn that starts during a removal waits for it, and then says that the folder is gone.
+9. No archive removes a folder where another thread works: an archived one or a child, in a turn or in a git command of the owner. The runner refuses the archive (`turn_running`) and names the thread. It does not see a git command of the thread that it archives: a push of that thread does not stop the archive. A delete does the same, but the turns of its own children stop. Background tasks and setup scripts of the idle threads end before the removal. A turn that starts during a removal waits for it, and then says that the folder is gone.
 10. An archived thread that shares its worktree takes no `turn.retry` and no message of an agent (`worktree_gone`). A message of the owner takes it out of the archive first, as before.
 11. Two presses, or a retry, of one command make one thread.
 
@@ -23,7 +23,8 @@ Spec: [edit and branch](../spec.md), section 5. Needs: nothing.
 - A turn that "Send now" stopped must end before its next message can branch. The runner says so (`turn_running`).
 - When the last thread that is not archived is deleted, and an archived one shares its worktree, the folder stays until the archived one is deleted, or is archived again.
 - A thread with no folder has a folder of its own, and so has its branch. Files that the agent wrote there do not go with it.
-- A crash of the runner between the copy and the write of the thread leaves the copy with the agent.
+- A crash of the runner between the copy and the write of the thread leaves the copy with the agent. A normal stop can leave it too, because the stop does not wait for a branch in work.
+- A Codex sub-agent that outlived its turn does not stop an archive while it waits for no approval, and the runner does not end it before the removal.
 - A terminal of a child thread does not stop the archive of the folder of its parent.
 - A delete of the first thread takes its copies of images. The log of the branch keeps the images, but the agent cannot open the old copies again.
 
