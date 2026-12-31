@@ -12,7 +12,7 @@ import {
   type FileRead,
   type FileReads,
   hasRows,
-  readUnderField,
+  readOver,
   type ReviewFile,
   rowsAnswer,
 } from "@/api/review"
@@ -48,6 +48,7 @@ export function useNotedFile({
   /** The files of the list. */
   files: readonly ReviewFile[]
   at: (path: string) => string
+  /** The reads with the rows of the boxes: a renamed file has its old rows. */
   reads: FileReads
 }): NotedFile {
   const open = note !== null && !note.parked
@@ -87,7 +88,7 @@ export function useNotedFile({
   const noted = listed ?? stays
   const notedAt = noted?.path ?? note?.file ?? null
   const rows = last?.answer ?? null
-  const notedRead = React.useMemo(() => readUnderField(own, rows), [own, rows])
+  const notedRead = React.useMemo(() => readOver(own, rows), [own, rows])
   const notedRows = React.useMemo(
     () => noted !== null && hasRows(fileContent(noted, notedRead)),
     [noted, notedRead],
