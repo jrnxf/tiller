@@ -21,7 +21,17 @@ const boxes = StyleSheet.create({
     paddingBottom: 12,
     backgroundColor: color.bg,
   },
+  line: {
+    position: "absolute",
+    left: space.screen,
+    right: space.screen,
+    bottom: 0,
+    height: 1,
+    backgroundColor: color.border,
+  },
 })
 
 export const cardBox = boxes.card
 export const rowBox = boxes.row
+/** The line under a row. */
+export const rowLine = boxes.line

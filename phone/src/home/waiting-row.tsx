@@ -1,9 +1,9 @@
 import { memo } from "react"
-import { useWindowDimensions } from "react-native"
+import { useWindowDimensions, View } from "react-native"
 
 import { PressRow } from "../ui/press"
 import { Text } from "../ui/text"
-import { rowBox } from "./boxes"
+import { rowBox, rowLine } from "./boxes"
 import { MetaLine } from "./meta"
 import { useStage } from "./stage"
 
@@ -45,6 +45,7 @@ export const WaitingRow = memo(function WaitingRow({
       >
         {title}
       </Text>
+      <View style={rowLine} />
     </PressRow>
   )
 })

@@ -82,7 +82,7 @@ import { TurnView } from "../thread/turn"
 import { isOnItsWay, primedLogs, useThreadView } from "../thread/view"
 import { wordsAfter } from "../thread/words-after"
 import { color, space, usePlainColors } from "../ui/theme"
-import { useWaitingThread, WaitingThread } from "./waiting-thread"
+import { FirstMessage, useWaitingThread, WaitingThread } from "./waiting-thread"
 
 import type { LegendListRef } from "@legendapp/list/react-native"
 
@@ -161,6 +161,7 @@ export function Thread() {
   // ready to take its place.
   const unmade = useWaitingThread(key, id)
   const [isUnmade, setUnmade] = useState(false)
+  const [made, setMade] = useState<Outgoing["command"] | null>(null)
   if (!isUnmade && unmade?.isStarted === false) setUnmade(true)
   const { top } = useSafeAreaInsets()
   if (listed.machine === null || open === undefined) {
@@ -183,7 +184,10 @@ export function Thread() {
         one={unmade}
         machine={listed.machine}
         bar={top + BAR}
-        onMade={() => setUnmade(false)}
+        onMade={(message) => {
+          setMade(message)
+          setUnmade(false)
+        }}
       />
     )
   }
@@ -201,6 +205,7 @@ export function Thread() {
           : seenSeqOf(listed.listed.summary, listed.marks)
       }
       now={listed.now}
+      made={made}
       onReload={() => setTries((count) => count + 1)}
     />
   )
@@ -216,12 +221,14 @@ type OpenThreadProps = {
   now: number
   /** The copy of the thread on this phone. */
   saved: SavedLog | null
+  /** The message that just started it, which was on the screen before. */
+  made: Outgoing["command"] | null
   onReload: () => void
 }
 
 /** Reads the saved copy first, so the thread starts with it. */
 function ReadThread(props: Omit<OpenThreadProps, "saved">) {
-  const { id, open } = props
+  const { id, open, made } = props
   const [saved, setSaved] = useState<SavedLog | null | undefined>(() =>
     primedLogs.of(open.key, id) === null ? undefined : null,
   )
@@ -241,7 +248,7 @@ function ReadThread(props: Omit<OpenThreadProps, "saved">) {
   return (
     <View style={[styles.screen, { paddingTop: top + BAR }]}>
       <Stack.Screen options={{ headerShown: true, title: "" }} />
-      <ThreadSkeleton />
+      {made === null ? <ThreadSkeleton /> : <FirstMessage command={made} />}
     </View>
   )
 }
@@ -255,6 +262,7 @@ function OpenThread({
   seenSeq,
   now,
   saved,
+  made,
   onReload,
 }: OpenThreadProps) {
   const router = useRouter()
@@ -320,7 +328,7 @@ function OpenThread({
   const [isAtEnd, setAtEnd] = useState(true)
   // A thread that the app just started has one turn, so nothing scrolls first.
   const [isPlaced, setPlaced] = useState(
-    () => primedLogs.of(open.key, id) !== null,
+    () => made === null && primedLogs.of(open.key, id) !== null,
   )
 
   const asks = askMark(card)
@@ -599,7 +607,11 @@ function OpenThread({
             pointerEvents="none"
             style={[styles.over, { top: bar, backgroundColor: color.bg }]}
           >
-            <ThreadSkeleton />
+            {made === null ? (
+              <ThreadSkeleton />
+            ) : (
+              <FirstMessage command={made} />
+            )}
           </View>
         ) : null}
         <View style={[styles.bar, { height: bar }]} />

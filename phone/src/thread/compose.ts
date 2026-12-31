@@ -60,6 +60,13 @@ export type QueueRow = {
   isWaiting: boolean
 }
 
+/**
+ * The words can stay after the connection is back. So they name what did not
+ * happen, as an approval does.
+ */
+const notDone = (what: string, { reason, isUnsent }: NonNullable<Failure>) =>
+  isUnsent ? `${what} ${reason}` : reason
+
 export function useCompose({
   machine,
   name,
@@ -242,7 +249,7 @@ export function useCompose({
         ? stopTurn.id
         : ""
   const cancelled = (failure: Failure) => {
-    setError(failure?.reason ?? null)
+    setError(failure === null ? null : notDone("Not stopped.", failure))
     if (failure !== null) haptic("failed")
     setStopNext(null)
     setStopping(false)
@@ -294,7 +301,7 @@ export function useCompose({
     const failure = await run(optionCommand(thread, option, value))
     if (failure === null) return
     setSent((all) => (all[option] === value ? without(all, [option]) : all))
-    setError(failure.reason)
+    setError(notDone("Not changed.", failure))
     haptic("failed")
   }
 

@@ -25,7 +25,24 @@ import { wordsAfter } from "../thread/words-after"
 import { haptic } from "../ui/haptics"
 import { color, space } from "../ui/theme"
 
+import type { Outgoing } from "@jrnxf/tiller/chat/client"
+
 import type { WaitingThread as Waiting } from "../machines/waiting"
+
+/** The message at its place in the thread, while the list is not there yet. */
+export function FirstMessage({ command }: { command: Outgoing["command"] }) {
+  return (
+    <View style={styles.list}>
+      <UnsentRow
+        message={{ command, state: "accepted", reason: null }}
+        row={undefined}
+        machine=""
+        onRetry={() => undefined}
+        onRemove={() => undefined}
+      />
+    </View>
+  )
+}
 
 export const useWaitingThread = (key: string, id: string) =>
   useSyncExternalStore(waiting.subscribe, waiting.snapshot).find(
@@ -43,8 +60,8 @@ export function WaitingThread({
   machine: HomeMachine
   /** The height of the bar. */
   bar: number
-  /** The thread can open now. */
-  onMade: () => void
+  /** The thread can open now. Its list shows this message until it is there. */
+  onMade: (message: Outgoing["command"]) => void
 }) {
   const router = useRouter()
   const insets = useSafeAreaInsets()
@@ -60,7 +77,8 @@ export function WaitingThread({
     if (one === undefined) return
     haptic("done")
     await readyStarted(one.machine, one.command, isHere)
-    if (isHere()) onMade()
+    const message = heldMessageOf(one.command)
+    if (isHere() && message !== null) onMade(message)
   })
   useEffect(() => {
     if (!isMade) return

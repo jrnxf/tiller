@@ -79,7 +79,6 @@ export function OwnerMessage({
   /** In place of the copy and the time. */
   foot?: ReactNode
 }) {
-  const { edit } = useThreadParts()
   const device = deviceOf(message)
   const files = message.attachments ?? []
   const notes = message.notes ?? []
@@ -124,19 +123,26 @@ export function OwnerMessage({
           at={at}
           start={
             isEditable && message.text !== "" ? (
-              <Press
-                testID="edit-message"
-                accessibilityLabel="Edit the message"
-                hitSlop={14}
-                onPress={() => edit(message.text)}
-              >
-                <Icon as={Pencil} size={14} />
-              </Press>
+              <EditButton text={message.text} />
             ) : null
           }
         />
       )}
     </View>
+  )
+}
+
+function EditButton({ text }: { text: string }) {
+  const { edit } = useThreadParts()
+  return (
+    <Press
+      testID="edit-message"
+      accessibilityLabel="Edit the message"
+      hitSlop={14}
+      onPress={() => edit(text)}
+    >
+      <Icon as={Pencil} size={14} />
+    </Press>
   )
 }
 
