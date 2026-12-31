@@ -19,12 +19,15 @@ function git(folder: string, ...args: string[]) {
   if (!run.success) throw new Error(run.stderr.toString())
 }
 
+const PUSH = "git push origin main"
+
 let count = 0
 /** A new repository with one commit and the hook samples of git. */
 function repository() {
   const own = join(root, `own-${++count}`)
   mkdirSync(join(own, "web"), { recursive: true })
   git(own, "init", "-q", "-b", "main")
+  git(own, "remote", "add", "origin", "../origin.git")
   git(own, "commit", "-q", "--allow-empty", "-m", "first")
   return own
 }
@@ -35,9 +38,9 @@ test("a lasting Codex grant holds in a folder that is a link", async () => {
   const own = repository()
   symlinkSync(own, join(root, "link"))
 
-  expect(await holdsGrant(own)).toBe(true)
-  expect(await holdsGrant(join(root, "link"))).toBe(false)
-  expect(await holdsGrant(`${own}/`)).toBe(false)
+  expect(await holdsGrant(own, PUSH)).toBe(true)
+  expect(await holdsGrant(join(root, "link"), PUSH)).toBe(false)
+  expect(await holdsGrant(`${own}/`, PUSH)).toBe(false)
 })
 
 // Most threads run in a linked worktree, so it must keep the grant.
@@ -46,11 +49,10 @@ test("a lasting Codex grant holds in a linked worktree", async () => {
   const tree = join(root, "tree")
   git(own, "worktree", "add", "-q", tree, "-b", "feat")
   // Git names the checkout itself as the remote of a branch from a local one.
-  git(own, "remote", "add", "origin", "../origin.git")
   git(own, "config", "branch.main.remote", "origin")
   git(own, "config", "branch.feat.remote", ".")
 
-  expect(await holdsGrant(tree)).toBe(true)
+  expect(await holdsGrant(tree, PUSH)).toBe(true)
 })
 
 // Bug: in each of these folders the agent, in its sandbox, sent the granted
@@ -90,7 +92,6 @@ test.each<[string, (own: string) => string]>([
   [
     "a folder with its remote inside",
     (own) => {
-      git(own, "remote", "add", "origin", "https://example.com/own.git")
       git(own, "config", "remote.origin.pushurl", `file://${own}/inner.git`)
       return own
     },
@@ -103,5 +104,21 @@ test.each<[string, (own: string) => string]>([
     },
   ],
 ])("a lasting Codex grant holds in %s", async (_, folderOf) => {
-  expect(await holdsGrant(folderOf(repository()))).toBe(false)
+  expect(await holdsGrant(folderOf(repository()), PUSH)).toBe(false)
+})
+
+// Bug: a grant of the last three sent a push to another repository or ran a
+// program of the agent, though the folder itself was sound.
+test("a lasting Codex grant holds for a git command that the agent can redirect", async () => {
+  const own = repository()
+
+  expect(await holdsGrant(own, "git fetch origin")).toBe(true)
+  expect(await holdsGrant(own, "bun install")).toBe(true)
+  for (const command of [
+    "git -C nested push origin main",
+    "git push ./inner.git main",
+    "git add -A",
+  ]) {
+    expect(await holdsGrant(own, command)).toBe(false)
+  }
 })

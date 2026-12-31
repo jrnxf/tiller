@@ -14,9 +14,30 @@ import {
   submodulePaths,
 } from "../../repositories/git-config"
 import { covers } from "../../repositories/path"
+import { grantName } from "../grant"
+
+/** A fetch with no option, of `origin` and of plain branches. */
+const FETCH = /^git fetch(?: origin(?: \w[\w./-]*)*)?$/
+
+// A program named `git`, by any path. macOS finds it in any case.
+const GIT = /(?:^|[\s/])git(?![\w.])/i
 
 /**
- * True when the folder of a thread is its own real path and the root of its
+ * True when a lasting grant can name the command. A git command must be a
+ * push to `origin` or a plain fetch. The agent can redirect the others in its
+ * sandbox: `git -C <folder>` takes the config of a repository in the thread
+ * folder, and an address in the command can be a path there. A command such
+ * as `git add` or `git pull` can also put a submodule in the index, and its
+ * next run then starts a program of the agent.
+ */
+function holdsCommand(command: string): boolean {
+  if (!GIT.test(command)) return true
+  return grantName(command) === "git push" || FETCH.test(command)
+}
+
+/**
+ * True when a lasting grant of `command` holds in the folder of a thread: the
+ * command names no other repository (`holdsCommand`), and the folder is its own real path and the root of its
  * checkout, and git runs no hook there. The sandbox of Codex keeps that
  * folder, its `.git` and the git folder of a linked worktree as they are. In
  * a folder below the root, the agent can write the files of a bare
@@ -33,15 +54,19 @@ import { covers } from "../../repositories/path"
  * A push to a local repository runs the hooks of that repository, so no
  * remote may be a path that the agent can write.
  */
-export async function holdsGrant(folder: string): Promise<boolean> {
+export async function holdsGrant(
+  folder: string,
+  command: string,
+): Promise<boolean> {
   try {
+    if (!holdsCommand(command)) return false
     if ((await realpath(folder)) !== folder) return false
     const found = findRepository(folder)
     if (found === null || found === "none" || found.top !== folder) return false
     const modules = submodulePaths(folder, found.gitDir)
     if (modules === null || modules.length > 0) return false
     if (!(await holdsNoKey(folder, SUBMODULE_KEYS))) return false
-    if (!(await holdsNoInnerRemote(folder))) return false
+    if (!(await holdsNoInnerRemote(folder, GIT.test(command)))) return false
     // Git 2.54 runs a hook of the config beside those of the hooks folder.
     if (!(await holdsNoKey(folder, HOOK_LIST))) return false
     const named = await hooksPath(folder)
@@ -85,9 +110,13 @@ const REMOTE_LINE = /^([^\t]+)\t(.*) \((?:fetch|push)\)(?: \[.*\])?$/
  * True when no remote of the checkout is a path that the agent can write.
  * `git remote -v` gives each address as git uses it, with the `insteadOf` and
  * `pushInsteadOf` of each config. A branch can name an address in place of a
- * remote, and git takes a name that no remote has as a path too.
+ * remote, and git takes a name that no remote has as a path too. So with
+ * `origin`, for a git command, there must be a remote of that name.
  */
-async function holdsNoInnerRemote(folder: string): Promise<boolean> {
+async function holdsNoInnerRemote(
+  folder: string,
+  origin: boolean,
+): Promise<boolean> {
   const names = new Set<string>()
   const addresses: string[] = []
   const list = await textOf(folder, ["remote", "-v"])
@@ -99,6 +128,7 @@ async function holdsNoInnerRemote(folder: string): Promise<boolean> {
     names.add(name)
     addresses.push(address)
   }
+  if (origin && !names.has("origin")) return false
   const targets = await textOf(folder, TARGET_KEYS)
   if (targets.code !== 0 && targets.code !== 1) return false
   for (const entry of targets.text.split("\0")) {

@@ -254,6 +254,14 @@ function commandSession(command: string | null, more: unknown) {
   return name === null ? null : [grantLabel(name)]
 }
 
+/** The command that a command approval asks for, or null. */
+export function askedCommand(params: unknown): string | null {
+  const one = commandApproval.safeParse(params)
+  return one.success && typeof one.data.command === "string"
+    ? innerCommand(one.data.command)
+    : null
+}
+
 /** A request that the card shows, or one that the runner declines. */
 export type Asked =
   | { turnId: string; ask: ApprovalAsk }
@@ -265,7 +273,7 @@ export type Asked =
  * reason is the "Why" field. Each value from the model shows its control
  * characters. A kind that the card cannot show is declined with a line.
  * Null when the request does not fit its shape. `own` is the folder of the
- * thread when a lasting grant can hold there (`holdsGrant`), else null. A
+ * thread when a lasting grant of this command holds there (`holdsGrant`), else null. A
  * command gets the lasting answer only in that folder, by the same text:
  * Codex keeps the grant for the text of the folder, so a link or a folder
  * that the agent moves would take it to another repository.

@@ -41,6 +41,7 @@ import { endProcessGroup } from "../claude/process"
 import { liveOutputSink } from "../live-output"
 import {
   approvalAsk,
+  askedCommand,
   decisionOf,
   declineLines,
   declines,
@@ -978,9 +979,12 @@ export function makeCodexDriver(
   ) {
     // The read comes first: a stop or an end of the turn in that time counts
     // below, before the owner sees a card.
+    const command =
+      method === "item/commandExecution/requestApproval"
+        ? askedCommand(params)
+        : null
     const own =
-      method === "item/commandExecution/requestApproval" &&
-      (await holdsGrant(config.cwd))
+      command !== null && (await holdsGrant(config.cwd, command))
         ? config.cwd
         : null
     const asked = approvalAsk(method, params, map.lookup, own)
