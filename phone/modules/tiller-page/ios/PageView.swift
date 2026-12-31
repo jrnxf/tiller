@@ -30,17 +30,38 @@ final class PageView: ExpoView {
   private var ends: [Date] = []
   /// The process ended while the app was not in front. iOS would end it again.
   private var isDead = false
+  /// The height of the page that the keyboard is over.
+  private var covered: CGFloat = 0
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
     clipsToBounds = true
     NotificationCenter.default.addObserver(
       self, selector: #selector(wake), name: UIApplication.didBecomeActiveNotification, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    web?.frame = bounds
+    web?.frame = bounds.inset(by: UIEdgeInsets(top: 0, left: 0, bottom: covered, right: 0))
+  }
+
+  /// The page ends where the keyboard begins. WebKit alone only moves the line
+  /// that the owner types into view, and the keyboard covers the buttons below.
+  @objc private func keyboardMoves(_ note: Notification) {
+    guard let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+    if let screen = window?.screen {
+      covered = min(max(0, bounds.maxY - convert(end, from: screen.coordinateSpace).minY), bounds.height)
+    } else {
+      covered = 0
+    }
+    // In one step: with the animation of the keyboard, WebKit moves the whole
+    // page down first.
+    UIView.performWithoutAnimation {
+      setNeedsLayout()
+      layoutIfNeeded()
+    }
   }
 
   /// Each view opens one page. Another page is another view.
@@ -90,6 +111,9 @@ final class PageView: ExpoView {
     web.scrollView.backgroundColor = .clear
     // The page scrolls inside itself, so the page as a whole does not move.
     web.scrollView.bounces = false
+    // The page fills the screen and keeps its own space for the home indicator.
+    // Without this, that strip is empty, and white during a swipe back.
+    web.scrollView.contentInsetAdjustmentBehavior = .never
     #if DEBUG
       web.isInspectable = true
     #endif

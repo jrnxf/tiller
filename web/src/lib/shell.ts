@@ -30,6 +30,17 @@ export const inPhoneApp: boolean =
   typeof navigator !== "undefined" &&
   navigator.userAgent.includes(PHONE_APP_AGENT)
 
+// The page fills the phone down to its edge there. Only with this word does
+// WebKit give `env(safe-area-inset-bottom)`, the room of the home bar.
+if (inPhoneApp) {
+  document
+    .querySelector('meta[name="viewport"]')
+    ?.setAttribute(
+      "content",
+      "width=device-width, initial-scale=1.0, viewport-fit=cover",
+    )
+}
+
 // The title bar is hidden in the shell, so index.css makes room for the
 // traffic lights and marks the drag area under this attribute.
 if (shell) document.documentElement.dataset.shell = ""
