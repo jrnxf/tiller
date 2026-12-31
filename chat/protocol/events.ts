@@ -62,10 +62,15 @@ export type RunStartEvent = {
   /**
    * Who started the turn, when it was not a message (runner spec 5.13).
    * `task`: Claude Code started it by itself at the end of a task in the
-   * background. A reader treats a value that it does not know as no origin.
+   * background. `approval`: the driver opened it for the card of a sub-agent
+   * that outlived its turn. A reader treats a value that it does not know as
+   * no origin.
    */
   origin?: string
 }
+
+/** The values of `origin` that the runner writes. */
+export type RunOrigin = "task" | "approval"
 
 /**
  * `reused` marks a step that a retry from the failed step copied from the

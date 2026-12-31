@@ -325,7 +325,7 @@ export function makeFakeDriver(options: {
     },
     async task() {
       const id = crypto.randomUUID()
-      if (!(await sink.begin(id))) return null
+      if (!(await sink.begin(id, undefined, "task"))) return null
       begin(id, "task", "")
       return id
     },

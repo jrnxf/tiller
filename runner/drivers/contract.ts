@@ -133,7 +133,7 @@ export type SinkCall =
       pid: number
       end: { at: number; gone: boolean }
     }
-  | { kind: "begin"; turn: string }
+  | { kind: "begin"; turn: string; origin?: string }
   | { kind: "tasks"; list: readonly ThreadTask[] }
   | { kind: "tasksEnded"; ended: TasksEnded }
   | { kind: "pending"; list: readonly string[] }
@@ -181,8 +181,8 @@ export function recordingSink(
     saved: (data) => calls.push({ kind: "saved", data }),
     process: (turn, pid) => calls.push({ kind: "process", turn, pid }),
     exited: (turn, pid, end) => calls.push({ kind: "exited", turn, pid, end }),
-    begin(turn) {
-      calls.push({ kind: "begin", turn })
+    begin(turn, _model, origin) {
+      calls.push({ kind: "begin", turn, origin })
       return begin(turn)
     },
     tasks: (list) => calls.push({ kind: "tasks", list }),

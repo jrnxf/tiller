@@ -294,14 +294,14 @@ export type ThreadTurn = {
    * Who started the turn when no message did (runner spec 5.13): `task`
    * for a turn that the agent started at the end of a task in the
    * background. Such a turn has no bubble.
-   * Null for a turn of a message, and for an origin that the app does not
-   * know.
+   * Null for a turn of a message, for one that opened for the card of a
+   * sub-agent, and for an origin that the app does not know.
    */
   origin: "task" | null
   /**
    * The turn shows "A background task ended." in place of a bubble: a task
    * started it, and its log is from before `task.ended`, whose row names
-   * the task. A turn that a sub-agent opened for its approval has none.
+   * the task.
    */
   marker: boolean
   /**
@@ -1197,6 +1197,11 @@ function isTaskStart(event: { type: string }): boolean {
   return event.type === "run.start" && field(event, "origin") === "task"
 }
 
+/** The `run.start` of a turn that opened for the card of a sub-agent. */
+function isCardStart(event: { type: string }): boolean {
+  return event.type === "run.start" && field(event, "origin") === "approval"
+}
+
 export { descriptionOf }
 
 /** A name of a task or a step as one line. */
@@ -1452,12 +1457,12 @@ function isEnded(entries: readonly ThreadEntry[]): boolean {
 }
 
 /**
- * The turn that runs now: the turn of the last `user.message` or task
- * turn start, while no stop and no result that was not deferred ended it.
- * Null when none runs. A cut turn can write entries (a cost, an approval
- * update) after the next message, so only a message or the `run.start` of
- * a task turn starts a turn. The fake source and the thread panel share
- * this rule.
+ * The turn that runs now: the turn of the last `user.message`, or of the
+ * last start with no message (of a task, or of the card of a sub-agent),
+ * while no stop and no result that was not deferred ended it. Null when none
+ * runs. A cut turn can write entries (a cost, an approval update) after the
+ * next message, so only a message or such a `run.start` starts a turn. The
+ * fake source and the thread panel share this rule.
  */
 export function runningTurnOf(
   entries: Iterable<{ turn?: string | null; event: { type: string } }>,
@@ -1466,7 +1471,13 @@ export function runningTurnOf(
   let last: string | null = null
   for (const { event, turn } of entries) {
     if (turn === undefined || turn === null) continue
-    if (event.type === "user.message" || isTaskStart(event)) last = turn
+    if (
+      event.type === "user.message" ||
+      isTaskStart(event) ||
+      isCardStart(event)
+    ) {
+      last = turn
+    }
     if (endsTurn(event)) ended.add(turn)
   }
   return last !== null && !ended.has(last) ? last : null
@@ -1580,22 +1591,14 @@ export function threadTurns(
   const shared =
     cache === undefined ? "" : sharedKey(log.entries[0], updates, questions)
   // A log from before `task.ended` names no task. A tail can hold the turn
-  // and not the row of its task, so its first turn shows no marker. A turn
-  // that opens with an approval came from a sub-agent that still works, so no
-  // task ended there. Until the entry after the start is known, nothing shows.
-  const markerOf = (entries: readonly ThreadEntry[], index: number) => {
-    const start = entries.findIndex((e) => isTaskStart(e.event))
-    const first = start < 0 ? undefined : entries[start + 1]
-    return (
-      first !== undefined &&
-      first.event.type !== "approval" &&
-      !(tail && index === 0) &&
-      !entries.some((e) => isUserMessage(e.event)) &&
-      !(grouped[index - 1]?.[1] ?? []).some(
-        (e) => (e.event.type as string) === "task.ended",
-      )
+  // and not the row of its task, so its first turn shows no marker.
+  const markerOf = (entries: readonly ThreadEntry[], index: number) =>
+    !(tail && index === 0) &&
+    entries.some((e) => isTaskStart(e.event)) &&
+    !entries.some((e) => isUserMessage(e.event)) &&
+    !(grouped[index - 1]?.[1] ?? []).some(
+      (e) => (e.event.type as string) === "task.ended",
     )
-  }
   const keyOf = (
     id: string,
     entries: readonly ThreadEntry[],

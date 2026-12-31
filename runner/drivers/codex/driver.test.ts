@@ -815,6 +815,12 @@ test("the ask of a sub-agent with no turn is lost", async () => {
     await record.ended("turn-1")
     const later = await record.card("touch /later")
     expect(later.turn).not.toBe("turn-1")
+    // The log says why the turn opened: no task ended.
+    expect(record.calls).toContainEqual({
+      kind: "begin",
+      turn: later.turn,
+      origin: "approval",
+    })
     free = false
     later.answer("approve")
     const { result } = await record.ended(later.turn)

@@ -45,6 +45,7 @@ import {
   type Receipt,
   type Refusal,
   type ResultEvent,
+  type RunOrigin,
   type RunStartEvent,
   type SlashCommand,
   type StoredEventBody,
@@ -1658,9 +1659,9 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       if (closed) return exitedWhileHalting(pid, end)
       void serial(async () => processExited(pid, end)).catch(() => undefined)
     },
-    begin(turn, model) {
+    begin(turn, model, origin) {
       if (closed) return Promise.resolve(false)
-      return serial(() => beginTask(turn, model)).catch(() => false)
+      return serial(() => beginTask(turn, origin, model)).catch(() => false)
     },
     tasks(list) {
       if (closed) return
@@ -3132,14 +3133,18 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
    * the place of the turn that runs, through the lane of the queue, so a
    * message of the owner that comes during it waits in the queue.
    */
-  async function beginTask(turn: string, model?: string): Promise<boolean> {
+  async function beginTask(
+    turn: string,
+    origin: RunOrigin,
+    model?: string,
+  ): Promise<boolean> {
     const last = facts.lastRunStart
     const from: ResumeFrom = {
       model: model ?? last?.model ?? facts.settings.model,
       tools: last?.tools ?? [],
       sessionId: last?.sessionId ?? "",
     }
-    const step = await queue.task(turn, from)
+    const step = await queue.task(turn, from, origin)
     if (!step.taken) return false
     commit({ queue: step.state }, step.entries)
     return true

@@ -1408,7 +1408,7 @@ export function makeCodexDriver(
     turns.set(turn.id, turn)
     cancelIdle()
     const taken = await sink
-      .begin(turn.id, p.applied.model || p.model)
+      .begin(turn.id, p.applied.model || p.model, "approval")
       .catch(() => false)
     if (!taken) {
       turns.delete(turn.id)
