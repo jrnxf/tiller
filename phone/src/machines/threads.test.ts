@@ -162,3 +162,20 @@ test("each thread that waits gets its card", async () => {
   )
   threads.pause()
 })
+
+// The bug: a thread that began to wait came first as a card with only Open,
+// and changed to its request some ms later.
+test("a thread is no card before its request is here", async () => {
+  const { threads } = phone(["studio"], { state: "waiting", needsYou: true })
+  const cards: boolean[] = []
+  const stop = threads.subscribe(() => {
+    for (const { threads: list } of threads.snapshot()) {
+      if (list.needsYou.has(THREAD)) cards.push(list.openCards.has(THREAD))
+    }
+  })
+  threads.follow()
+  await until(threads, () => cards.includes(true))
+  stop()
+  threads.pause()
+  expect(cards).not.toContain(false)
+})

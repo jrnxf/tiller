@@ -69,6 +69,7 @@ function holdBack(
   now: number,
 ): { threads: ThreadListSnapshot; isWhole: boolean; isNew: boolean } {
   const open = new Set<string>()
+  const needsYou = new Set(threads.needsYou)
   let isWhole = true
   let isNew = false
   const shown = threads.threads.map((thread) => {
@@ -85,12 +86,13 @@ function holdBack(
     }
     if (now >= wait.until) return thread
     isWhole = false
+    needsYou.delete(id)
     const running = { ...summary, state: "running" as const, needsYou: false }
     return { ...thread, summary: running }
   })
   for (const id of pending.keys()) if (!open.has(id)) pending.delete(id)
   return {
-    threads: isWhole ? threads : { ...threads, threads: shown },
+    threads: isWhole ? threads : { ...threads, threads: shown, needsYou },
     isWhole,
     isNew,
   }
