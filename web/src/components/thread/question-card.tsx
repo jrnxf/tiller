@@ -36,8 +36,8 @@ export type QuestionAnswer = "skip" | { answers: QuestionReply[] }
 
 /** A header of the agent is 12 characters or fewer, but no one checks it. */
 function tabLabel(header: string, index: number): string {
-  const text = header.trim()
-  if (text === "") return `Question ${index + 1}`
+  const text = plainTitle(header)
+  if (text === null) return `Question ${index + 1}`
   return text.length > 14 ? `${text.slice(0, 13)}…` : text
 }
 
@@ -164,11 +164,11 @@ function OptionRow({
       )}
       <span className="flex min-w-0 flex-col">
         <span className="text-sm leading-normal font-medium wrap-break-word text-foreground">
-          {label}
+          {plainTitle(label)}
         </span>
         {description.trim() !== "" && (
           <span className="text-ui leading-normal wrap-break-word text-muted-foreground">
-            {description}
+            {plainTitle(description)}
           </span>
         )}
       </span>
@@ -665,7 +665,7 @@ export function QuestionCardView({
                             : "font-medium text-foreground",
                         )}
                       >
-                        {draftText(drafts[index] ?? EMPTY_DRAFT) ??
+                        {plainTitle(draftText(drafts[index] ?? EMPTY_DRAFT)) ??
                           "No answer yet"}
                       </span>
                     </button>
@@ -783,7 +783,7 @@ export function AnsweredQuestionCard({ card }: { card: AnsweredQuestion }) {
               // color, so it does not read as an answer.
               <p className="flex items-center gap-2 text-sm wrap-break-word text-muted-foreground">
                 <MinusIcon aria-hidden className="size-3.5 shrink-0" />
-                <span className="min-w-0">{row.answer}</span>
+                <span className="min-w-0">{plainTitle(row.answer)}</span>
               </p>
             ) : (
               <p className="flex items-center gap-2 text-sm font-medium wrap-break-word text-foreground">
@@ -791,7 +791,7 @@ export function AnsweredQuestionCard({ card }: { card: AnsweredQuestion }) {
                   aria-hidden
                   className="size-3.5 shrink-0 text-pass"
                 />
-                <span className="min-w-0">{row.answer}</span>
+                <span className="min-w-0">{plainTitle(row.answer)}</span>
               </p>
             )}
             {row.detail !== null && (
@@ -803,7 +803,7 @@ export function AnsweredQuestionCard({ card }: { card: AnsweredQuestion }) {
                   aria-hidden
                   className="size-[13px] shrink-0"
                 />
-                <span className="min-w-0">{row.detail}</span>
+                <span className="min-w-0">{plainTitle(row.detail)}</span>
               </p>
             )}
           </div>
