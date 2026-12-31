@@ -102,7 +102,7 @@ const pullRequests = (...nodes: ReturnType<typeof item>[]) => ({
 
 const read = (wanted: GitHubTriggers, minute: number) =>
   readEvents(
-    makeGithubClient({ gh: gh.path, env: gh.env }),
+    makeGithubClient({ dataFolder: gh.folder, gh: gh.path, env: gh.env }),
     wanted,
     START + minute * MINUTE,
     START,

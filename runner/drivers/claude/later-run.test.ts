@@ -162,6 +162,7 @@ describe("the deny rules of the places that run code later", () => {
       uncovered(rules, [
         `${HOME}/.gitconfig`,
         `${HOME}/.config/git/config`,
+        `${HOME}/.config/gh/config.yml`,
         `${HOME}/src/other/.git/hooks/pre-commit`,
         `${HOME}/src/other/.git/config`,
         `${HOME}/src/other/.git/modules/sub/config`,
