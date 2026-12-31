@@ -269,7 +269,15 @@ Review, automations, usage and the board are web pages of the runner (phone app 
 
 The plan: a URL scheme of the app, `tiller-machine://<machine>/`. A handler in Swift answers each request of the page through the tunnel, and adds the credential itself. So the page needs no cookie.
 
-Not proven, and a native build must show it: a page on such a scheme has `crypto.randomUUID`, reads an event stream, and works with no service worker. If it fails, the first release shows "This page opens on your own network" for a machine with the relay only.
+Proven in the simulator on iOS 27.2, with a test runner on loopback in place of the tunnel. All four pages work. The web app and the runner need no change. `crypto.randomUUID` exists, 82 of 84 stream events came within 6ms, and the pages need no service worker. Two machines have separate storage.
+
+The handler must do what WebKit does not do on such a scheme:
+
+- **Check the origin.** WebKit sends no CORS preflight here. In the test, a sandboxed frame sent a POST that reached the runner with the credential. The tunnel entry drops the origin check (5.5), so the handler is the only place for it. It accepts a request when `Origin` equals the origin of the page, or, with no `Origin`, when `Referer` starts with it. Else it refuses each `/v1/` request and each request that is not a GET. In the test this guard stopped each request of the frame.
+- **End the requests of a closed page.** With no such step, a stream ran on for 176s.
+- **Keep the asset files.** WebKit asks for all 22 files again at each open: 6.3 MB, or 1.7 MB with Brotli. Their names hold a hash, so the app can store them. The tunnel does not decode Brotli, so the app must.
+
+A Blob, a File or a FormData as a request body arrives empty. The web app sends none today. A lint rule keeps it so.
 
 ### 5.7 The web app in a browser: out
 
@@ -495,7 +503,7 @@ The web app in a browser. Android. A relay that stores messages for a machine th
 ## 11. Not verified
 
 - Everything in 6.5.
-- An iPhone: the speed of CryptoKit there, and a page on a URL scheme of the app.
+- An iPhone: the speed of CryptoKit there, and a page on a URL scheme of the app through the real tunnel (5.6). iOS 18, the lowest version of the app, was not tried either.
 - The one-shot request of 5.4.
 - The limits of 5.9: no number comes from real use.
 - The terms of Cloudflare for the connection part. The [Self-Serve Subscription Agreement](https://www.cloudflare.com/terms/), section 2.2.1 (j), forbids the use of the services "to provide a virtual private network or other similar proxy services". The version that starts on 15 January 2027 keeps the clause. It is not clear if a tunnel between the two devices of one person counts. The alerts part is not a proxy. So the connection part does not open to other people before Cloudflare answers in writing. If the answer is no, the connection part needs another host, and this spec has no price for one.
@@ -507,7 +515,7 @@ The web app in a browser. Android. A relay that stores messages for a machine th
    My pick: yes. Without it each person of a public release needs an own Apple key and Tailscale. The relay holds no message, and a relay that holds none is the kind that did not fail in section 2.2. The cost is 5 USD a month up to about 100 people. It reverses item 6 of decision 0013, which names "a goal for many users" as its reason to change.
 
 2. **Which part comes first, and may a test relay be deployed for the proof?**
-   My pick: alerts first, and yes to a test deploy. The alerts part is small (no tunnel), and the App Store release cannot work without it. The connection part comes after the numbers of a real network, because each number here is local.
+   My pick: alerts first, and yes to a test deploy of the alerts part. The connection part waits for the answer of Cloudflare about its terms (section 11). The alerts part is small (no tunnel), and the App Store release cannot work without it. The connection part also needs the numbers of a real network, because each number here is local.
 
 3. **Free for all with limits, or a second plan from the start?**
    My pick: free with the limits of 5.9, and no account. At 10,000 people the cost is 35 to 182 USD a month, so payment is no need yet. A switch that refuses new machines covers a surprise.
@@ -515,5 +523,4 @@ The web app in a browser. Android. A relay that stores messages for a machine th
 4. **The web app in a browser through the relay: in or out?**
    My pick: out. The relay would serve the code of the page, so a stolen relay could read everything. The native app has no such gap. The browser keeps Tailscale.
 
-5. **The web pages in the app (review, automations, usage, board) with the relay only: wait for a proof, or leave them out of the first release?**
-   My pick: a proof in the simulator first, about 30m of an agent. If a page on a URL scheme of the app works, they are in. If not, the first release says "This page opens on your own network".
+A fifth question is answered by a proof: the web pages in the app (review, automations, usage, board) work with the relay only (5.6), so they are in.

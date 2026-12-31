@@ -10,7 +10,7 @@ Wave 1. Spec: [the hosted relay](../spec.md).
 2. Run the measurements of section 6.2 through it: a request, a live event, a 50 MiB file, a reconnect.
 3. Measure what section 6.5 lists: the wake of an object that hibernates, the billed duration for each frame, and what a deploy does to open sockets.
 4. Send one push from a Worker to the sandbox of Apple, when the owner has a push key.
-5. In the simulator: open a web page of the runner on a URL scheme of the app (spec 5.6).
+5. In the simulator: open a web page of the runner on a URL scheme of the app (spec 5.6). Done with a runner on loopback, with no tunnel.
 
 ## Why
 
