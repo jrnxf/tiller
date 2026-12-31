@@ -1696,6 +1696,7 @@ describe("the Claude driver", () => {
             ...(await readCheckoutDeny(home)),
           ],
         },
+        useAutoModeDuringPlan: false,
       })
       // The user settings of the owner still load beside the deny rules. A
       // thread with no folder has no trust mark, so it loads no project or
@@ -2440,6 +2441,13 @@ describe("the Claude driver", () => {
     expect(first?.options.settingSources).toEqual(["user", "project", "local"])
     // A mode that the owner set reaches the next query.
     expect(second?.options.permissionMode).toBe("plan")
+    // Bug: Claude Code pushed a branch in plan mode with no card. The first
+    // query has the setting too, because a live query can change to plan.
+    const asks = expect.objectContaining({ useAutoModeDuringPlan: false })
+    expect(fake.calls.map(({ options: sent }) => sent.settings)).toEqual([
+      asks,
+      asks,
+    ])
   })
 
   // Bug: a thread with no folder runs in the home folder with no trust
@@ -2501,6 +2509,7 @@ describe("the Claude driver", () => {
           failIfUnavailable: true,
           allowUnsandboxedCommands: false,
         },
+        useAutoModeDuringPlan: false,
       })
       // A link in place of the folder is not followed.
       rmSync(cwd, { recursive: true })
@@ -2718,6 +2727,7 @@ describe("the deny rules of a data folder behind a link", () => {
             ...(await readCheckoutDeny(root)),
           ],
         },
+        useAutoModeDuringPlan: false,
       })
     } finally {
       rmSync(root, { recursive: true, force: true })
@@ -2779,7 +2789,10 @@ describe("the deny rules of the checkout of the thread", () => {
       const deny =
         typeof settings === "object" ? settings.permissions?.deny : undefined
       expect(deny).toContain(`Edit(/${tree}/.git)`)
-      expect(settings).toEqual({ permissions: { deny: expect.any(Array) } })
+      expect(settings).toEqual({
+        permissions: { deny: expect.any(Array) },
+        useAutoModeDuringPlan: false,
+      })
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
