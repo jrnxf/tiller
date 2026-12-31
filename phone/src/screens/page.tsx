@@ -11,6 +11,7 @@ import {
 import { Monitor } from "lucide-react-native"
 import { useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { StyleSheet, useWindowDimensions, View } from "react-native"
+import Animated, { FadeOut } from "react-native-reanimated"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 
 import { PageView, type PageRef } from "../../modules/tiller-page"
@@ -21,6 +22,7 @@ import { pairingOf } from "../machines/client"
 import { machineKey } from "../machines/store"
 import { useMachines } from "../machines/use-machines"
 import { pageOf, wayOut } from "../page/pages"
+import { PageSkeleton } from "../page/skeleton"
 import { openLink } from "../thread/links"
 import { NoThread } from "../thread/parts"
 import { Icon } from "../ui/icon"
@@ -28,6 +30,7 @@ import { Text } from "../ui/text"
 import { BAR, color } from "../ui/theme"
 
 import type { CommandId } from "../commands"
+import type { OpenMachine } from "../machines/store"
 
 function useMachine(key: string) {
   const fact = useMachines().find((one) => one.key === key)
@@ -68,20 +71,29 @@ function Title({ title, machine }: { title: string; machine: string | null }) {
   )
 }
 
+type Params = { machine: string; page: string; id?: string }
+
 export function Page() {
-  const {
-    machine: runner,
-    page: name,
-    id,
-  } = useLocalSearchParams<{ machine: string; page: string; id?: string }>()
-  const router = useRouter()
-  const isFront = useIsFocused()
-  const { top } = useSafeAreaInsets()
-  const key = machineKey(runner)
-  const machine = useMachine(key)
+  const key = machineKey(useLocalSearchParams<Params>().machine)
   const open = useSyncExternalStore(machines.subscribe, () =>
     machines.open().find((one) => one.key === key),
   )
+  // The end of a pairing ends its page. The Back button of that page would
+  // stay on the screen and do nothing.
+  return (
+    <PageScreen
+      key={open === undefined ? "none" : pairingOf(open)}
+      open={open}
+    />
+  )
+}
+
+function PageScreen({ open }: { open: OpenMachine | undefined }) {
+  const { machine: runner, page: name, id } = useLocalSearchParams<Params>()
+  const router = useRouter()
+  const isFront = useIsFocused()
+  const { top } = useSafeAreaInsets()
+  const machine = useMachine(machineKey(runner))
   const page = pageOf(name, id)
   const view = useRef<PageRef>(null)
   const [tries, setTries] = useState(0)
@@ -174,20 +186,34 @@ export function Page() {
           onRetry={again}
         />
       ) : (
-        <PageView
-          key={`${pairingOf(open)}:${page.path}:${tries}`}
-          ref={view}
-          runner={runner}
-          path={page.path}
-          agent={PHONE_APP_AGENT}
-          onPlace={({ nativeEvent }) =>
-            moved(nativeEvent.url, nativeEvent.canGoBack)
-          }
-          onReady={() => setState("ready")}
-          onFail={() => setState("failed")}
-          onLink={({ nativeEvent }) => openLink(nativeEvent.url)}
-          style={styles.page}
-        />
+        <View style={styles.page}>
+          <PageView
+            key={`${page.path}:${tries}`}
+            ref={view}
+            runner={runner}
+            path={page.path}
+            agent={PHONE_APP_AGENT}
+            onPlace={({ nativeEvent }) =>
+              moved(nativeEvent.url, nativeEvent.canGoBack)
+            }
+            onReady={() => setState("ready")}
+            onFail={() => {
+              setCanGoBack(false)
+              setState("failed")
+            }}
+            onLink={({ nativeEvent }) => openLink(nativeEvent.url)}
+            style={styles.page}
+          />
+          {state === "opens" ? (
+            // The page draws a few frames after it is ready. The fade hides that.
+            <Animated.View
+              exiting={FadeOut.duration(120)}
+              style={StyleSheet.absoluteFill}
+            >
+              <PageSkeleton page={page.name} title={page.title} />
+            </Animated.View>
+          ) : null}
+        </View>
       )}
     </View>
   )

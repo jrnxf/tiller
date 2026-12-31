@@ -2,31 +2,9 @@
 // box of the text that comes, so the list does not move.
 import { StyleSheet, View } from "react-native"
 
-import { color, radius, space } from "../ui/theme"
+import { Bar } from "../ui/bar"
+import { radius, space } from "../ui/theme"
 import { cardBox, rowBox, rowLine } from "./boxes"
-
-import type { DimensionValue } from "react-native"
-
-function Bar({
-  width,
-  height = 12,
-  line = height,
-  top = 0,
-  round = 6,
-}: {
-  width: DimensionValue
-  height?: number
-  /** The height of the line of text that it stands for. */
-  line?: number
-  top?: number
-  round?: number
-}) {
-  return (
-    <View style={[styles.line, { width, height: line, marginTop: top }]}>
-      <View style={[styles.bar, { height, borderRadius: round }]} />
-    </View>
-  )
-}
 
 function Meta({ first, second }: { first: number; second: number }) {
   return (
@@ -90,8 +68,6 @@ export function HomeSkeleton() {
 }
 
 const styles = StyleSheet.create({
-  line: { justifyContent: "center" },
-  bar: { width: "100%", backgroundColor: color.bone },
   meta: {
     flexDirection: "row",
     alignItems: "center",

@@ -23,18 +23,19 @@ export const homePages = [
 export function pageOf(
   page: string,
   thread: string | undefined,
-): { title: string; path: string } | null {
+): { name: PageName; title: string; path: string } | null {
   switch (page) {
     case "automations":
-      return { title: "Automations", path: "/automations" }
+      return { name: "automations", title: "Automations", path: "/automations" }
     case "board":
-      return { title: "Board", path: "/board" }
+      return { name: "board", title: "Board", path: "/board" }
     case "usage":
-      return { title: "Usage", path: "/?settings=usage" }
+      return { name: "usage", title: "Usage", path: "/?settings=usage" }
     case "review":
       return thread === undefined
         ? null
         : {
+            name: "review",
             title: "Review",
             path: `/threads/${encodeURIComponent(thread)}/review`,
           }
