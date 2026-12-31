@@ -175,7 +175,8 @@ export function realFolder(folder: string): string {
 }
 
 // The longest folder that a card names. The line stays in view above the
-// buttons, so a longer one covers the command on a phone with its keyboard.
+// buttons. It cuts a long path there, and a press shows it whole, so a longer
+// one would then cover the command on a phone.
 const FOLDER_MAX = 100
 
 // Blanks that make two paths look the same: any but a plain space, two in a

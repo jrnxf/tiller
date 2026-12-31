@@ -586,16 +586,7 @@ export function ApprovalCardView({
       actions={
         <>
           {card.grant?.folder !== undefined && (
-            <GrantLine>
-              Runs in{" "}
-              {/* The path has its own look, so no name of a folder reads as
-                  a sentence of the card. */}
-              <bdi>
-                <code className="font-mono text-foreground">
-                  {card.grant.folder}
-                </code>
-              </bdi>
-            </GrantLine>
+            <GrantFolder folder={card.grant.folder} />
           )}
           {approvalButtons(card).map((button) => (
             <Button
@@ -693,16 +684,60 @@ export function ApprovalCardView({
   )
 }
 
-/**
- * A line about "Always allow". The folder is in the row of the buttons, so it
- * stays in view with them. On a touch screen it takes back half of the gap of
- * the rows there.
- */
+/** A line about "Always allow". */
 function GrantLine({ children }: { children: React.ReactNode }) {
   return (
-    <p className="basis-full text-xs leading-5 wrap-anywhere text-muted-foreground pointer-coarse:first:-mb-2.5">
+    <p className="text-xs leading-5 wrap-anywhere text-muted-foreground">
       {children}
     </p>
+  )
+}
+
+/**
+ * The characters at the end of a folder that a narrow line keeps. The
+ * `path-start` utility leaves room for as many.
+ */
+const FOLDER_END = 8
+
+/**
+ * The folder that "Always allow" holds for. It is in the row of the buttons,
+ * so it stays in view with them, and it takes one line there: a long path
+ * loses its middle, so the command keeps its room on a short screen. A press
+ * shows the path whole. On a touch screen the line takes back half of the gap
+ * of the rows there.
+ */
+function GrantFolder({ folder }: { folder: string }) {
+  const [whole, setWhole] = React.useState(false)
+  const letters = [...folder]
+  return (
+    <div className="flex min-w-0 basis-full gap-1 text-xs leading-5 text-muted-foreground pointer-coarse:-mb-2.5">
+      <span className="shrink-0">Runs in</span>
+      {/* The path has its own look, so no name of a folder reads as a
+          sentence of the card. The touch area grows only up, away from the
+          buttons. */}
+      <button
+        type="button"
+        dir="ltr"
+        aria-expanded={whole}
+        onClick={() => setWhole(!whole)}
+        className="relative flex min-w-0 cursor-pointer rounded-sm text-left font-mono whitespace-pre text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-top-3 pointer-coarse:before:bottom-0"
+      >
+        {whole ? (
+          <span className="min-w-0 wrap-anywhere whitespace-pre-wrap">
+            {folder}
+          </span>
+        ) : (
+          <>
+            <span className="path-start">
+              {letters.slice(0, -FOLDER_END).join("")}
+            </span>
+            <span className="shrink-0">
+              {letters.slice(-FOLDER_END).join("")}
+            </span>
+          </>
+        )}
+      </button>
+    </div>
   )
 }
 
@@ -782,9 +817,11 @@ function CardShell({
             data-slot="approval-actions"
             // The buttons stay at the end of the card while its text scrolls,
             // with room for their ring under them. A fade above them shows
-            // that more text is under them. On a touch screen two rows of
+            // that more text is under them. It is half as high on a short
+            // screen, where the command can end right above the row. On a
+            // touch screen two rows of
             // buttons stand 20px apart, so their touch areas do not overlap.
-            className="sticky bottom-0 -mb-1 flex flex-wrap items-center gap-1.5 bg-card pt-1 pb-1 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-linear-to-t before:from-card before:opacity-0 group-data-overflow-y-end/approval:before:opacity-100 pointer-coarse:gap-y-5 pointer-coarse:pb-2.5 pointer-coarse:last:-mb-2.5"
+            className="sticky bottom-0 -mb-1 flex flex-wrap items-center gap-1.5 bg-card pt-1 pb-1 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-linear-to-t before:from-card before:opacity-0 group-data-overflow-y-end/approval:before:opacity-100 pointer-coarse:gap-y-5 pointer-coarse:pb-2.5 pointer-coarse:last:-mb-2.5 [@media(max-height:30rem)]:before:h-2"
           >
             {actions}
           </div>
