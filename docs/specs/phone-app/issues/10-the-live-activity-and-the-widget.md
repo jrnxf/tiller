@@ -1,6 +1,6 @@
 # The Live Activity and the widget
 
-Status: the runner side (`runner/push/live.ts`), the Swift views, the widget and the tokens are written. No simulator showed them yet.
+Status: the code is written, and each check that the simulator can do passes. Two checks on a real iPhone are open: a start by push from Apple, and the widget on a locked phone.
 
 Wave 9. Spec: [the native phone app](../spec.md).
 
