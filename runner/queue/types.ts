@@ -175,7 +175,37 @@ export type Driver = {
    * resolves when the agent took them, or after a grace time.
    */
   optionsChanged?(): Promise<void>
+  /**
+   * Copies the session of the agent up to the end of what stands before the
+   * message of a turn, for a new thread ("Branch from here"). The session of
+   * this thread does not change, and a turn of it may run. It gives the data
+   * that the driver of the new thread starts with. Null for a message with
+   * nothing before it: the new thread starts with an empty session. `title`
+   * names the copy in the lists of the agent.
+   *
+   * It rejects with `ForkRefused` when no such point exists, and with any
+   * other error when the copy failed. Either way it leaves no copy. A driver
+   * that leaves `fork` out cannot branch, and no message of it is marked
+   * `branchable`.
+   */
+  fork?(point: ForkPoint | null, title: string): Promise<DriverData>
+  /**
+   * Removes the session that `fork` made, when no thread came of it. `data` is
+   * the answer of `fork`, so it never names the session of a thread. It never
+   * rejects: a copy that stays costs only its file.
+   */
+  dropFork?(data: DriverData): Promise<void>
 }
+
+/** The point before the message that started `turn`. */
+export type ForkPoint = {
+  /** The session of the agent that the turn ran in (`run.start`). */
+  session: string
+  turn: string
+}
+
+/** The agent has no such point. The message is a sentence for the owner. */
+export class ForkRefused extends Error {}
 
 /**
  * How a turn ended (runner spec 5.3). The thread host stages `result` as the

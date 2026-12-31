@@ -60,6 +60,7 @@ import {
 } from "./asks"
 import { endCommands, endLeftovers } from "./commands"
 import { configFault, openFault } from "./config-fault"
+import { dropCopy, forkBefore } from "./fork"
 import {
   codexServerName,
   makeCodexMap,
@@ -1956,6 +1957,8 @@ export function makeCodexDriver(
         "turn/start",
         {
           threadId: p.threadId,
+          // Codex keeps it with the message, so `fork` finds the turn again.
+          clientUserMessageId: turn.id,
           input: input(text),
           ...(model !== "" && model !== applied.model ? { model } : {}),
           ...(effort !== undefined && effort !== applied.effort
@@ -2062,6 +2065,46 @@ export function makeCodexDriver(
     // ends the kept process group when it halts (runner spec 5.5), so
     // nothing is left to end here.
     async endTasks() {},
+    // The steps of the copy go on from the steps of this thread. A process of
+    // its own makes the copy: the one of the thread would load the copy too,
+    // with a second set of its tool servers.
+    async fork(point, title) {
+      const nextStep = map.nextStep()
+      if (point === null) return { threadId: "", nextStep } satisfies CodexData
+      const temp = await makeTemp()
+      try {
+        const forked = await forkBefore(point, {
+          path: config.path,
+          env: codexEnv(config.cwd, temp.path),
+          title,
+          timeoutMs: startupMs,
+          log,
+        })
+        return { threadId: forked, nextStep } satisfies CodexData
+      } finally {
+        await removeTemp(temp)
+      }
+    },
+    async dropFork(made) {
+      const { threadId } = made as CodexData
+      if (threadId === "") return
+      try {
+        const temp = await makeTemp()
+        try {
+          await dropCopy(threadId, {
+            path: config.path,
+            env: codexEnv(config.cwd, temp.path),
+            timeoutMs: startupMs,
+            log,
+          })
+        } finally {
+          await removeTemp(temp)
+        }
+      } catch (error) {
+        const why = error instanceof Error ? error.message : "no reason"
+        log(`The copy of a Codex thread stays: ${why}`)
+      }
+    },
     async dispose() {
       disposed = true
       cancelIdle()

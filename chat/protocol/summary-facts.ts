@@ -24,6 +24,7 @@ import {
   endsSilently,
   quietTurn,
   foldQuiet,
+  isCopied,
   type QuietFold,
 } from "./quiet-run"
 import {
@@ -915,6 +916,9 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
   const { event } = entry
   const before = fold.quiet.run
   fold.quiet = foldQuiet(fold.quiet, entry)
+  // The copy of a branch is the work of its first thread: the branch did not
+  // fail with it, waits for no reset of its limit, and did not spend its cost.
+  if (isCopied(fold.quiet, entry)) return fold.facts
   const { run } = fold.quiet
   if (run?.card === true && run.turn !== before?.turn) {
     fold.beforeCard = beforeCard(fold)

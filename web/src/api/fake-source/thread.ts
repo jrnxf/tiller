@@ -607,6 +607,7 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
       return accepted(command, entry.seq)
     }
     case "thread.create":
+    case "thread.branch":
       // As `runner/thread/host.ts`: a create to a thread that exists.
       return refused(
         command,
