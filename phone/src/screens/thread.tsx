@@ -28,7 +28,6 @@ import {
   useRouter,
 } from "expo-router"
 import {
-  useCallback,
   useEffect,
   useEffectEvent,
   useMemo,
@@ -70,6 +69,7 @@ import {
 import { details } from "../thread/details"
 import { draftKey, drafts } from "../thread/drafts"
 import { HeaderTitle, menuOf, stateWords } from "../thread/header"
+import { useKeyboardRide } from "../thread/keyboard-ride"
 import {
   EarlierRow,
   Latest,
@@ -101,6 +101,19 @@ type Row =
       row: OutboxRow | undefined
     }
   | { kind: "card"; key: string; card: OpenCard }
+
+/** A new row is about one line tall when it comes. */
+const NEW_ROW = 64
+
+/**
+ * The list guesses the height of a row that it did not measure from the rows
+ * of its type. A guess that is too tall scrolls the screen to an empty place
+ * for a frame, so the newest row has a type of its own and no tall guess.
+ */
+function rowType(row: Row): string {
+  if (row.kind !== "turn") return row.kind
+  return row.isLast ? row.key : row.kind
+}
 
 /** The machine and the list row of the thread, as Home shows them. */
 function useListed(key: string, id: string) {
@@ -361,13 +374,7 @@ function OpenThread({
     ]
   }, [items, earlier, sending, waiting, log.entries, log.state, card])
 
-  const showEnd = useCallback(() => {
-    // The list goes to the end while the keyboard goes: the owner reads now.
-    // The new message is in the list in the next frame.
-    requestAnimationFrame(
-      () => void scrollMessageToEnd({ animated: true, closeKeyboard: true }),
-    )
-  }, [scrollMessageToEnd])
+  const { showEnd, isRiding, follow } = useKeyboardRide(list, rows, isAtEnd)
 
   // A card under the finger moves with the text above it and the keyboard.
   useEffect(() => still.moved(asks), [still, asks])
@@ -562,14 +569,14 @@ function OpenThread({
               data={rows}
               renderItem={renderItem}
               keyExtractor={(row) => row.key}
-              getItemType={(row) => row.kind}
-              estimatedItemSize={320}
+              getItemType={rowType}
+              estimatedItemSize={isPlaced ? NEW_ROW : 320}
               drawDistance={600}
               // The parts of a turn keep state of their own.
               recycleItems={false}
               alignItemsAtEnd={false}
               initialScrollAtEnd
-              maintainScrollAtEnd
+              {...follow}
               maintainVisibleContentPosition={{ data: true, size: true }}
               contentInsetEndAdjustment={contentInsetEndAdjustment}
               keyboardOffset={bottom - 8}
@@ -622,7 +629,7 @@ function OpenThread({
             style={styles.dock}
             pointerEvents="box-none"
           >
-            {isAtEnd || !isPlaced ? null : (
+            {isAtEnd || isRiding || !isPlaced ? null : (
               <Latest
                 onPress={() =>
                   void scrollMessageToEnd({
