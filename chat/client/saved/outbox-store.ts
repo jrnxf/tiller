@@ -85,9 +85,16 @@ function besideOf(storage: StoragePort | null) {
   /** What the storage refused. Null: it still has an edit that is over. */
   let unsaved = new Map<string, Beside | null>()
 
-  const stored = (): Record<string, Beside> => {
+  /** Null: the storage gives no answer, so it can have edits. */
+  const look = (): Record<string, Beside> | null => {
+    let text: string | null | undefined
     try {
-      const all: unknown = JSON.parse(storage?.get(BESIDE_KEY) ?? "{}")
+      text = storage?.get(BESIDE_KEY)
+    } catch {
+      return null
+    }
+    try {
+      const all: unknown = JSON.parse(text ?? "{}")
       return all !== null && typeof all === "object"
         ? (all as Record<string, Beside>)
         : {}
@@ -95,6 +102,7 @@ function besideOf(storage: StoragePort | null) {
       return {}
     }
   }
+  const stored = () => look() ?? {}
   const write = (edits: Record<string, Beside>): boolean => {
     const next = JSON.stringify(edits)
     try {
@@ -117,7 +125,10 @@ function besideOf(storage: StoragePort | null) {
   const set = (edits: readonly (readonly [string, Beside | null])[]) => {
     for (const [id, edit] of edits) unsaved.set(id, edit)
     for (const [id, edit] of unsaved) {
-      const { [id]: old, ...rest } = stored()
+      const kept = look()
+      // A write now would drop the edits that it did not give.
+      if (kept === null) continue
+      const { [id]: old, ...rest } = kept
       if (edit === null && old === undefined) unsaved.delete(id)
       else if (write(edit === null ? rest : { ...rest, [id]: edit })) {
         unsaved.delete(id)
@@ -127,20 +138,30 @@ function besideOf(storage: StoragePort | null) {
   return {
     all,
     set,
+    /** The storage still has one of these. */
+    keeps(ids: readonly string[]) {
+      const kept = stored()
+      return ids.some((id) => Object.hasOwn(kept, id))
+    },
     /** Only this page has the row. */
     loose: (id: string) =>
       unsaved.get(id)?.over === false && !Object.hasOwn(stored(), id),
     /** Changes some edits, or none when a reload would undo one of them. */
     setSure(edits: readonly (readonly [string, Beside | null, boolean])[]) {
       const before = new Map(unsaved)
-      const kept = stored()
+      const kept = look()
+      /** With no answer, only a row that this page held is not in it. */
+      const has = (id: string) =>
+        kept === null ? !before.has(id) : Object.hasOwn(kept, id)
       set(edits.map(([id, edit]) => [id, edit] as const))
       const undone = edits.some(
-        ([id, , over]) => unsaved.has(id) && (over || Object.hasOwn(kept, id)),
+        ([id, , over]) => unsaved.has(id) && (over || has(id)),
       )
       if (!undone) return true
       unsaved = before
-      set(edits.map(([id]) => [id, before.get(id) ?? kept[id] ?? null]))
+      if (kept !== null) {
+        set(edits.map(([id]) => [id, before.get(id) ?? kept[id] ?? null]))
+      }
       return false
     },
   }
@@ -327,18 +348,25 @@ export function openOutboxStore({
     waits: () => besideAt([base]).length > 0,
     async clear() {
       ended = true
-      beside.set(besideAt([base]).map(({ id }) => [id, null] as const))
+      const beforeIt = besideAt([base]).map(({ id }) => id)
+      beside.set(beforeIt.map((id) => [id, null] as const))
       known = known.filter((row) => row.base !== base)
-      const empty = () =>
+      const start = now()
+      // The owner can pair again before a later try, and a message of then
+      // stays.
+      const empty = (latest: number) =>
         database.write((rows) =>
           rows.flatMap((row) =>
-            row.base === base ? [{ drop: row.order }] : [],
+            row.base === base && row.at <= latest ? [{ drop: row.order }] : [],
           ),
         )
-      for (;;) {
+      for (let latest = Number.POSITIVE_INFINITY; ; latest = start) {
         try {
-          await step(empty)
-          return
+          await step(() => empty(latest))
+          // The storage beside it can refuse the delete too.
+          beside.set([])
+          if (!beside.keeps(beforeIt)) return
+          await wait(CLEAR_AGAIN_MS)
         } catch {
           // The page still shows that this device was removed. The next page
           // that the machine refuses clears too.

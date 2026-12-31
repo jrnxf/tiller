@@ -128,9 +128,9 @@ export const OUTBOX_REFUSAL = {
   failed: "outbox_failed",
 } as const
 
-/** The row is an old copy, so an act on it can undo what another page did. */
 const nothing = () => undefined
 
+/** The row is an old copy, so an act on it can undo what another page did. */
 const cannotRead = (device: SavedDevice) =>
   new Error(`This ${device.name} cannot read this message now. Try again.`)
 
@@ -631,8 +631,10 @@ export function openOutbox(options: OutboxOptions): Outbox {
     stop()
     const emptied = store.clear()
     show()
-    await emptied
+    // Now, and not after the delete, which can try for long: the owner can
+    // pair again by then, and the new outbox must not hear it.
     channel.post({ base, cleared: true })
+    await emptied
   }
 
   async function send(

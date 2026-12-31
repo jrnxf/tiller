@@ -1,9 +1,10 @@
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { type Command, type Draft, type SendHow } from "../../protocol"
-import { memoryStorage } from "../threads"
+import { memoryStorage, type StoragePort } from "../threads"
 import { noLocks, type OutboxDatabase } from "./device"
 import { testBrowser, testDevices, testPhone } from "./devices.fixtures"
 import {
@@ -794,4 +795,134 @@ test("an older version of the app deleted the messages of a newer one", async ()
   expect(before).toHaveLength(1)
   expect(rows()).toEqual(before)
   file.close()
+})
+
+/** A store beside the database whose next calls fail. */
+function failing(beside: StoragePort | null) {
+  const fails = { get: 0, set: 0 }
+  const call = <T>(kind: "get" | "set", work: () => T) => {
+    if (fails[kind] <= 0) return work()
+    fails[kind] -= 1
+    throw new Error("disk I/O error")
+  }
+  return {
+    fails,
+    get: (key: string) => call("get", () => beside?.get(key) ?? null),
+    set: (key: string, value: string) =>
+      call("set", () => beside?.set(key, value)),
+  }
+}
+
+/** Each message is only in the store beside: the database never answers. */
+const never = () => new Promise<never>(() => {})
+const silent = () => ({ read: never, write: never, close: () => {} })
+
+test("one failed read of the phone deleted a message for another machine", async () => {
+  const [one, two] = [machineOf("beside-one"), machineOf("beside-two")]
+  const phone = testPhone()
+  const device = phone.start({ openOutbox: silent })
+  const beside = failing(device.beside)
+  const pages = [one, two].map((mac) =>
+    openOutbox({ ...mac, fetch: never, device: { ...device, beside } }),
+  )
+  void pages[0]?.send(message("for one", "one"), one.id)
+  beside.fails.get = 4
+  void pages[1]?.send(message("for two", "one"), two.id)
+  expect(beside.fails.get).toBe(0)
+  for (const page of pages) page.close()
+
+  const next = openOutbox({ ...one, device: phone.start() })
+  next.wake()
+  await until(() => one.turns.length > 0)
+  expect(one.turns).toEqual(["for one"])
+  next.close()
+})
+
+test("an old message went out after I removed the machine and paired again", async () => {
+  const mac = machineOf("paired-again")
+  const phone = testPhone()
+  const dying = phone.start({ openOutbox: silent })
+  const before = openOutbox({ ...mac, fetch: never, device: dying })
+  void before.send(message("delete it all", "one"), mac.id)
+  before.close()
+
+  // The disk is full for one moment, as the phone deletes what waits.
+  const device = phone.start()
+  const beside = failing(device.beside)
+  beside.fails.set = 1
+  const removed = openOutbox({
+    ...mac,
+    fetch: never,
+    device: {
+      ...device,
+      beside,
+      openOutbox: () => refusesOnce(device.openOutbox()),
+    },
+  })
+  await removed.clear()
+
+  const next = openOutbox({ ...mac, device: phone.start() })
+  await next.ready
+  expect(next.snapshot().rows).toEqual([])
+  next.close()
+})
+
+/** Refuses its first write, so the message stays beside it until the clear. */
+const refusesOnce = (database: OutboxDatabase): OutboxDatabase => {
+  let first = true
+  return {
+    ...database,
+    write(work) {
+      if (!first) return database.write(work)
+      first = false
+      return Promise.reject(new Error("disk I/O error"))
+    },
+  }
+}
+
+test("a late clear of the old pairing ended the new one and its message", async () => {
+  const mac = machineOf("late-clear")
+  mac.on = false
+  const phone = testPhone()
+  const device = phone.start()
+  const old = openOutbox({ ...mac, device })
+  await old.ready
+  let clearing: Promise<void>
+  {
+    using _ = phone.fail("write")
+    clearing = old.clear()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+
+  let signedOut = false
+  const page = openOutbox({
+    ...mac,
+    device,
+    onSignedOut: () => (signedOut = true),
+  })
+  void page.send(message("keep me", "one"), mac.id)
+  await clearing
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  expect(signedOut).toBe(false)
+  mac.on = true
+  page.wake()
+  await until(() => mac.turns.length > 0)
+  expect(mac.turns).toEqual(["keep me"])
+  page.close()
+})
+
+test("a damaged file kept each later message from the disk", async () => {
+  const mac = machineOf("damaged")
+  mac.on = false
+  const phone = testPhone()
+  writeFileSync(join(phone.dir, "outbox.db"), "x".repeat(9000))
+  const page = openOutbox({ ...mac, device: phone.start() })
+  void page.send(message("keep me", "one"), mac.id)
+  await page.ready
+  page.close()
+
+  const next = openOutbox({ ...mac, device: phone.start() })
+  await next.ready
+  expect(idOf(next.snapshot().rows, "keep me")).not.toBe("")
+  next.close()
 })
