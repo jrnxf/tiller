@@ -691,6 +691,7 @@ const NO_SUBAGENTS: ReturnType<typeof threadSubagents> = {
   subagents: [],
   shown: new Set(),
   waited: false,
+  hasTask: () => false,
 }
 
 /** `liveStepOf` while a text with a word streams: it takes the row's place. */
@@ -1771,6 +1772,7 @@ export function threadTurns(
       subagents,
       shown: ofSubagents,
       waited,
+      hasTask,
     } = running && tellsSubagents
       ? threadSubagents({
           entries,
@@ -1873,14 +1875,11 @@ export function threadTurns(
       const type = entry.event.type as string
       if (type === "task.ended" || type === "task.stopped") {
         // Its row says so while the turn runs. The entry of a stop has no
-        // kind, so the title tells it from the one of a command.
-        const title = oneLine(String(field(entry.event, "description") ?? ""))
+        // kind, and comes before its row changes, so its id tells it.
         if (
           type === "task.ended"
             ? field(entry.event, "kind") === "agent" && subagents.length > 0
-            : subagents.some(
-                (one) => one.line.kind === "ended" && one.title === title,
-              )
+            : hasTask(String(field(entry.event, "task") ?? ""))
         ) {
           continue
         }

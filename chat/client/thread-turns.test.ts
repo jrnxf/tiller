@@ -2400,7 +2400,8 @@ describe("the subagents of a turn", () => {
   })
 
   // Bug: the stop of one subagent showed two times, in its row and in a line
-  // that moved the rows up. The stop of a command has no row, so its line stays.
+  // that moved the rows up, or showed until the row said it a moment later.
+  // The stop of a command has no row, so its line stays.
   test("the stop of a subagent shows once, in its row", () => {
     const stop = (task: string, description: string): Line => ({
       turn: null,
@@ -2414,10 +2415,11 @@ describe("the subagents of a turn", () => {
         output: null,
       },
     })
+    const first = [...one, stop("agent-1", "Send each split to the page")]
+    expect(at(first, 6 * s)?.lines).toEqual([])
     const turn = at(
       [
-        ...one,
-        stop("agent-1", "Send each split to the page"),
+        ...first,
         works(6 * s, [], "stopped"),
         stop("shell-1", "Watch the build"),
       ],

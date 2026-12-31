@@ -467,6 +467,8 @@ export function threadSubagents(input: SubagentsInput): {
   shown: ReadonlySet<StreamStep>
   /** The main agent waits for a call that started one. */
   waited: boolean
+  /** Whether a task of the background is one of these subagents. */
+  hasTask: (task: string) => boolean
 } {
   const roots = rootsOf(input)
   const under = stepsUnder(roots, input.steps)
@@ -502,5 +504,6 @@ export function threadSubagents(input: SubagentsInput): {
     shown,
     // One in the background is in the list before its call runs.
     waited: work.some(({ called, listed }) => called && !listed),
+    hasTask: (task) => roots.some((root) => startedTask(root, task)),
   }
 }
