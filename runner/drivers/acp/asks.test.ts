@@ -80,6 +80,43 @@ test.each<
       ["With", "two"],
     ],
   ],
+  // Each value is in a diff, but no diff holds this change.
+  [
+    "change that is no diff of the call",
+    {
+      title: "Edit 2 files",
+      rawInput: { file_path: "/a", old_string: "old", new_string: "new" },
+      content: [
+        { type: "diff", path: "/a", oldText: "", newText: "new" },
+        { type: "diff", path: "/b", oldText: "old", newText: "new" },
+      ],
+    },
+    "Edit 2 files",
+    [
+      ["file_path", "/a"],
+      ["old_string", "old"],
+      ["new_string", "new"],
+      ["File 1", "/a"],
+      ["Write 1", "new"],
+      ["File 2", "/b"],
+      ["Replace 2", "old"],
+      ["With 2", "new"],
+    ],
+  ],
+  [
+    "call with two paths",
+    {
+      title: "Move",
+      rawInput: { path: "/a", file_path: "/b" },
+      locations: [{ path: "/a" }, { path: "/b" }],
+    },
+    "Move",
+    [
+      ["Paths", "/a\n/b"],
+      ["path", "/a"],
+      ["file_path", "/b"],
+    ],
+  ],
   [
     "two changes",
     {

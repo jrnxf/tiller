@@ -112,16 +112,37 @@ function textsOf(agent: string, call: ToolCallUpdate, lost: number) {
   const diffs = items.filter((one) => one.type === "diff")
   const changed = new Set(diffs.map((one) => one.path))
   const located = new Set((call.locations ?? []).map((one) => one.path))
-  const drop = (keys: readonly string[], shows: (value: string) => boolean) => {
-    for (const key of keys) {
-      const value = input.get(key)
-      if (isText(value) && shows(value)) input.delete(key)
-    }
+  const under = (keys: readonly string[]) => [
+    ...new Set(keys.map((key) => input.get(key)).filter(isText)),
+  ]
+  const drop = (keys: readonly string[]) => {
+    for (const key of keys) if (isText(input.get(key))) input.delete(key)
   }
-  drop(PATH_KEYS, (path) => changed.has(path) || located.has(path))
-  drop(OLD_KEYS, (text) => diffs.some((one) => one.oldText === text))
-  drop(NEW_KEYS, (text) => diffs.some((one) => one.newText === text))
-  if (whole) drop(TITLE_KEYS, (text) => text === title || text === said)
+  const [path, ...morePaths] = under(PATH_KEYS)
+  const olds = under(OLD_KEYS)
+  const news = under(NEW_KEYS)
+  if (olds.length > 0 || news.length > 0) {
+    // A change repeats one diff as a whole, or its rows stay: a path of one
+    // diff with the text of another is a change that no diff shows.
+    const repeated = diffs.some(
+      (one) =>
+        [path ?? one.path, ...morePaths].every((it) => it === one.path) &&
+        olds.every((text) => text === (one.oldText ?? "")) &&
+        news.every((text) => text === one.newText),
+    )
+    if (repeated) for (const keys of [PATH_KEYS, OLD_KEYS, NEW_KEYS]) drop(keys)
+  } else if (
+    path !== undefined &&
+    // Two keys with two paths, such as a source and a target.
+    morePaths.length === 0 &&
+    (changed.has(path) || located.has(path))
+  ) {
+    drop(PATH_KEYS)
+  }
+  for (const key of TITLE_KEYS) {
+    const value = input.get(key)
+    if (whole && (value === title || value === said)) input.delete(key)
+  }
 
   let command: string | null = null
   const given = input.get("command")
