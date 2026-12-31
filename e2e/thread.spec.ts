@@ -276,8 +276,8 @@ test("a new thread streams, survives a reload, and goes on with the queued messa
 // command on the machine. The unit test proves the rule on made-up times. Only
 // a page proves that the card, its place on the screen and the field feed it.
 //
-// The bug: a second press of ⌘↵, or a press at the moment when a card comes,
-// approves a command that the owner did not read.
+// The bug: a second press of ⌘↵, or a press or a click at the moment when a
+// card comes, approves a command that the owner did not read.
 test("⌘↵ approves the card that stood there, and not the card that comes next", async ({
   page,
 }) => {
@@ -290,7 +290,7 @@ test("⌘↵ approves the card that stood there, and not the card that comes nex
   await page.locator(`[data-slot="thin-row"][data-thread="${thread}"]`).click()
   const card = page.locator('[data-slot="approval-card"]')
   await expect(card).toContainText("Make the tag?")
-  // The next card gets a press at the moment when it comes.
+  // The next card gets a press and a click at the moment when it comes.
   await card.evaluate((first) => {
     const mac = /mac/i.test(navigator.platform)
     const observer = new MutationObserver(() => {
@@ -305,7 +305,11 @@ test("⌘↵ approves the card that stood there, and not the card that comes nex
           bubbles: true,
         }),
       )
-      document.body.dataset.pressed = "true"
+      const approve = [...next.querySelectorAll("button")].find((button) =>
+        button.textContent.startsWith("Approve"),
+      )
+      approve?.click()
+      document.body.dataset.pressed = String(approve !== undefined)
     })
     observer.observe(document.body, { childList: true, subtree: true })
   })
@@ -450,9 +454,14 @@ test.describe("on the phone", () => {
     const view = page.locator('[data-slot="thread-view"]')
     const card = view.locator('[data-slot="approval-card"]')
     await expect(card).toContainText("Run the deploy?")
-    await card.getByRole("button", { name: "Approve" }).click()
+    // The card takes a tap once it stood for half a second.
+    await expect(async () => {
+      await card
+        .getByRole("button", { name: "Approve" })
+        .click({ timeout: 1000 })
+      await expect(card).toHaveCount(0, { timeout: 1000 })
+    }).toPass()
     await expect(view).toContainText("The deploy is done.")
-    await expect(card).toHaveCount(0)
     expect(await runner.log(thread)).toContainEqual(
       expect.objectContaining({ type: "approval.update", state: "approved" }),
     )

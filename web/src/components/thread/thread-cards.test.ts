@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 
-import { subjectOf } from "./thread-cards"
+import { approvalButtons, subjectOf } from "./thread-cards"
 
 import type { OpenApprovalCard } from "@jrnxf/tiller/chat/client"
 
@@ -27,4 +27,20 @@ test("⌘↵ needs only a row about the ask in view, not what the call does", ()
   const key = { label: "Title", value: "x", raw: true }
   expect(subjectOf(card([...asides, key, file]))).toBe(asides.length)
   expect(subjectOf(card(asides))).toBe("question")
+})
+
+// Bug: a click on "Always allow" of a card that just came gives a lasting
+// grant that the owner did not read, or a deny waits while the call is wrong.
+test("each answer that allows waits for the delay, and a deny does not", () => {
+  const kinds = [
+    "allow_once",
+    "allow_always",
+    "reject_once",
+    "reject_always",
+  ] as const
+  const options = kinds.map((kind) => ({ id: kind, label: kind, kind }))
+  const waits = (ask: OpenApprovalCard) =>
+    approvalButtons(ask).map((button) => button.allows)
+  expect(waits({ ...card([]), options })).toEqual([true, true, false, false])
+  expect(waits(card([]))).toEqual([true, false])
 })
