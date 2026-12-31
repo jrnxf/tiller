@@ -2,12 +2,13 @@
 // later step added, so the step can add it again.
 import type { Database } from "bun:sqlite"
 
-/** Takes the columns of the automatic settling (version 28) out. */
+/** Takes the settings of versions 28 (the automatic settling) and 33 out. */
 export function dropSettleSettings(side: Database) {
   for (const column of [
     "settle_after_days",
     "settle_on_pull_request_end",
     "keep_open_pull_requests",
+    "paired_devices_add_folders",
   ]) {
     side.exec(`ALTER TABLE settings DROP COLUMN ${column}`)
   }

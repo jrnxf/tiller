@@ -2,11 +2,16 @@
 // an approval with no answer yet, or a question. The owner label, the cards
 // in the thread and the rows that answer a card in place all read this one
 // view model. Pure: no React, no DOM, no clock.
-import { approvalPartsReadSchema, replayQuestions } from "../protocol"
+import {
+  approvalGrantSchema,
+  approvalPartsReadSchema,
+  replayQuestions,
+} from "../protocol"
 
 import type {
   ApprovalEvent,
   ApprovalField,
+  ApprovalGrant,
   ApprovalOption,
   ApprovalParts,
   ApprovalPullRequest,
@@ -33,6 +38,8 @@ export type OpenApprovalCard = {
   effect: string
   /** The answers of the approval. Absent: Approve and Deny. */
   options?: ApprovalOption[]
+  /** How far the lasting answer reaches, in words of the runner. */
+  grant?: ApprovalGrant
   /**
    * The fields of the card, such as the command of a Bash call. Absent in a
    * card that a source builds by hand.
@@ -183,6 +190,7 @@ export function openCardOf(entries: readonly OpenCardEntry[]): OpenCard | null {
     const { event } = entry
     if (isApprovalEvent(event)) {
       const plan = planOf(event)
+      const grant = approvalGrantSchema.safeParse(event.grant)
       open.delete(event.id)
       open.set(event.id, {
         kind: "approval",
@@ -193,6 +201,7 @@ export function openCardOf(entries: readonly OpenCardEntry[]): OpenCard | null {
         question: event.question,
         effect: event.effect,
         ...(event.options === undefined ? {} : { options: event.options }),
+        ...(grant.success ? { grant: grant.data } : {}),
         // An older or a runner event can leave these out (rule 7).
         fields: Array.isArray(event.fields) ? event.fields : [],
         pullRequest: event.pullRequest ?? null,

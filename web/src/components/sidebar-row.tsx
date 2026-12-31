@@ -658,7 +658,7 @@ type CardActionProps = {
   onOpen: () => void
 }
 
-/** The answers of an approval or a question, and Open. */
+/** The actions of a card, with Open at the end. */
 function CardActions({ thread, owner, onOpen }: CardActionProps) {
   const commands = useRowCommands(thread, owner, onOpen)
   return (

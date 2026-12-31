@@ -62,6 +62,12 @@ export const runnerSettingsSchema = z.looseObject({
    * them. False by default.
    */
   keepOpenPullRequests: z.boolean().optional(),
+  /**
+   * "Paired devices may add folders" (runner spec 5.11): a phone or a browser
+   * can add and trust a folder. False by default. Only this path, on the
+   * socket, changes it. A paired device reads it in `GET /v1/new-thread`.
+   */
+  pairedDevicesAddFolders: z.boolean().optional(),
 })
 export type RunnerSettings = z.infer<typeof runnerSettingsSchema>
 
@@ -80,6 +86,7 @@ export const runnerSettingsPatchSchema = z.looseObject({
   settleAfterDays: settleDaysSchema.nullable().optional(),
   settleOnPullRequestEnd: z.boolean().optional(),
   keepOpenPullRequests: z.boolean().optional(),
+  pairedDevicesAddFolders: z.boolean().optional(),
   repositories: z
     .record(
       z.string(),

@@ -73,3 +73,25 @@ test.each([
     )
   },
 )
+
+// Bug: the agent writes the part of the file that the owner reads again, and
+// adds lines high in the file. No line in view stays, so the page holds the
+// nearest one that does, and the new rows showed as plain text.
+test("the rows that take the place of the rewritten lines in view draw at once", () => {
+  const some = (name: string, count: number) =>
+    Array.from({ length: count }, (_, at) => `${name}${at}`)
+  const before = chunksOf(1, [...some("old", 40), ...some("end", 10)])
+  const after = chunksOf(1, [
+    ...some("top", 60),
+    ...some("new", 40),
+    ...some("end", 10),
+  ])
+  // Row 20 is in view, 20 rows above the first line that stays.
+  const drawn = nearAfter(
+    before,
+    after,
+    { near: new Set([10]), reach: 0 },
+    (line) => Math.floor(line / 2),
+  )
+  expect(drawn).toContain(40)
+})

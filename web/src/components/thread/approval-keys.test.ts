@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test"
 
 import {
+  ALLOW_DELAY_MS,
+  allowCounts,
   look,
   pressDoes,
   SETTLE_MS,
@@ -101,4 +103,14 @@ test("the keys of a card work after it stood for the settle time", () => {
   const watch = stand(none, "one 4", 5000, 5000 + SETTLE_MS + 100)
   expect(pressDoes(press(5000 + SETTLE_MS - 1), watch)).toBe("stop")
   expect(pressDoes(press(5000 + SETTLE_MS), watch)).toBe("answer")
+})
+
+// Bug: a new card takes the place of the one under the pointer, and the click
+// that was for the old card approves the new command.
+test("a click allows only on a card that stood for the delay", () => {
+  // The click came before the card, and its handler ran late.
+  expect(allowCounts(5000, 4990)).toBe(false)
+  expect(allowCounts(undefined, 9000)).toBe(false)
+  expect(allowCounts(5000, 5000 + ALLOW_DELAY_MS - 1)).toBe(false)
+  expect(allowCounts(5000, 5000 + ALLOW_DELAY_MS)).toBe(true)
 })
