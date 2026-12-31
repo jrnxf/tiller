@@ -18,6 +18,9 @@ import {
   prMergeCancelledEventSchema,
   reminderEventSchema,
   steerEventSchema,
+  cutEndOf,
+  isCutWork,
+  isTimedWork,
   replayQuestions,
   runCancelEventSchema,
   restartFailedEventSchema,
@@ -47,7 +50,7 @@ import {
   automationReceiptOf,
   type AutomationReceipt,
 } from "./automation-receipts"
-import { CUT_TERMINAL_REASON, cutLineOf, type CutLine } from "./cut-turn"
+import { cutLineOf, type CutLine } from "./cut-turn"
 import { formatDuration } from "./duration"
 import { failedLineOf, type FailedLine } from "./failed-line"
 import { resetLabel, resetLabelChanges } from "./local-time"
@@ -1430,42 +1433,18 @@ function endsTurn(event: { type: string }): boolean {
 }
 
 /**
- * An entry that can end the time of its turn. An entry with no turn that
- * `byTurn` put here (a `pr.link`, a `restart.failed` or a `reminder`) cannot,
- * and an `automation.link` can come after the end of its turn.
- */
-function isTimedWork({ event, at, turn }: ThreadEntry): boolean {
-  return (
-    at !== null && turn !== null && (event.type as string) !== "automation.link"
-  )
-}
-
-/**
- * The time of the last work of a turn that a restart of the runner cut, or
- * null. The runner writes the end of such a turn at its next start: it drops
- * the open steers, cancels the open cards and gives the `result`. The time up
- * to these entries holds the time that the runner was off, so none of them
- * counts. The entries of a subagent have the turn too, so they do.
+ * When a restart of the runner cut the turn, or null for a turn that none
+ * cut: the time of the stop, or else of the last work of the turn.
  */
 function restartCutAt(entries: readonly ThreadEntry[]): number | null {
-  const isCut = entries.some(
-    ({ event }) =>
-      event.type === "result" &&
-      field(event, "terminalReason") === CUT_TERMINAL_REASON,
-  )
-  if (!isCut) return null
-  const work = entries.findLast(
-    (entry) =>
-      isTimedWork(entry) &&
-      entry.event.type !== "result" &&
-      entry.event.type !== "steer.drop" &&
-      !(
-        (entry.event.type === "approval.update" ||
-          entry.event.type === "question.update") &&
-        field(entry.event, "state") === "cancelled"
-      ),
-  )
-  return work?.at ?? null
+  const lastWork =
+    entries.findLast((entry) => entry.at !== null && isCutWork(entry))?.at ??
+    null
+  for (const { event } of entries) {
+    const cutAt = cutEndOf(event, lastWork)
+    if (cutAt !== undefined) return cutAt
+  }
+  return null
 }
 
 function isEnded(entries: readonly ThreadEntry[]): boolean {
@@ -1685,7 +1664,9 @@ export function threadTurns(
     const cutAt = stopAt ?? restartCutAt(entries)
     const end = running
       ? now
-      : (cutAt ?? entries.findLast(isTimedWork)?.at ?? now)
+      : (cutAt ??
+        entries.findLast((e) => e.at !== null && isTimedWork(e))?.at ??
+        now)
     const ran = view?.steps ?? emptyRun
     const { main, subagentOf } = placeSteps(
       running ? ran : stopOpenSteps(ran, end),

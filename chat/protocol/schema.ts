@@ -391,6 +391,7 @@ export const resultEventSchema = z.looseObject({
   stopReason: z.string().nullable(),
   terminalReason: z.string().nullable(),
   apiErrorStatus: z.number().nullable().optional(),
+  stoppedAt: z.number().optional(),
   totalCostUsd: z.number().nullable(),
   costIsEstimate: z.literal(true),
   usage: tokenCountsSchema,

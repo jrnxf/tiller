@@ -244,6 +244,28 @@ describe("threadTurns", () => {
     expect(turn?.endedAt).toBe(8 * s)
   })
 
+  // Bug: a normal restart during a silent command of 5m gave "Worked for 1s".
+  test("the time of a cut turn goes on to the time of a normal stop", () => {
+    const night = 10 * 3600 * s
+    const log = play([
+      { turn: "a", at: 0, body: message("Build it") },
+      { turn: "a", at: 0, body: runStart() },
+      ...bash("a", 1, "make", 1 * s),
+      {
+        turn: "a",
+        at: night,
+        body: {
+          ...result("error"),
+          terminalReason: "runner_restart",
+          stoppedAt: 300 * s,
+        },
+      },
+    ])
+    const [turn] = threadTurns({ log, now: night + 90 * s, clock })
+    expect(turn?.fold?.workMs).toBe(300 * s)
+    expect(turn?.endedAt).toBe(300 * s)
+  })
+
   test("a running turn shows a live fold, its text in view and the call that runs", () => {
     const log = play([
       { turn: "a", at: 0, body: message("Run the tests") },
