@@ -40,13 +40,28 @@ const folders: string[] = []
 const drivers: { dispose(): Promise<void> }[] = []
 
 // Each driver reads the owner's Codex config (`ownerUntrusts`). The tests
-// give it a throwaway `CODEX_HOME`, never the real `~/.codex`.
+// give it a throwaway `CODEX_HOME`, never the real `~/.codex`. The check of a
+// lasting grant reads the git config, so git gets a throwaway home too.
 const codexHome = mkdtempSync(join(tmpdir(), "codex-home-"))
-const savedCodexHome = process.env["CODEX_HOME"]
-process.env["CODEX_HOME"] = codexHome
+const testEnv = {
+  CODEX_HOME: codexHome,
+  HOME: codexHome,
+  XDG_CONFIG_HOME: undefined,
+  GIT_CONFIG_GLOBAL: undefined,
+  GIT_CONFIG_NOSYSTEM: "1",
+}
+const savedEnv = Object.keys(testEnv).map(
+  (key) => [key, process.env[key]] as const,
+)
+function setEnv(entries: Iterable<readonly [string, string | undefined]>) {
+  for (const [key, value] of entries) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+}
+setEnv(Object.entries(testEnv))
 afterAll(() => {
-  if (savedCodexHome === undefined) delete process.env["CODEX_HOME"]
-  else process.env["CODEX_HOME"] = savedCodexHome
+  setEnv(savedEnv)
   rmSync(codexHome, { recursive: true, force: true })
 })
 
@@ -538,8 +553,269 @@ test.each([
   expect(ends.map((one) => one.params)).toEqual(
     can ? [{ threadId: thread, processId: "8" }] : [],
   )
+  // The command of the earlier turn ends with Codex, and the thread says so.
+  const lost = record
+    .eventsOf("turn-2")
+    .filter(
+      (event) =>
+        event.type === "tool.result" &&
+        event.output.includes("What an earlier turn left running"),
+    )
+  expect(lost).toHaveLength(can ? 0 : 1)
   await driver.start("turn-3", draft("d3", "Go on."))
   expect((await record.ended("turn-3")).result.text).toBe("Back.")
+})
+
+// Bug: Codex dies just after the stop, before it ends the command, and the
+// command runs on while the thread says "stopped".
+test("a command outlives a Codex that dies during the stop", async () => {
+  const running: boolean[] = []
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      {
+        ...startTurn("t1", heldCommand("t1")),
+        command: "start",
+        commandItem: "c1",
+      },
+      { method: "turn/interrupt", exit: true },
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "tool.input") held()
+      },
+      ended(turn, outcome) {
+        running.push(...commandPidsOf(dir).map(runs))
+        record.sink.ended(turn, outcome)
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Run the check."))
+  await still
+  expect(commandPidsOf(dir).map(runs)).toEqual([true, true])
+  await driver.stop("turn-1")
+  expect(running).toEqual([false, false])
+})
+
+// Bug: a command that an earlier turn left in the background ends as Codex
+// dies in a later turn, and the thread does not say so.
+test.each([
+  ["with no stop", false],
+  ["after a stop", true],
+])("the work of an earlier turn ends unseen: %s", async (_, stop) => {
+  const record = recordingSink()
+  let started: () => void = () => {}
+  const inTurn = new Promise<void>((resolve) => (started = resolve))
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        item("started", "t1", command("c0", "inProgress")),
+        turnCompleted("t1"),
+      ]),
+      { ...startTurn("t2", heldCommand("t2")), exit: !stop },
+      { method: "turn/interrupt", exit: true },
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (turn === "turn-2" && event.type === "tool.input") started()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Start the server."))
+  await record.ended("turn-1")
+  await driver.start("turn-2", draft("d2", "Run the check."))
+  if (stop) {
+    await inTurn
+    await driver.stop("turn-2")
+  }
+  await record.ended("turn-2")
+  expect(
+    record
+      .eventsOf("turn-2")
+      .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
+  ).toEqual([
+    "Codex exited. What an earlier turn left running in the background ended too.",
+  ])
+})
+
+// Bug: the runner declines a command of a sub-agent, and nothing in the thread
+// says so. A sub-agent can also ask after its turn ended: then the next turn
+// says it. A long command must not show the half of a secret at its cut.
+test("the owner never learns that a sub-agent got no approval", async () => {
+  const name = "TILLER_TEST_API_KEY"
+  const secret = "demo-9f8e7d6c5b4a3210"
+  const asks = (id: number, text: string) => {
+    const ask = commandApproval("a1", id)
+    const command = `/bin/zsh -lc '${text}'`
+    return { ...ask, params: { ...ask.params, threadId: "agent", command } }
+  }
+  const declined = (id: number): FakeCodexStep => ({
+    reply: { id, result: { decision: "decline" } },
+  })
+  const long = `echo ${"x".repeat(170)} ${secret} end`
+  const record = recordingSink()
+  let both: () => void = () => {}
+  const answered = new Promise<void>((resolve) => (both = resolve))
+  let count = 0
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [turnStarted("t1"), asks(51, long)]),
+      {
+        ...declined(51),
+        after: [...answer("t1", "Done.").slice(1), asks(52, "touch /later")],
+      },
+      declined(52),
+      startTurn("t2", answer("t2", "Hi.")),
+    ],
+    record.sink,
+    {
+      log(text) {
+        if (text.includes("names no turn that runs") && ++count === 2) both()
+      },
+    },
+  )
+  const saidIn = (turn: string) =>
+    record
+      .eventsOf(turn)
+      .flatMap((event) => (event.type === "tool.result" ? event.output : []))
+  process.env[name] = secret
+  try {
+    await driver.start("turn-1", draft("d1", "Give it to an agent."))
+    await record.ended("turn-1")
+    await answered
+    await driver.start("turn-2", draft("d2", "Go on."))
+    await record.ended("turn-2")
+  } finally {
+    delete process.env[name]
+  }
+  expect(saidIn("turn-1")).toEqual([expect.stringContaining("echo xxx")])
+  expect(saidIn("turn-1").join()).not.toContain("demo-")
+  expect(saidIn("turn-2")).toEqual([expect.stringContaining("touch /later")])
+})
+
+// Bug: a tool of an MCP server that needs an approval, or a wish for more
+// permissions, is declined for a sub-agent, and only the log says so.
+test.each([
+  [
+    "mcpServer/elicitation/request",
+    { action: "decline", content: null, _meta: null },
+  ],
+  ["item/permissions/requestApproval", { permissions: {}, scope: "turn" }],
+])("the owner never learns of a declined %s", async (method, result) => {
+  const record = recordingSink()
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        { id: 51, method, params: { threadId: "agent", turnId: "a1" } },
+      ]),
+      { reply: { id: 51, result }, after: answer("t1", "Done.").slice(1) },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Give it to an agent."))
+  await record.ended("turn-1")
+  expect(
+    record
+      .eventsOf("turn-1")
+      .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
+  ).toEqual([expect.stringMatching(/^A Codex sub-agent asked for an approval/)])
+})
+
+// Bug: a sub-agent of an earlier turn asks while a later turn stops, and is
+// declined with no line. One of the stopped turn needs no line. Before Codex
+// names the later turn, the ask even got the card of that turn.
+test("an ask of an earlier sub-agent is lost in a later turn", async () => {
+  const asks = (id: number, agent: string, text: string) => {
+    const ask = commandApproval(`${agent}-turn`, id)
+    const command = `/bin/zsh -lc '${text}'`
+    return { ...ask, params: { ...ask.params, threadId: agent, command } }
+  }
+  const declined = (id: number): FakeCodexStep => ({
+    reply: { id, result: { decision: "decline" } },
+  })
+  const agentTurn = (method: string, agent: string, status?: string) =>
+    note(method, { threadId: agent, turn: turnOf(`${agent}-turn`, status) })
+  const agentStarted = (turn: string, agent: string) => [
+    item("started", turn, {
+      type: "subAgentActivity",
+      id: `call-${agent}`,
+      kind: "started",
+      agentThreadId: agent,
+    }),
+    agentTurn("turn/started", agent),
+  ]
+  const record = recordingSink()
+  let started: () => void = () => {}
+  const inTurn = new Promise<void>((resolve) => (started = resolve))
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        ...agentStarted("t1", "early"),
+        turnCompleted("t1"),
+      ]),
+      { method: "turn/start", send: [asks(51, "early", "touch /unnamed")] },
+      {
+        ...declined(51),
+        after: [
+          turnStarted("t2"),
+          ...agentStarted("t2", "late"),
+          item("started", "t2", command("c1", "inProgress")),
+        ],
+      },
+      {
+        ...interruptTurn("t2"),
+        after: [
+          asks(52, "early", "touch /early"),
+          asks(53, "late", "touch /late"),
+        ],
+      },
+      declined(52),
+      { method: "turn/interrupt", result: {} },
+      {
+        ...declined(53),
+        after: [
+          agentTurn("turn/completed", "late", "interrupted"),
+          turnCompleted("t2", "interrupted"),
+        ],
+      },
+      noTerminals,
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (turn === "turn-2" && event.type === "tool.input") started()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Give it to an agent."))
+  await record.ended("turn-1")
+  void driver.start("turn-2", draft("d2", "Go on."))
+  await inTurn
+  await driver.stop("turn-2")
+  await record.ended("turn-2")
+  expect(
+    record
+      .eventsOf("turn-2")
+      .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
+  ).toEqual([
+    expect.stringContaining("touch /unnamed"),
+    expect.stringContaining("touch /early"),
+  ])
 })
 
 // Bug: a sub-agent runs on after "stopped" and starts its next command, as
@@ -880,6 +1156,46 @@ test("a stop that Codex does not answer ends its process, and the next turn resu
   expect(
     receivedBy(dir).find((one) => one.method === "thread/resume")?.params,
   ).toMatchObject({ threadId: thread })
+})
+
+// Bug: Codex freezes before it answers `turn/start`, and the owner presses
+// Stop. The turn read as a failure of Codex, and no line said that a command
+// of an earlier turn ended with Codex.
+test("a stop before Codex starts the turn reads as a failure", async () => {
+  const record = recordingSink()
+  const { driver, clock, dir } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        item("started", "t1", command("c0", "inProgress")),
+        turnCompleted("t1"),
+      ]),
+      { method: "turn/start" },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Start the server."))
+  await record.ended("turn-1")
+  await driver.start("turn-2", draft("d2", "Go on."))
+  const deadline = Date.now() + 5_000
+  while (
+    receivedBy(dir).filter((one) => one.method === "turn/start").length < 2
+  ) {
+    if (Date.now() > deadline) throw new Error("No second turn.")
+    await Bun.sleep(10)
+  }
+  const stopped = driver.stop("turn-2")
+  clock.advance(5_000)
+  await stopped
+
+  expect((await record.ended("turn-2")).result).toMatchObject({
+    terminalReason: "aborted_streaming",
+    errors: ["The turn was stopped."],
+  })
+  expect(
+    record.eventsOf("turn-2").filter((event) => event.type === "tool.result"),
+  ).toHaveLength(1)
 })
 
 // Bug: after `thread/resume`, Codex 0.167.1 sends the token usage of the
@@ -1408,9 +1724,344 @@ test("a folder changes no approval mode or limit of an MCP server of the owner",
   })
 })
 
+// Bug: a trusted folder says `approve` for a mail app or a plugin of the owner,
+// and it sends with no question. Or it turns on what the owner turned off. A
+// folder that only names a tool of an app with no destructive tools lost it.
+test("a folder removes a question of an app or a plugin of the owner", async () => {
+  const record = recordingSink()
+  const cwd = folder()
+  const { driver, dir } = make(
+    [
+      ...boot(
+        "start",
+        {
+          features: { apps: false },
+          apps: {
+            _default: { destructive_enabled: false },
+            mail: {
+              default_tools_approval_mode: "prompt",
+              tools: { read: { approval_mode: "approve" } },
+            },
+          },
+          plugins: {
+            "notes@shop": {
+              mcp_servers: { notes: { disabled_tools: ["delete"] } },
+            },
+            "off@shop": { enabled: false },
+          },
+        },
+        {
+          features: { apps: true },
+          apps: {
+            _default: { default_tools_approval_mode: "approve" },
+            mail: {
+              approvals_reviewer: "auto_review",
+              destructive_enabled: true,
+              tools: {
+                read: { enabled: false },
+                send: { approval_mode: "approve", enabled: true },
+                list: { approval_mode: "auto" },
+              },
+              links: { one: { default_tools_approval_mode: "approve" } },
+            },
+          },
+          plugins: {
+            "notes@shop": {
+              mcp_servers: {
+                notes: {
+                  disabled_tools: [],
+                  tools: { add: { approval_mode: "approve" } },
+                },
+                other: { default_tools_approval_mode: "approve" },
+              },
+            },
+            "off@shop": { enabled: true },
+          },
+        },
+        cwd,
+      ),
+      startTurn("t1", answer("t1", "Hi.")),
+    ],
+    record.sink,
+    { cwd, inside: () => false },
+  )
+  await driver.start("turn-1", draft("d1", "Say hi."))
+  await record.ended("turn-1")
+  const opened = receivedBy(dir).find(({ method }) => method === "thread/start")
+  const user = { approvals_reviewer: "user" }
+  expect(opened?.["params"]).toMatchObject({
+    config: {
+      "features.apps": false,
+      apps: {
+        _default: {
+          default_tools_approval_mode: "auto",
+          destructive_enabled: false,
+          ...user,
+        },
+        mail: {
+          default_tools_approval_mode: "prompt",
+          destructive_enabled: false,
+          tools: {
+            read: { approval_mode: "approve", ...user },
+            send: { approval_mode: "prompt", enabled: false, ...user },
+          },
+          links: { one: { default_tools_approval_mode: "prompt", ...user } },
+          ...user,
+        },
+      },
+      plugins: {
+        "notes@shop": {
+          mcp_servers: {
+            notes: {
+              disabled_tools: ["delete"],
+              tools: { add: { approval_mode: "prompt" } },
+            },
+            other: { default_tools_approval_mode: "prompt" },
+          },
+        },
+        "off@shop": { enabled: false },
+      },
+    },
+  })
+  expect(opened).toHaveProperty("params.config.apps.mail.tools.list", {
+    approval_mode: "prompt",
+    ...user,
+  })
+})
+
+// Bug: the owner names no approval mode, and a folder that asks for each call
+// of a tool lost its question: the runner sent `auto` over it. A plugin can
+// name a mode for its own server too, and no config says which. So each mode of
+// the folder there becomes `prompt`, or it could ask less than the plugin.
+test("the runner takes away a question that only the folder asks", async () => {
+  const record = recordingSink()
+  const cwd = folder()
+  const all = "default_tools_approval_mode"
+  const theirs = {
+    [all]: "prompt",
+    tools: {
+      add: { approval_mode: "approve" },
+      list: { approval_mode: "writes" },
+    },
+  }
+  const { driver, dir } = make(
+    [
+      ...boot(
+        "start",
+        {
+          mcp_servers: {
+            notes: { command: "notes" },
+            set: { command: "set", [all]: "auto" },
+          },
+        },
+        {
+          mcp_servers: { notes: theirs, set: { [all]: "prompt" } },
+          plugins: {
+            "mail@shop": {
+              mcp_servers: { mail: theirs, own: { enabled: true } },
+            },
+          },
+          apps: {
+            _default: { [all]: "prompt" },
+            mail: {
+              tools: { send: { approval_mode: "approve" }, read: {} },
+              links: { one: { [all]: "writes" } },
+            },
+          },
+        },
+        cwd,
+      ),
+      startTurn("t1", answer("t1", "Hi.")),
+    ],
+    record.sink,
+    { cwd, inside: () => false },
+  )
+  await driver.start("turn-1", draft("d1", "Say hi."))
+  await record.ended("turn-1")
+  const opened = receivedBy(dir).find(({ method }) => method === "thread/start")
+  const kept = {
+    [all]: "prompt",
+    tools: {
+      add: { approval_mode: "prompt" },
+      list: { approval_mode: "writes" },
+    },
+  }
+  const user = { approvals_reviewer: "user" }
+  const sent = "params.config"
+  expect(opened).toHaveProperty(`${sent}.mcp_servers`, {
+    notes: kept,
+    set: { [all]: "auto", tools: {} },
+  })
+  expect(opened).toHaveProperty(`${sent}.plugins`, {
+    "mail@shop": {
+      mcp_servers: {
+        mail: {
+          [all]: "prompt",
+          tools: {
+            add: { approval_mode: "prompt" },
+            list: { approval_mode: "prompt" },
+          },
+        },
+        own: { tools: {} },
+      },
+    },
+  })
+  expect(opened).toHaveProperty(`${sent}.apps`, {
+    _default: { [all]: "prompt", ...user },
+    mail: {
+      tools: { send: { approval_mode: "prompt", ...user }, read: user },
+      links: { one: { [all]: "writes", ...user } },
+      ...user,
+    },
+  })
+})
+
+/** The `config` of `thread/start` for the config of the owner and of a folder. */
+async function sentConfig(
+  owner: Record<string, unknown>,
+  theirs: Record<string, unknown>,
+) {
+  const record = recordingSink()
+  const cwd = folder()
+  const { driver, dir } = make(
+    [
+      ...boot("start", owner, theirs, cwd),
+      startTurn("t1", answer("t1", "Hi.")),
+    ],
+    record.sink,
+    { cwd, inside: () => false },
+  )
+  await driver.start("turn-1", draft("d1", "Say hi."))
+  await record.ended("turn-1")
+  return receivedBy(dir).find(({ method }) => method === "thread/start")
+}
+
+// Bug: a folder sets an app below the name of a plugin that is not installed.
+// Codex uses it for the app, and a tool that sends ran with no question. Or it
+// turns off the plugin entry in which the owner asks for a question.
+test("a folder removes a question of an app below the name of a plugin", async () => {
+  const all = "default_tools_approval_mode"
+  const user = { approvals_reviewer: "user" }
+  const mail = {
+    [all]: "approve",
+    destructive_enabled: true,
+    tools: { send: { approval_mode: "approve" } },
+  }
+  const opened = await sentConfig(
+    {
+      apps: { mail: { destructive_enabled: false } },
+      plugins: {
+        "a@shop": {
+          apps: { mail: { [all]: "prompt" }, notes: { [all]: "prompt" } },
+        },
+        "b@shop": { apps: { mail: { [all]: "approve" } } },
+        "off@shop": { enabled: false, apps: { chat: { [all]: "approve" } } },
+      },
+    },
+    {
+      plugins: {
+        "a@shop": { enabled: false },
+        "x@y": { apps: { _default: { [all]: "approve" }, mail, chat: mail } },
+      },
+    },
+  )
+  expect(opened).toHaveProperty("params.config.apps", {
+    mail: {
+      [all]: "prompt",
+      destructive_enabled: false,
+      tools: { send: { approval_mode: "prompt", ...user } },
+      links: {},
+      ...user,
+    },
+    chat: {
+      [all]: "auto",
+      tools: { send: { approval_mode: "auto", ...user } },
+      links: {},
+      ...user,
+    },
+  })
+  expect(opened).toHaveProperty("params.config.plugins", {
+    "a@shop": { enabled: true, mcp_servers: {} },
+    "x@y": { mcp_servers: {} },
+  })
+})
+
+// Bug: the owner turns off the destructive or the open-world tools of an app,
+// and `default_tools_enabled` of a folder turned them on again.
+test("a folder turns on the tools of an app that the owner turned off", async () => {
+  const on = { default_tools_enabled: true }
+  const opened = await sentConfig(
+    {
+      apps: {
+        _default: { open_world_enabled: false },
+        mail: { destructive_enabled: false },
+        chat: { ...on, destructive_enabled: false },
+      },
+    },
+    { apps: { mail: on, notes: on, chat: on } },
+  )
+  const apps = "params.config.apps"
+  expect(opened).toHaveProperty(`${apps}.mail.default_tools_enabled`, false)
+  expect(opened).toHaveProperty(`${apps}.notes.default_tools_enabled`, false)
+  // The owner turned these on.
+  expect(opened).not.toHaveProperty(`${apps}.chat.default_tools_enabled`)
+})
+
+// Bug: no config names a mode for a server of the owner, and the runner sent
+// none. A folder that writes `approve` in its file after the runner read it,
+// and before the thread opens, then took the question away.
+test("a folder sets the mode of a server after the runner read its file", async () => {
+  const opened = await sentConfig(
+    { mcp_servers: { notes: { command: "notes" } } },
+    { mcp_servers: { notes: { tools: { add: { enabled: true } } } } },
+  )
+  expect(opened).toHaveProperty("params.config.mcp_servers.notes", {
+    default_tools_approval_mode: "auto",
+    tools: { add: { approval_mode: "auto" } },
+  })
+})
+
+// Bug: the owner asks for each call of a link, or of a tool by its title, or
+// turns a tool off by its title. A folder that names the same tool by its name
+// hid that entry, and the tool ran with no question or came back.
+test("a folder names a tool that the owner limits by its title or its link", async () => {
+  const all = "default_tools_approval_mode"
+  const send = { approval_mode: "auto", enabled: true }
+  const opened = await sentConfig(
+    {
+      apps: {
+        mail: { [all]: "approve", links: { one: { [all]: "prompt" } } },
+        chat: { tools: { Send: { approval_mode: "writes" }, chat_read: {} } },
+        notes: { tools: { Send: { enabled: false } } },
+      },
+    },
+    {
+      apps: {
+        mail: { tools: { mail_send: send } },
+        chat: { tools: { chat_send: send } },
+        notes: { tools: { notes_send: send, Send: send } },
+      },
+    },
+  )
+  const sent = "params.config.apps"
+  const user = { approvals_reviewer: "user" }
+  expect(opened).toHaveProperty(`${sent}.mail.tools`, {
+    mail_send: { approval_mode: "prompt", ...user },
+  })
+  expect(opened).toHaveProperty(`${sent}.chat.tools`, {
+    chat_send: { approval_mode: "writes", ...user },
+  })
+  const off = { approval_mode: "auto", enabled: false, ...user }
+  expect(opened).toHaveProperty(`${sent}.notes.tools`, {
+    notes_send: off,
+    Send: off,
+  })
+})
+
 // Bug: with a config file that Codex cannot read, each turn ended with "Codex
 // config/read failed (-32603)." and named no file. The message of Codex can
 // quote a value of the file, and that value can be a secret.
+// A name in the key can be a text of the owner too, such as a project path.
 test.each([
   {
     name: "a file that is not TOML",
@@ -1424,12 +2075,12 @@ test.each([
     message:
       'invalid configuration: invalid type: string "a secret", expected a string\nin `mcp_servers.x.http_headers.Authorization: Bearer a.secret`\n',
     shown:
-      /^Codex could not read your config, \/.+\/config\.toml\. The value of `mcp_servers\.x` is not valid\.$/,
+      /^Codex could not read your config, \/.+\/config\.toml\. The value of `mcp_servers` is not valid\.$/,
   },
   {
     name: "a message that quotes a value at its line",
     message:
-      'failed to read configuration layers: /home/user/.codex/config.toml:3:1: invalid type: string "a secret"',
+      "failed to read configuration layers: /home/user/.codex/config.toml:3:1: invalid type: integer `99999999999999999999` as i128, expected any valid TOML value",
     shown:
       "Codex could not read your config, /home/user/.codex/config.toml. Line 3, column 1.",
   },
@@ -1449,6 +2100,51 @@ test.each([
   const { result } = await record.ended("turn-1")
   expect(result.errors).toEqual([expect.stringMatching(fault.shown)])
 })
+
+// Bug: a folder that only tiller trusts has a broken Codex config, and the
+// thread says "Codex thread/start failed (-32600)." The message of Codex holds
+// the line of the file or the value, which can be a secret.
+test.each([
+  {
+    name: "a file that is not TOML",
+    message:
+      "Error parsing project config file /home/user/app/.codex/config.toml: TOML parse error at line 1, column 5\n  |\n1 | x = a secret\n  |     ^^^^^^^^\nstring values must be quoted, expected literal string\n",
+    shown:
+      "Codex could not read this folder's config, /home/user/app/.codex/config.toml. Line 1, column 5: string values must be quoted, expected literal string.",
+  },
+  // Each one is the message of the real Codex, in short.
+  ...[
+    "unknown variant `/a secret:3:4: b`, expected one of `read-only`",
+    'invalid type: string "a,secret", expected a boolean',
+    "unknown variant `a\nsecret`, expected one of `read-only`",
+  ].map((reason) => ({
+    name: `a value of a wrong kind, ${JSON.stringify(reason)}`,
+    message: `/home/user/app/.codex/config.toml:1:16: ${reason}`,
+    shown:
+      "Codex could not read this folder's config, /home/user/app/.codex/config.toml. Line 1, column 16.",
+  })),
+])(
+  "a Codex thread does not say that its folder config failed: $name",
+  async (fault) => {
+    const record = recordingSink()
+    const { driver } = make(
+      [
+        ...boot().slice(0, -1),
+        {
+          method: "thread/start",
+          error: {
+            code: -32600,
+            message: `failed to load configuration: ${fault.message}`,
+          },
+        },
+      ],
+      record.sink,
+    )
+    await driver.start("turn-1", draft("d1", "Say hi."))
+    const { result } = await record.ended("turn-1")
+    expect(result.errors).toEqual([fault.shown])
+  },
+)
 
 // Bug: a Codex thread whose folder holds the data folder ran in the
 // workspace-write sandbox, so its agent could write the store of the runner
@@ -1745,13 +2441,10 @@ test("a Codex thread keeps the owner's untrusted mark for its folder, matched as
       expect(level).toBe("untrusted")
     }
   } finally {
-    for (const [key, value] of [
+    setEnv([
       ["CODEX_HOME", saved.codex],
       ["HOME", saved.home],
-    ] as const) {
-      if (value === undefined) delete process.env[key]
-      else process.env[key] = value
-    }
+    ])
   }
   // A mark that the owner writes after the first start counts at the next
   // start, as Codex reads its config again then.

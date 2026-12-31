@@ -37,6 +37,8 @@ export type FakeCodexStep = ({ method: string } | { reply: unknown }) & {
    * Codex does for `thread/backgroundTerminals/terminate`.
    */
   command?: "start" | "end"
+  /** The id of the item of that command. Codex puts it in the environment. */
+  commandItem?: string
   /**
    * Before the answer, calls this tool of the `thread` server of the
    * `config` of the request, as Codex does (`tool-calls.jsonl`).
@@ -227,6 +229,7 @@ if (import.meta.main) {
       const path = join(folder, "command.pids")
       const shell = Bun.spawn([process.execPath, "-e", commandSource, path], {
         detached: true,
+        env: { ...process.env, CODEX_TOOL_CALL_ID: step.commandItem ?? "" },
         stdio: ["ignore", "pipe", "ignore"],
       })
       await shell.stdout.getReader().read()
