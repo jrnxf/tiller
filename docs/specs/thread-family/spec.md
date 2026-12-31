@@ -135,6 +135,7 @@ The summary reaches each place that the views need, with no new moving part. The
 - A foreground call ends at the `step.end` of the call. The status `error` gives `end: "error"`. The status `stopped` or `dropped` gives `end: "stopped"`.
 - A background call does not end at its `step.end`. The event `background.agents` gets a new optional field `ids`, the tool call ids of the live background subagents. A call that an event names is a background call. It ends at the first later `background.agents` event that does not name it. The optional field `end` of that event (`error` or `stopped`) says that it failed, or that a stop or the end of `claude` cut it.
 - A `result` or a `run.cancel` of a turn ends each call of that turn that is still open, as `stopped`. A background subagent keeps its turn open, so a good end always comes before the `result`.
+- A turn that a restart of the runner cut gets its `result` at the next start. Its calls end when the turn ended: at the stop of the runner, or at the last work of the turn after a crash (thread screens spec 5.9). So the Timeline does not count the time that the runner was off.
 - A `run.start` ends each call that is still open, as `stopped`. A new stream has none from before.
 
 A log from before the field `ids` has no way to name a background subagent. Its background calls end at the `step.end` of the call. The owner is the only user, so no code fixes old logs.

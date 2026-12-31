@@ -196,6 +196,31 @@ test("a stop of the turn ends its subagent as stopped", () => {
   expect(subagents?.list[0]).toMatchObject({ endedAt: 2_000, end: "stopped" })
 })
 
+// Bug: the runner writes the end of a cut turn at its next start, so the
+// Timeline showed 10h of work for a subagent that a stop cut after 3s.
+test("a subagent of a cut turn ends when the runner stopped, not when it started again", () => {
+  const night = 36_000_000
+  const endOf = (stop: { stoppedAt?: number }) => {
+    const log = turnOf([
+      agentStart(1, "a"),
+      agentInput(1, "a"),
+      { ...agentStart(2, "nested"), parentToolUseId: "a" } as Entry["event"],
+      { type: "steer.drop", id: "s1" },
+      {
+        type: "result",
+        status: "error",
+        subtype: "runner_restart_resume",
+        terminalReason: "runner_restart",
+        ...stop,
+      },
+    ]).map((entry, index) => (index < 3 ? entry : { ...entry, at: night }))
+    return summaryFactsOf(log).subagents?.list[0]
+  }
+  // After a crash the last work counts, here an entry of the subagent.
+  expect(endOf({})).toMatchObject({ endedAt: 3_000, end: "stopped" })
+  expect(endOf({ stoppedAt: 7_000 })).toMatchObject({ endedAt: 7_000 })
+})
+
 // Bug: a long thread makes each message of the list grow with no limit.
 test("the list holds the newest subagents, and the total counts each one", () => {
   const { subagents } = summaryFactsOf(
