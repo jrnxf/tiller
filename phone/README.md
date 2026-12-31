@@ -40,6 +40,7 @@ The runner also takes `away`, `back`, `devices`, `forget` and `quit`. Use `--nam
 - `modules/tiller-network` gives the app a cache with no disk. Without it, an attachment stays on the phone after the owner removes its machine.
 - An agent wrote the text of a thread, so do not trust it. Open its links with `src/thread/links.ts` only. A web view that shows its content gets no network, no credential and no `onMessage`.
 - `metro.config.js` copies Mermaid to `src/thread/generated/`. Git ignores that folder.
+- Keep the saved copy and the outbox behind `sqliteDevice` (`chat/client/saved/sqlite.ts`). The app makes one. No screen uses it yet: see `docs/specs/phone-app/issues/07-the-saved-copy-and-the-outbox.md`.
 - Judge a scroll in a Release build only. More than half of the work of a Debug build is React's own checks.
 - Two screens on one route share the header. Clear each option that the other one sets, and do not hide the header: a hidden one keeps the search field.
 - A sheet needs one box with `collapsable={false}` around a list that scrolls. Without it, iOS puts the list at the wrong place.

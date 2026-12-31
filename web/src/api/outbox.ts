@@ -14,6 +14,7 @@ import * as React from "react"
 import { atDoor } from "../lib/shell"
 import { requireSignin, signinGate } from "./client"
 import { HOME, isOther, otherMachines } from "./other-machines"
+import { savedDevice } from "./saved-device"
 import { appThreadList, windowFetch } from "./thread-sources"
 import { useThreadListValue } from "@/app/thread-list"
 
@@ -26,6 +27,7 @@ const homeBox: Outbox | null = atDoor ? startOutbox() : null
 
 function startOutbox(): Outbox {
   const box = openOutbox({
+    device: savedDevice,
     base: window.location.origin,
     fetch: windowFetch,
     onSignedOut: requireSignin,
