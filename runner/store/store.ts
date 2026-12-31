@@ -48,6 +48,7 @@ import { automationRunRows, type AutomationRunRows } from "./automation-runs"
 import { automationRows, type AutomationRows } from "./automations"
 import { eventReadRows, type EventReadRows } from "./event-reads"
 import { eventRows, type EventRows } from "./events"
+import { liveRows, type LiveRows } from "./live"
 import { migrate } from "./migrate"
 import { planLimitRows, type PlanLimitRows } from "./plan-limits"
 import { pushRows, type PushRows } from "./push"
@@ -519,6 +520,8 @@ export type Store = {
   readonly access: AccessRows
   /** The push subscriptions and claims (no server spec 5.6). */
   readonly push: PushRows
+  /** The Live Activity of each phone (phone app spec 5.6). */
+  readonly live: LiveRows
   /** The automations, their settings and the last tick (no server 5.8). */
   readonly automations: AutomationRows
   /** The history of the automations. */
@@ -1311,6 +1314,7 @@ export function openStore(options: StoreOptions): Store {
     eventReads: eventReadRows(orm),
     access: accessRows(orm),
     push: pushRows(orm),
+    live: liveRows(orm),
     automations: automationRows(orm, id),
     automationRuns: automationRunRows(orm, automationEvents),
     automationEvents,

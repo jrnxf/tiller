@@ -109,6 +109,12 @@ export const DOOR_PATHS: readonly DoorPath[] = [
   { method: "PUT", path: "/v1/push", serve: "push", maxBody: 4 * KIB },
   { method: "PATCH", path: "/v1/push", serve: "push", maxBody: KIB },
   { method: "DELETE", path: "/v1/push", serve: "push" },
+  // The Live Activity of the phone that asks: its token to start one, and the
+  // token of the one that is open.
+  { method: "PUT", path: "/v1/push/live", serve: "push", maxBody: 4 * KIB },
+  { method: "DELETE", path: "/v1/push/live", serve: "push" },
+  { method: "PUT", path: "/v1/push/live/:id", serve: "push", maxBody: 4 * KIB },
+  { method: "DELETE", path: "/v1/push/live/:id", serve: "push" },
   { method: "POST", path: "/v1/push/report", serve: "push", maxBody: KIB },
   { method: "GET", path: "/v1/automations" },
   { method: "POST", path: "/v1/automations", maxBody: 64 * KIB },

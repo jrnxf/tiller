@@ -1,4 +1,4 @@
-// The alerts of the phone app (phone app spec 5.5): a real runner with its
+// The alerts and the Live Activity of the phone app (phone app spec 5.5, 5.6): a real runner with its
 // socket and its door, a phone that pairs, and a local HTTP/2 server in the
 // place of Apple. The push key is a throwaway one.
 import {
@@ -25,11 +25,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { startRunner } from "../core/core"
-import { makeFakeDriver, stoppedResult } from "../drivers/fake"
+import { makeFakeDriver, stoppedResult, type FakeStep } from "../drivers/fake"
 import { startServer } from "../server/server"
 import { APPLE_KEY_FILE } from "./apple-key"
 
 import type { AppleBox } from "../../shared/notify/alert-text"
+import type { LiveTimes } from "./live"
 
 const ORIGIN = "https://tiller.example.com"
 const TOPIC = "com.example.tiller.phone"
@@ -128,8 +129,12 @@ function freePort(): number {
   return port
 }
 
+/** The text of a thread that works until `rest`, and asks nothing. */
+const WORK = "work on secret-branch"
+
 /** A runner with a push key and one phone. A thread asks to run its text. */
-async function setup() {
+async function setup(liveTimes?: Partial<LiveTimes>) {
+  const time = { ahead: 0 }
   const apple = await startApple()
   const folder = mkdtempSync(join(tmpdir(), "runner-apple-"))
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
@@ -138,26 +143,30 @@ async function setup() {
     makeDriver: ({ sink }) =>
       makeFakeDriver({
         sink,
-        script: ({ text }) => ({
-          steps: [
-            {
-              kind: "approval",
-              request: {
-                step: null,
-                toolName: "Bash",
-                toolUseId: "use-1",
-                input: { command: text },
-                reason: null,
-                question: "Claude wants to use Bash.",
-                effect: "",
-                fields: [{ label: "Command", value: text }],
-                body: null,
-                calls: 1,
-              },
-            },
-          ],
-          result: { ...stoppedResult, status: "success", subtype: "success" },
-        }),
+        script: ({ text }) => {
+          const step: FakeStep =
+            text === WORK
+              ? { kind: "hold" }
+              : {
+                  kind: "approval",
+                  request: {
+                    step: null,
+                    toolName: "Bash",
+                    toolUseId: "use-1",
+                    input: { command: text },
+                    reason: null,
+                    question: "Claude wants to use Bash.",
+                    effect: "",
+                    fields: [{ label: "Command", value: text }],
+                    body: null,
+                    calls: 1,
+                  },
+                }
+          return {
+            steps: [step],
+            result: { ...stoppedResult, status: "success", subtype: "success" },
+          }
+        },
       }),
     keepAwake: { setTurns() {}, stop() {} },
   })
@@ -168,6 +177,8 @@ async function setup() {
       name: "test mac",
       push: {
         retryMs: [10],
+        now: () => Date.now() + time.ahead,
+        liveTimes,
         appleHosts: { sandbox: apple.host, production: "http://127.0.0.1:1" },
       },
     })
@@ -203,8 +214,6 @@ async function setup() {
   const added = await addKey("ABCDE12345")
   expect(added.status).toBe(200)
 
-  const made = await socket("POST", "/v1/pairings", {})
-  const { code } = runnerPairingSchema.parse(await made.json())
   const call = (
     method: string,
     path: string,
@@ -221,18 +230,32 @@ async function setup() {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
-  const paired = await call("POST", "/v1/pair/redeem", {
-    code,
-    kind: "device",
-    client: "browser",
-    name: "phone",
-  })
-  const cookie = paired.headers.get("set-cookie")?.split(";")[0] ?? ""
+  /** Pairs a phone. Gives its id, and its calls at the door. */
+  const pairPhone = async () => {
+    const known = new Set(core.access.devices().map((row) => row.id))
+    const made = await socket("POST", "/v1/pairings", {})
+    const { code } = runnerPairingSchema.parse(await made.json())
+    const paired = await call("POST", "/v1/pair/redeem", {
+      code,
+      kind: "device",
+      client: "browser",
+      name: "phone",
+    })
+    const cookie = paired.headers.get("set-cookie")?.split(";")[0] ?? ""
+    const id = core.access.devices().find((row) => !known.has(row.id))?.id ?? ""
+    return {
+      id,
+      push: async (method: string, body?: unknown, path = "") =>
+        pushStateSchema.parse(
+          await (
+            await call(method, `/v1/push${path}`, body, { cookie })
+          ).json(),
+        ),
+    }
+  }
+  const phone = await pairPhone()
+  const { push } = phone
   const boxKey = randomBytes(32).toString("base64url")
-  const push = async (method: string, body?: unknown) =>
-    pushStateSchema.parse(
-      await (await call(method, "/v1/push", body, { cookie })).json(),
-    )
   const subscribe = () =>
     push("PUT", {
       kind: "apple",
@@ -264,6 +287,21 @@ async function setup() {
   }
 
   return {
+    core,
+    phone,
+    pairPhone,
+    time,
+    /** Deletes each thread, so nothing works and nothing waits. */
+    async rest() {
+      for (const { id } of core.threads()) {
+        const receipt = await core.command({
+          id: crypto.randomUUID(),
+          thread: id,
+          type: "thread.delete",
+        })
+        expect(receipt.state).toBe("accepted")
+      }
+    },
     apple,
     added: await added.text(),
     addKey,
@@ -479,4 +517,228 @@ test("a new key works at once", async () => {
     sent: 1,
     problem: null,
   })
+})
+
+const START_TOKEN = "cd".repeat(80)
+const LIVE_TOKEN = "ef".repeat(80)
+
+/** The waits of the Live Activity, short. The repeat stays out of the way. */
+const SOON = { joinMs: 1, gapMs: 1, workMs: 1, restMs: 1 }
+
+type LivePayload = {
+  aps: {
+    event: string
+    timestamp: number
+    "content-state": {
+      needsYou: number
+      working: number
+      thread?: string
+      at: number
+    }
+    attributes?: { runner: string; activity: string }
+  }
+}
+
+type Phone = Awaited<ReturnType<Awaited<ReturnType<typeof setup>>["pairPhone"]>>
+
+/** The pushes of the Live Activities so far. */
+const livePushes = (h: { apple: { got: Got[] } }) =>
+  h.apple.got
+    .filter(({ headers }) => headers["apns-push-type"] === "liveactivity")
+    .map(({ body, headers }) => {
+      const { aps } = JSON.parse(body) as LivePayload
+      const { needsYou, working } = aps["content-state"]
+      return {
+        body,
+        aps,
+        headers,
+        token: headers[":path"]?.replace("/3/device/", ""),
+        /** What it does, in short: "update 1 need, 2 work, priority 10". */
+        line: `${aps.event} ${needsYou} need, ${working} work, priority ${String(headers["apns-priority"])}`,
+      }
+    })
+
+const linesOf = (h: { apple: { got: Got[] } }) =>
+  livePushes(h).map(({ line }) => line)
+
+const openOf = async (phone: Phone) => (await phone.push("GET")).live?.activity
+
+/** The phone gives its token to start, and a thread works. Gives the activity. */
+async function begin(
+  h: Awaited<ReturnType<typeof setup>>,
+  phone: Phone,
+  tokens = { start: START_TOKEN, live: LIVE_TOKEN },
+): Promise<string> {
+  const at = livePushes(h).length
+  await phone.push(
+    "PUT",
+    { token: tokens.start, environment: "sandbox", topic: TOPIC },
+    "/live",
+  )
+  if (h.core.threads().length === 0) await h.ask(WORK)
+  await waitFor(() => livePushes(h).length > at, "the start")
+  const activity = livePushes(h)[at]?.aps.attributes?.activity ?? ""
+  await phone.push("PUT", { token: tokens.live }, `/live/${activity}`)
+  return activity
+}
+
+// Bugs: the Lock Screen says that nothing needs me while a thread waits, the
+// activity stays there after the last thread, and Apple reads a title of mine.
+test("the activity follows the counts, and Apple reads no text of a thread", async () => {
+  const h = await setup(SOON)
+  const activity = await begin(h, h.phone)
+  const comes = (line: string) =>
+    waitFor(() => linesOf(h).at(-1) === line, line)
+  // It works for a moment before it asks, so an update can come between.
+  const asks = await h.ask("git push secret-branch")
+  await comes("update 1 need, 1 work, priority 10")
+  await h.ask(WORK)
+  await comes("update 1 need, 2 work, priority 5")
+  const more = livePushes(h).at(-1)
+  await h.rest()
+  await comes("end 0 need, 0 work, priority 10")
+
+  const pushes = livePushes(h)
+  const [start] = pushes
+  expect(start?.line).toBe("start 0 need, 1 work, priority 10")
+  expect(start?.aps.attributes).toEqual({ runner: h.core.id, activity })
+  expect(more?.aps["content-state"].thread).toBe(asks)
+  expect(start?.token).toBe(START_TOKEN)
+  expect(new Set(pushes.slice(1).map(({ token }) => token))).toEqual(
+    new Set([LIVE_TOKEN]),
+  )
+  for (const { body, headers } of pushes) {
+    expect(headers["apns-topic"]).toBe(`${TOPIC}.push-type.liveactivity`)
+    expect(body).not.toContain("secret-branch")
+  }
+  // iOS drops an update that is not newer than the last one.
+  const times = pushes.map(({ aps }) => aps.timestamp)
+  expect(times).toEqual([...new Set(times)].toSorted((a, b) => a - b))
+  expect(await openOf(h.phone)).toBeNull()
+})
+
+// Bug: ten threads start in a minute, and Apple stops the updates of the day.
+test("changes inside the gap go out as one", async () => {
+  const h = await setup({ ...SOON, gapMs: 60_000 })
+  await begin(h, h.phone)
+  await h.ask(WORK)
+  await h.ask(WORK)
+  await Bun.sleep(100)
+  expect(livePushes(h)).toHaveLength(1)
+  h.time.ahead += 61_000
+  await h.ask(WORK)
+  await waitFor(() => livePushes(h).length === 2, "the update")
+  expect(linesOf(h).at(-1)).toBe("update 0 need, 4 work, priority 5")
+})
+
+// Bug: I restart the runner, and the Lock Screen shows two activities.
+test("a restart goes on with the activity that is open", async () => {
+  const h = await setup(SOON)
+  const gate = Promise.withResolvers<void>()
+  cleanups.push(() => gate.resolve())
+  h.apple.gate = gate.promise
+  // The answer of Apple about the start never comes.
+  const activity = await begin(h, h.phone)
+  h.apple.gate = Promise.resolve()
+  await h.restart()
+  expect(await openOf(h.phone)).toBe(activity)
+  await h.ask(WORK)
+  await waitFor(() => livePushes(h).length === 2, "the update")
+  expect(linesOf(h)).toEqual([
+    "start 0 need, 1 work, priority 10",
+    "update 0 need, 2 work, priority 5",
+  ])
+})
+
+// Bug: Apple answers about an old token, and the counts of my phone stand still.
+test("a dead token of an activity removes itself only", async () => {
+  const h = await setup(SOON)
+  const activity = await begin(h, h.phone)
+  const gate = Promise.withResolvers<void>()
+  h.apple.gate = gate.promise
+  h.apple.reply = { status: 400, body: { reason: "BadDeviceToken" } }
+  await h.ask(WORK)
+  await waitFor(() => livePushes(h).length === 2, "the update")
+  const newToken = "12".repeat(80)
+  await h.phone.push("PUT", { token: newToken }, `/live/${activity}`)
+  h.apple.gate = Promise.resolve()
+  gate.resolve()
+  await waitFor(() => livePushes(h).at(-1)?.token === newToken, "the next try")
+
+  // Now the newest token is dead too: no more pushes, and no new activity.
+  await waitFor(
+    () => h.core.live.of(h.phone.id)?.token === null,
+    "the token to go",
+  )
+  const before = livePushes(h).length
+  h.apple.reply = { status: 200 }
+  await h.ask(WORK)
+  await Bun.sleep(100)
+  expect(livePushes(h)).toHaveLength(before)
+  expect(await openOf(h.phone)).toBe(activity)
+})
+
+// Bug: I delete the app, and the runner starts an activity on it for ever.
+test("a dead token to start takes the phone off", async () => {
+  const h = await setup(SOON)
+  h.apple.reply = {
+    status: 410,
+    body: { reason: "Unregistered", timestamp: Date.now() + 60_000 },
+  }
+  await begin(h, h.phone)
+  await waitFor(() => h.core.live.list().length === 0, "the row to go")
+  await h.ask(WORK)
+  await Bun.sleep(100)
+  expect(livePushes(h)).toHaveLength(1)
+})
+
+// Bugs: I turn the alerts of a machine off, or remove a phone in Settings, and
+// its counts stay on the Lock Screen. Or my other phone loses its own.
+test("the end of one phone ends its activity, and no other one", async () => {
+  const h = await setup(SOON)
+  await begin(h, h.phone)
+  const other = await h.pairPhone()
+  const live = "34".repeat(80)
+  await begin(h, other, { start: "56".repeat(80), live })
+  const third = await h.pairPhone()
+  const kept = "78".repeat(80)
+  await begin(h, third, { start: "9a".repeat(80), live: kept })
+
+  const ends = () =>
+    livePushes(h)
+      .filter(({ aps }) => aps.event === "end")
+      .map(({ token }) => token)
+  await h.phone.push("DELETE")
+  await waitFor(() => ends().length === 1, "the end at the switch")
+  expect((await h.phone.push("GET")).live).toBeNull()
+  h.core.access.remove(other.id)
+  await waitFor(() => ends().length === 2, "the end of the removed phone")
+  expect(ends()).toEqual([LIVE_TOKEN, live])
+
+  const before = livePushes(h).length
+  await h.ask(WORK)
+  await waitFor(() => livePushes(h).length > before, "the update")
+  await Bun.sleep(100)
+  expect(
+    livePushes(h)
+      .slice(before)
+      .map(({ token }) => token),
+  ).toEqual([kept])
+})
+
+// Bug: a thread works all night, and in the morning the Lock Screen shows the
+// counts of 8h after the start.
+test("a new activity follows before Apple ends the old one", async () => {
+  const h = await setup(SOON)
+  const first = await begin(h, h.phone)
+  h.time.ahead += 7.9 * 60 * 60 * 1000
+  await h.ask(WORK)
+  await waitFor(() => livePushes(h).length === 3, "the end and the start")
+  expect(linesOf(h).slice(1)).toEqual([
+    "end 0 need, 2 work, priority 10",
+    "start 0 need, 2 work, priority 10",
+  ])
+  const second = livePushes(h).at(-1)?.aps.attributes?.activity
+  expect(second).not.toBe(first)
+  expect(await openOf(h.phone)).toBe(second)
 })

@@ -37,6 +37,7 @@ import { makePushAgent } from "./address"
 import { openAppleSender, type AppleHosts } from "./apple"
 import { openAppleKey } from "./apple-key"
 import { openPushKeys, type PushKeyFile } from "./keys"
+import { startLive, type Live, type LiveTimes } from "./live"
 import { openWindows, type AppWindows, type Seen } from "./windows"
 
 import type {
@@ -100,6 +101,7 @@ export type PushOptions = {
     | "access"
     | "clock"
     | "id"
+    | "live"
     | "push"
     | "ready"
     | "thread"
@@ -121,6 +123,8 @@ export type PushOptions = {
   claimMs?: number
   /** In place of the waits before the next tries. */
   retryMs?: readonly number[]
+  /** In place of the waits of the Live Activity. */
+  liveTimes?: Partial<LiveTimes>
 }
 
 export type Push = {
@@ -139,7 +143,10 @@ export type Push = {
   ): "ok" | "gone" | "key_changed"
   /** The same for the phone app. */
   subscribeApple(device: string, body: ApplePushSubscribe): "ok" | "gone"
+  /** Its Live Activity ends too. */
   unsubscribe(device: string): void
+  /** The Live Activity of the phone app. */
+  live: Pick<Live, "dropToken" | "setToken" | "subscribe" | "unsubscribe">
   /** False when the device has no subscription. */
   setThreadEnds(device: string, on: boolean): boolean
   /**
@@ -232,8 +239,19 @@ export function startPush(options: PushOptions): Push {
     timers.add(timer)
   }
 
+  const live = startLive({
+    core,
+    sender: apple,
+    isReady: () => isOn() && appleKey.read() !== null,
+    now,
+    retryMs,
+    times: options.liveTimes,
+    track,
+    isStopped: () => stopped,
+  })
+
   /** The subscriptions of the devices whose credential still works. */
-  function live(): PushSubscriptionRow[] {
+  function working(): PushSubscriptionRow[] {
     const rows = core.push.list()
     if (rows.length === 0) return rows
     // A credential that ended takes no push: a lost phone goes quiet too.
@@ -248,7 +266,7 @@ export function startPush(options: PushOptions): Push {
 
   /** The subscriptions that get a push now. */
   function targets(): PushSubscriptionRow[] {
-    return stopped || !isOn() ? [] : live()
+    return stopped || !isOn() ? [] : working()
   }
 
   /**
@@ -645,7 +663,7 @@ export function startPush(options: PushOptions): Push {
 
   function appleState(): AppleKeyState {
     let fault: string | null = null
-    for (const row of live()) {
+    for (const row of working()) {
       if (row.kind === "apple") fault ??= apple.fault(row.environment)
     }
     return {
@@ -730,6 +748,7 @@ export function startPush(options: PushOptions): Push {
               ? { threadEnds: row.threadEndsSince !== null }
               : null,
         },
+        live: live.state(device),
         lastPushAt: row?.reportedAt ?? null,
       }
     },
@@ -742,7 +761,11 @@ export function startPush(options: PushOptions): Push {
       const row = { device, token, environment, topic, key, madeAt: now() }
       return core.push.putApple(row) ? "ok" : "gone"
     },
-    unsubscribe: (device) => core.push.remove(device),
+    unsubscribe(device) {
+      core.push.remove(device)
+      live.unsubscribe(device)
+    },
+    live,
     setThreadEnds(device, on) {
       const row = core.push.of(device)
       if (row === null) return false
@@ -769,7 +792,7 @@ export function startPush(options: PushOptions): Push {
       return { publicKey, privateKey }
     },
     takeKeys: (pair) =>
-      keys.take(pair, () => live().some((row) => row.kind === "web")),
+      keys.take(pair, () => working().some((row) => row.kind === "web")),
     leaveHome() {
       const changed = keys.leave()
       const own = options.origin()
@@ -784,6 +807,7 @@ export function startPush(options: PushOptions): Push {
       put(key) {
         if (!appleKey.put(key)) return false
         apple.reset()
+        live.check()
         return true
       },
       remove() {
@@ -818,6 +842,7 @@ export function startPush(options: PushOptions): Push {
     },
     async stop() {
       if (stopped) return
+      live.stop()
       offThreads()
       offNews()
       offPaired()

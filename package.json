@@ -49,6 +49,11 @@
       "types": "./dist/types/chat/client/providers.d.ts",
       "default": "./chat/client/providers.ts"
     },
+    "./chat/client/threads/phone-counts": {
+      "tiller-source": "./chat/client/threads/phone-counts.ts",
+      "types": "./dist/types/chat/client/threads/phone-counts.d.ts",
+      "default": "./chat/client/threads/phone-counts.ts"
+    },
     "./chat/client/threads/search": {
       "tiller-source": "./chat/client/threads/search.ts",
       "types": "./dist/types/chat/client/threads/search.d.ts",

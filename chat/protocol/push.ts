@@ -10,6 +10,21 @@ const bytes = (length: number) =>
     .length(Math.ceil((length * 4) / 3))
     .regex(/^[\w-]+$/)
 
+/** A token of Apple, in hex. Its length is not a contract of Apple. */
+const appleToken = z
+  .string()
+  .regex(/^(?:[0-9a-f]{2}){32,256}$/i)
+  .toLowerCase()
+
+/** The app at Apple: the server that made its tokens, and its bundle id. */
+const appleApp = {
+  environment: z.enum(["sandbox", "production"]),
+  topic: z
+    .string()
+    .max(155)
+    .regex(/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/),
+}
+
 /**
  * The body of `PUT /v1/push`: what `PushSubscription.toJSON()` gives, and the
  * key that made it. The runner sends to `endpoint`, so it takes only a public
@@ -38,22 +53,30 @@ export type PushSubscribe = z.infer<typeof pushSubscribeSchema>
  */
 export const applePushSubscribeSchema = z.looseObject({
   kind: z.literal("apple"),
-  /** The device token of Apple, in hex. Its length is not a contract of Apple. */
-  token: z
-    .string()
-    .regex(/^(?:[0-9a-f]{2}){32,256}$/i)
-    .toLowerCase(),
-  /** The server of Apple that made the token. */
-  environment: z.enum(["sandbox", "production"]),
-  /** The bundle id of the app: the topic of an alert. */
-  topic: z
-    .string()
-    .max(155)
-    .regex(/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/),
+  /** The device token of the app. */
+  token: appleToken,
+  ...appleApp,
   /** 32 random bytes that the phone made, in base64url with no padding. */
   key: bytes(32),
 })
 export type ApplePushSubscribe = z.infer<typeof applePushSubscribeSchema>
+
+/**
+ * The body of `PUT /v1/push/live`: the token that starts a Live Activity on
+ * this phone. The runner starts, updates and ends it (phone app spec 5.6).
+ */
+export const liveStartSchema = z.looseObject({
+  token: appleToken,
+  ...appleApp,
+})
+export type LiveStart = z.infer<typeof liveStartSchema>
+
+/**
+ * The body of `PUT /v1/push/live/:activity`: the token that updates one
+ * activity. `:activity` is the id in its attributes.
+ */
+export const liveTokenSchema = z.looseObject({ token: appleToken })
+export type LiveToken = z.infer<typeof liveTokenSchema>
 
 /** The answer of each `/v1/push` path but the report. */
 export const pushStateSchema = z.object({
@@ -75,6 +98,12 @@ export const pushStateSchema = z.object({
       subscription: z.object({ threadEnds: z.boolean() }).nullable(),
     })
     .optional(),
+  /**
+   * The Live Activity of the phone app, or null when the runner has no token
+   * to start one. The app ends each activity of this runner that is not
+   * `activity`: its end did not reach the phone.
+   */
+  live: z.object({ activity: z.string().nullable() }).nullable().optional(),
   /** When the device last said that a push came, in ms, or null. */
   lastPushAt: z.number().nullable(),
 })

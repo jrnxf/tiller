@@ -108,7 +108,13 @@ export type ServerOptions = {
   push?: Partial<
     Pick<
       PushOptions,
-      "send" | "appleHosts" | "now" | "lookMs" | "claimMs" | "retryMs"
+      | "send"
+      | "appleHosts"
+      | "now"
+      | "lookMs"
+      | "claimMs"
+      | "retryMs"
+      | "liveTimes"
     >
   >
   /** The folder of the web build, for a test of the door. */
