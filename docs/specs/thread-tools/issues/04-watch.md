@@ -18,7 +18,7 @@ Wave 2. Spec: [tools for threads](../spec.md), sections 5.9 and 5.12, rule 7, an
 
 ## Why
 
-The panel and the state pill wait for this data (thread screens 5.14). The owner picked `gh` with the owner's sign-in (spec section 7.2), as Conductor and Claude Code desktop do. The runner never reads a GitHub token.
+The panel and the state pill wait for this data (thread screens 5.14). The owner picked `gh` with the owner's sign-in (spec section 7.2), as Conductor and Claude Code desktop do. The runner never stores, logs or shows a GitHub token.
 
 ## Acceptance check
 

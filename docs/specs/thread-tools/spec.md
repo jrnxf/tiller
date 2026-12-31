@@ -137,7 +137,7 @@ The terms of [the protocol spec](../thread-protocol/spec.md) and [the runner spe
 4. **A child is a thread.** A child thread has its own log, queue, driver, approvals and restart rule, as any thread. The owner can open it, steer it and stop it.
 5. **No tool widens a mode.** A child runs in the mode of its parent or in a narrower one. A tool never sets `bypassPermissions` for a child of a parent that does not have it. A message to a thread with a wider mode than the caller's mode asks the owner first (section 5.10).
 6. **The owner merges.** The agent asks the owner before each merge. The handler of `pr.merge` asks the owner through the approval path of the runner before it merges, for each driver (Claude, Codex and ACP) in each mode that allows changes. Rule 6 covers the tool path, and shell approval covers an agent shell running as the owner that can still call `gh pr merge` directly.
-7. **The runner never reads a GitHub token.** It runs `gh`, and `gh` holds the sign-in. A push uses `git`, which signs in with the `gh` login of the runner user (runner spec 5.12). This follows decision 0013, decision 1: "Each driver runs the provider's own CLI with the sign-in that the CLI holds."
+7. **The runner never stores, logs or shows a GitHub token.** It runs `gh`, and `gh` holds the sign-in. The runner reads a plain-text token only to hand it to `gh`. A push uses `git`, which signs in with the `gh` login of the runner user (runner spec 5.12). This follows decision 0013, decision 1: "Each driver runs the provider's own CLI with the sign-in that the CLI holds."
 8. **Each act has one effect.** A command that a tool or the watch sends has an id that the runner makes from its cause. A second send after a restart gets the first receipt (protocol rule 6).
 
 ## 5. Design
@@ -483,7 +483,7 @@ The owner made each of these picks on 2026-12-21. "Who does this" names the prod
 
 | | Option | The data | Who does this |
 |---|---|---|---|
-| **Picked** | **The runner runs `gh`, with the owner's `gh` sign-in** | The owner's `gh` has `repo` (section 2.1). The runner never reads a token (rule 7). It works with no hub. The cost of a process for each read is not measured | Conductor, Claude Code desktop (section 2.5) |
+| **Picked** | **The runner runs `gh`, with the owner's `gh` sign-in** | The owner's `gh` has `repo` (section 2.1). The runner never stores a token (rule 7). It works with no hub. The cost of a process for each read is not measured | Conductor, Claude Code desktop (section 2.5) |
 | Lost | A token that the owner gives the app, kept in the Keychain | The app then holds a token, against decision 0013, decision 1. A second sign-in to keep up | Not seen in the products checked |
 | Lost | The GitHub App of the hub, with its webhook | No poll. It needs the hub copy and the sign-in specs first, so the Mac gets no pull request data in this build | The host of this repository (`platform/github/app.ts`) |
 
