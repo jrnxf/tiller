@@ -4,7 +4,7 @@
 import { plainTitle } from "../protocol"
 import { formatDuration } from "./duration"
 import { latestLineOf } from "./latest-line"
-import { wasStopped } from "./owner-label"
+import { restOf } from "./owner-label"
 import { childThreadsOf } from "./thread-panel"
 import { shownState } from "./threads/band"
 import { titleOf } from "./threads/search"
@@ -83,7 +83,7 @@ function stateOf(
   if (state === "failed") return "failed"
   if (state === "waiting" || needsYou.has(summary.id)) return "needs"
   if (state === "running") return "working"
-  return state === "ended" || wasStopped(summary.lastResult)
+  return state === "ended" || restOf(summary.lastResult) !== "done"
     ? "stopped"
     : "finished"
 }

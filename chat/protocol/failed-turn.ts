@@ -86,7 +86,8 @@ export const EMPTY_TURN_FOLD: TurnFold = Object.freeze({
 /**
  * One step of the fold: the fold of a turn after one more of its events, in
  * the order of the log. The first `result` ends the turn: a limit sample
- * after it does not stop the turn, also when the result is `deferred`. It
+ * after it does not stop the turn, also when the result is `deferred`. A
+ * turn that failed before its stop or its deny (`failedFirst`) loses both. It
  * returns the same fold for an event that changes nothing.
  */
 export function foldTurnEvent(
@@ -95,8 +96,11 @@ export function foldTurnEvent(
 ): TurnFold {
   switch (event.type) {
     case "result": {
-      const { status, subtype } = event as ResultEvent
-      return { ...fold, result: { status, subtype } }
+      const { status, subtype, failedFirst } = event as ResultEvent
+      const result = { status, subtype }
+      return failedFirst === true
+        ? { ...fold, result, cancelled: false, answer: null }
+        : { ...fold, result }
     }
     case "run.cancel":
       return fold.cancelled ? fold : { ...fold, cancelled: true }

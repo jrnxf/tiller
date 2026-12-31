@@ -304,6 +304,8 @@ type Turn = {
   id: string
   options: CodexOptions
   stopped: boolean
+  /** The owner stopped it with "Deny and stop" on a card. */
+  stoppedByAnswer: boolean
   finished: boolean
   proc: Proc | null
   /** The id of the Codex turn, once Codex gave it. */
@@ -316,6 +318,8 @@ type Turn = {
    * it from the start.
    */
   held: CodexEnd | null
+  /** The error of a held end that failed. A later stop does not replace it. */
+  failure: string | null
   /** True once `turn/start` went out. */
   requested: boolean
   /** The notifications of a turn that came before Codex named the turn. */
@@ -328,15 +332,21 @@ type Turn = {
   done: Deferred<void>
 }
 
+/** The error of a turn that Codex ended as failed. */
+const failureOf = (turn: Turn, codex: CodexEnd): string =>
+  codex.error?.message ?? turn.error ?? "The Codex turn failed."
+
 const newTurn = (id: string, options: CodexOptions): Turn => ({
   id,
   options,
   stopped: false,
+  stoppedByAnswer: false,
   finished: false,
   proc: null,
   codexTurn: null,
   ending: false,
   held: null,
+  failure: null,
   requested: false,
   early: [],
   error: null,
@@ -978,7 +988,10 @@ export function makeCodexDriver(
     turns.delete(turn.id)
     if (live === turn) live = null
     if (turn.codexTurn !== null) endedTurns.add(turn.codexTurn)
-    sink.ended(turn.id, { result })
+    sink.ended(turn.id, {
+      result: turn.failure === null ? result : { ...result, failedFirst: true },
+      ...(turn.stoppedByAnswer ? { stoppedByAnswer: true } : {}),
+    })
     turn.done.resolve()
     if (live === null && proc !== null && !proc.gone) scheduleIdle()
   }
@@ -1061,6 +1074,12 @@ export function makeCodexDriver(
       const p = turn.proc ?? proc
       if (!turn.finished && p !== null) void endCodex(p, turn)
     }, stopGraceMs)
+  }
+
+  // "Deny and stop" on a card. A turn that failed while the card waited is no
+  // stop of the owner: it ends with its error.
+  function stopByAnswer(turn: Turn) {
+    if (turn.failure === null) turn.stoppedByAnswer = true
   }
 
   // Stops a turn: each open request of Codex gets its cancel, then the
@@ -1184,6 +1203,7 @@ export function makeCodexDriver(
     // turn stays open until the owner answered.
     if (!wasCut && p !== null && !p.gone && p.agentAsks.size > 0) {
       turn.held = codex
+      if (codex.status === "failed") turn.failure = failureOf(turn, codex)
       return
     }
     turn.held = null
@@ -1262,7 +1282,7 @@ export function makeCodexDriver(
       turn,
       errorResult(
         "error_during_execution",
-        codex.error?.message ?? turn.error ?? "The Codex turn failed.",
+        failureOf(turn, codex),
         map.usage(),
       ),
     )
@@ -1428,6 +1448,7 @@ export function makeCodexDriver(
     try {
       const reply = await sink.approval(turn.id, asked.ask, withdrawn.signal)
       decision = decisionOf(reply, asked.ask.options ?? [])
+      if (decision === "cancel") stopByAnswer(turn)
       note = reply.note?.trim() ?? ""
     } catch (error) {
       if (withdrawn.signal.aborted) return
@@ -1648,6 +1669,7 @@ export function makeCodexDriver(
     try {
       const reply = await sink.approval(turn.id, shows, ask.withdrawn.signal)
       decision = decisionOf(reply, shows.options ?? [])
+      if (decision === "cancel") stopByAnswer(turn)
       note = reply.note?.trim() ?? ""
     } catch (error) {
       if (ask.withdrawn.signal.aborted) return
@@ -1911,11 +1933,11 @@ export function makeCodexDriver(
     save()
     finish(
       turn,
-      turn.stopped
+      turn.stopped && turn.failure === null
         ? stoppedEnd(map.usage())
         : errorResult(
             "error_during_execution",
-            "Codex exited during the turn.",
+            turn.failure ?? "Codex exited during the turn.",
             map.usage(),
           ),
     )

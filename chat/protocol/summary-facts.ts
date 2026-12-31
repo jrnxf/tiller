@@ -2,6 +2,7 @@
 // event, the last result, the last card answer, the limit and the spend.
 // One fold, so the runner, the saved copy and the screens of the app give the
 // same values.
+import { bareAskOf } from "./ask-words"
 import {
   classifyCall,
   COMMAND_MAX,
@@ -19,6 +20,7 @@ import {
   type ThreadTurnEnds,
   type TurnFold,
 } from "./failed-turn"
+import { EXIT_PLAN_TOOL } from "./plan-mode"
 import {
   EMPTY_QUIET_FOLD,
   endsSilently,
@@ -40,7 +42,7 @@ import {
   type ThreadSpent,
   type ThreadSubagents,
 } from "./thread"
-import { CODE_SPAN, codeText, LINE_MARK } from "./title"
+import { CODE_SPAN, codeText, firstLine, LINE_MARK, plainTitle } from "./title"
 
 import type {
   ApprovalEvent,
@@ -393,8 +395,8 @@ export function pathWords([first = "", ...others]: readonly string[]): string {
 /**
  * The argument that the step line of a call names, before the app words it:
  * the subagent and the task of an Agent call, the files of a Codex change of
- * several files, the field of a built-in tool (`STEP_ARGUMENT_KEYS`), else
- * the first plain input value. The step lines and `latestEvent` both read it,
+ * several files, the first line of a plan, the field of a built-in tool
+ * (`STEP_ARGUMENT_KEYS`), else the first plain input value. The step lines and `latestEvent` both read it,
  * so a row names the argument of its step.
  */
 export function stepArgument(
@@ -407,6 +409,9 @@ export function stepArgument(
       .filter((part) => part !== null)
       .join(" ")
   }
+  // A plan is a Markdown text of many lines: its first line names it.
+  const plan = toolName === EXIT_PLAN_TOOL ? field(input, "plan") : null
+  if (plan !== null) return plainTitle(firstLine(plan)) ?? ""
   const keys =
     toolName !== null && Object.hasOwn(STEP_ARGUMENT_KEYS, toolName)
       ? STEP_ARGUMENT_KEYS[toolName]
@@ -431,6 +436,10 @@ function callOf(
   if (toolName !== "Bash") {
     const arg = oneLine(stepArgument(toolName, input))
     return { tool, arg: arg === "" ? null : arg }
+  }
+  const bare = bareAskOf(toolName, input)
+  if (bare !== null) {
+    return { tool, ...bare, arg: bare.arg === null ? null : oneLine(bare.arg) }
   }
   // The `cd` in front can be all of the first line, or most of the cut.
   const arg = oneLine(stripCd(commandOf(input).slice(0, COMMAND_MAX)))

@@ -1026,6 +1026,75 @@ describe("threadTurns", () => {
     }
   })
 
+  // Bug: the call of a sub-agent of Codex has no step in the thread, so its
+  // answer said only the name of the tool: "Approved: bash".
+  test("the answer to a sub-agent names no call", () => {
+    const text = (
+      toolName: string,
+      input: Record<string, unknown>,
+      state = "approved",
+    ) => {
+      const [turn] = threadTurns({
+        log: play([
+          { turn: "a", at: 0, body: message("Give it to an agent") },
+          { turn: "a", at: 0, body: runStart() },
+          {
+            turn: "a",
+            at: 1 * s,
+            body: {
+              type: "approval",
+              id: "approval-1",
+              step: null,
+              toolName,
+              toolUseId: "item-1",
+              input,
+              question: "Codex sub-agent check_tests wants to go on",
+              effect: "",
+              fields: [],
+              state: "pending",
+            },
+          },
+          {
+            turn: null,
+            at: 2 * s,
+            body: { type: "approval.update", id: "approval-1", state },
+          },
+        ]),
+        now: 3 * s,
+        clock,
+      })
+      return turn?.answers[0]?.row
+    }
+    const push = { command: "git push origin main", cwd: "/home/user/app" }
+    const cases: [string, Record<string, unknown>, string][] = [
+      ["Bash", push, "run git push origin main"],
+      ["Edit", { file_path: "/etc/hosts", changes: [] }, "edit /etc/hosts"],
+      [
+        "MultiEdit",
+        { changes: [{ path: "a.ts" }, { path: "b.ts" }] },
+        "edit a.ts and 1 more",
+      ],
+      ["mcp__mail__send", { to: "a@example.com" }, "Mail: send a@example.com"],
+      [
+        "request_permissions",
+        { network: { enabled: true } },
+        "more permissions",
+      ],
+      // The folder is no command.
+      [
+        "Bash",
+        { cwd: "/home/user/app", host: "example.com" },
+        "network access to example.com",
+      ],
+    ]
+    for (const [tool, input, words] of cases) {
+      expect(text(tool, input)).toMatchObject({ text: `Approved: ${words}` })
+    }
+    expect(text("Bash", push, "denied")).toMatchObject({
+      text: "Denied: run git push origin main",
+    })
+  })
+
   test("an approval opens the call that it answered", () => {
     const lines: Line[] = [
       { turn: "a", at: 0, body: message("Write the notes") },
@@ -1596,6 +1665,25 @@ describe("threadTurns", () => {
       "idle",
     )
     expect(stop.status).toMatchObject({ kind: "stopped" })
+
+    // Bug: a turn that failed before the owner stopped it said "You stopped
+    // this turn." and did not show its error.
+    const first = state(
+      play([
+        { turn: "a", at: 0, body: message("Fix it") },
+        { turn: "a", at: 1 * s, body: { type: "run.cancel", from: "running" } },
+        {
+          turn: "a",
+          at: 1 * s,
+          body: failed({ errors: ["Usage limit reached."], failedFirst: true }),
+        },
+      ]),
+      "failed",
+    )
+    const ended = threadTurns({ log: first, now: 9 * s, clock })
+    expect(ended[0]?.failed?.text).toBe("Usage limit reached.")
+    expect(ended[0]?.lines).toEqual([])
+    expect(threadStatus(first, ended)).toMatchObject({ kind: "failed" })
   })
 })
 
@@ -1740,11 +1828,11 @@ describe("threadStatus", () => {
     // The top bar of the skeleton says the same word from the summary, so
     // no pill moves when the log loads. A wait with no known card claims no
     // word: it may be a card the list has not seen.
-    expect(summaryStatus("running", null, false)).toEqual(status("running"))
-    expect(summaryStatus("idle", null, false)).toEqual(status("idle"))
-    expect(summaryStatus("failed", null, false)).toEqual(status("failed"))
-    expect(summaryStatus("ended", null, false)).toEqual(status("ended"))
-    expect(summaryStatus("waiting", null, false)).toBeNull()
+    expect(summaryStatus("running", null, "done")).toEqual(status("running"))
+    expect(summaryStatus("idle", null, "done")).toEqual(status("idle"))
+    expect(summaryStatus("failed", null, "done")).toEqual(status("failed"))
+    expect(summaryStatus("ended", null, "done")).toEqual(status("ended"))
+    expect(summaryStatus("waiting", null, "done")).toBeNull()
   })
 })
 

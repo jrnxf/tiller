@@ -47,6 +47,7 @@ import {
   type Refusal,
   type ResultEvent,
   type RunOrigin,
+  type RunCancelEvent,
   type RunStartEvent,
   type SlashCommand,
   type StoredEventBody,
@@ -3245,6 +3246,18 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     for (const event of [...closeApprovals(turn), ...closeQuestions(turn)]) {
       staged.push(append(turn, event))
     }
+    const cancelled = wasCancelled(facts, turn)
+    // The answer of a card stopped the turn, so no command wrote its stop.
+    const byAnswer = outcome.stoppedByAnswer === true && !cancelled
+    if (byAnswer) {
+      const event: RunCancelEvent = {
+        type: "run.cancel",
+        from: "running",
+        step: null,
+        cause: "stop",
+      }
+      staged.push(append(turn, event))
+    }
     // A stop gave the unread steers back already, with its `run.cancel`.
     const unread = queueState.turn === turn ? (outcome.unread ?? []) : []
     for (const id of unread) {
@@ -3253,9 +3266,8 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     // A cancel that the queue wrote while the driver gave its result: the
     // log says that the owner stopped the turn, so the result says it too,
     // with the spend that it shows (runner spec 5.3).
-    const result = wasCancelled(facts, turn)
-      ? stoppedResult(outcome.result)
-      : outcome.result
+    const result =
+      cancelled || byAnswer ? stoppedResult(outcome.result) : outcome.result
     // A result that the store cannot write gets a stand-in: the turn must
     // end with a result.
     const kept = await fitEvent(result)

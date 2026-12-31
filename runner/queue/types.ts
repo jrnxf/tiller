@@ -218,6 +218,12 @@ export type TurnOutcome = {
    * agent never reads them later, so the queue can send each one again.
    */
   unread?: readonly string[]
+  /**
+   * The owner stopped the turn with the answer of a card, such as "Deny and
+   * stop" of Codex. No `turn.cancel` came, so the thread host writes the
+   * `run.cancel` of a stop.
+   */
+  stoppedByAnswer?: boolean
 }
 
 /**

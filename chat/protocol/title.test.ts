@@ -26,9 +26,25 @@ test("a title shows the backticks of its code spans", () => {
   expect(plainTitle("Escape `` a`b `` in the parser")).toBe(
     "Escape a`b in the parser",
   )
-  // A title that was cut in a span keeps its one mark.
-  expect(plainTitle("Run `bun te…")).toBe("Run `bun te…")
+  // A mark that the owner typed with no partner stays.
+  expect(plainTitle("Escape the ` key")).toBe("Escape the ` key")
   expect(plainTitle(" ")).toBeNull()
+})
+
+// Bug: the cut of a long first message fell in a code span, and the list and
+// the header showed the one mark that was left: "… run `bun te…".
+test("a title cut in a code span keeps a lone backtick", () => {
+  const long = `Fix the ${"x".repeat(TITLE_MAX - 20)}`
+  expect(firstLine(`${long} \`deploy the page\` now`)).toBe(
+    `${long} deploy th…`,
+  )
+  // A lone mark of the owner, and a span before the cut, stay as typed.
+  expect(firstLine(`The \` key, then ${"x".repeat(TITLE_MAX)}`)).toStartWith(
+    "The ` key, then x",
+  )
+  expect(firstLine(`Run \`bun\` ${"x".repeat(TITLE_MAX)}`)).toStartWith(
+    "Run `bun` x",
+  )
 })
 
 // Bug: Rename counted most emoji as two, so it refused a name of 61, and the

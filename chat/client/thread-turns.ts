@@ -9,6 +9,10 @@ import {
   isSessionCommand,
   EXIT_PLAN_TOOL,
   askedWords,
+  askWords,
+  bareAskOf,
+  bareAskWords,
+  PERMISSIONS_TOOL,
   causeOf,
   copiedOf,
   descriptionOf,
@@ -71,6 +75,7 @@ import {
   type CalledTool,
   type CallKind,
 } from "./outline"
+import { restOf, type TurnRest } from "./owner-label"
 import { limitHolds, limitWindowName } from "./owner-label"
 import { closedQuestionOf, type AnsweredQuestion } from "./question-card"
 import { noticeFromOf, type NoticeFrom } from "./sender"
@@ -613,12 +618,17 @@ function argumentOf(step: StreamStep, folder: string | null): string {
       ? "1 child thread"
       : `${child.threads.length} child threads`
   }
-  const changed = changedPaths(step.toolName, step.input)
+  return calledArgument(step, folder)
+}
+
+/** What a call acts on, with each path as the folder of the thread has it. */
+function calledArgument(call: CalledTool, folder: string | null): string {
+  const changed = changedPaths(call.toolName, call.input)
   if (changed.length > 0) {
     return pathWords(changed.map((path) => shortPath(path, folder)))
   }
-  const argument = callArgument(step)
-  const { paths } = classifyCall(step, folder)
+  const argument = callArgument(call)
+  const { paths } = classifyCall(call, folder)
   const path = paths[0]
   return path !== undefined && argument === path
     ? shortPath(path, folder)
@@ -950,16 +960,40 @@ function askedStep(
 ): string {
   const words = askedWords(event)
   if (words !== null) return afterVerb(words)
-  if (step === undefined) {
-    return afterVerb(toolVerb(event.toolName) ?? toolWords(event.toolName))
-  }
+  // The step is of the command that runs, and the card is of its input.
+  const bare = bareAskOf(event.toolName, event.input)
+  const asked = bare === null ? null : bareAskWords(bare)
+  if (asked !== null) return asked.words
+  if (step === undefined) return askedInput(event, folder)
   const { verb, argument } = stepLabel(step, folder)
-  return askedCall(verb, argument)
+  return askedCall(event.toolName, verb, argument)
+}
+
+/**
+ * What the owner answered for a call with no step in the thread: the call of
+ * a sub-agent of Codex, whose card alone holds it.
+ */
+function askedInput(
+  { toolName, input: held }: ApprovalEvent,
+  folder: string | null,
+): string {
+  const input = held ?? null
+  const call = { toolName, input }
+  return askedCall(
+    toolName,
+    callVerb(call, folder),
+    calledArgument(call, folder),
+  )
 }
 
 /** A call in the line of its answer: "delete rm -rf build". */
-export function askedCall(verb: string, argument: string): string {
-  return argument === "" ? verb : `${afterVerb(verb)} ${argument}`
+export function askedCall(
+  tool: string,
+  verb: string,
+  argument: string,
+): string {
+  if (tool === PERMISSIONS_TOOL) return askWords(tool).does
+  return argument === "" ? afterVerb(verb) : `${afterVerb(verb)} ${argument}`
 }
 
 /**
@@ -1899,7 +1933,9 @@ export function threadTurns(
       const from = noticeFromOf(event)
       return from === null ? [] : [{ from, text: event.text, at }]
     })
-    const stopped = stoppedLine(entries, log.entries, notices)
+    const stopped = turnEnd.cancelled
+      ? stoppedLine(entries, log.entries, notices)
+      : null
     // The stored text of each step, so a text finds it in one lookup.
     const stepEnds = new Map<number, ThreadEntry>()
     for (const entry of entries) {
@@ -2287,6 +2323,8 @@ export type ThreadStatus =
   | { kind: "done" }
   /** The owner stopped the last turn. */
   | { kind: "stopped" }
+  /** A restart of the runner cut the last turn, and it waits for the owner. */
+  | { kind: "cut" }
   | { kind: "failed" }
 
 /** The tool of a question to the owner. */
@@ -2305,12 +2343,12 @@ function cardStatus(card: OpenCard): ThreadStatus {
  * time, because the summary names no turn. `openCard` is the card that the
  * list knows for the thread. Null for a thread that waits on a card that the
  * list does not know: the word is "Approval" or "Question", but not which.
- * `stopped`: the owner stopped the last turn (`wasStopped`).
+ * `rest`: how the last turn left the thread (`restOf`).
  */
 export function summaryStatus(
   state: SessionState,
   openCard: OpenCard | null,
-  stopped: boolean,
+  rest: TurnRest,
 ): ThreadStatus | null {
   if (openCard !== null) return cardStatus(openCard)
   switch (state) {
@@ -2321,7 +2359,7 @@ export function summaryStatus(
     case "failed":
       return { kind: "failed" }
     case "idle":
-      return { kind: stopped ? "stopped" : "done" }
+      return { kind: rest }
     case "ended":
       return { kind: "done" }
   }
@@ -2331,7 +2369,7 @@ export function summaryStatus(
  * The state pill: "Approval" or "Question" while a card waits, "Waiting"
  * while the session state is `waiting` with no open card in the log (as the
  * thin row says "Waiting"), "Working" while it is `running`, else "Done",
- * "Stopped" or "Failed". The live state decides, not the entries: the state
+ * "Stopped", "Cut" or "Failed". The live state decides, not the entries: the state
  * can say
  * `running` before the entry of the turn comes, or after its `result`.
  * With no state yet, a turn with no end gives "Working".
@@ -2366,6 +2404,8 @@ export function threadStatus(
   if (last?.failed != null || (last?.cut?.action === "retry" && !limited)) {
     return { kind: "failed" }
   }
-  const stopped = last?.lines.some((line) => line.kind === "stopped") === true
-  return { kind: stopped && state !== "ended" ? "stopped" : "done" }
+  if (state === "ended") return { kind: "done" }
+  // The lines of the turn say it, by the words of `restOf`.
+  const cancelled = last?.lines.some((line) => line.kind === "stopped") === true
+  return { kind: restOf({ subtype: last?.cut?.subtype ?? "", cancelled }) }
 }

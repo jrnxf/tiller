@@ -121,6 +121,7 @@ const childCardWords: Record<ChildState, string> = {
   waiting: "Waits on you",
   failed: "Failed",
   stopped: "Stopped",
+  cut: "Cut",
   idle: "Done",
   ended: "Ended",
 }

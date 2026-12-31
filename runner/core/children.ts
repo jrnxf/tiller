@@ -89,7 +89,7 @@ export type Children = {
 /** The end of a turn of a child, with its place in a chain. */
 type End = {
   turn: string
-  result: Pick<ResultEvent, "status" | "subtype">
+  result: Pick<ResultEvent, "status" | "subtype" | "failedFirst">
   place: number
 }
 
@@ -230,7 +230,10 @@ export function makeChildren(deps: ChildDeps): Children {
     const { turn, result, place } = end
     const id = causeId(`notice:${child.id}:${turn}`)
     // The result of a stopped turn is an error, and the child did not fail.
-    const stopped = wasCut || cancelOf(log, end) !== undefined
+    // One that failed before the stop did fail.
+    const stopped =
+      wasCut ||
+      (result.failedFirst !== true && cancelOf(log, end) !== undefined)
     const answer = turnAnswer(log, turn)
     chains.set(id, place + 1)
     const command: Command = {

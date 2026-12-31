@@ -3079,6 +3079,90 @@ describe("the failed state", () => {
     await stateIs(h, "idle")
   })
 
+  // Bug: "Deny and stop" on a card of Codex ended the turn with an error and no
+  // `run.cancel`, so the list said "Failed" for a stop of the owner. The agent
+  // can also give its answer before it reads the stop.
+  test.each([
+    ["an error", failedResult],
+    ["a success", done],
+  ])(
+    "a stop by the answer of a card, with %s, reads as a failure",
+    async (_name, result) => {
+      const h = harness()
+      h.make = ({ sink }) => {
+        const answered: DriverSink = {
+          ...sink,
+          ended: (turn, outcome) =>
+            sink.ended(turn, { ...outcome, stoppedByAnswer: true }),
+        }
+        const made = makeFakeDriver({
+          sink: answered,
+          script: (r) => h.script(r),
+        })
+        h.drivers.push(made)
+        return made
+      }
+      h.script = endsWith(result)
+      const runner = await h.start()
+      await runner.command(create(h, "a"))
+      const end = await entryOf(h, (entry) => entry.event.type === "result")
+      expect(end.event).toMatchObject({ status: "error" })
+      await stateIs(h, "idle")
+      expect(runner.threads()[0]?.lastResult).toMatchObject({
+        cancelled: true,
+        cause: "stop",
+      })
+    },
+  )
+
+  // Bug: a turn of Codex failed (a usage limit) while the card of a sub-agent
+  // waited, so its end was held. The owner then pressed Deny on the card, and
+  // the list said that the deny ended the turn: no error showed.
+  test("a deny hides a failure that came first", async () => {
+    const h = harness()
+    h.script = endsWith({ ...failedResult, failedFirst: true }, [
+      { kind: "approval", request: ask },
+    ])
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    const asked = await entryOf(h, (e) => e.event.type === "approval")
+    await runner.command({
+      id: crypto.randomUUID(),
+      thread: h.thread,
+      type: "approval.answer",
+      approval: String(asked.event.id),
+      answer: "deny",
+    } as Command)
+    await stateIs(h, "failed")
+    expect(runner.threads()[0]?.lastCardAnswer).toBeNull()
+  })
+
+  // Bug: the same failure, and the owner pressed the Stop button.
+  test("a stop hides a failure that came first", async () => {
+    const h = harness()
+    h.make = ({ sink }) => {
+      const result: ResultEvent = { ...failedResult, failedFirst: true }
+      const made = makeFakeDriver({
+        sink: { ...sink, ended: (turn) => sink.ended(turn, { result }) },
+        script: holdTurn,
+      })
+      h.drivers.push(made)
+      return made
+    }
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    await driver(h).held()
+    const { turn } = await entryOf(h, (e) => e.event.type === "run.start")
+    await runner.command({
+      id: crypto.randomUUID(),
+      thread: h.thread,
+      type: "turn.cancel",
+      turn,
+    } as Command)
+    await stateIs(h, "failed")
+    expect(runner.threads()[0]?.lastResult?.cancelled).toBeUndefined()
+  })
+
   test("a cut turn that waits stays idle", async () => {
     const h = harness()
     h.resumeCutTurn = false

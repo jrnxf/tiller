@@ -3,6 +3,7 @@
 // so the thread panel, the phone rows and the rows of the shell never
 // disagree (spec rule 5). Later screens import it and copy no table.
 import {
+  CUT_WAITS,
   limitHolds,
   needsYouCaseOf,
   plainTitle,
@@ -328,6 +329,31 @@ export function wasStopped(
 ): boolean {
   return result?.cancelled === true && result.cause !== "send_now"
 }
+
+/** How a thread at rest reads: its last turn is done, stopped or cut. */
+export type TurnRest = "done" | "stopped" | "cut"
+
+/**
+ * How the last turn left a thread that is `idle`, by its `result`. Each place
+ * that says "Done" reads it, so the list, the header, a card and an alert
+ * agree: a turn that a restart cut and that waits for the owner is no success.
+ */
+export function restOf(
+  result:
+    | Pick<LastResult, "subtype" | "cancelled" | "cause">
+    | null
+    | undefined,
+): TurnRest {
+  if (wasStopped(result)) return "stopped"
+  return result != null && CUT_WAITS.has(result.subtype) ? "cut" : "done"
+}
+
+/** The word of each rest. "Cut" is the word of the Board for such a card. */
+export const REST_WORDS = {
+  done: "Done",
+  stopped: "Stopped",
+  cut: "Cut",
+} as const satisfies Record<TurnRest, string>
 
 /** The summary part of the input, as the "needs you" mark reads it. */
 function summaryPartOf(input: OwnerInput) {

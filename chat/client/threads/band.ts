@@ -8,7 +8,8 @@ import {
   lastTurnFailed,
   ownerOf,
   pullRequestStatus,
-  wasStopped,
+  REST_WORDS,
+  restOf,
   type OwnerLabel,
   type PullRequestView,
 } from "../owner-label"
@@ -60,7 +61,7 @@ export type ThinStatus = { state: SessionState; text: string; ring: boolean }
 
 /**
  * The bold label of part 1: "Working 4m", "Waiting 22m", "Done 3h",
- * "Stopped 3h", "Quiet 18m".
+ * "Stopped 3h", "Cut 3h", "Quiet 18m".
  */
 export type BandLabel = {
   state: SessionState
@@ -70,6 +71,7 @@ export type BandLabel = {
     | "Failed"
     | "Done"
     | "Stopped"
+    | "Cut"
     | "Quiet"
     | "Ended"
   /** The age, or null when the summary has no time. */
@@ -77,11 +79,10 @@ export type BandLabel = {
   text: string
 }
 
-const WORDS: Record<SessionState, BandLabel["word"]> = {
+const WORDS: Record<Exclude<SessionState, "idle">, BandLabel["word"]> = {
   running: "Working",
   waiting: "Waiting",
   failed: "Failed",
-  idle: "Done",
   ended: "Ended",
 }
 
@@ -185,8 +186,8 @@ export function bandLabelOf(summary: ThreadRow, now: number): BandLabel {
   const state = shownState(summary, now)
   const word = isQuiet(summary)
     ? "Quiet"
-    : state === "idle" && wasStopped(summary.lastResult)
-      ? "Stopped"
+    : state === "idle"
+      ? REST_WORDS[restOf(summary.lastResult)]
       : WORDS[state]
   const at = summary.stateSince ?? restedAt(summary)
   const age = state === "idle" ? restSince(at, now) : ageSince(at, now)

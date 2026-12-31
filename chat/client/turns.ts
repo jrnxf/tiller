@@ -392,7 +392,9 @@ export { toolArgument }
  * An Agent call shows its subagent and its task. Any other tool shows its
  * first plain input value.
  */
-export function callArgument(step: StreamStep): string {
+export function callArgument(
+  step: Pick<StreamStep, "toolName" | "input">,
+): string {
   // The argument of `stepArgument`, as `latestEvent` names it too.
   const arg = stepArgument(step.toolName, step.input)
   return step.toolName === "Bash" ? commandLine(arg) : arg

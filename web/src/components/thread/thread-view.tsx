@@ -15,7 +15,7 @@ import {
   summaryStatus,
   threadStartOf,
   threadStatus,
-  wasStopped,
+  restOf,
   threadTitle,
   answersRowAbove,
   threadTurns,
@@ -43,6 +43,7 @@ import {
   HourglassIcon,
   LaptopIcon,
   PanelRightIcon,
+  RotateCcwIcon,
   ShieldIcon,
   WifiOffIcon,
 } from "lucide-react"
@@ -374,6 +375,13 @@ function StatePill({
       return <Pill data-slot="thread-state">Done</Pill>
     case "stopped":
       return <Pill data-slot="thread-state">Stopped</Pill>
+    case "cut":
+      return (
+        <Pill data-slot="thread-state">
+          <RotateCcwIcon />
+          Cut
+        </Pill>
+      )
     case "failed":
       return <Pill data-slot="thread-state">Failed</Pill>
   }
@@ -432,6 +440,8 @@ function PhoneState({
       return <span data-slot="thread-state">Done</span>
     case "stopped":
       return <span data-slot="thread-state">Stopped</span>
+    case "cut":
+      return <span data-slot="thread-state">Cut</span>
     case "failed":
       return <span data-slot="thread-state">Failed</span>
   }
@@ -748,7 +758,7 @@ function useSummaryHead(threadId: string | undefined): TopBarHead | null {
       summaryStatus(
         shownState(summary, snapshot.now),
         snapshot.openCards.get(threadId) ?? null,
-        wasStopped(summary.lastResult),
+        restOf(summary.lastResult),
       ) ?? "unknown",
   }
 }

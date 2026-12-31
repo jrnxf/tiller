@@ -12,7 +12,8 @@ import {
   type JsonObject,
 } from "../protocol"
 import { latestLineOf } from "./latest-line"
-import { callVerb } from "./thread-turns"
+import { initialThreadLog, type ThreadLog } from "./thread-log"
+import { callVerb, threadStatus, threadTurns } from "./thread-turns"
 import { bandLabelOf, latestEventOf } from "./threads/band"
 import { gapSummary } from "./threads/summaries.fixtures"
 import { toolNameOf } from "./tool-verbs"
@@ -247,6 +248,57 @@ test("the answer of a card hides a question that still waits", () => {
   expect(line(asked, question, answered)).toBe("Asks to run git push")
 })
 
+// Bug: a card of Codex with no command in its call named another value of the
+// call in the row: the text that Codex wants to type, which can be a password,
+// and the folder in place of the host.
+test("a row shows the input of a running command, or a folder as a command", () => {
+  const lines = (input: ApprovalEvent["input"]) => {
+    const ask: Entry = {
+      seq: 1,
+      at: 1_000,
+      turn: "turn-1",
+      event: {
+        type: "approval",
+        id: "a",
+        toolName: "Bash",
+        toolUseId: "t1",
+        input,
+        // The question ends with no "?", so the row names the call.
+        question: "Codex asks.",
+      },
+    }
+    return [null, "denied", "approved"].map((state) => {
+      const answer = {
+        seq: 2,
+        at: 2_000,
+        turn: "turn-1",
+        event: { type: "approval.update", id: "a", state, note: null },
+      } as Entry
+      const { latestEvent } = summaryFactsOf(
+        state === null ? [ask] : [ask, answer],
+      )
+      expect(JSON.stringify(latestEvent)).not.toMatch(/hunter2|home/)
+      return latestLineOf({ latestEvent })
+    })
+  }
+  const cwd = "/home/user/app"
+  expect(lines({ stdin: "hunter2\n", cwd })).toEqual([
+    "Asks to send input to a running command",
+    "Denied: send input to a running command",
+    "Send input to a running command",
+  ])
+  expect(lines({ cwd, host: "example.com" })).toEqual([
+    "Asks for network access to example.com",
+    "Denied: network access to example.com",
+    "Network access to example.com",
+  ])
+  expect(lines({ cwd })).toEqual([
+    "Asks to run a command",
+    "Denied: run a command",
+    "Run a command",
+  ])
+})
+
 // Bug: the agent made two calls at once. The first one waited on its card, and
 // the row named the second one, "Read git log", so nobody saw what waits.
 test("a second call hides the card that waits", () => {
@@ -371,6 +423,28 @@ test("a turn that the owner stopped reads as failed or as done", () => {
     "You stopped this turn.",
   ])
   expect(shown("failed", end)).toEqual(["Failed", "Failed"])
+})
+
+// Bug: a restart of the runner cut a turn while its card waited, and the list
+// and the header of the thread said "Done", in the list with a green check.
+test("a turn that a restart cut while a card waited reads as done", () => {
+  const cut: Entry = {
+    seq: 1,
+    at: 1_000,
+    turn: "turn-1",
+    event: {
+      type: "result",
+      status: "error",
+      subtype: "runner_restart_approval",
+      terminalReason: "runner_restart",
+    },
+  }
+  const { lastResult } = summaryFactsOf([cut])
+  const row = gapSummary({ state: "idle", lastResult })
+  expect(bandLabelOf(row, 3_000).word).toBe("Cut")
+  const log = { ...initialThreadLog(), entries: [cut] as ThreadLog["entries"] }
+  const turns = threadTurns({ log, now: 3_000 })
+  expect(threadStatus(log, turns)).toEqual({ kind: "cut" })
 })
 
 // Bug: the owner sent a message with Send now while a turn worked or waited on

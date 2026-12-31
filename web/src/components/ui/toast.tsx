@@ -113,7 +113,7 @@ function ToastList() {
             <button type="button" {...props}>
               {props.children}
               {item.data?.undo === true && (
-                <Kbd className="-mr-1">{undoKey}</Kbd>
+                <Kbd className="-mr-1 pointer-coarse:hidden">{undoKey}</Kbd>
               )}
             </button>
           )}
