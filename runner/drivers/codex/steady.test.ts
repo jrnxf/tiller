@@ -132,7 +132,7 @@ test.each<[string, boolean, (own: string, home: string) => object]>([
     "a harmless value of the owner",
     true,
     () => ({
-      GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
+      GIT_SSH_COMMAND: "ssh -i ~/.ssh/key -o BatchMode=yes",
       PATH: "/usr/bin:/bin",
       LANG: "en_US.UTF-8",
       // As Homebrew and Nix set them.
@@ -145,6 +145,16 @@ test.each<[string, boolean, (own: string, home: string) => object]>([
     "a program in the work tree",
     false,
     (own) => ({ GIT_SSH_COMMAND: `sh ${own}/ssh` }),
+  ],
+  [
+    "a relative program that is not there yet",
+    false,
+    () => ({ GIT_SSH_COMMAND: "tools/ssh -4" }),
+  ],
+  [
+    "a program with a variable in its path",
+    false,
+    () => ({ GIT_SSH_COMMAND: "$HOME/own/tools/ssh" }),
   ],
   ["a relative entry of PATH", false, () => ({ PATH: "/usr/bin:tools" })],
   [

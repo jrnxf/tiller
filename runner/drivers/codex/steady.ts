@@ -179,6 +179,9 @@ const PLAIN = new Set(["TMPDIR", "PWD", "OLDPWD"])
 const PATH_LIST = /(?:PATH|LIB)$|^(?:LD|DYLD)_|^BASH_ENV$/
 const HARMLESS_LIST = new Set(["MANPATH", "INFOPATH", "NIX_PATH"])
 
+/** The variables that name a program for git, ssh or the shell. */
+const PROGRAM = /^(?:GIT|SSH)_|(?:EDITOR|PAGER|VISUAL|SHELL|ASKPASS)$|^ENV$/
+
 /** A value that a shell turns into another text, such as `$PWD/ssh`. */
 const EXPANDS = /\$\{?(?:OLD)?PWD|\$\(|`/
 
@@ -215,13 +218,30 @@ function holdsEnvironment(folder: string, env: NodeJS.ProcessEnv): boolean {
     const list = PATH_LIST.test(name) && !HARMLESS_LIST.has(name)
     const none = value === "" && name !== "PATH"
     if (list && !none && !listed.every((one) => isAbsolute(one))) return false
-    const words = value.split(/[\s:;,="']+/)
+    if (PROGRAM.test(name) && opensLoosely(value)) return false
+    const words = value.split(WORDS)
     for (const word of new Set([...listed, ...words])) {
       if (word !== "" && leadsInside(folder, home, word)) return false
     }
   }
   return [home, env["ZDOTDIR"] || home].every((from) =>
     HOME_FILES.every((name) => !inWorkTree(folder, join(from, name))),
+  )
+}
+
+/** What ends a word in a value: an address or a shell can hold each of them. */
+const WORDS = /[\s:;,="'|&()<>!]+/
+
+/**
+ * True when the text that names a program holds a `$`, or a relative path. A
+ * shell can turn the first into any path, and the agent can make a file at
+ * the second.
+ */
+function opensLoosely(value: string): boolean {
+  const words = value.split(WORDS)
+  return (
+    value.includes("$") ||
+    words.some((w) => w.includes("/") && !isAbsolute(w) && !w.startsWith("~/"))
   )
 }
 
