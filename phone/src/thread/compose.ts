@@ -184,13 +184,14 @@ export function useCompose({
     const words = drafts.read(key).text
     if (words.trim() === "") return
     if (asking !== null) {
-      // The words stay when the question does not take them. The list goes to
-      // the question, so the owner sees what they answer.
+      // The words stay when the question does not take them. In each case the
+      // list goes to the question, so the owner sees what they answer.
       if (asking(words.trim())) {
         setText("")
         leftAt.current = Date.now()
         closedAt.current = leftAt.current
-      } else onSend()
+      }
+      onSend()
       return
     }
     if (controls.off) return
