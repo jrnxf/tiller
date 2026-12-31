@@ -69,6 +69,8 @@ const UNKNOWN_ANSWER =
  * the check of the address waits up to 10s for a server.
  */
 const ANSWER_MS = 15_000
+/** The runner waits up to 15s for Apple, and sends the alerts one by one. */
+const APPLE_TEST_MS = 60_000
 
 /** The JSON answer of the runner, or the sentence that says what failed. */
 async function ask(
@@ -76,6 +78,7 @@ async function ask(
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
+  limitMs = ANSWER_MS,
 ): Promise<{ value: unknown } | string> {
   let response: Response
   try {
@@ -87,9 +90,12 @@ async function ask(
         [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(ANSWER_MS),
+      signal: AbortSignal.timeout(limitMs),
     })
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      return `The runner did not answer in ${limitMs / 1000}s. Try again.`
+    }
     return `No runner answers at ${socket}. Start the runner first.`
   }
   const value: unknown = await response.json().catch(() => null)
@@ -453,6 +459,12 @@ export async function runMachine(
 }
 
 const APPLE_KEY = "/v1/push/apple-key"
+const NO_APPLE_KEY = "This machine has no push key of Apple."
+
+/** The text on stdin, or "" at a terminal, which would show a pasted key. */
+async function readKey(): Promise<string> {
+  return process.stdin.isTTY ? "" : Bun.stdin.text()
+}
 
 export async function runAppleKey(
   args: readonly string[],
@@ -470,7 +482,13 @@ export async function runAppleKey(
     return 2
   }
   if (word === "test") {
-    const answer = await ask(deps.socket, "POST", `${APPLE_KEY}/test`)
+    const answer = await ask(
+      deps.socket,
+      "POST",
+      `${APPLE_KEY}/test`,
+      undefined,
+      APPLE_TEST_MS,
+    )
     const test =
       typeof answer === "string"
         ? null
@@ -479,15 +497,16 @@ export async function runAppleKey(
       print(typeof answer === "string" ? answer : UNKNOWN_ANSWER)
       return 1
     }
-    const { sent, problem } = test.data
+    const { sent, problem, state } = test.data
     if (problem !== null) print(`The alert did not go out: ${problem}`)
+    else if (state.keyId === null) print(NO_APPLE_KEY)
     else if (sent === 0) print("No phone gets alerts from this machine yet.")
     else print(`Sent to ${sent === 1 ? "1 phone" : `${sent} phones`}.`)
     return problem === null && sent > 0 ? 0 : 1
   }
   let body: unknown
   if (word === "add") {
-    const key = (await (deps.read ?? (() => Bun.stdin.text()))()).trim()
+    const key = (await (deps.read ?? readKey)()).trim()
     const put = appleKeyPutSchema.safeParse({ key, keyId, teamId })
     if (!put.success) {
       // Not the error: it can quote the input.
@@ -509,7 +528,7 @@ export async function runAppleKey(
     return 1
   }
   const { keyId: id, fault } = state.data
-  if (id === null) print("This machine has no push key of Apple.")
+  if (id === null) print(NO_APPLE_KEY)
   else if (fault === null) print(`The push key ${id} is on this machine.`)
   else print(`Apple refused the push key ${id}: ${fault}.`)
   return fault === null ? 0 : 1
