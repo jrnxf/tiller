@@ -153,6 +153,18 @@ export function createNewThread({
         ...(isMoved ? { branch: null } : {}),
       })
     },
+    /** The owner removed the machine: its folders and choices go. */
+    forget(machine: string) {
+      const { [machine]: _gone, ...machines } = state.machines
+      change({
+        machines,
+        ...(state.machine === machine && {
+          machine: null,
+          branch: null,
+          error: null,
+        }),
+      })
+    },
     fail: (error: string | null) => {
       if (state.error !== error) change({ error })
     },

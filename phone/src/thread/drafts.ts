@@ -9,5 +9,9 @@ export const drafts = draftStore({
   set: (key, value) => Storage.setItemSync(key, value),
 })
 
+/** Drops the words that wait for the threads of a machine. */
+export const forgetDrafts = (machine: string) =>
+  drafts.forget(draftKey(machine, ""))
+
 export const draftKey = (machine: string, thread: string) =>
   `${machine}/${thread}`
