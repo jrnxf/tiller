@@ -610,3 +610,38 @@ test("a retry that is refused again deleted my message", async () => {
   expect(kept?.body).toMatchObject({ command: { message: { text: "fix it" } } })
   page.close()
 })
+
+// The machine was closed (503), and the disk refused the next write. The app
+// then said that my message was on its way, and I could not take it back.
+test("I could not take back a message that a closed machine did not take", async () => {
+  const mac = machineOf("closed")
+  const page = openOutbox({
+    ...mac,
+    storage: memoryStorage(),
+    fetch: (input, init) =>
+      input.endsWith("/v1/info")
+        ? mac.fetch(input, init)
+        : Promise.resolve(new Response(null, { status: 503 })),
+  })
+  await page.ready
+  {
+    // The start of the send is in the database, and each write after it fails.
+    const { transaction } = IDBDatabase.prototype
+    let writes = 0
+    IDBDatabase.prototype.transaction = function (names, mode, options) {
+      if (mode === "readwrite" && ++writes > 2) {
+        throw new DOMException("No.", "QuotaExceededError")
+      }
+      return transaction.call(this, names, mode, options)
+    }
+    using _ = {
+      [Symbol.dispose]: () => (IDBDatabase.prototype.transaction = transaction),
+    }
+    await page.send(message("not yet", "one"), mac.id)
+    expect(writes).toBeGreaterThan(2)
+    const id = idOf(page.snapshot().rows, "not yet")
+    expect(await page.takeBack(id)).toBe(true)
+  }
+  expect(page.snapshot().rows).toEqual([])
+  page.close()
+})
