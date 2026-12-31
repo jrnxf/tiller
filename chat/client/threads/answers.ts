@@ -1,29 +1,25 @@
 // The commands that a row sends in place (desktop shell spec 5.10): the
-// answer of an approval or a question, and the retry of a failed turn. A command goes once
-// until its receipt: a double click, or a click on Deny after Approve, sends
+// answer of a question, and the retry of a failed turn. A command goes once
+// until its receipt: a double click, or a click on another choice, sends
 // nothing more while the first one is on its way.
 import type { ThreadSummary } from "../../protocol"
 import type { OwnerAction, OwnerCommand } from "../owner-label"
 
 /**
- * The command that an action sends from the list: only a retry, the answer
- * of an approval and the choice of a one-question card, which need nothing
- * more. Every other action opens the thread: one with no command, a message
- * (it needs a draft) and a stop (it needs the id of the turn).
+ * The command that an action sends from the list: only a retry and the
+ * choice of a one-question card, which need nothing more. Every other action
+ * opens the thread: one with no command (an approval is one), a message (it
+ * needs a draft) and a stop (it needs the id of the turn).
  */
 export type ListCommand = Extract<
   OwnerCommand,
-  { type: "turn.retry" | "approval.answer" | "question.answer" }
+  { type: "turn.retry" | "question.answer" }
 >
 
 export function listCommand(action: OwnerAction): ListCommand | null {
   const { command } = action
   if (command === null) return null
-  if (
-    command.type === "turn.retry" ||
-    command.type === "approval.answer" ||
-    command.type === "question.answer"
-  ) {
+  if (command.type === "turn.retry" || command.type === "question.answer") {
     return command
   }
   return null
@@ -38,13 +34,11 @@ export function inTurn({ state }: ThreadSummary): boolean {
 }
 
 /**
- * The key of a command of a row: one approval or question, or the retry of
- * one thread. Two answers of the same card share it.
+ * The key of a command of a row: one question, or the retry of one thread.
+ * Two answers of the same card share it.
  */
 export function rowCommandKey(thread: string, command: OwnerCommand): string {
   switch (command.type) {
-    case "approval.answer":
-      return `${thread}:approval:${command.approval}`
     case "question.answer":
       return `${thread}:question:${command.question}`
     default:

@@ -1421,6 +1421,18 @@ type SinkItem =
   | { kind: "live"; turn: string; delta: DeltaEvent }
   | { kind: "saved"; data: DriverData }
 
+/** The approval update that closes an open approval with no answer. */
+function closeApproval(approval: Approval): ApprovalUpdateEvent {
+  approval.reply?.reject(new Error("The approval closed with no answer."))
+  approval.reply = undefined
+  return {
+    type: "approval.update",
+    id: approval.event.id,
+    state: "cancelled",
+    note: null,
+  }
+}
+
 export function makeThreadHost(options: HostOptions): ThreadHost {
   const { store, thread, processes } = options
   const facts = emptyFacts()
@@ -1589,14 +1601,14 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       unreadSteers = { turn, ids: outcome.unread ?? [] }
       void serial(() => endTurn(turn, outcome)).catch(() => undefined)
     },
-    approval(turn, request) {
+    approval(turn, request, withdrawn) {
       if (closed) return Promise.reject(new HostStopped(thread))
       return new Promise<ApprovalReply>((resolve, reject) => {
-        void serial(async () => ask(turn, request, { resolve, reject })).catch(
-          (error: unknown) => {
-            reject(error instanceof Error ? error : new Error(String(error)))
-          },
-        )
+        void serial(async () =>
+          ask(turn, request, { resolve, reject }, withdrawn),
+        ).catch((error: unknown) => {
+          reject(error instanceof Error ? error : new Error(String(error)))
+        })
       })
     },
     question(turn, request) {
@@ -2975,16 +2987,16 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     const events: ApprovalUpdateEvent[] = []
     for (const approval of facts.approvals.values()) {
       if (approval.turn !== turn || approval.state !== "open") continue
-      approval.reply?.reject(new Error("The approval closed with no answer."))
-      approval.reply = undefined
-      events.push({
-        type: "approval.update",
-        id: approval.event.id,
-        state: "cancelled",
-        note: null,
-      })
+      events.push(closeApproval(approval))
     }
     return events
+  }
+
+  /** Closes an approval that its driver took back, if it is still open. */
+  function withdrawApproval(id: string) {
+    const approval = facts.approvals.get(id)
+    if (approval?.state !== "open" || !turnIsLive(approval.turn)) return
+    commit({}, [append(approval.turn, closeApproval(approval))])
   }
 
   /** The question updates that close each open question of a turn. */
@@ -3105,6 +3117,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     turn: string,
     request: ApprovalAsk,
     reply: NonNullable<Approval["reply"]>,
+    withdrawn: AbortSignal | undefined,
   ) {
     if (!turnIsLive(turn) || queueState.turn !== turn) {
       reply.reject(new Error("The turn of the approval has ended."))
@@ -3122,10 +3135,24 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       reply.reject(new AskRefused(unwritableCall(request.toolName)))
       return
     }
+    // The call changed before its card came: the owner never sees it.
+    if (withdrawn?.aborted) {
+      reply.reject(new Error("The approval was withdrawn."))
+      return
+    }
     const entry = append(turn, fitted.event)
     commit(fitted.holds.length > 0 ? { holds: fitted.holds } : {}, [entry])
     const approval = facts.approvals.get(event.id)
     if (approval) approval.reply = reply
+    withdrawn?.addEventListener(
+      "abort",
+      () => {
+        void serial(async () => withdrawApproval(event.id)).catch(
+          () => undefined,
+        )
+      },
+      { once: true },
+    )
     // An archive that waits for the turn refuses now (issue 14).
     endTurnWaits()
   }

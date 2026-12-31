@@ -125,6 +125,10 @@ const optionsCard: FakeFixture = {
           },
           { id: "reject", label: "Deny", kind: "reject_once" },
         ],
+        grant: {
+          ends: "Always allow ends with this thread, or when the runner restarts.",
+          folder: "~/dev/games-site",
+        },
       },
     },
   ],

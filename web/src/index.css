@@ -468,6 +468,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The start of a path in a monospace line, before the 8 characters at its end
+   that stay (GrantFolder). It takes a whole number of characters: a part of
+   one after the dots reads as a space. */
+@utility path-start {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: calc(round(down, 100% - 8ch, 1ch) + 0.1ch);
+}
+
 /* Behind an image with no background in the full view, which is dark in both
    themes: middle greys, so dark lines and white lines both show. */
 @utility bg-checker {

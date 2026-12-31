@@ -10,6 +10,7 @@ import {
   changeFields,
   flat,
   isText,
+  join,
   nameOf,
   partsOf,
   rawField,
@@ -18,16 +19,17 @@ import {
   textOf,
   valueOf,
 } from "../shown"
-import { toolView } from "./map"
+import { bare, TITLE_KEYS } from "./details"
+import { lostParts, toolView } from "./map"
 
 import type {
   PermissionOption,
   ToolCallContent,
-  ToolCallUpdate,
 } from "@agentclientprotocol/sdk"
 import type { ApprovalOptionKind } from "@jrnxf/tiller/chat/protocol"
 
 import type { Field } from "../shown"
+import type { SaidCall } from "./map"
 
 // The keys of a raw input that repeat a part of the call that ACP names. A
 // row goes away only when its value is the same as the one that shows. Under
@@ -42,7 +44,6 @@ const PATH_KEYS = [
 ]
 const OLD_KEYS = ["old_string", "oldString", "old_text", "oldText"]
 const NEW_KEYS = ["new_string", "newString", "new_text", "newText", "content"]
-const TITLE_KEYS = ["title", "description"]
 
 /** The label of an option that the agent gave no name. */
 const kindLabels: Record<ApprovalOptionKind, string> = {
@@ -50,6 +51,43 @@ const kindLabels: Record<ApprovalOptionKind, string> = {
   allow_always: "Always allow",
   reject_once: "Deny",
   reject_always: "Always deny",
+}
+
+/** What an option does, behind a label that does not say it. */
+const kindWords: Record<ApprovalOptionKind, string> = {
+  ...kindLabels,
+  allow_once: "Allow once",
+  reject_once: "Deny once",
+}
+
+const YES = "allow|yes|approve|accept|ok|okay|proceed|confirm|grant|permit"
+const NO =
+  "deny|no|not|never|reject|refuse|decline|cancel|block|stop|don['’]?t|skip"
+const saysYes = new RegExp(`\\b(?:${YES})\\b`, "i")
+const saysNo = new RegExp(`\\b(?:${NO})\\b`, "i")
+const saysLasting =
+  /\b(?:always|forever|permanent(?:ly)?|session|project|again|all|every)\b/i
+const namesAlways = {
+  allow_always: /^(?:always (?:allow|approve)|(?:allow|approve) always)\b/i,
+  reject_always: /^(?:always (?:deny|reject)|(?:deny|reject) always)\b/i,
+}
+
+/**
+ * True when the label of an option already says its kind. The agent writes
+ * the label, and the kind says what the answer does. An allow must say so: a
+ * label such as "Close" gives no sign that it allows the call.
+ */
+function saysKind(label: string, kind: ApprovalOptionKind): boolean {
+  switch (kind) {
+    case "allow_once":
+      return (
+        saysYes.test(label) && !saysNo.test(label) && !saysLasting.test(label)
+      )
+    case "reject_once":
+      return !saysYes.test(label) || saysNo.test(label)
+    default:
+      return namesAlways[kind].test(label)
+  }
 }
 
 /** The kinds of call whose location is a file. */
@@ -68,38 +106,51 @@ const clip = (text: string) =>
 const fits = (text: string, show: typeof flat) =>
   text.length <= NAME_MAX && textOf(show(text)) === textOf(partsOf(text))
 
-/** The title with no backticks around it: an agent can write a command so. */
-function bare(title: string): string {
-  return title.length > 2 && title.startsWith("`") && title.endsWith("`")
-    ? title.slice(1, -1).trim()
-    : title
-}
-
-/** The row of a content item that is not a change to a file. */
-function contentField(one: Exclude<ToolCallContent, { type: "diff" }>): Field {
+/** The rows of a content item that is not a change to a file. */
+function contentFields(
+  one: Exclude<ToolCallContent, { type: "diff" }>,
+): Field[] {
   if (one.type === "terminal") {
-    return { label: "Terminal", value: nameOf(one.terminalId) }
+    return [{ label: "Terminal", value: nameOf(one.terminalId) }]
   }
   if (one.type === "session") {
-    return { label: "Session", value: nameOf(one.sessionId) }
+    return [{ label: "Session", value: nameOf(one.sessionId) }]
   }
   const block = one.content
   switch (block.type) {
     case "text":
-      return { label: "Details", value: valueOf(block.text) }
+      return [{ label: "Details", value: valueOf(block.text) }]
     case "resource_link":
-      return { label: "Link", value: nameOf(block.uri) }
+      return [
+        { label: "Link", value: nameOf(block.uri) },
+        ...(block.title
+          ? [{ label: "Link title", value: valueOf(block.title) }]
+          : []),
+        ...(block.description
+          ? [{ label: "Link description", value: valueOf(block.description) }]
+          : []),
+      ]
     case "resource":
       return "text" in block.resource
-        ? { label: "Details", value: valueOf(block.resource.text) }
-        : { label: "Not shown", value: nameOf(block.resource.uri) }
+        ? [
+            { label: "Address", value: nameOf(block.resource.uri) },
+            { label: "Details", value: valueOf(block.resource.text) },
+          ]
+        : [{ label: "Not shown", value: nameOf(block.resource.uri) }]
     default:
-      return { label: "Not shown", value: nameOf(block.mimeType) }
+      return [{ label: "Not shown", value: nameOf(block.mimeType) }]
   }
 }
 
+/** The title of a call in the line that says that the runner denied it. */
+export function shownTitle({ call }: SaidCall): string {
+  const title = bare((call.title ?? "").trim())
+  return textOf(short(clip(title === "" ? toolView(call).name : title)))
+}
+
 /** The question and the fields of a call, whole. */
-function textsOf(agent: string, call: ToolCallUpdate, lost: number) {
+function textsOf(agent: string, { call, lost: parts }: SaidCall) {
+  const lost = lostParts(parts)
   const title = (call.title ?? "").trim()
   const said = bare(title)
   // The place of the title shows all of it, and it has one line.
@@ -112,16 +163,37 @@ function textsOf(agent: string, call: ToolCallUpdate, lost: number) {
   const diffs = items.filter((one) => one.type === "diff")
   const changed = new Set(diffs.map((one) => one.path))
   const located = new Set((call.locations ?? []).map((one) => one.path))
-  const drop = (keys: readonly string[], shows: (value: string) => boolean) => {
-    for (const key of keys) {
-      const value = input.get(key)
-      if (isText(value) && shows(value)) input.delete(key)
-    }
+  const under = (keys: readonly string[]) => [
+    ...new Set(keys.map((key) => input.get(key)).filter(isText)),
+  ]
+  const drop = (keys: readonly string[]) => {
+    for (const key of keys) if (isText(input.get(key))) input.delete(key)
   }
-  drop(PATH_KEYS, (path) => changed.has(path) || located.has(path))
-  drop(OLD_KEYS, (text) => diffs.some((one) => one.oldText === text))
-  drop(NEW_KEYS, (text) => diffs.some((one) => one.newText === text))
-  if (whole) drop(TITLE_KEYS, (text) => text === title || text === said)
+  const [path, ...morePaths] = under(PATH_KEYS)
+  const olds = under(OLD_KEYS)
+  const news = under(NEW_KEYS)
+  if (olds.length > 0 || news.length > 0) {
+    // A change repeats one diff as a whole, or its rows stay: a path of one
+    // diff with the text of another is a change that no diff shows.
+    const repeated = diffs.some(
+      (one) =>
+        [path ?? one.path, ...morePaths].every((it) => it === one.path) &&
+        olds.every((text) => text === (one.oldText ?? "")) &&
+        news.every((text) => text === one.newText),
+    )
+    if (repeated) for (const keys of [PATH_KEYS, OLD_KEYS, NEW_KEYS]) drop(keys)
+  } else if (
+    path !== undefined &&
+    // Two keys with two paths, such as a source and a target.
+    morePaths.length === 0 &&
+    (changed.has(path) || located.has(path))
+  ) {
+    drop(PATH_KEYS)
+  }
+  for (const key of TITLE_KEYS) {
+    const value = input.get(key)
+    if (whole && (value === title || value === said)) input.delete(key)
+  }
 
   let command: string | null = null
   const given = input.get("command")
@@ -182,7 +254,7 @@ function textsOf(agent: string, call: ToolCallUpdate, lost: number) {
     ...(object || raw === undefined || raw === null
       ? []
       : [{ label: "Input", value: valueOf(raw) }]),
-    ...details.map(contentField),
+    ...details.flatMap(contentFields),
     ...diffs.flatMap(({ path, oldText, newText }, index) => {
       const mark = diffs.length === 1 ? "" : ` ${index + 1}`
       return [
@@ -209,16 +281,27 @@ function textsOf(agent: string, call: ToolCallUpdate, lost: number) {
 }
 
 /**
+ * The option of the agent behind an id of the card. The card counts the
+ * options, and no id of the agent goes on it: the redaction can make two ids
+ * the same, and a Deny would then name the Allow.
+ */
+export const offeredAs = (
+  id: string,
+  offered: readonly PermissionOption[],
+): PermissionOption | undefined =>
+  offered.find((_, index) => String(index) === id)
+
+/**
  * The approval of an ACP call, with the answers of the agent. It throws
  * `AskRefused` for a call that the card cannot show: the driver then rejects
  * the call, and a line tells the owner why.
  */
 export function approvalAsk(
   agent: string,
-  asked: { step: number | null; call: ToolCallUpdate; lost: number },
+  asked: SaidCall & { step: number | null },
   offered: readonly PermissionOption[],
 ): ApprovalAsk {
-  const { step, call, lost } = asked
+  const { step, call } = asked
   const { name, input } = toolView(call)
   const toolName = textOf(short(clip(name)))
   // Before the card: a very deep value makes each later step slow, or throws.
@@ -227,11 +310,18 @@ export function approvalAsk(
   }
   let ask: ApprovalAsk
   try {
-    const { question, fields } = textsOf(agent, call, lost)
+    const { question, fields } = textsOf(agent, asked)
     const names = offered.map(({ name, kind }) =>
       name.trim() === "" ? kindLabels[kind] : name,
     )
-    const labels = names.map((name) => short(clip(name)))
+    // The kind goes last, after the cut, so no label can hide it.
+    const labels = offered.map(({ kind }, index) => {
+      const name = clip(names[index] ?? "")
+      const label = short(name)
+      return saysKind(name.trim(), kind)
+        ? label
+        : join(label, ` · ${kindWords[kind]}`)
+    })
     // What an "always" allows is in its label, so a cut label shows whole.
     const long = names.flatMap((name, index) =>
       fits(name, short)
@@ -256,8 +346,9 @@ export function approvalAsk(
       calls: 1,
       ...(offered.length > 0
         ? {
-            options: offered.map(({ optionId, kind }, index) => ({
-              id: optionId,
+            options: offered.map(({ kind }, index) => ({
+              // `offeredAs` reads it back.
+              id: String(index),
               label: textOf(labels[index] ?? []),
               kind,
             })),
@@ -269,7 +360,7 @@ export function approvalAsk(
       `The runner denied this ${toolName} call, and the owner did not see it: the runner could not make its card.`,
     )
   }
-  // The ids and the answers of the agent stay whole, so only they can still
+  // The id of the call and the answers stay whole, so only they can still
   // take the card over the limit, where the host would cut it with no mark.
   if (eventBytes(ask) > ENTRY_MAX_BYTES - ID_BYTES) {
     throw new AskRefused(

@@ -24,13 +24,26 @@ export type AnswerState =
   | { state: "sent"; choice: string }
   | { state: "failed"; choice: string; words: string }
 
+/** The list opens an approval, but a card here can also answer it. */
+export type AnswerCommand =
+  | ListCommand
+  | {
+      type: "approval.answer"
+      approval: string
+      answer: "approve" | { option: string }
+    }
+
 /** The request that an answer is about. */
 export type Asked = {
   machine: { key: string; name: string; url: string }
   thread: string
-  /** When its state began. A later failure is another request. */
+  /**
+   * What tells two requests with the same name apart: the `seq` of an approval
+   * card, because an approval can come again with the same id and another
+   * command, and the time when a run failed.
+   */
   since: number
-  command: ListCommand
+  command: AnswerCommand
 }
 
 export type Answers = {
@@ -42,12 +55,18 @@ export type Answers = {
 
 /** The key of a request. Each answer of the same request shares it. */
 export function askedKey({ machine, thread, since, command }: Asked): string {
-  const key = `${machine.key}|${rowCommandKey(thread, command)}`
-  return command.type === "turn.retry" ? `${key}:${since}` : key
+  switch (command.type) {
+    case "approval.answer":
+      return `${machine.key}|${thread}:approval:${command.approval}:${since}`
+    case "turn.retry":
+      return `${machine.key}|${rowCommandKey(thread, command)}:${since}`
+    case "question.answer":
+      return `${machine.key}|${rowCommandKey(thread, command)}`
+  }
 }
 
 /** The name of one answer, to know the button that sent it. */
-export const choiceOf = (command: ListCommand) => JSON.stringify(command)
+export const choiceOf = (command: AnswerCommand) => JSON.stringify(command)
 
 /** The request has its answer already, so its card is about to leave. */
 const CLOSED: ReadonlySet<string> = new Set([

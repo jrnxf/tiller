@@ -56,9 +56,13 @@ export type DiffSheetProps = {
   onWords: (text: string) => void
   /** Where the field takes the focus as it opens. Null for no focus. */
   caret: () => readonly [number, number] | null
+  /** The note came here by itself, so the sheet stands and does not slide. */
+  came: () => boolean
   fieldRef: React.RefObject<HTMLTextAreaElement | null>
   /** Why the note cannot be added now. */
   blocked: string | null
+  /** What the owner must know of the file now, in the place of the quote. */
+  over: string | null
   /** Drops the pick: the ✕, or a swipe down or Escape at the buttons. */
   onClear: () => void
   onAdd: (text: string) => void
@@ -142,6 +146,9 @@ function DiffSheetContent({
   // the focus back.
   const opener = React.useRef<HTMLButtonElement>(null)
   const { open, composing } = props
+  const [stands, setStands] = React.useState(props.came)
+  // The next pick slides in.
+  if (!open && stands) setStands(false)
   const composed = React.useRef(composing)
   React.useEffect(() => {
     if (composed.current && !composing && open)
@@ -171,6 +178,7 @@ function DiffSheetContent({
       data-slot="diff-sheet"
       // The sheet is a part of the page, not a dialog that takes it over.
       initialFocus={false}
+      stands={stands}
     >
       {/* While the sheet slides out, its buttons take no tap. */}
       <DrawerBody inert={!props.open}>
@@ -201,11 +209,17 @@ function DiffSheetContent({
             {props.blocked}
           </p>
         )}
-        {pick.quote !== "" && (
-          <p className="truncate border-l-2 border-note-line pl-2 font-mono text-xs text-muted-foreground">
-            {pick.quote}
+        {props.over !== null && (
+          <p role="status" data-slot="note-over" className="text-xs">
+            {props.over}
           </p>
         )}
+        {props.over === null &&
+          (pick.quote !== "" || props.blocked === null) && (
+            <p className="min-h-lh truncate border-l-2 border-note-line pl-2 font-mono text-xs text-muted-foreground">
+              {pick.quote}
+            </p>
+          )}
         {props.composing ? (
           <form
             className="flex flex-col gap-2.5"
@@ -301,9 +315,16 @@ export function keepAboveSheet(
   top: HTMLElement,
   bottom: HTMLElement,
   sheet: HTMLElement,
+  /** False: rows that are out of the view stay there. */
+  brings: boolean,
 ) {
   const scroller = scrollParent(bottom)
   if (scroller === null) return
+  const view = scroller.getBoundingClientRect()
+  const isOut =
+    bottom.getBoundingClientRect().bottom <= view.top ||
+    top.getBoundingClientRect().top >= view.bottom
+  if (isOut && !brings) return
   const edge = window.innerHeight - sheet.offsetHeight
   const low = bottom.getBoundingClientRect().bottom
   if (low > edge - 24) {

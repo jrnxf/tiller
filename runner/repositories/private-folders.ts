@@ -1,0 +1,131 @@
+// The folders that a paired device cannot add (runner spec 5.11): the data of
+// the runner, and the folders where the usual tools keep keys and sign-ins. A
+// thread in one of them could read them with no question. The owner can still
+// trust such a folder on the socket.
+import { dirname, resolve } from "node:path"
+
+import { covers, realFolder } from "./path"
+
+/**
+ * Below the home folder, or absolute. Leave out a folder where a project can
+ * live, such as `.config/nvim` or `.local/share/chezmoi`.
+ */
+const PRIVATE = [
+  // Keys and the sign-ins of command line tools.
+  ".ssh",
+  ".gnupg",
+  ".pki",
+  ".aws",
+  ".azure",
+  ".kube",
+  ".docker",
+  ".cargo",
+  ".npm",
+  ".gem",
+  ".m2",
+  ".gradle",
+  ".terraform.d",
+  ".fly",
+  ".config/gh",
+  ".config/glab-cli",
+  ".config/git",
+  ".config/gcloud",
+  ".config/doctl",
+  ".config/containers",
+  ".config/rclone",
+  ".config/sops",
+  ".config/stripe",
+  ".config/.wrangler",
+  ".local/share/com.vercel.cli",
+  // The sockets of the key agents on Linux, one folder for each user.
+  "/run/user",
+
+  // Password tools.
+  ".password-store",
+  ".config/op",
+  ".config/1Password",
+  ".config/Bitwarden",
+  ".config/Bitwarden CLI",
+  ".config/keepassxc",
+  ".local/share/keyrings",
+  ".local/share/kwalletd",
+  ".local/share/pki",
+
+  // Agents.
+  ".claude",
+  ".codex",
+  ".gemini",
+  ".cursor",
+  ".copilot",
+  ".qwen",
+  ".kimi",
+  ".grok",
+  ".pi",
+  ".omp",
+  ".factory",
+  ".augment",
+  ".kiro",
+  ".vibe",
+  ".junie",
+  ".continue",
+  ".cline",
+  ".codeium",
+  ".rovodev",
+  ".openhands",
+  ".config/anthropic",
+  ".config/Cursor",
+  ".config/github-copilot",
+  ".config/opencode",
+  ".config/goose",
+  ".config/amp",
+  ".config/crush",
+  ".config/devin",
+  ".local/share/opencode",
+  ".local/share/goose",
+  ".local/share/amp",
+  ".local/share/crush",
+  ".local/share/devin",
+  ".local/share/kiro-cli",
+  ".local/share/amazon-q",
+
+  // Browsers and mail on Linux. A Mac keeps them in Library.
+  "Library",
+  ".mozilla",
+  ".config/mozilla",
+  ".librewolf",
+  ".thunderbird",
+  ".config/google-chrome",
+  ".config/google-chrome-beta",
+  ".config/chromium",
+  ".config/BraveSoftware",
+  ".config/microsoft-edge",
+  ".config/vivaldi",
+  ".config/opera",
+  ".var/app",
+  "snap/firefox",
+  "snap/chromium",
+  "snap/brave",
+  "snap/bitwarden",
+]
+
+/**
+ * True when the real folder `real` is a private folder, is in one or holds
+ * one. A private folder that is a link counts at its target too, and so does
+ * a link above it (`~/.config`). A folder above a target is not private: it
+ * can be a repository of dotfiles. `home` and `data`, the data folder of the
+ * runner, are real paths.
+ */
+export function isPrivate(real: string, home: string, data: string): boolean {
+  if (covers(data, real) || covers(real, data)) return true
+  return PRIVATE.some((name) => {
+    const folder = resolve(home, name)
+    if (covers(folder, real) || covers(real, folder)) return true
+    const target = realFolder(folder)
+    if (target !== null && covers(target, real)) return true
+    for (let at = dirname(folder); at !== home; at = dirname(at)) {
+      if (at === dirname(at)) return false
+      if (realFolder(at) === real) return true
+    }
+    return false
+  })
+}
