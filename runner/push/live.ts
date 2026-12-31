@@ -96,7 +96,10 @@ type LiveDeps = {
 
 export type Live = {
   state(device: string): NonNullable<PushState["live"]> | null
-  /** False when the device is gone. */
+  /**
+   * False when the device is gone. An activity that the phone lost is over, so
+   * the next check starts another one.
+   */
   subscribe(device: string, start: LiveStart): boolean
   /** The alerts of the phone are off: its activity ends too. */
   unsubscribe(device: string): void
@@ -490,9 +493,14 @@ export function startLive(deps: LiveDeps): Live {
       const row = core.live.of(device)
       return row === null ? null : { activity: row.activity }
     },
-    subscribe(device, { environment, token, topic }) {
+    subscribe(device, { environment, lost, token, topic }) {
       const address = { device, startToken: token, environment, topic }
       if (!core.live.put({ ...address, madeAt: now() })) return false
+      const row = core.live.of(device)
+      if (lost !== undefined && row?.activity === lost) {
+        core.live.end(device, lost)
+        console.log(`A phone lost its Live Activity (${whereOf(row)}).`)
+      }
       failures.delete(device)
       rows()
       plan(0)

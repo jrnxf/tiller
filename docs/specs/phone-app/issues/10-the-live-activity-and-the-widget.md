@@ -1,6 +1,6 @@
 # The Live Activity and the widget
 
-Status: the code is written, and each check that the simulator can do passes. Two checks on a real iPhone are open: a start by push from Apple, and the widget on a locked phone.
+Status: the code is written, and each check that the simulator can do passes. Three checks on a real iPhone are open: a start by push from Apple, the widget on a locked phone, and a restart of the phone while an activity shows. For the last one: restart, unlock, open the app and wait 10s. One activity must show.
 
 Wave 9. Spec: [the native phone app](../spec.md).
 

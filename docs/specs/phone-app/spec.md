@@ -145,6 +145,7 @@ phone: Approve --(approval.answer over HTTPS)--> runner
 ```
 
 - At the subscribe, the app sends its Apple token and a random 32-byte key of its own through the door. The runner keeps both beside the Web Push subscriptions.
+- iOS shows its question about alerts after the first pairing. After a new install, the Keychain still has the machines, and iOS can forget the answer. The app then asks again at its start, if a machine has its alerts on.
 - The runner encrypts with AES-256-GCM. The send id is the bound data, so a text cannot move to another send.
 - The words come from one function in `shared/notify`. Line 1 is the title of the thread. Line 2 is the kind and the place: "Approval · games on Mac". Then comes the command or the question.
 - One rule says when a request fits, for the alert and for the card on Home. It is a shell command of Claude Code or Codex, on one line, with at most 140 characters, no hidden character and only letters of a known width and direction, and nothing else to know about it. Each other request gets "Open" only, and the alert says why. iOS shows all 140 characters in the opened alert, also at the largest normal text size. At the accessibility text sizes it cuts them, so an alert has no Approve and no Deny there: the owner answers in the app. The same is true when iOS never shows previews, and for a command with a percent sign, which iOS can take out of the text.
@@ -170,6 +171,10 @@ phone: Approve --(approval.answer over HTTPS)--> runner
 - **The phone access off** ends each activity and starts none. The door closes at once, and the ends go out after it, with the normal retries. On again, one starts for the work that runs.
 - **The push key removed** ends each activity first, because no end can go out with no key. The removal waits 3s at the most, so a dead Apple does not hold it.
 - When the owner swipes the activity away, no new one starts until both counts were 0 for 5m, or the 8h passed.
+- **An activity that vanished.** A new install of the app, or a restart of the phone, can take the activity away with no word. The phone then says `lost` with its id in `PUT /v1/push/live`. The runner forgets that activity, and starts another one for the work that runs. It takes the word only for the open activity of the phone that asks.
+- **A swipe or a loss.** The phone keeps the ids of its activities and the time when it last saw each one, in a file that goes with the app. An absence is a swipe when the phone recorded one, or when it saw the activity after its last start. Else the activity is lost.
+- The phone waits 10s before it says so, because a start can be on its way. Apple gives no number for that time, so 10s is a guess. A wait that is too short costs one start more: the late activity is not the open one, so the app ends it.
+- A phone on which no activity comes says `lost` one time for each start of the phone, and not again before an activity came.
 - The exact payloads are in `shared/notify/live-push.fixture.json`. The Swift code decodes the same file.
 - **Several machines.** No hub exists, so no runner knows the counts of another. Each machine that works has its own activity. The widget asks each machine with `GET /v1/counts` and shows the sum. It names a machine that does not answer, and shows the time of the read. The answer has the form of the content state, so Swift decodes both with one type.
 - A new count goes out with priority 5. A thread that begins to need the owner goes out with priority 10, and so do the start and the end. The changes inside 15s go out as one.

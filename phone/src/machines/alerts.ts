@@ -7,6 +7,7 @@
 // A machine that is off hears it later.
 import { pushStateSchema } from "@jrnxf/tiller/chat/protocol"
 
+import { activityFate, type ActivityTrace } from "./lost-activity"
 import { createTeller } from "./tell"
 
 import type { ApplePushSubscribe } from "@jrnxf/tiller/chat/protocol"
@@ -36,6 +37,12 @@ export type PhoneLive = {
   start(): Promise<{ isOn: boolean; token: string | null }>
   /** Ends each activity that its machine does not hold open. */
   check(): Promise<void>
+  /** What this phone knows of an activity. It rejects before the first unlock. */
+  trace(runner: string, activity: string): Promise<ActivityTrace>
+  /** Nothing but a swipe explains why this activity is not here. */
+  noteSwiped(activity: string): Promise<void>
+  /** The machine heard that its activity is lost. */
+  noteLost(runner: string): Promise<void>
 }
 
 /** Why a machine with its switch on sends no alert. */
@@ -59,16 +66,26 @@ export type Alerts = {
 
 const AGAIN_MS = 30_000
 
+/**
+ * How long a start that Apple has can take to this phone. Apple gives no number,
+ * so this is a guess on the short side. Too short costs one start more: the late
+ * activity is not the open one, so the app ends it. Too long costs the new
+ * activity itself, when the owner closes the app before the time is over.
+ */
+const ON_ITS_WAY_MS = 10_000
+
 export function createAlerts({
   machines,
   phone,
   live,
   againMs = AGAIN_MS,
+  onItsWayMs = ON_ITS_WAY_MS,
 }: {
   machines: Machines
   phone: PhoneAlerts
   live: PhoneLive
   againMs?: number
+  onItsWayMs?: number
 }): Alerts {
   let state: AlertsState = { permission: null, trouble: new Map() }
   const listeners = new Set<() => void>()
@@ -121,6 +138,23 @@ export function createAlerts({
     failed: again,
   })
 
+  /** The activity of each machine that this phone lost, in this run of the app. */
+  const lost = new WeakMap<OpenMachine, string>()
+
+  /** The machine holds this activity open. Looks if this phone still has it. */
+  async function look(machine: OpenMachine, activity: string) {
+    const { runner } = machine
+    const fateOf = async () => activityFate(await live.trace(runner, activity))
+    if ((await fateOf()) === "here") return
+    await new Promise((resolve) => setTimeout(resolve, onItsWayMs))
+    const fate = await fateOf()
+    // A later restart of the phone must not make a lost one of it.
+    if (fate === "swiped") await live.noteSwiped(activity)
+    if (fate !== "lost") return
+    lost.set(machine, activity)
+    start.tell()
+  }
+
   // The switch of the alerts covers the Live Activity too.
   const start = createTeller({
     machines,
@@ -132,10 +166,22 @@ export function createAlerts({
       // Apple gives it later, and then the app checks again.
       if (token === null) return null
       const address = await phone.address()
-      return isOn(machine) ? JSON.stringify({ ...address, token }) : ""
+      if (!isOn(machine)) return ""
+      return JSON.stringify({ ...address, token, lost: lost.get(machine) })
     },
-    async heard(_machine, body) {
-      if (body === "") await live.check()
+    async heard(machine, body, answer) {
+      if (body === "") return live.check()
+      const said = pushStateSchema.safeParse(
+        answer.ok ? await answer.json().catch(() => null) : null,
+      )
+      if (!said.success) return
+      const open = said.data.live?.activity ?? null
+      const gone = lost.get(machine)
+      // A runner of before does not know the field, and still names it.
+      if (gone !== undefined && gone === open) return
+      if (gone !== undefined) await live.noteLost(machine.runner)
+      // It waits, and the switch must reach the machine in that time.
+      if (open !== null) void look(machine, open).catch(() => undefined)
     },
     failed: again,
   })
@@ -173,8 +219,21 @@ export function createAlerts({
     matchAll()
   }
 
+  let question: Promise<Permission> | undefined
+
+  /** One question for all: with two at once, iOS answers one of them too early. */
+  function request() {
+    question ??= phone.request().finally(() => (question = undefined))
+    return question
+  }
+
   function check() {
-    void read(phone.permission)
+    void read(async () => {
+      const now = await phone.permission()
+      // A new install: iOS forgot the answer of the owner, and the Keychain kept
+      // the pairing with its alerts on. No pairing comes that asks again.
+      return now === "ask" && holders().length > 0 ? request() : now
+    })
   }
   machines.subscribe(changed)
 
@@ -187,7 +246,7 @@ export function createAlerts({
     check,
     async ask() {
       const now = await phone.permission().catch(() => null)
-      if (now === "ask") await read(phone.request)
+      if (now === "ask") await read(request)
     },
   }
 }

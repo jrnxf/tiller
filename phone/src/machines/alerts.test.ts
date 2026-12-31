@@ -21,12 +21,20 @@ function phone() {
   const held = new Map<string, { token: string; key: string }>()
   /** The token that starts a Live Activity, at each machine that has it. */
   const live = new Map<string, string>()
+  /** The activity that each machine holds open. */
+  const open = new Map<string, string>()
+  /** The word of the phone that an activity is lost, as each machine got it. */
+  const lost: string[] = []
   const off = new Set<string>()
   const says = {
     permission: "on" as Permission,
     token: TOKEN,
     start: null as string | null,
     liveChecks: 0,
+    questions: 0,
+    /** A runner of before does not know the field `lost`. */
+    isOldRunner: false,
+    saidLostAt: null as number | null,
   }
   /** It does what the phone asks, and its answer does not arrive. */
   const mute = new Set<string>()
@@ -49,7 +57,12 @@ function phone() {
           if (init?.method === "DELETE") live.delete(runner)
           else {
             const body: unknown = JSON.parse(String(init?.body))
-            live.set(runner, liveStartSchema.parse(body).token)
+            const start = liveStartSchema.parse(body)
+            live.set(runner, start.token)
+            if (start.lost !== undefined) {
+              lost.push(`${runner}: ${start.lost}`)
+              if (!says.isOldRunner) open.set(runner, `${start.lost}-next`)
+            }
           }
         } else if (init?.method === "DELETE") held.delete(runner)
         else {
@@ -61,6 +74,7 @@ function phone() {
           publicKey: "key",
           subscription: null,
           apple: { ready: true, subscription: null },
+          live: { activity: open.get(runner) ?? null },
           lastPushAt: null,
         })
       },
@@ -68,13 +82,28 @@ function phone() {
     const alerts = createAlerts({
       machines,
       againMs: 1,
+      onItsWayMs: 1,
       live: {
         start: async () => ({ isOn: true, token: says.start }),
         check: async () => void says.liveChecks++,
+        // A new install: no activity is here, and the phone remembers none.
+        trace: async () => ({
+          isHere: false,
+          seenAt: null,
+          isSwiped: false,
+          saidLostAt: says.saidLostAt,
+          bootedAt: 1,
+        }),
+        noteSwiped: async () => undefined,
+        noteLost: async () => void (says.saidLostAt = 2),
       },
       phone: {
         permission: async () => says.permission,
-        request: async () => says.permission,
+        async request() {
+          says.questions++
+          await tick()
+          return (says.permission = "on")
+        },
         address: async () => ({
           token: says.token,
           environment: "sandbox",
@@ -94,7 +123,7 @@ function phone() {
       credential: `bearer-of-${runner}`,
     })
   }
-  return { held, live, off, mute, says, start, machines, alerts }
+  return { held, live, open, lost, off, mute, says, start, machines, alerts }
 }
 
 // The bug: the owner turns the alerts of a machine off while it sleeps, and it
@@ -186,6 +215,50 @@ test("the phone ends the activity of a machine that is off itself", async () => 
   const checks = says.liveChecks
   await machines.drop("laptop")
   expect(says.liveChecks).toBe(checks + 1)
+})
+
+// The bugs: I install the app again, and the Lock Screen stays empty for hours.
+// Or iOS shows no activity on this phone, and the app asks a machine for a new
+// one again and again, also one that does not know the word.
+test("a machine hears one time that its activity is lost", async () => {
+  for (const isOldRunner of [false, true]) {
+    const { lost, open, says, alerts, start } = phone()
+    says.start = "ef".repeat(64)
+    says.isOldRunner = isOldRunner
+    open.set("studio", "a")
+    alerts.check()
+    await Bun.sleep(30)
+    alerts.check()
+    await Bun.sleep(30)
+    expect(lost).toEqual(["studio: a"])
+    if (isOldRunner) continue
+    // The next one does not come either, and the app starts again.
+    expect(open.get("studio")).toBe("a-next")
+    start().alerts.check()
+    await Bun.sleep(30)
+    expect(lost).toEqual(["studio: a"])
+  }
+})
+
+// The bug: I install the app again, each Mac is still there with its alerts on,
+// and no alert and no activity comes, because nothing asks iOS again.
+test("a new install asks iOS again when a machine has its alerts on", async () => {
+  const { held, says, machines, alerts } = phone()
+  says.permission = "ask"
+  machines.setAlerts("studio", false)
+  alerts.check()
+  alerts.check()
+  await tick()
+  await tick()
+  expect([...held.keys()]).toEqual(["laptop"])
+  // With two questions at once, iOS answers one of them "ask", and the app
+  // then takes this phone off the machine.
+  expect(says.questions).toBe(1)
+  says.permission = "ask"
+  machines.setAlerts("laptop", false)
+  alerts.check()
+  await tick()
+  expect(alerts.state().permission).toBe("ask")
 })
 
 // The bug: the protocol gets a new version, and only the Swift code

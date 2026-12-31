@@ -766,6 +766,44 @@ test("a dead token to start takes the phone off", async () => {
   expect(livePushes(h)).toHaveLength(1)
 })
 
+// Bugs: I install the app again, and the Lock Screen stays empty for hours while
+// a thread works. Or one phone, or an old word, ends the activity of the other.
+test("an activity that the phone lost comes back, and no other one", async () => {
+  const h = await setup(SOON)
+  const first = await begin(h, h.phone)
+  const other = await h.pairPhone()
+  const kept = await begin(h, other, {
+    start: "56".repeat(80),
+    live: "34".repeat(80),
+  })
+  const say = (phone: Phone, token: string, lost: string) =>
+    phone.push(
+      "PUT",
+      { token, environment: "sandbox", topic: TOPIC, lost },
+      "/live",
+    )
+  const starts = () => livePushes(h).filter(({ aps }) => aps.event === "start")
+
+  // The id of another phone changes nothing.
+  await say(h.phone, START_TOKEN, kept)
+  expect(await openOf(other)).toBe(kept)
+  expect(await openOf(h.phone)).toBe(first)
+
+  await say(h.phone, START_TOKEN, first)
+  await waitFor(() => starts().length === 3, "the new start")
+  const next = starts().at(-1)
+  expect(next?.token).toBe(START_TOKEN)
+  const second = next?.aps.attributes?.activity
+  expect(second).not.toBe(first)
+
+  // The same word again, as after an answer that got lost.
+  await say(h.phone, START_TOKEN, first)
+  await Bun.sleep(100)
+  expect(starts()).toHaveLength(3)
+  expect(await openOf(h.phone)).toBe(second)
+  expect(await openOf(other)).toBe(kept)
+})
+
 // Bugs: I turn the alerts of a machine off, or remove a phone in Settings, and
 // its counts stay on the Lock Screen. Or my other phone loses its own.
 test("the end of one phone ends its activity, and no other one", async () => {

@@ -39,6 +39,7 @@ final class LiveActivities {
 
   private func follow(_ activity: MachineActivity) {
     guard followed.insert(activity.id).inserted else { return }
+    saw(activity)
     // One from an earlier run of the app can have a token that its machine did
     // not take then, and iOS can tell only of a new one.
     if activity.pushToken != nil { settle(activity) }
@@ -48,6 +49,8 @@ final class LiveActivities {
     Task {
       for await state in activity.activityStateUpdates where state == .dismissed {
         followed.remove(activity.id)
+        // One that this app ended has no record any more.
+        Traces.change { $0.seen[activity.attributes.activity]?.isSwiped = true }
         // The owner swiped it away. With no token, the runner sends no update,
         // and starts no new one for the same work.
         inBackground("tiller.live.dismissed") { await Self.sayGone(activity.attributes) }
@@ -58,13 +61,45 @@ final class LiveActivities {
 
   /// Compares each activity with its machine.
   func check() {
-    for activity in MachineActivity.activities { settle(activity) }
+    for activity in MachineActivity.activities {
+      // The phone was locked since its start when the app first saw it, say.
+      saw(activity)
+      settle(activity)
+    }
+  }
+
+  private func saw(_ activity: MachineActivity) {
+    guard activity.activityState != .dismissed else { return }
+    let about = activity.attributes
+    Traces.change {
+      $0.seen[about.activity] = .init(at: .now, isSwiped: false)
+      $0.lost[about.runner] = nil
+    }
+  }
+
+  /// What this phone knows of an activity that a machine holds open. Times are
+  /// in ms. It throws before the first unlock.
+  func trace(runner: String, activity: String) throws -> [String: Any?] {
+    let traces = try Traces.read()
+    let seen = traces.seen[activity]
+    return [
+      "isHere": MachineActivity.activities.contains {
+        $0.attributes == .init(runner: runner, activity: activity) && $0.activityState != .dismissed
+      },
+      "seenAt": seen?.at.milliseconds,
+      "isSwiped": seen?.isSwiped ?? false,
+      "saidLostAt": traces.lost[runner]?.milliseconds,
+      "bootedAt": Traces.bootedAt?.milliseconds,
+    ]
   }
 
   private func settle(_ activity: MachineActivity) {
     guard activity.activityState == .active || activity.activityState == .stale else { return }
     inBackground("tiller.live.settle") {
-      if await self.isStray(activity) { await activity.end(nil, dismissalPolicy: .immediate) }
+      guard await self.isStray(activity) else { return }
+      // This is no swipe. The machine can still hold it, when it is off now.
+      Traces.change { $0.seen[activity.attributes.activity] = nil }
+      await activity.end(nil, dismissalPolicy: .immediate)
     }
   }
 
@@ -123,6 +158,10 @@ final class LiveActivities {
     struct Live: Decodable { let activity: String? }
     let live: Live?
   }
+}
+
+extension Date {
+  fileprivate var milliseconds: Double { timeIntervalSince1970 * 1000 }
 }
 
 /// iOS stops an app in the background after some seconds. This asks for the time

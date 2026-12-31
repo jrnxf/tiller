@@ -49,6 +49,7 @@ The simulator takes no push of a Live Activity. With `bun run dev:phone --live`,
 2. Give it `start Please deploy the site`. The new counts come 5s after the push, so you can close the app first. `--alert-after 10` gives more time.
 3. To see old counts, use `--stale-after 30`. The runner says 15m. iOS marks an activity as old after 2m at the earliest.
 4. To see a machine with no work, use `--empty`.
+5. To see an activity come back, delete the app while one shows, install it, open it, and allow the alerts. The pairing is still there, and a new activity comes after 10s. For a restart of the phone, close the app, end the activity with a swipe, and set the time `at` in `Library/Application Support/live-activities.json` of the app to 0. The simulator has the start time of the Mac, so its own restart does not count.
 
 A short banner shows for each push. A Release build has none of this code. A push from Apple needs a real iPhone and a real push key.
 
@@ -92,6 +93,7 @@ bun scripts/check-live.ts
 - `targets/widget/` is the widget and the Live Activity. Its `Vault.swift`, `Door.swift`, `Counts.swift` and fonts are links too. Its colors are a copy of `src/ui/tokens.ts` in `Tone.swift`, and a unit test compares them.
 - Swift sends each request to a machine through `modules/tiller-vault/ios/Door.swift`. It keeps the rules of `shared/machine/machine-fetch.ts`.
 - The runner starts, updates and ends a Live Activity. `modules/tiller-live` gives the runner the token of each one, and ends the ones that the runner does not hold. It is Swift, because Apple starts one while the app is closed.
+- `src/machines/lost-activity.ts` says if an activity that is not here was swiped away or is lost. A swipe must never bring a new one. `modules/tiller-live/ios/Traces.swift` keeps what it needs, in a file that goes with the app. Do not move it to the Keychain: that one stays after the app is deleted.
 - Swift sends the answer of an alert (`modules/tiller-alerts`), because the JavaScript may not run then. `src/alerts/` only opens the thread and tells the cards.
 - The app reads its Apple environment from its own signature (`src/machines/phone-alerts.ts`). Never guess it: a token works in one environment only.
 - An agent wrote the text of a thread, so do not trust it. Open its links with `src/thread/links.ts` only. A web view that shows its content gets no network, no credential and no `onMessage`.

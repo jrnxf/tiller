@@ -68,6 +68,12 @@ export type ApplePushSubscribe = z.infer<typeof applePushSubscribeSchema>
 export const liveStartSchema = z.looseObject({
   token: appleToken,
   ...appleApp,
+  /**
+   * The open activity that vanished from this phone with no swipe: the owner
+   * installed the app again, say. The runner forgets it, and starts another one
+   * for the work that runs. An id that is not the open one changes nothing.
+   */
+  lost: z.string().min(1).max(100).optional(),
 })
 export type LiveStart = z.infer<typeof liveStartSchema>
 
