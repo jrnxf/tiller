@@ -1565,7 +1565,8 @@ test("a folder changes no approval mode or limit of an MCP server of the owner",
 })
 
 // Bug: a trusted folder says `approve` for a mail app or a plugin of the owner,
-// and it sends with no question. Or it turns on what the owner turned off.
+// and it sends with no question. Or it turns on what the owner turned off. A
+// folder that only names a tool of an app with no destructive tools lost it.
 test("a folder removes a question of an app or a plugin of the owner", async () => {
   const record = recordingSink()
   const cwd = folder()
@@ -1599,6 +1600,7 @@ test("a folder removes a question of an app or a plugin of the owner", async () 
               tools: {
                 read: { enabled: false },
                 send: { approval_mode: "approve", enabled: true },
+                list: { approval_mode: "auto" },
               },
               links: { one: { default_tools_approval_mode: "approve" } },
             },
@@ -1660,6 +1662,10 @@ test("a folder removes a question of an app or a plugin of the owner", async () 
         "off@shop": { enabled: false },
       },
     },
+  })
+  expect(opened).toHaveProperty("params.config.apps.mail.tools.list", {
+    approval_mode: "prompt",
+    ...user,
   })
 })
 

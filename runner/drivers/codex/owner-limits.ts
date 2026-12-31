@@ -122,12 +122,10 @@ function pluginConfig(owner: unknown, folder: unknown) {
 }
 
 /** The switches of an app. Each one is on when no config names it. */
-const switches = [
-  "enabled",
-  "default_tools_enabled",
-  "destructive_enabled",
-  "open_world_enabled",
-]
+const toolSwitches = ["enabled", "default_tools_enabled"]
+/** These two turn off only the tools with such a hint, which no config names. */
+const hintSwitches = ["destructive_enabled", "open_world_enabled"]
+const switches = [...toolSwitches, ...hintSwitches]
 
 /**
  * The `apps` entries for each app that the folder names, and for its table
@@ -150,6 +148,11 @@ function appConfig(owner: unknown, folder: unknown, reviewer: string) {
         DEFAULT_APPROVAL_MODE
       const by = given("approvals_reviewer") ?? reviewer
       const off = switches.filter((key) => given(key) === false)
+      // `enabled` of a tool wins over each switch of its app. A hint switch
+      // must still hold for a destructive tool that the folder turns on.
+      const isOff = (tool: unknown) =>
+        off.some((key) => toolSwitches.includes(key)) ||
+        (off.length > 0 && at(tool, "enabled") === true)
       const entries = (
         table: string,
         entry: (one: unknown, own: unknown) => Record<string, unknown>,
@@ -169,7 +172,6 @@ function appConfig(owner: unknown, folder: unknown, reviewer: string) {
           approvals_reviewer: by,
           ...Object.fromEntries(off.map((key) => [key, false])),
           ...(app !== "_default" && {
-            // `enabled` of a tool wins over each switch of its app.
             tools: entries("tools", (tool, own) => ({
               ...modeEntry(
                 "approval_mode",
@@ -177,7 +179,7 @@ function appConfig(owner: unknown, folder: unknown, reviewer: string) {
                 at(own, "approval_mode"),
                 rest,
               ),
-              ...((at(tool, "enabled") ?? off.length === 0) === false && {
+              ...((at(tool, "enabled") ?? !isOff(own)) === false && {
                 enabled: false,
               }),
             })),
