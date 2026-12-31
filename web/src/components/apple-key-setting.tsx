@@ -247,7 +247,7 @@ const RELAY_TERMS: readonly { term: string; text: string }[] = [
   },
   {
     term: "It keeps",
-    text: "The push tokens and the number of alerts today. It deletes them when you turn it off, or after 90 days with no use. It keeps no alert and no list of IP addresses.",
+    text: "The push tokens, and about how many alerts it sent today. It deletes them when you turn it off, or after 90 days with no use. It keeps no alert and no list of IP addresses.",
   },
   {
     term: "Who runs it",

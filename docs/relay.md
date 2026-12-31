@@ -51,7 +51,7 @@ Do these steps in `relay/`. Each secret comes from a file, so no value is on the
 4. Give the Worker its address in the Cloudflare dashboard: a custom domain, on **Settings**, **Domains & Routes**.
 5. Read `https://<address>/health`. It must say `"alerts": true`.
 6. Let new machines in: `echo on | bunx wrangler secret put NEW_MACHINES`.
-7. Put the address in the code of the runner. Until then the switch does not show in Settings.
+7. Put the address in `RELAY_URL` of `runner/push/relay.ts`, and release the app. Until then the switch does not show in Settings, and a runner makes no request to a relay.
 8. Connect the repository with Cloudflare Workers Builds, so that `main` deploys. The root directory is `relay`, and the deploy command is `bunx wrangler deploy`.
 9. Set a budget alarm in the Cloudflare dashboard, at 5 times the cost of a normal day.
 
@@ -89,3 +89,4 @@ No machine and no phone has to do anything.
 1. In `relay/test-deploy/`, run `bunx wrangler deploy -c wrangler.apple.jsonc`. It prints the address of the fake Apple.
 2. Run `bunx wrangler deploy --var FAKE_APPLE:<that address>`.
 3. Set the secrets as above, with a throwaway key: `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out key.p8`.
+4. For a trial with a runner, start a test runner with `TILLER_RUNNER_RELAY=<address of the test relay>`. Only a runner with a scripted agent reads it.
