@@ -208,7 +208,7 @@ test("a phone that Apple does not know, and a machine that turned the relay off,
   expect((await machine.send(machine.claimCall, again)).status).toBe(409)
 })
 
-test("the relay takes no new machine with the switch off, and no blocked one", async () => {
+test("each switch of the relay works", async () => {
   const closed = await setup({ NEW_MACHINES: "" })
   const late = await machineAt(closed.relay.url)
   expect((await late.claim()).body).toMatchObject({ code: "closed" })
@@ -216,4 +216,9 @@ test("the relay takes no new machine with the switch off, and no blocked one", a
   const { relay } = await setup({ BLOCKED: `other ${late.address}` })
   const blocked = await machineAt(relay.url, late.keys)
   expect((await blocked.claim()).body).toMatchObject({ code: "blocked" })
+
+  const strict = await setup({ PUSHES_A_DAY: "0" })
+  const busy = await machineAt(strict.relay.url)
+  await busy.claim()
+  expect((await busy.push()).body).toMatchObject({ code: "day" })
 })
