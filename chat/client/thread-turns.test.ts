@@ -1665,6 +1665,25 @@ describe("threadTurns", () => {
       "idle",
     )
     expect(stop.status).toMatchObject({ kind: "stopped" })
+
+    // Bug: a turn that failed before the owner stopped it said "You stopped
+    // this turn." and did not show its error.
+    const first = state(
+      play([
+        { turn: "a", at: 0, body: message("Fix it") },
+        { turn: "a", at: 1 * s, body: { type: "run.cancel", from: "running" } },
+        {
+          turn: "a",
+          at: 1 * s,
+          body: failed({ errors: ["Usage limit reached."], failedFirst: true }),
+        },
+      ]),
+      "failed",
+    )
+    const ended = threadTurns({ log: first, now: 9 * s, clock })
+    expect(ended[0]?.failed?.text).toBe("Usage limit reached.")
+    expect(ended[0]?.lines).toEqual([])
+    expect(threadStatus(first, ended)).toMatchObject({ kind: "failed" })
   })
 })
 

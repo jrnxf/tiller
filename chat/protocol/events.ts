@@ -216,7 +216,7 @@ export type ResultEvent = {
   /**
    * The turn failed while a card of a sub-agent still waited, so it ended only
    * after the owner answered the card or stopped the turn. The failure came
-   * first: a deny does not explain this end.
+   * first: neither a stop nor a deny explains this end.
    */
   failedFirst?: true
   /**

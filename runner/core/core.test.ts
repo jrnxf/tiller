@@ -3137,6 +3137,32 @@ describe("the failed state", () => {
     expect(runner.threads()[0]?.lastCardAnswer).toBeNull()
   })
 
+  // Bug: the same failure, and the owner pressed the Stop button.
+  test("a stop hides a failure that came first", async () => {
+    const h = harness()
+    h.make = ({ sink }) => {
+      const result: ResultEvent = { ...failedResult, failedFirst: true }
+      const made = makeFakeDriver({
+        sink: { ...sink, ended: (turn) => sink.ended(turn, { result }) },
+        script: holdTurn,
+      })
+      h.drivers.push(made)
+      return made
+    }
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    await driver(h).held()
+    const { turn } = await entryOf(h, (e) => e.event.type === "run.start")
+    await runner.command({
+      id: crypto.randomUUID(),
+      thread: h.thread,
+      type: "turn.cancel",
+      turn,
+    } as Command)
+    await stateIs(h, "failed")
+    expect(runner.threads()[0]?.lastResult?.cancelled).toBeUndefined()
+  })
+
   test("a cut turn that waits stays idle", async () => {
     const h = harness()
     h.resumeCutTurn = false

@@ -1242,6 +1242,7 @@ test("the end of a stop on a card names no owner", async () => {
 // main agent. In the second case a command stays open, and Codex exits before
 // it ends the command.
 test.each([
+  ["no card", [turnStarted("t1")], null, [decided(51, "cancel")]],
   ["a sub-agent", [turnStarted("t1")], "touch /later", [decided(51, "cancel")]],
   [
     "the main agent",
@@ -1271,7 +1272,8 @@ test.each([
     )
     await driver.start("turn-1", draft("d1", "Give it to an agent."))
     await record.card("touch /later")
-    ;(await record.card(text)).answer({ option: "cancel" })
+    if (text === null) await driver.stop("turn-1")
+    else (await record.card(text)).answer({ option: "cancel" })
     const { result, stoppedByAnswer } = await record.ended("turn-1")
     expect(stoppedByAnswer).toBeUndefined()
     expect(result.errors).toEqual(["Usage limit reached."])

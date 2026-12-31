@@ -1936,7 +1936,9 @@ export function threadTurns(
       const from = noticeFromOf(event)
       return from === null ? [] : [{ from, text: event.text, at }]
     })
-    const stopped = stoppedLine(entries, log.entries, notices)
+    const stopped = turnEnd.cancelled
+      ? stoppedLine(entries, log.entries, notices)
+      : null
     // The stored text of each step, so a text finds it in one lookup.
     const stepEnds = new Map<number, ThreadEntry>()
     for (const entry of entries) {
