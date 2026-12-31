@@ -174,13 +174,71 @@ test("a Codex session answer hides what it allows", () => {
       command: "git push",
       additionalPermissions: { network: { enabled: true } },
     },
-    { networkApprovalContext: { host: "a".repeat(300), protocol: "https" } },
+    {
+      itemId: `network#local#https#${"a".repeat(300)}#443#1`,
+      networkApprovalContext: { host: "a".repeat(300), protocol: "https" },
+    },
   ]) {
     expect(session(method, params)).toBeUndefined()
   }
   const file = "item/fileChange/requestApproval"
   expect(session(file, {})).toBeUndefined()
   expect(session(file, { grantRoot: "/repo/out" })).toBeUndefined()
+})
+
+// Bug: "Always allow" for `http://example.com` kept the name of the host only,
+// so `http://example.com:8080` and `https://example.com` ran with no card.
+test("a lasting answer for a site allows its other ports and protocols", () => {
+  const ask = (itemId: string, protocol: string) => {
+    const asked = approvalAsk(
+      method,
+      {
+        turnId: "t1",
+        itemId,
+        environmentId: "local",
+        networkApprovalContext: { host: "example.com", protocol },
+      },
+      lookup,
+      null,
+    )
+    if (asked === null || !("ask" in asked)) throw new Error("No card.")
+    return asked
+  }
+
+  // The ids of Codex CLI 0.172.0. The last part is new for each request.
+  const http = ask("network#local#http#example.com#80#a", "http")
+  expect(http.ask).toMatchObject({
+    question: "Codex wants network access to example.com port 80 (http)",
+    options: expect.arrayContaining([
+      {
+        id: "acceptForSession",
+        kind: "allow_always",
+        label:
+          "Allow network access to `example.com` port 80 (http) for the rest of the session",
+      },
+    ]),
+  })
+  expect(ask("network#local#http#example.com#80#b", "http").keys).toEqual(
+    http.keys,
+  )
+  const others = [
+    ask("network#local#http#example.com#8080#c", "http"),
+    ask("network#local#https#example.com#80#d", "https"),
+    ask("network#local#socks5-tcp#example.com#80#e", "socks5Tcp"),
+  ]
+  const keys = [http, ...others].flatMap((one) => one.keys)
+  expect(new Set(keys).size).toBe(4)
+
+  // With no sure port, the card has no lasting answer.
+  for (const id of [
+    "c1",
+    "network#local#http#example.com#80",
+    "network#local#https#example.com#80#f",
+    "network#local#http#example.org#80#g",
+    "network#remote#http#example.com#80#h",
+  ]) {
+    expect(ask(id, "http").keys).toEqual([])
+  }
 })
 
 // Bug: a command that asked for more permissions got a card with the command

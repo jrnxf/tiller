@@ -310,6 +310,38 @@ function commandSession(command: string | null, more: unknown) {
   return name === null ? null : [grantLabel(name)]
 }
 
+/** The protocols of a network approval, by their names in its item id. */
+const protocols: Partial<Record<string, string>> = {
+  http: "http",
+  https: "https",
+  "socks5-tcp": "socks5Tcp",
+  "socks5-udp": "socks5Udp",
+}
+
+/**
+ * The port and the key of a network approval. The request names the port only
+ * in its item id, `network#local#http#example.com#80#<id>` (measured on Codex
+ * CLI 0.172.0). Codex asks again for each other environment, protocol and
+ * port. Null when the id does not fit the rest of the request.
+ */
+function networkPlace(
+  itemId: string,
+  environmentId: string | null,
+  context: { host: string; protocol: string },
+) {
+  const found = /^network#([^#]+)#([^#]+)#([^#]+)#(\d{1,5})#[^#]+$/.exec(itemId)
+  const [, environment, name = "", host, port] = found ?? []
+  const same =
+    host === context.host &&
+    protocols[name] === context.protocol &&
+    (environmentId === null || environment === environmentId)
+  if (!same || port === undefined) return null
+  return {
+    port,
+    key: `host:${JSON.stringify([environment, name, host, port])}`,
+  }
+}
+
 /** The command that a command approval asks for, or null. */
 export function askedCommand(params: unknown): string | null {
   const one = commandApproval.safeParse(params)
@@ -420,6 +452,18 @@ export function approvalAsk(
       return { turnId, declined: unknownKindLine(kind) }
     }
     const host = networkApprovalContext?.host ?? null
+    const place = networkApprovalContext
+      ? networkPlace(itemId, environmentId, networkApprovalContext)
+      : null
+    // The words after the host: "port 80 (http)".
+    const by = networkApprovalContext
+      ? join(
+          place === null ? " " : ` port ${place.port} `,
+          "(",
+          short(networkApprovalContext.protocol),
+          ")",
+        )
+      : []
     const input: JsonObject = {
       ...(command === null ? {} : { command }),
       ...(cwd ? { cwd } : {}),
@@ -432,11 +476,13 @@ export function approvalAsk(
       ? null
       : host === null
         ? commandSession(command, more)
-        : namesWhole(
-            "Allow network access to `",
-            host,
-            "` for the rest of the session",
-          )
+        : place === null
+          ? null
+          : namesWhole(
+              "Allow network access to `",
+              host,
+              `\`${textOf(by)} for the rest of the session`,
+            )
     const grant =
       host === null && lasting !== null && own !== null && cwd === own
         ? { ends: GRANT_ENDS }
@@ -447,7 +493,7 @@ export function approvalAsk(
         command !== null
           ? join(who, " wants to run ", short(command))
           : host !== null
-            ? join(who, " wants network access to ", short(host))
+            ? join(who, " wants network access to ", short(host), by)
             : join(who, " wants to run a command."),
       effect: lines([
         // A grant is only for the folder of the thread, so it needs no line.
@@ -456,9 +502,7 @@ export function approvalAsk(
         ...extra.map(({ label, value }) => join(`${label}: `, value)),
         command === null ? null : line(`$ ${command}`),
         networkApprovalContext
-          ? flat(
-              `Network access to ${networkApprovalContext.host} (${networkApprovalContext.protocol})`,
-            )
+          ? join("Network access to ", flat(networkApprovalContext.host), by)
           : null,
       ]),
       fields:
@@ -482,12 +526,12 @@ export function approvalAsk(
       keys:
         session === null
           ? []
-          : host === null
+          : place === null
             ? [
                 COMMAND_KEY +
                   JSON.stringify([kind, one.data.command, cwd, environmentId]),
               ]
-            : [`host:${host}`],
+            : [place.key],
     }
   }
   if (method === "item/fileChange/requestApproval") {
