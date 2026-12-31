@@ -127,14 +127,12 @@ export async function makeCertificate(folder: string) {
 /**
  * The HTTPS front of the door. `to` gives the port of the door. Each request
  * waits for `answers`. `port` is the port of the front: 0 takes a free one.
- * `name` takes the place of the name of the machine.
  */
 function startFront(
   tls: { cert: Bun.BunFile; key: Bun.BunFile },
   to: () => number,
   answers: () => Promise<void>,
   port = 0,
-  name?: string,
 ) {
   return Bun.serve({
     hostname: "127.0.0.1",
@@ -149,9 +147,8 @@ function startFront(
       const headers = new Headers(request.headers)
       headers.set("host", `localhost:${server.port}`)
       await answers()
-      const isNamed = name !== undefined && url.pathname === "/v1/info"
       try {
-        const answer = await fetch(
+        return await fetch(
           `http://127.0.0.1:${to()}${url.pathname}${url.search}`,
           {
             method: request.method,
@@ -159,13 +156,10 @@ function startFront(
             body: request.body,
             redirect: "manual",
             // The bytes go on as the door sent them, with their encoding.
-            decompress: isNamed,
+            decompress: false,
             signal: request.signal,
           },
         )
-        if (!isNamed || !answer.ok) return answer
-        const info = (await answer.json()) as object
-        return Response.json({ ...info, name })
       } catch {
         // No door is there while the runner restarts.
         return new Response(null, { status: 502 })
@@ -228,7 +222,7 @@ async function writeSetup(folder: string, script: DoorScript, until: string) {
  * Starts the runner from source, below a parent that ends it when this
  * process is gone (./keeper.ts).
  */
-function startRunner(folder: string, below: readonly string[]) {
+function startRunner(folder: string, below: readonly string[], name?: string) {
   return Bun.spawn(
     [...below, process.execPath, join(import.meta.dir, "keeper.ts"), folder],
     {
@@ -242,6 +236,7 @@ function startRunner(folder: string, below: readonly string[]) {
         GH_TOKEN: undefined,
         GITHUB_TOKEN: undefined,
         SHELL: "",
+        TILLER_RUNNER_NAME: name,
         TILLER_RUNNER_DATA: join(folder, "data"),
         TILLER_RUNNER_LOGS: join(folder, "logs"),
         TILLER_RUNNER_FAKE_SCRIPT: join(folder, "script.json"),
@@ -300,7 +295,7 @@ async function readLog(response: Response): Promise<LoggedEvent[]> {
 
 /**
  * `below`: a command that starts the runner as its child, as `strace` does.
- * `name`: what the door says in place of the name of this computer.
+ * `name`: the name of the runner, in place of the name of this computer.
  */
 export async function startDoorRunner(
   script: DoorScript,
@@ -333,7 +328,6 @@ export async function startDoorRunner(
         () => port,
         () => answers,
         at,
-        name,
       )
     let front = open()
     cleanups.push(() => front.stop(true))
@@ -341,7 +335,7 @@ export async function startDoorRunner(
 
     const released = join(folder, "released")
     await writeSetup(folder, script, released)
-    let child = startRunner(folder, below)
+    let child = startRunner(folder, below, name)
     const stopRunner = async (word = "stop") => {
       if (child.exitCode === null) {
         try {
@@ -429,7 +423,7 @@ export async function startDoorRunner(
         if (code !== (crash ? 137 : 0))
           throw new Error(`The runner stopped with ${code}.`)
         await away?.()
-        child = startRunner(folder, below)
+        child = startRunner(folder, below, name)
         await serves(child)
         const { state } = (await request("GET", "/v1/door")) as {
           state: string
