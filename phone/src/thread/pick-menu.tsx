@@ -11,6 +11,8 @@ type Choice = {
   label: string
   line?: string | null
   isOn: boolean
+  /** Its line says why it cannot be picked. */
+  isOff?: boolean
 }
 
 export type PickGroup = {
@@ -57,6 +59,7 @@ export function PickMenu({
         title: choice.label,
         ...(choice.line ? { subtitle: choice.line } : {}),
         state: choice.isOn ? "on" : "off",
+        ...(choice.isOff === true ? { attributes: { disabled: true } } : {}),
       }))
       if (name !== undefined) {
         return [
