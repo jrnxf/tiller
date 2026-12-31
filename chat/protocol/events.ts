@@ -521,6 +521,19 @@ export type ApprovalUpdateEvent = {
 }
 
 /**
+ * The runner denied a permission request of the agent by itself, and the
+ * owner saw no card: an ACP agent sent only a title. The runner writes one
+ * for each title in a turn, however often the agent asks.
+ */
+export type ApprovalRefusedEvent = {
+  type: "approval.refused"
+  /** What the agent called the request, on one line. */
+  title: string
+  /** Why, as "The agent sent no details". */
+  reason: string
+}
+
+/**
  * One choice of a question. The shape of an option of the Agent SDK's
  * AskUserQuestion input. `preview` is content to show when the owner looks
  * at the option, such as a code snippet.
@@ -668,6 +681,7 @@ export type StoredEventBody =
   | ApprovalRequestEvent
   | ApprovalEvent
   | ApprovalUpdateEvent
+  | ApprovalRefusedEvent
   | QuestionEvent
   | QuestionUpdateEvent
   | StepUsageEvent
