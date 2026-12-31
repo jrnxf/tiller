@@ -838,7 +838,7 @@ function FileRow({
   return (
     <li
       title={open ? `${file.path} · not committed` : file.path}
-      className="group/file relative -mx-1.5 flex h-7 items-center gap-1.5 rounded-md px-1.5 hover:bg-sidebar-accent/60"
+      className="group/file relative -mx-1.5 flex h-7 items-center gap-1.5 rounded-md px-1.5 hover:bg-sidebar-accent/60 pointer-coarse:h-11"
     >
       {/* Under the two buttons of the row, so no button holds a button. */}
       <button
@@ -1184,7 +1184,10 @@ function PendingChanges({
         </div>
       ) : (
         [0, 1, 2].map((row) => (
-          <div key={row} className="flex h-7 items-center gap-1.5">
+          <div
+            key={row}
+            className="flex h-7 items-center gap-1.5 pointer-coarse:h-11"
+          >
             <Skeleton className="h-3 w-24" />
             <Skeleton className="h-3 w-14" />
             <Skeleton className="ml-auto h-3 w-10" />
