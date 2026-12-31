@@ -35,6 +35,11 @@ export type NotePopoverProps = {
   /** Why the note cannot be added now. It stands in the place of the copy. */
   blocked?: string | null
   /**
+   * What the owner must know of the target now. It takes the place of the
+   * copy, so the field does not move under the words.
+   */
+  over?: string | null
+  /**
    * The selection that the field opens with. Null for a field that comes by
    * itself: it takes no focus. With no prop, the words go on at their end.
    */
@@ -73,6 +78,7 @@ export function NotePopover({
   text: given = "",
   onText,
   blocked = null,
+  over = null,
   caret,
   positionMethod,
   within,
@@ -157,7 +163,12 @@ export function NotePopover({
                 {blocked}
               </p>
             )}
-            {line !== "" && (
+            {over !== null && (
+              <p role="status" data-slot="note-over" className="text-xs">
+                {over}
+              </p>
+            )}
+            {over === null && line !== "" && (
               <p
                 data-slot="note-popover-copy"
                 className="truncate border-l-2 border-note-line pl-2 text-xs text-muted-foreground"

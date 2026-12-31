@@ -3,7 +3,13 @@
 import { ChevronDownIcon, CodeXmlIcon } from "lucide-react"
 import * as React from "react"
 
-import { CutNote, FileFailure, FileNote, ShowDiff } from "./file-states"
+import {
+  CutNote,
+  FileFailure,
+  FileNote,
+  overWord,
+  ShowDiff,
+} from "./file-states"
 import { Fading, FileFacts, HEAD, ICON_BUTTON, QUOTED_MEANS } from "./parts"
 import { PathRow } from "./phone"
 import { LineBars } from "./skeleton"
@@ -37,6 +43,13 @@ export type FileBoxProps = {
   /** The header has room for both paths of a renamed file. */
   bothPaths: boolean
   read: FileRead
+  /**
+   * Why the rows are old ones: the file has no such rows now, and they stay
+   * for the open field. Null for the rows of now.
+   */
+  over: FileContent | null
+  /** The file can be past the end of the list, so its change is not known. */
+  unlisted: boolean
   open: boolean
   /** The file starts folded, so its closed box offers the diff. */
   offers: boolean
@@ -137,6 +150,8 @@ export const FileBox = React.memo(function FileBox({
   alone,
   bothPaths,
   read,
+  over,
+  unlisted,
   open,
   offers,
   updated,
@@ -170,6 +185,7 @@ export const FileBox = React.memo(function FileBox({
   }, [path, onBox])
 
   const content = React.useMemo(() => fileContent(file, read), [file, read])
+  const counted = over === null ? countsOf(content) : undefined
   // A file with no rows has nothing to offer: it folds as each other file.
   const offer = offers && !open && hasRows(content)
   const shown = open || offer
@@ -245,7 +261,7 @@ export const FileBox = React.memo(function FileBox({
       className="relative"
     >
       {alone ? (
-        <PathRow file={file} counted={countsOf(content)} />
+        <PathRow file={file} counted={counted} />
       ) : (
         <div className={HEAD}>
           <button
@@ -266,7 +282,7 @@ export const FileBox = React.memo(function FileBox({
             {from !== undefined && bothPaths && <OldPath from={from} />}
             <FilePath file={file} />
           </h2>
-          <FileFacts file={file} counted={countsOf(content)} />
+          <FileFacts file={file} counted={counted} />
           <Fading on={updated}>
             <span className="meta-size text-muted-foreground">Updated</span>
           </Fading>
@@ -285,7 +301,7 @@ export const FileBox = React.memo(function FileBox({
             <ViewedControl
               name={name}
               viewed={viewed}
-              disabled={!viewed && !takesMark(path, read)}
+              disabled={!viewed && (over !== null || !takesMark(path, read))}
               onMark={(on, pointer) => onMark(path, on, pressOf(pointer))}
             />
           </span>
@@ -335,6 +351,7 @@ export const FileBox = React.memo(function FileBox({
                 place={place}
                 onNoted={onNoted}
                 held={held}
+                over={overWord(over, unlisted)}
                 // A folded file opens first: the fold holds its header.
                 target={open ? target : null}
                 onTarget={onTarget}
@@ -358,6 +375,7 @@ type FileNotes = {
   place: DiffPlace | null
   onNoted: (send: boolean) => void
   held: OpenNotes
+  over: string | null
   target: DiffAnchor | null
   onTarget: (row: HTMLElement | null) => void
   onSheet: () => void
@@ -459,6 +477,7 @@ function FileRows({
             place={notes.place}
             afterAdd={notes.onNoted}
             held={notes.held}
+            over={notes.over}
             target={notes.target}
             onTarget={notes.onTarget}
             onSheet={notes.onSheet}

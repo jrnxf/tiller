@@ -16,11 +16,11 @@ import { type FileRead, fileContent, nearestFile } from "@/api/review"
 import { movedRows } from "@/components/notes/diff-anchor"
 import { nearestRow } from "@/components/notes/diff-move"
 import { layOutNear, lineBelow, lineTop } from "@/components/notes/diff-place"
+import { type OpenNote, pathOfNote } from "@/components/notes/open-note"
 
 import type { ChangedFile, DiffLine } from "@jrnxf/tiller/chat/client"
 
 import type { Shown } from "./keep-line"
-import type { OpenNote } from "@/components/notes/open-note"
 
 /** A box is at a part of a px, and the scroll is not. */
 const SAME_PX = 2
@@ -340,11 +340,7 @@ export function useReviewScroll({
       // view follows it with no note too.
       const note = noted()
       const goes =
-        note?.file === path
-          ? pathNow(note.on.file)
-          : sticks
-            ? path
-            : pathNow(path)
+        note?.file === path ? noteNow(note) : sticks ? path : pathNow(path)
       const follows =
         goes !== path && after.order.some((one) => one.path === goes)
       const goesSpot = follows ? spotIn(goes, line) : null
@@ -406,6 +402,13 @@ export function useReviewScroll({
           : wentTo(file, to.to, from)
       }
 
+      function noteNow(note: OpenNote) {
+        const now = after.order.map((one) => one.path)
+        return (
+          pathOfNote(note, pathNow, (one) => now.includes(one)) ?? note.file
+        )
+      }
+
       /**
        * Gives how far the line of the open note went, also to another file.
        * Null when the line is not in the view, or is gone.
@@ -424,10 +427,7 @@ export function useReviewScroll({
         const end = scroller.getBoundingClientRect().bottom
         if (row === undefined || from === null || from < edge || from >= end)
           return null
-        const goes = pathNow(note.on.file)
-        const file = after.order.some((one) => one.path === goes)
-          ? goes
-          : note.file
+        const file = noteNow(note)
         const now = linesOf(after, file, after.reads.get(file))
         // The field finds its lines in the same way, so both go to one copy.
         const to = now === lines ? row : movedRows(note.lines, range, now)?.[1]
