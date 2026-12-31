@@ -761,6 +761,9 @@ function foldAt(fold: TurnFold, now: number): TurnFold {
     : { ...fold, limit: null }
 }
 
+/** The line of a turn that the owner stopped. A row of a list says it too. */
+export const STOPPED_TURN = "You stopped this turn."
+
 /**
  * "You stopped this turn." after a `run.cancel`. Its `cause` decides
  * (protocol spec 5.19): `stop` shows the line, and `send_now` shows none,
@@ -798,7 +801,7 @@ function stoppedLine(
       at: cancel.at,
     }
   }
-  return { kind: "stopped", text: "You stopped this turn.", at: cancel.at }
+  return { kind: "stopped", text: STOPPED_TURN, at: cancel.at }
 }
 
 /** The lines of a refusal of the model proxy and of a failed restart. */
@@ -2102,6 +2105,8 @@ export type ThreadStatus =
   /** The session waits for the owner, and the log holds no open card. */
   | { kind: "waiting" }
   | { kind: "done" }
+  /** The owner stopped the last turn. */
+  | { kind: "stopped" }
   | { kind: "failed" }
 
 /** The tool of a question to the owner. */
@@ -2120,10 +2125,12 @@ function cardStatus(card: OpenCard): ThreadStatus {
  * time, because the summary names no turn. `openCard` is the card that the
  * list knows for the thread. Null for a thread that waits on a card that the
  * list does not know: the word is "Approval" or "Question", but not which.
+ * `stopped`: the owner stopped the last turn (`wasStopped`).
  */
 export function summaryStatus(
   state: SessionState,
   openCard: OpenCard | null,
+  stopped: boolean,
 ): ThreadStatus | null {
   if (openCard !== null) return cardStatus(openCard)
   switch (state) {
@@ -2134,6 +2141,7 @@ export function summaryStatus(
     case "failed":
       return { kind: "failed" }
     case "idle":
+      return { kind: stopped ? "stopped" : "done" }
     case "ended":
       return { kind: "done" }
   }
@@ -2142,8 +2150,9 @@ export function summaryStatus(
 /**
  * The state pill: "Approval" or "Question" while a card waits, "Waiting"
  * while the session state is `waiting` with no open card in the log (as the
- * thin row says "Waiting"), "Working" while it is `running`, else "Done" or
- * "Failed". The live state decides, not the entries: the state can say
+ * thin row says "Waiting"), "Working" while it is `running`, else "Done",
+ * "Stopped" or "Failed". The live state decides, not the entries: the state
+ * can say
  * `running` before the entry of the turn comes, or after its `result`.
  * With no state yet, a turn with no end gives "Working".
  */
@@ -2173,5 +2182,6 @@ export function threadStatus(
   if (last?.failed != null || (last?.cut?.action === "retry" && !limited)) {
     return { kind: "failed" }
   }
-  return { kind: "done" }
+  const stopped = last?.lines.some((line) => line.kind === "stopped") === true
+  return { kind: stopped && state !== "ended" ? "stopped" : "done" }
 }

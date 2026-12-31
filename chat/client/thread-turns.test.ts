@@ -1545,11 +1545,11 @@ describe("threadStatus", () => {
     // The top bar of the skeleton says the same word from the summary, so
     // no pill moves when the log loads. A wait with no known card claims no
     // word: it may be a card the list has not seen.
-    expect(summaryStatus("running", null)).toEqual(status("running"))
-    expect(summaryStatus("idle", null)).toEqual(status("idle"))
-    expect(summaryStatus("failed", null)).toEqual(status("failed"))
-    expect(summaryStatus("ended", null)).toEqual(status("ended"))
-    expect(summaryStatus("waiting", null)).toBeNull()
+    expect(summaryStatus("running", null, false)).toEqual(status("running"))
+    expect(summaryStatus("idle", null, false)).toEqual(status("idle"))
+    expect(summaryStatus("failed", null, false)).toEqual(status("failed"))
+    expect(summaryStatus("ended", null, false)).toEqual(status("ended"))
+    expect(summaryStatus("waiting", null, false)).toBeNull()
   })
 })
 
