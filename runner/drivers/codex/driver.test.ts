@@ -1392,6 +1392,67 @@ test("a stop leaves a Codex sub-agent at work", async () => {
   expect(openTurnsOf(dir)).toEqual(["a0"])
 })
 
+// Bug: the last command ends while the stop waits for a sub-agent, and the
+// server that it started in a session of its own runs on.
+test("a server outlives a stop that waited for a sub-agent", async () => {
+  const running: boolean[] = []
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const onAgent = (method: string, status: string) =>
+    note(method, { threadId: "agent", turn: turnOf("a1", status) })
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      {
+        ...startTurn("t1", [
+          turnStarted("t1"),
+          item("started", "t1", {
+            type: "subAgentActivity",
+            id: "call-agent",
+            kind: "started",
+            agentThreadId: "agent",
+          }),
+          onAgent("turn/started", "inProgress"),
+          item("started", "t1", command("c1", "inProgress")),
+        ]),
+        command: "start",
+        commandItem: "c1",
+      },
+      {
+        method: "turn/interrupt",
+        command: "end",
+        result: {},
+        after: [
+          item("completed", "t1", command("c1", "completed", "", 0)),
+          turnCompleted("t1", "interrupted"),
+        ],
+      },
+      {
+        method: "turn/interrupt",
+        result: {},
+        after: [onAgent("turn/completed", "interrupted")],
+      },
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "tool.input") held()
+      },
+      ended(turn, outcome) {
+        running.push(...commandPidsOf(dir).map(runs))
+        record.sink.ended(turn, outcome)
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Start the server."))
+  await still
+  expect(commandPidsOf(dir).map(runs)).toEqual([true, true])
+  await driver.stop("turn-1")
+  expect(running).toEqual([false, false])
+})
+
 // Bug: the kept process never ends, so each thread that ever ran holds a
 // Codex process of about 100 MB until the runner stops.
 test("an idle Codex process stays after the thread is done", async () => {

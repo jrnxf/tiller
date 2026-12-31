@@ -1128,11 +1128,12 @@ export function makeCodexDriver(
     work.ending = true
     try {
       do {
-        if (work.agents.size > 0) await Bun.sleep(lookMs)
-        else {
-          if (work.commands.size > 0) await endCommandsOf(p, work, over)
-          await endLeftovers(work.items, over)
-        }
+        while (work.agents.size > 0 && !over()) await Bun.sleep(lookMs)
+        if (over()) return
+        if (work.commands.size > 0) await endCommandsOf(p, work, over)
+        // Also when the last command ended during the wait: what it started
+        // in a session of its own can still run.
+        await endLeftovers(work.items, over)
       } while (!isIdle(work) && !over())
     } catch (error) {
       // A Codex with no such call. Its commands end with it, and the next
