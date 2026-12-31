@@ -46,9 +46,9 @@ type Shown = {
   /** Whether the owner was here then. */
   front: boolean
   /**
-   * When the reminder came, in ms, and the runner that gave it, by its base.
-   * It stays until an input of the owner came or they count as away, so a
-   * reload of the window goes on with the wait.
+   * When the reminder came, on the clock of `Owner`, and the runner that gave
+   * it, by its base. It stays until an input of the owner came or they count as
+   * away, so a reload of the window goes on with the wait.
    */
   waits?: { since: number; source: string } | undefined
 }
@@ -74,7 +74,7 @@ function quietOf(
 ): { ms: number } | undefined {
   if (!owner) return { ms: 0 }
   if (owner.inputAt >= since) return undefined
-  const ms = Math.max(owner.awayAt - Date.now(), 0)
+  const ms = Math.max(Math.round(owner.awayAt - performance.now()), 0)
   return { ms: Math.min(ms, QUIET_MAX_MS) }
 }
 
@@ -84,7 +84,12 @@ export function startReminderAlerts(
 ): () => void {
   const machine = machineId()
   /** The alerts that showed. The storage can be blocked, so also here. */
-  let shown = recall<Shown[]>(SHOWN) ?? []
+  let shown = (recall<Shown[]>(SHOWN) ?? []).map(
+    ({ waits: wait, ...one }): Shown => ({
+      ...one,
+      waits: wait && { ...wait, since: 0 },
+    }),
+  )
 
   /** The waits for an input of the owner, by run, with the stop of each. */
   const waits = new Map<string, () => void>()
@@ -114,7 +119,7 @@ export function startReminderAlerts(
         .catch(() => {
           // The runner restarts, say. It hears it at the next answer.
           saying = false
-          if (Date.now() - wait.since > QUIET_MAX_MS) end()
+          if (performance.now() - wait.since > QUIET_MAX_MS) end()
         })
     })
     waits.set(run, stop)
@@ -125,7 +130,7 @@ export function startReminderAlerts(
     send: Send,
     reminder: ReminderAlert,
   ): Promise<void> {
-    const since = Date.now()
+    const since = performance.now()
     const report = (body: AlertReport) => say(send, reminder.run, body)
     // It showed, and the runner did not hear of it. The owner can have come
     // back since, so what counts is where they were then.

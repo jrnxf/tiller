@@ -5,7 +5,12 @@ import type { ShellApi } from "../../../desktop/contract"
 
 export type OwnerShell = Pick<ShellApi, "readOwner">
 
-/** The owner at the Mac, on the clock of the window. */
+/**
+ * The owner at the Mac, on `performance.now()` of the window. The clock of the
+ * Mac can step, and a step must not look like an input. This clock starts at 0
+ * with each load of the window, so a time from before the load counts as 0:
+ * only an input after the load is then known to be after it.
+ */
 export type Owner = {
   /** Their last input came at this time or later, in ms. */
   inputAt: number
@@ -39,7 +44,8 @@ function justHere(): Owner | null {
 export async function askOwner(
   shell: OwnerShell,
 ): Promise<Owner | null | undefined> {
-  const at = Date.now()
+  const asked = Date.now()
+  const at = performance.now()
   let timer: number | undefined
   const late = new Promise<undefined>((resolve) => {
     timer = window.setTimeout(() => resolve(undefined), ANSWER_MS)
@@ -57,7 +63,7 @@ export async function askOwner(
   } finally {
     window.clearTimeout(timer)
   }
-  last = owner ? { owner, at } : null
+  last = owner ? { owner, at: asked } : null
   return owner
 }
 

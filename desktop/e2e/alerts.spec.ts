@@ -241,11 +241,19 @@ test("a reminder on a Mac that the owner left does not count as seen", async () 
     }).toPass()
   await inFront("here")
   // No input came since. An input ends the wait, and so does a reload with
-  // the owner away.
+  // the owner away. The clock of the Mac can step in the wait.
+  const step = (ms: number) =>
+    page.evaluate((by) => {
+      const { now } = Date
+      Date.now = () => now() + by
+    }, ms)
+  await step(-90_000)
   await mac(0, "unlocked")
   await expect.poll(() => ends("here")).toEqual(["seen"])
-  await mac(119, "unlocked")
+  await mac(30, "unlocked")
   await inFront("gone")
+  await step(180_000)
+  await page.waitForTimeout(1_500)
   await page.reload()
   await expect.poll(() => reminders.size).toBe(1)
   expect(ends("gone")).toEqual([])
