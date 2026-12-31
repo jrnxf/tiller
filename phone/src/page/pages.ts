@@ -65,6 +65,12 @@ export function wayOut(
   if (pathname === "/threads/new") return { to: "new-thread" }
   const id = /^\/threads\/([^/]+)\/?$/.exec(pathname)?.[1]
   if (id === undefined) return null
-  const thread = decodeURIComponent(id)
+  let thread: string
+  try {
+    thread = decodeURIComponent(id)
+  } catch {
+    // A broken escape names no thread. The web app says so in the page.
+    return null
+  }
   return thread === reviewed ? { to: "leave" } : { to: "thread", thread }
 }
