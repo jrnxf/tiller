@@ -75,11 +75,12 @@ function viewOf(item: ThreadItem, now: number): CardView {
             ? []
             : [{ label: action.label, primary: action.primary, command }]
         })
+  const saysOff = machine.isOff && !machine.isEachOff
   return {
     kind: phoneCardKind(owner),
     title: owner.case === "question" ? owner.text : titleOf(summary),
-    command: fit?.fits === true && !machine.isOff ? fit.text : null,
-    note: machine.isOff
+    command: fit?.fits === true && !saysOff ? fit.text : null,
+    note: saysOff
       ? machine.offWords
       : fit?.fits === false
         ? fit.text
@@ -195,10 +196,7 @@ export const ThreadCard = memo(function ThreadCard({
           ) : null}
           {/* It takes a touch that a busy button does not. Without it, the second
               tap of a double tap opens the thread. */}
-          <View
-            onStartShouldSetResponder={() => true}
-            style={[styles.buttons, fontScale > 1.35 && styles.stack]}
-          >
+          <View onStartShouldSetResponder={() => true} style={styles.buttons}>
             {view.answers.map((answer) => (
               <AnswerButton
                 key={choiceOf(answer.command)}
@@ -289,5 +287,4 @@ const styles = StyleSheet.create({
     gap: space.buttonGap,
     marginTop: 10,
   },
-  stack: { flexDirection: "column" },
 })

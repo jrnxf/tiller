@@ -80,6 +80,7 @@ function useHomeItems(query: string, settledShown: number) {
 
 // The event of a scroll has no system insets. These are the heights of the
 // large title and of the search field, which the system draws over the list.
+// The title leaves while the field has the search.
 const TITLE = 106
 const SEARCH = 53
 /** Some frames, so the list has placed its rows. */
@@ -89,15 +90,16 @@ const PLACED_MS = 80
  * When rows leave, or a thread below goes to the top, the list keeps the first
  * row in its place and can stay past its own end. This takes it back.
  */
-function useEnd(isWaiting: boolean) {
-  const { top, bottom } = useSafeAreaInsets()
+function useEnd(isWaiting: boolean, isSearch: boolean) {
+  const { top: safeTop, bottom } = useSafeAreaInsets()
+  const top = isSearch ? safeTop : safeTop + TITLE
   const list = useRef<LegendListRef>(null)
   const last = useRef<NativeScrollEvent>(null)
   // Without it, a change of the rows takes the last ones under the field.
   useLayoutEffect(() => {
     if (isWaiting) return
     list.current?.reportContentInset({
-      top: top + TITLE,
+      top,
       bottom: bottom + SEARCH,
     })
   }, [bottom, isWaiting, top])
@@ -110,7 +112,7 @@ function useEnd(isWaiting: boolean) {
     const { contentOffset, layoutMeasurement } = event
     // The length holds the inset of the end that the list knows.
     const length = list.current?.getState().contentLength ?? 0
-    const end = Math.max(-top - TITLE, length - layoutMeasurement.height)
+    const end = Math.max(-top, length - layoutMeasurement.height)
     if (contentOffset.y <= end + 8) return
     void list.current?.scrollToOffset({ offset: end, animated: true })
   }, [top])
@@ -125,17 +127,44 @@ function useEnd(isWaiting: boolean) {
   return { list, moved, scrolled }
 }
 
+/** A list that scrolls gives an event in each frame. */
+const REST_MS = 150
+/** A smaller move is the list that keeps its place, not a scroll. */
+const SCROLL_FROM = 80
+
+/**
+ * True while the list scrolls. A list with a layout animation gives no view of
+ * a row that left the screen to another row, so 500 rows would be 500 views.
+ */
+function useScrolls() {
+  const [isScrolling, setScrolling] = useState(false)
+  const restedAt = useRef(0)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const scrolls = useCallback((y: number) => {
+    if (Math.abs(y - restedAt.current) > SCROLL_FROM) setScrolling(true)
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => {
+      restedAt.current = y
+      setScrolling(false)
+    }, REST_MS)
+  }, [])
+  return { isScrolling, scrolls }
+}
+
 export function Home() {
   const router = useRouter()
   const still = useReducedMotion()
   const [query, setQuery] = useState("")
+  const [isSearch, setSearch] = useState(false)
   const [settledShown, setSettledShown] = useState(SETTLED_FIRST)
   const [isDown, setDown] = useState(false)
   const latest = useHomeItems(query, settledShown)
   const { items, stage } = useStageOf(latest, query.trim())
   const { top } = useSafeAreaInsets()
   const isWaiting = items.some(({ kind }) => kind === "skeleton")
-  const { list, moved, scrolled } = useEnd(isWaiting)
+  const { list, moved, scrolled } = useEnd(isWaiting, isSearch)
+  const { isScrolling, scrolls } = useScrolls()
   const shown = useRef(items)
   useEffect(() => {
     if (shown.current === items) return
@@ -212,7 +241,11 @@ export function Home() {
             placeholder: "Search",
             hideWhenScrolling: false,
             onChangeText: ({ nativeEvent }) => setQuery(nativeEvent.text),
-            onCancelButtonPress: () => setQuery(""),
+            onFocus: () => setSearch(true),
+            onCancelButtonPress: () => {
+              setSearch(false)
+              setQuery("")
+            },
           },
           unstable_headerRightItems: () => [
             {
@@ -247,7 +280,7 @@ export function Home() {
         itemsAreEqual={isSame}
         recycleItems
         maintainVisibleContentPosition={{ data: isDown, size: true }}
-        itemLayoutAnimation={still ? undefined : move}
+        itemLayoutAnimation={still || isScrolling ? undefined : move}
         onItemSizeChanged={({ itemKey }) => stage.guard.resized(itemKey)}
         viewabilityConfig={viewability}
         onViewableItemsChanged={look}
@@ -261,6 +294,7 @@ export function Home() {
         onScrollEndDrag={() => stage.release("drag")}
         onScroll={({ nativeEvent }) => {
           scrolled(nativeEvent)
+          scrolls(nativeEvent.contentOffset.y)
           setDown(nativeEvent.contentOffset.y + top + TITLE > 40)
         }}
         contentInsetAdjustmentBehavior="automatic"

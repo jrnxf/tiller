@@ -35,6 +35,8 @@ export type HomeMachine = {
   name: string
   /** It does not answer, so its threads are old and take no command. */
   isOff: boolean
+  /** Each machine is off. The line over the list says it for all cards. */
+  isEachOff: boolean
   /** The words for a machine that is off. */
   offWords: string
   /** When it last gave a byte in this run. Only for one that is off. */
@@ -110,21 +112,27 @@ export function homeMachine(
     url: machine.url,
     name: machine.name,
     isOff,
+    isEachOff: false,
     offWords: offWords(machine.name, state),
     heardAt: isOff ? heardAt : null,
   }
 }
 
-const copyOf = (at: number | null) =>
-  at === null ? "" : ` You read its copy of ${clockTime(new Date(at))}.`
+const copyOf = (at: number | null, whose: string) =>
+  at === null ? "" : ` You read ${whose} copy of ${clockTime(new Date(at))}.`
 
 /** The line over the list, or null while each machine answers. */
 export function bannerText(machines: readonly HomeMachine[]): string | null {
   const off = machines.filter(({ isOff }) => isOff)
   const [first] = off
   if (first === undefined) return null
-  if (off.length === 1) return `${first.offWords}${copyOf(first.heardAt)}`
-  if (off.length === machines.length) return "No machine answers."
+  if (off.length === 1)
+    return `${first.offWords}${copyOf(first.heardAt, "its")}`
+  if (off.length === machines.length) {
+    const times = off.flatMap(({ heardAt }) => heardAt ?? [])
+    const oldest = times.length === off.length ? Math.min(...times) : null
+    return `No machine answers.${copyOf(oldest, "the")}`
+  }
   return `${off.map(({ name }) => name).join(" and ")} do not answer.`
 }
 
@@ -169,7 +177,10 @@ export function homeItems({
   query: string
   settledShown: number
 }): HomeItem[] {
-  const machineOf = new Map(machines.map((machine) => [machine.key, machine]))
+  const isEachOff = machines.every(({ isOff }) => isOff)
+  const machineOf = new Map(
+    machines.map((machine) => [machine.key, { ...machine, isEachOff }]),
+  )
   const shown = lists.filter(({ key }) => machineOf.has(key))
   const listOf = new Map(shown.map((list) => [list.key, list.threads]))
 
@@ -306,6 +317,7 @@ const isSameMachine = (a: HomeMachine, b: HomeMachine) =>
     a.name === b.name &&
     a.url === b.url &&
     a.isOff === b.isOff &&
+    a.isEachOff === b.isEachOff &&
     a.offWords === b.offWords &&
     a.heardAt === b.heardAt)
 
