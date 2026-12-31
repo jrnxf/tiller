@@ -35,8 +35,9 @@ import { startRunner, type Runner } from "../core/core"
 import { makeFakeDriver, stoppedResult, type FakeDriver } from "../drivers/fake"
 import { makeTokenRegistry } from "../mcp/registry"
 import { startToolServer, type ToolServer } from "../mcp/server"
-import { FolderTooWide } from "../repositories/list"
+import { FolderPrivate, FolderTooWide } from "../repositories/list"
 import { markableHomeDir, markableTempdir } from "../repositories/markable-temp"
+import { openStore } from "../store/store"
 import { isGuarded, NO_GUARD, NO_TEMP, NOT_A_FILE, OUTSIDE } from "./chat"
 import { threadTools, toolInstructions } from "./index"
 
@@ -124,7 +125,8 @@ async function waitFor(check: () => boolean, what: string) {
 
 /**
  * Marks `folder` (runner spec 5.11). False when no mark may cover it: then
- * no thread starts in it.
+ * no thread starts in it. A folder with keys takes no new mark, but an old one
+ * holds.
  */
 async function trust(s: Setup, folder: string): Promise<boolean> {
   try {
@@ -132,6 +134,9 @@ async function trust(s: Setup, folder: string): Promise<boolean> {
     return true
   } catch (error) {
     if (error instanceof FolderTooWide) return false
+    if (error instanceof FolderPrivate) {
+      return s.runner.repositories.trusted(folder).kind === "trusted"
+    }
     throw error
   }
 }
@@ -533,6 +538,10 @@ test("a place that holds the home, temp or data folder shows a file of the owner
   const folder = (prefix: string) => mkdtempSync(join(base, prefix))
   // The folder that holds the data folder of the runner, and no other.
   const above = folder("above-")
+  // Its mark is from before the rule for folders with keys.
+  const store = openStore({ folder: join(above, "data") })
+  store.putRepository({ folder: above, repository: null, trust: true })
+  store.close()
   const s = setup(join(above, "data"))
   const parent = folder("parent-")
   const owner = { home: join(parent, "owner"), getconf: true }

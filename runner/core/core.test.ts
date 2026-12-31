@@ -1669,7 +1669,7 @@ describe("the thread host", () => {
     const host = makeThreadHost({
       dataFolder: folder,
       store: failing,
-      repositories: makeRepositories(store),
+      repositories: makeRepositories(store, { data: folder }),
       thread,
       processes: fakeProcesses().table,
       makeDriver({ sink }) {
@@ -3564,7 +3564,7 @@ describe("the clean stop", () => {
     const host = makeThreadHost({
       dataFolder: folder,
       store,
-      repositories: makeRepositories(store),
+      repositories: makeRepositories(store, { data: folder }),
       thread,
       processes: fakeProcesses().table,
       makeDriver({ sink }) {
@@ -4365,7 +4365,7 @@ describe("the summary facts", () => {
       makeThreadHost({
         dataFolder: folder,
         store: from,
-        repositories: makeRepositories(store),
+        repositories: makeRepositories(store, { data: folder }),
         thread,
         processes: fakeProcesses().table,
         makeDriver: ({ sink }) => makeFakeDriver({ sink, script: holdTurn }),
@@ -4422,7 +4422,7 @@ describe("the summary facts", () => {
       makeThreadHost({
         dataFolder: folder,
         store: from,
-        repositories: makeRepositories(store),
+        repositories: makeRepositories(store, { data: folder }),
         thread,
         processes: fakeProcesses().table,
         makeDriver: ({ sink }) => makeFakeDriver({ sink, script: holdTurn }),

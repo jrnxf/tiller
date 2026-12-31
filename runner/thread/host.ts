@@ -98,6 +98,7 @@ import { providerModes } from "../providers"
 import { makeQueue, setupOf } from "../queue/queue"
 import { AskRefused, StartRefused, stoppedResult } from "../queue/types"
 import { failureText } from "../repositories/path"
+import { privateText } from "../repositories/private-folders"
 import { readLog } from "../restart/read-log"
 import {
   RESTART_NOTE,
@@ -1198,6 +1199,12 @@ function trustRefusal(trust: Exclude<Trust, { kind: "trusted" }>): Refusal {
   if (trust.kind === "untrusted") {
     // A mark covers the folder, and the check names its cause: asking the
     // owner to trust it again would ask for a mark that is there already.
+    if (trust.private !== undefined) {
+      return {
+        code: REFUSAL.folderCheckFailed,
+        message: privateText(quotedName(trust.private)),
+      }
+    }
     if (trust.failed === undefined) return untrustedRefusal
     return {
       code: REFUSAL.folderCheckFailed,

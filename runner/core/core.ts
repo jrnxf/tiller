@@ -530,6 +530,7 @@ export function startRunner(options: RunnerOptions): Runner {
   const releaseLimits = planLimits.keepIn(store.planLimits)
   clearScratch(options.folder)
   const repositories = makeRepositories(store, {
+    data: options.folder,
     // Claude Code reads the trust of a folder at the start of a session, so
     // a turn that runs keeps the hooks it read. Stop it (runner spec 5.11).
     onMarkGone: () => stopUntrustedTurns(),

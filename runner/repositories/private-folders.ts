@@ -1,8 +1,8 @@
-// The folders that a paired device cannot add (runner spec 5.11): the data of
-// the runner, and the folders where the usual tools keep keys and sign-ins. A
-// thread in one of them could read them with no question. The owner can still
-// trust such a folder on the socket.
-import { dirname, resolve } from "node:path"
+// The folders that no one can add (runner spec 5.11), on the Mac or from a
+// paired device: the data of the runner, and the folders where the usual tools
+// keep keys and sign-ins. A thread in one of them could read them with no
+// question.
+import { dirname, join, resolve } from "node:path"
 
 import { covers, realFolder } from "./path"
 
@@ -109,6 +109,23 @@ const PRIVATE = [
 ]
 
 /**
+ * The places in a private folder where the owner keeps projects: cloud drives
+ * on a Mac, and the worktrees of other agent apps. A folder below one is not
+ * private. The place itself is.
+ */
+const PROJECTS: Record<string, readonly string[]> = {
+  Library: ["CloudStorage", "Mobile Documents/com~apple~CloudDocs"],
+  ".codex": ["worktrees"],
+  ".cursor": ["worktrees"],
+  ".local/share/opencode": ["worktree"],
+}
+
+/** Why tiller refuses a private folder. `path` is ready to show (`quotedName`). */
+export function privateText(path: string): string {
+  return `${path} can hold keys or the data of an app, so tiller does not add it. Choose the folder of a project.`
+}
+
+/**
  * True when the real folder `real` is a private folder, is in one or holds
  * one. A private folder that is a link counts at its target too, and so does
  * a link above it (`~/.config`). A folder above a target is not private: it
@@ -118,10 +135,16 @@ const PRIVATE = [
 export function isPrivate(real: string, home: string, data: string): boolean {
   if (covers(data, real) || covers(real, data)) return true
   return PRIVATE.some((name) => {
+    const holds = (folder: string) =>
+      covers(folder, real) &&
+      !(PROJECTS[name] ?? []).some((place) => {
+        const projects = join(folder, place)
+        return real !== projects && covers(projects, real)
+      })
     const folder = resolve(home, name)
-    if (covers(folder, real) || covers(real, folder)) return true
+    if (holds(folder) || covers(real, folder)) return true
     const target = realFolder(folder)
-    if (target !== null && covers(target, real)) return true
+    if (target !== null && target !== folder && holds(target)) return true
     for (let at = dirname(folder); at !== home; at = dirname(at)) {
       if (at === dirname(at)) return false
       if (realFolder(at) === real) return true
