@@ -185,6 +185,12 @@ const OPEN_CHILDREN_KEY = "tiller:sidebar-open-children"
 /** The key of the project that the list of this device shows. */
 const PROJECT_KEY = "tiller:sidebar-project"
 
+/**
+ * The key of the fold of the Working part on this device: "closed", or
+ * nothing while it is open.
+ */
+const WORKING_KEY = "tiller:sidebar-working"
+
 /** The most open parents the device keeps: the oldest one goes first. */
 const OPEN_CHILDREN_MAX = 200
 
@@ -418,24 +424,60 @@ function GroupFace({
 const headerClass =
   "flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-ui font-medium text-sidebar-title-new outline-none"
 
-/** The heading of a part of the list: its name and its count. */
+const partHeadingClass =
+  "flex h-7 w-full items-center gap-1.5 px-2.5 text-xs font-medium text-muted-foreground"
+
+/**
+ * The heading of a part of the list: its name and its count. With `onToggle`,
+ * it is the button that folds the part.
+ */
 function PartHeading({
   id,
   label,
   count,
+  folded,
+  onToggle,
 }: {
   id: string
   label: string
   count: number
+  folded: boolean
+  onToggle: (() => void) | null
 }) {
-  return (
-    <h3
-      data-slot="part-heading"
-      data-part={id}
-      className="flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium text-muted-foreground"
-    >
+  const face = (
+    <>
       <span className="truncate">{label}</span>
       <span className="font-normal num">{count}</span>
+    </>
+  )
+  if (onToggle === null) {
+    return (
+      <h3 data-slot="part-heading" data-part={id} className={partHeadingClass}>
+        {face}
+      </h3>
+    )
+  }
+  return (
+    <h3 data-slot="part-heading" data-part={id}>
+      <button
+        type="button"
+        data-command={`section-${id}`}
+        aria-expanded={!folded}
+        onClick={onToggle}
+        className={cn(
+          partHeadingClass,
+          "rounded-md text-left outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
+        )}
+      >
+        {face}
+        <ChevronDownIcon
+          aria-hidden
+          className={cn(
+            "ml-auto size-3 shrink-0 text-sidebar-icon transition-transform duration-120 ease-out motion-reduce:transition-none",
+            folded && "-rotate-90",
+          )}
+        />
+      </button>
     </h3>
   )
 }
@@ -720,10 +762,11 @@ function groupWith(
 
 /**
  * An item of the virtual list: a header, a card, or a top-level row with its
- * open children under it. A `low` item is of a part that the strip opens:
- * with free space in the list, it sits at the end.
+ * open children under it. A `low` item is of a part that the strip opens. An
+ * `end` item is of such a part or of Working: with free space in the list, it
+ * sits at the end.
  */
-type ListItem = { key: string; low: boolean } & (
+type ListItem = { key: string; low: boolean; end: boolean } & (
   | {
       kind: "group"
       group: ThreadGroup
@@ -874,6 +917,8 @@ export function ThinSidebar({
   const [rows, setRows] = useSidebarRows()
   const pins = usePins()
   const [openLow, setOpenLow] = React.useState<ReadonlySet<LowPart>>(new Set())
+  const [workingFold, keepWorkingFold] = useKept(WORKING_KEY)
+  const workingFolded = workingFold === "closed"
   const [allCards, setAllCards] = React.useState(false)
   const [settledMax, setSettledMax] = React.useState(SETTLED_MAX)
   // A project with no thread left filters nothing: its button could not say
@@ -1081,7 +1126,11 @@ export function ThinSidebar({
     const items: ListItem[] = []
     const addNodes = (
       nodes: readonly TreeNode[],
-      { inProject = false, low = false } = {},
+      {
+        inProject = false,
+        low = false,
+        end = low,
+      }: { inProject?: boolean; low?: boolean; end?: boolean } = {},
     ) => {
       for (const node of nodes) {
         const tree = treeRowOf(node, childView)
@@ -1089,6 +1138,7 @@ export function ThinSidebar({
           kind: "node",
           key: `${node.thread.source}:${node.thread.summary.id}`,
           low,
+          end,
           node,
           tree,
           inProject,
@@ -1100,9 +1150,10 @@ export function ThinSidebar({
       id: string,
       label: string,
       count: number,
-      low = false,
+      { low = false, end = low }: { low?: boolean; end?: boolean } = {},
     ) => {
-      items.push({ kind: "heading", key: `part:${id}`, id, label, count, low })
+      const key = `part:${id}`
+      items.push({ kind: "heading", key, id, label, count, low, end })
     }
     // The filter is a flat list: each thread that needs the owner is its own
     // row, and no fold can hide one.
@@ -1118,6 +1169,7 @@ export function ThinSidebar({
             kind: "card",
             key: `${thread.source}:${thread.summary.id}`,
             low: false,
+            end: false,
             thread,
           })
         }
@@ -1127,6 +1179,7 @@ export function ThinSidebar({
             key: "more-cards",
             id: "more-cards",
             low: false,
+            end: false,
             hidden,
           })
         }
@@ -1142,6 +1195,7 @@ export function ThinSidebar({
           kind: "group",
           key: `group:${group.key}`,
           low: false,
+          end: false,
           group,
           folded: closed,
           last: items.length + nodes.length,
@@ -1149,13 +1203,25 @@ export function ThinSidebar({
         addNodes(nodes, { inProject: true })
       }
       for (const { id, label, nodes } of parts) {
-        if (label !== null) addHeading(id, label, nodes.length)
-        addNodes(nodes)
+        // As in T3 Code, Working sits at the end of the free space, and its
+        // fold still shows the open thread.
+        const end = id === "working"
+        if (label !== null) addHeading(id, label, nodes.length, { end })
+        addNodes(
+          end && workingFolded
+            ? nodes.filter((node) =>
+                threadsOfTree(node).some(
+                  ({ summary }) => summary.id === selectedThread,
+                ),
+              )
+            : nodes,
+          { end },
+        )
       }
       for (const { id, section, label } of lowParts) {
         const nodes = sections[section]
         if (!openLow.has(id) || nodes.length === 0) continue
-        addHeading(id, label, nodes.length, true)
+        addHeading(id, label, nodes.length, { low: true })
         const hidden = section === "settled" ? nodes.length - settledMax : 0
         addNodes(hidden > 0 ? nodes.slice(0, settledMax) : nodes, {
           low: true,
@@ -1166,6 +1232,7 @@ export function ThinSidebar({
             key: "more-settled",
             id: "more-settled",
             low: true,
+            end: true,
             hidden,
           })
         }
@@ -1203,6 +1270,8 @@ export function ThinSidebar({
     folds,
     childView,
     openLow,
+    workingFolded,
+    selectedThread,
   ])
   // The open parts of the list, for the rows that only a parent hides.
   const openTrees = React.useMemo(
@@ -1905,7 +1974,7 @@ export function ThinSidebar({
               {virtualItems.map((virtual) => {
                 const item = items[virtual.index]
                 if (item === undefined) return null
-                const { low } = item
+                const { end } = item
                 return (
                   <div
                     key={virtual.key}
@@ -1933,11 +2002,11 @@ export function ThinSidebar({
                       item.kind === "group" && "pointer-coarse:z-1",
                       // Counted from the end of the list, so the sections sit
                       // at the end of the free space.
-                      low ? "top-full" : "top-0",
+                      end ? "top-full" : "top-0",
                     )}
                     style={
                       {
-                        "--item-y": `${virtual.start - listTop - (low ? virtualizer.getTotalSize() : 0)}px`,
+                        "--item-y": `${virtual.start - listTop - (end ? virtualizer.getTotalSize() : 0)}px`,
                       } as React.CSSProperties
                     }
                   >
@@ -1962,6 +2031,13 @@ export function ThinSidebar({
                         id={item.id}
                         label={item.label}
                         count={item.count}
+                        folded={workingFolded}
+                        onToggle={
+                          item.id === "working"
+                            ? () =>
+                                keepWorkingFold(workingFolded ? null : "closed")
+                            : null
+                        }
                       />
                     ) : item.kind === "card" ? (
                       <NeedCard
