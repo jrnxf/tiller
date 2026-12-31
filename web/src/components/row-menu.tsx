@@ -533,7 +533,10 @@ function ArmedRowMenu({
     home,
     thisMac: thread.source === HOME,
   })
-  const known = settled && (first === undefined || firstThread.state !== "asks")
+  const known =
+    settled &&
+    (first === undefined ||
+      (firstThread.state !== "asks" && !firstThread.reads))
   // An item that comes into an open menu, or leaves it, moves Delete under the
   // pointer. So the menu waits a moment for the folder and the first thread,
   // and keeps the items that it opened with.
