@@ -14,6 +14,7 @@ import { ANCHOR_KINDS } from "./session"
 import type {
   ApprovalEvent,
   ApprovalField,
+  ApprovalGrant,
   ApprovalOption,
   ApprovalOptionKind,
   ApprovalParts,
@@ -264,6 +265,11 @@ export const approvalOptionSchema = z.looseObject({
   mode: z.string().optional(),
 })
 
+export const approvalGrantSchema = z.looseObject({
+  ends: z.string(),
+  folder: z.string().optional(),
+})
+
 export const changeSummarySchema = z.looseObject({
   files: z.number(),
   added: z.number(),
@@ -511,6 +517,7 @@ export const approvalEventSchema = z.looseObject({
   calls: z.number(),
   state: z.literal("pending"),
   options: z.array(approvalOptionSchema).optional(),
+  grant: approvalGrantSchema.optional(),
   parts: approvalPartsSchema.optional(),
 })
 
@@ -1448,6 +1455,7 @@ export type SchemaProofs = [
   Expect<Proof<ApprovalField, typeof approvalFieldSchema>>,
   Expect<Proof<ApprovalOptionKind, typeof approvalOptionKindSchema>>,
   Expect<Proof<ApprovalOption, typeof approvalOptionSchema>>,
+  Expect<Proof<ApprovalGrant, typeof approvalGrantSchema>>,
   Expect<Proof<ApprovalPullRequest, typeof approvalPullRequestSchema>>,
   Expect<Proof<ChangeSummary, typeof changeSummarySchema>>,
   Expect<Proof<RunStartEvent, typeof runStartEventSchema>>,
