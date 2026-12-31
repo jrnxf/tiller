@@ -83,17 +83,30 @@ test("only a value that can be a secret counts as one", () => {
   }
 })
 
-// Bug: a line of a key that holds only capitals read as a common word, and one
+// Bug: a line of a key that holds only letters read as a common word, and one
 // that starts with a slash read as a path. Each stayed in view when a progress
 // line changed another line of the key.
 test("a line of a key that looks like a word or a path does not show", () => {
   const first = "ab12CD34ef56GH78"
-  for (const line of ["QWMZKRTVPLXC", "/+RNt0gNopewG1"]) {
-    const key = `-----BEGIN KEY-----\n${first}\n${line}\n-----END KEY-----`
+  const block = (body: string) =>
+    `-----BEGIN KEY-----\n${body}\n-----END KEY-----`
+  const shown = (key: string) => {
     const output = `${key.replace(first, `${first}\r50% done`)}\nREADY`
-    const clean = hideSecrets(output, secretForms([key]))
+    return hideSecrets(output, secretForms([key]))
+  }
+  for (const line of ["kdrvvvpkqwma", "Snoyuddwwbimk", "/hBY2biq"]) {
+    const clean = shown(block(`${first}\n${line}`))
     expect(clean).not.toContain(line)
     // The lines that name the key stay.
     expect(clean).toContain("-----BEGIN KEY-----")
   }
+  // A key with no header has only its form to tell it from a common word.
+  for (const line of ["QWMZKRTVPLXC", "/+RNt0gNopewG1"]) {
+    expect(shown(`${first}\n${line}`)).not.toContain(line)
+  }
+  // A word outside the key block names no part of the key.
+  const file = `production\n${block(first)}\n/usr/local/bin`
+  expect(hideSecrets("production\n/usr/local/bin", secretForms([file]))).toBe(
+    "production\n/usr/local/bin",
+  )
 })

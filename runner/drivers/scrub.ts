@@ -267,23 +267,37 @@ export function scrubValues(text: string, secrets: readonly string[]): string {
 const keyLine = /^(?:[A-Z]{12,}|(?=.*[A-Z])\/[A-Za-z\d+/]{11,}={0,2})$/
 
 /**
+ * The lines of a secret that count on their own. In a key block, each line
+ * between its header and its footer is a part of the key, also one that reads
+ * as a word or a path. The header, the footer and any other line say what the
+ * secret is when they have a space or look plain, so those do not count.
+ */
+function secretLines(secret: string): string[] {
+  let inKey = false
+  return secret.split("\n").flatMap((one) => {
+    const line = one.trim()
+    const begin = line.lastIndexOf("-----BEGIN ")
+    const end = line.lastIndexOf("-----END ")
+    if (begin >= 0 || end >= 0) inKey = begin > end
+    else if (inKey) return [line]
+    return keyLine.test(line) || (!/\s/.test(line) && !looksPlain(line))
+      ? [line]
+      : []
+  })
+}
+
+/**
  * The secrets, and each one as an output can write it. The plain text has a
  * key with Windows line ends without its carriage returns, and a JSON text
  * has a quote, a backslash and a line break as an escape. The longest is
  * first.
  *
- * A progress line can write over one line of a key, so each line with no space
- * in it counts too. The lines that say what the key is have a space, as
- * `-----BEGIN PRIVATE KEY-----`, or look plain.
+ * A progress line can write over one line of a key, so the lines of
+ * `secretLines` count too.
  */
 export function secretForms(secrets: readonly string[]): string[] {
   const plain = secrets.map(plainText)
-  const lines = secrets
-    .filter((one) => one.includes("\n"))
-    .flatMap((one) => one.split("\n").map((line) => line.trim()))
-    .filter(
-      (line) => keyLine.test(line) || (!/\s/.test(line) && !looksPlain(line)),
-    )
+  const lines = secrets.filter((one) => one.includes("\n")).flatMap(secretLines)
   const all = [
     ...secrets,
     ...[...plain, ...lines].filter((one) => one.length >= 8),
