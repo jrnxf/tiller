@@ -76,11 +76,16 @@ function useLine({ line, still }: ThreadSubagent): SubagentLine {
     )
     return () => clearTimeout(timer)
   }, [wake])
-  const { key, value } = state.shown
+  const { key, value, since } = state.shown
   if (key === want.key) return want
-  // A line that holds past its end has no light and no clock: `value` has the
-  // time of its first draw.
-  return { ...value, ms: null }
+  // A call that holds past its end has no light and no clock. "Thinking"
+  // keeps both until the next line shows, so they do not blink before each
+  // call. `value` has the time of its first draw.
+  const ms =
+    value.kind === "thinking" && value.ms !== null
+      ? value.ms + Math.max(0, now - since)
+      : null
+  return { ...value, ms }
 }
 
 function SubagentRow({ subagent }: { subagent: ThreadSubagent }) {
