@@ -1,0 +1,61 @@
+{
+  "expo": {
+    "name": "tiller",
+    "slug": "tiller",
+    "scheme": "tiller",
+    "version": "0.0.1",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "ios": {
+      "bundleIdentifier": "co.jrnxf.tiller.phone",
+      "deploymentTarget": "18.0",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      },
+      "entitlements": {
+        "keychain-access-groups": [
+          "$(AppIdentifierPrefix)co.jrnxf.tiller.phone.shared"
+        ]
+      }
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "tiller uses the camera to scan the code of a machine.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "../node_modules/@expo-google-fonts/geist/400Regular/Geist_400Regular.ttf",
+            "../node_modules/@expo-google-fonts/geist/500Medium/Geist_500Medium.ttf",
+            "../node_modules/@expo-google-fonts/geist/600SemiBold/Geist_600SemiBold.ttf",
+            "../node_modules/@expo-google-fonts/geist-mono/400Regular/GeistMono_400Regular.ttf",
+            "../node_modules/@expo-google-fonts/geist-mono/500Medium/GeistMono_500Medium.ttf"
+          ]
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "imageWidth": 72,
+          "backgroundColor": "#ffffff",
+          "dark": {
+            "image": "./assets/splash-dark.png",
+            "backgroundColor": "#181818"
+          }
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}

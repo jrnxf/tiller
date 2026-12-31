@@ -1,0 +1,33 @@
+{
+  "name": "@jrnxf/tiller-phone",
+  "version": "0.0.0",
+  "private": true,
+  "main": "src/entry.ts",
+  "dependencies": {
+    "@expo-google-fonts/geist": "0.4.2",
+    "@expo-google-fonts/geist-mono": "0.4.3",
+    "core-js": "3.52.0",
+    "expo": "58.1.5",
+    "expo-camera": "58.0.15",
+    "expo-clipboard": "58.0.4",
+    "expo-constants": "58.0.16",
+    "expo-crypto": "58.0.9",
+    "expo-device": "58.0.5",
+    "expo-font": "58.0.12",
+    "expo-glass-effect": "58.0.6",
+    "expo-haptics": "58.0.8",
+    "expo-linking": "58.0.18",
+    "expo-router": "58.1.2",
+    "expo-splash-screen": "58.0.16",
+    "expo-symbols": "58.0.5",
+    "lucide-react-native": "1.94.0",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-gesture-handler": "3.3.0",
+    "react-native-reanimated": "4.7.1",
+    "react-native-safe-area-context": "5.11.1",
+    "react-native-screens": "4.31.0",
+    "react-native-svg": "15.16.0",
+    "react-native-worklets": "0.13.3"
+  }
+}

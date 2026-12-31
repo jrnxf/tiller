@@ -8,6 +8,8 @@ playwright-report/
 test-results/
 blob-report/
 *.tsbuildinfo
+# The build of the phone app (phone/README.md)
+.derived/
 .DS_Store
 Thumbs.db
 # The screenshots of e2e/shape.ts

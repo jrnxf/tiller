@@ -1,0 +1,22 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    // DOM for the types of fetch, URL and AbortSignal. The app has no page:
+    // src/polyfills.ts names what Hermes lacks.
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["bun"],
+    "customConditions": ["tiller-source", "react-native"],
+    // The chat doors of the root package do not resolve here by their name.
+    // metro.config.js reads the same doors.
+    "paths": {
+      "@jrnxf/tiller/chat/protocol": ["../chat/protocol/index.ts"],
+      "@jrnxf/tiller/chat/client": ["../chat/client/index.ts"],
+      "@jrnxf/tiller/chat/client/*": ["../chat/client/*.ts"],
+      "@shared/*": ["../shared/*"]
+    }
+  },
+  "files": [],
+  "include": ["./**/*"],
+  "exclude": ["./ios", "./node_modules", "./.expo"]
+}
