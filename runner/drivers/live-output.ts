@@ -72,7 +72,7 @@ type Call = {
    * so it can start inside a secret. Nothing of it shows until it has one.
    */
   gap: boolean
-  /** True while a line with no end gives no safe start, so all of it went. */
+  /** True while a line with no end gives no safe start, so none of it shows. */
   blind: boolean
   /** True when the start of the output is not in `text`. */
   cut: boolean
@@ -135,7 +135,8 @@ export function liveOutputSink(
       call.text = delta.cut === true ? LOST : ""
       call.cut = false
       call.gap = delta.cut === true
-      call.blind = false
+      // The agent has no more of this text, so to wait for more is no use.
+      call.blind = call.gap
     }
     call.raw += delta.text
     if (call.raw.length > 2 * RAW_CHARS) {

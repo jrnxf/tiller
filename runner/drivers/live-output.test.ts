@@ -452,6 +452,22 @@ test("a line that cannot show says that its rest comes later", () => {
   expect(call.deltas().at(-1)?.last).toBeUndefined()
 })
 
+// Bug: an agent that sends only the end of the output gives no more of it, so
+// the text stood still for the rest of the command, and nothing said so.
+test("an end with no safe start says that its rest comes later", () => {
+  const call = start()
+  call.print("one\n")
+  call.pass(1000)
+  call.print(".".repeat(8192), { cut: true })
+  call.pass(1000)
+  expect(call.page()).toBe("one\n")
+  expect(call.deltas().at(-1)).toMatchObject({ text: "", last: true })
+  call.print(`${".".repeat(8000)}\nnext\n`, { cut: true })
+  call.pass(1000)
+  expect(call.page()).toBe("next\n")
+  expect(call.deltas().at(-1)?.last).toBeUndefined()
+})
+
 // Bug: a base64 of a large file is one line, so the live output stays empty.
 test("a line with no end shows its last part", () => {
   const call = start()

@@ -122,6 +122,16 @@ export type ToolInputEvent = {
   input: JsonObject
 }
 
+/**
+ * The agent began a call, which can wait after its input: Claude Code runs the
+ * commands of one message in turn. Only the Claude driver writes it.
+ */
+export type ToolStartEvent = {
+  type: "tool.start"
+  step: number
+  toolUseId: string
+}
+
 export type ToolResultEvent = {
   type: "tool.result"
   /** Null when the mapper does not know the call, as after a lost state. */
@@ -214,9 +224,9 @@ export type ResultEvent = {
  * The count of the background subagents that run now changed. `claude`
  * 2.1.332 gives the result of the main turn while a background subagent
  * still runs, so the run page keeps its clock running while the count is
- * above 0. A background Agent call adds one, its task_notification takes it
- * away, and the end of the stream sets 0. The count stops at
- * MAX_LIVE_AGENTS. A run from before the event has none.
+ * above 0. The start of a background subagent adds one, its
+ * task_notification takes it away, and the end of the stream sets 0. The count
+ * stops at MAX_LIVE_AGENTS. A run from before the event has none.
  */
 export type BackgroundAgentsEvent = {
   type: "background.agents"
@@ -693,6 +703,7 @@ export type StoredEventBody =
   | StepStartEvent
   | StepEndEvent
   | ToolInputEvent
+  | ToolStartEvent
   | ToolResultEvent
   | ApprovalRequestEvent
   | ApprovalEvent
