@@ -99,6 +99,37 @@ describe("the deny rules of the places that run code later", () => {
     }
   })
 
+  test("a thread cannot write the git and gh config that a link in their folder names", () => {
+    // Bug: `~/.config/gh/config.yml` or `~/.config/git/config` links into a
+    // dotfiles checkout, and a thread in that checkout writes the target.
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "later-run-")))
+    try {
+      const dotfiles = join(home, "dotfiles")
+      mkdirSync(dotfiles)
+      const links = [
+        [join(home, ".config", "git"), "config"],
+        [join(home, ".config", "gh"), "config.yml"],
+        [join(home, "work-gh"), "hosts.yml"],
+      ] as const
+      for (const [folder, name] of links) {
+        mkdirSync(folder, { recursive: true })
+        writeFileSync(join(dotfiles, name), "")
+        symlinkSync(join(dotfiles, name), join(folder, name))
+      }
+
+      const rules = denyLaterRun(home, { GH_CONFIG_DIR: join(home, "work-gh") })
+
+      expect(
+        uncovered(
+          rules,
+          links.map(([, name]) => join(dotfiles, name)),
+        ),
+      ).toEqual([])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   test("a thread cannot write a launch agent, a systemd unit or drop-in, a D-Bus service, an SSH key or the logs of the runner", () => {
     // Bug: a thread writes a launch agent or a systemd user unit that runs
     // at the next login, or a drop-in in `~/.local/share/systemd/user` that

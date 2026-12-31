@@ -21,6 +21,7 @@
 import {
   accessSync,
   constants,
+  existsSync,
   lstatSync,
   readFileSync,
   readlinkSync,
@@ -261,6 +262,22 @@ export function denyLaterRun(home = homedir(), env: Env = process.env) {
   // cannot sign in or switch the account.
   folders.push(...configHomes.map((folder) => join(folder, "gh")))
   folders.push(ownerGhFolder(home, env))
+
+  // The rule of a folder does not hold a file that is a link out of it, as
+  // dotfiles often make these: the target gets a rule too. No rule for a
+  // file that is missing: on Linux the sandbox puts a device in its place,
+  // and `gh` cannot read that.
+  const linkable = [
+    ...configHomes.map((folder) => join(folder, "git", "config")),
+    ...unique([
+      ...configHomes.map((folder) => join(folder, "gh")),
+      ownerGhFolder(home, env),
+    ]).flatMap((folder) => [
+      join(folder, "config.yml"),
+      join(folder, "hosts.yml"),
+    ]),
+  ]
+  files.push(...linkable.filter((path) => existsSync(path)))
 
   for (const path of [...files, ...folders].map((path) => resolvePath(path))) {
     if (globAbove(path)) throw new LaterRunPathRefused(path)
