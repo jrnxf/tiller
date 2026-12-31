@@ -17,8 +17,9 @@ const buttonVariants = cva(
           "hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50",
         // An action of a quiet row: only its color changes.
         quiet: "text-muted-foreground hover:text-foreground",
+        // A solid fill, so the surface under it does not change the contrast.
         destructive:
-          "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30 dark:focus-visible:ring-destructive/40",
+          "bg-fail-soft text-destructive hover:bg-[color-mix(in_oklab,var(--fail)_20%,var(--bg))] focus-visible:border-destructive/40 focus-visible:ring-destructive/20 dark:border-destructive/35 dark:bg-[color-mix(in_oklab,var(--fail)_18%,var(--bg))] dark:hover:bg-[color-mix(in_oklab,var(--fail)_24%,var(--bg))] dark:focus-visible:border-destructive/40 dark:focus-visible:ring-destructive/40",
         // On the dark lightbox, in both themes.
         overlay:
           "text-white/75 hover:bg-white/15 hover:text-white focus-visible:ring-white/50",

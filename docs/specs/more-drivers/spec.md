@@ -41,7 +41,7 @@ The spec is a success when all of these are true:
 | An approval may carry `options`, each `{id, label, kind}`. The kind is `allow_once`, `allow_always`, `reject_once` or `reject_always` | `chat/protocol/events.ts` (`ApprovalEvent`) |
 | `rate_limit.sample` holds `window` (a free string or null), `utilization` from 0 to 1, `resetsAt` in unix seconds, and `status` | `chat/protocol/events.ts`, `chat/protocol/schema.ts` line 298 |
 | The mapper writes one `rate_limit.sample` for each window of the Claude stream | `chat/server/mapper.ts` (`onRateLimit`) |
-| `tool.output` is a live delta for the output of a tool. "No runner sends it now" | `chat/protocol/events.ts` |
+| `tool.output` is a live delta for the output of a tool. `runner/drivers/live-output.ts` limits its rate and size, and takes the terminal codes and the secrets out | `chat/protocol/events.ts` |
 | Protocol rule 7: an added event type or an added optional field keeps the version. A reader skips a type it does not know | Thread protocol spec section 4 |
 | A change that breaks rule 7 takes the next version. `GET /v1/info` gives the lowest and the highest version of a source. An app sends `Protocol-Version` on each request, and a source that does not speak it answers "update the app" or "update the server". How long a source keeps an old version belongs to the spec of the phone app | Thread protocol spec section 5.10, `chat/protocol/version.ts` (`PROTOCOL_VERSION = 1`) |
 | The app shows "Update the app to read this runner." or "Update the runner." when the versions do not meet, and keeps its last data, read only | Desktop shell spec section 5.5 (the Version row), `chat/client/threads/wire.ts` |
@@ -189,11 +189,13 @@ A resume after a restart of the runner starts a new process, sends `thread/resum
 
 The modes are the three presets of Codex:
 
-| Value | Label | Sandbox | Approval policy |
-|---|---|---|---|
-| `read-only` | Read only | `read-only` | `on-request` |
-| `auto` | Auto | `workspace-write` | `on-request` |
-| `full-access` | Full access | `danger-full-access` | `never` |
+| Value | Label | Sandbox | Approval policy | Line in the mode menu |
+|---|---|---|---|---|
+| `read-only` | Read only | `read-only` | `on-request` | Reads files, asks before it edits one or goes online |
+| `auto` | Auto | `workspace-write` | `on-request` | Works in a sandbox, asks before a step leaves it |
+| `full-access` | Full access | `danger-full-access` | `never` | Runs all, with no sandbox and no questions |
+
+The driver sends the line with the mode, and the menu shows it under the name. A mode of an ACP agent shows the `description` that the agent sends for it, as plain text in one line: the runner removes control and direction characters and keeps at most 200 characters, and the menu ends a line that does not fit with an ellipsis. A mode with no line, as one of an older runner or of an ACP agent that sends no description, shows its name only.
 
 **A thread with no folder.** It runs in the home folder, so the `auto` mode gives it the `read-only` sandbox in place of `workspace-write` (runner issue 29, case 2). The workspace-write sandbox would let its agent write each file in the home folder but the `.git`, `.codex` and `.agents` at its top: the git config and hooks of each repository there, the shell startup files and `.ssh/authorized_keys`. Such a thread writes no file, not even in its temp folder. It can still ask the owner to approve a command or a file change, once or for the rest of the session. The `read-only` and `full-access` modes do not change.
 
@@ -212,6 +214,7 @@ The driver runs the command of one ACP agent through `@agentclientprotocol/sdk`.
 - `initialize` with `protocolVersion: 1`. The client offers no `fs` and no `terminal`, so the agent uses its own tools for files and shells.
 - `session/new` for the first turn. `session/load` for a later process, only when the agent says `loadSession`. `session/prompt` and `session/cancel`.
 - Each kind of `session/update` in section 5.4.
+- `session_info_update` with a title: the title of the thread, when it has no name after its first turn (thread screens spec 5.2). It makes no event.
 - `session/request_permission`.
 - `session/set_mode` and `session/set_config_option`, for the mode and the model picks.
 
@@ -237,7 +240,7 @@ The map of Codex:
 | `item/agentMessage/delta` | `text.delta` live, then the text of a model step at `item/completed` |
 | `item/reasoning/summaryTextDelta` | `thinking.delta` live, then a thinking step at `item/completed` |
 | `item/reasoning/textDelta` | Skipped. The summary is the text that Codex shows the user |
-| `commandExecution` | A tool step named `Bash` with the command as input. `item/commandExecution/outputDelta` goes out as `tool.output` live. `item/completed` gives `tool.result` with the output and the exit code |
+| `commandExecution` | A tool step named `Bash` with the command as input. `item/commandExecution/outputDelta` goes out as `tool.output` live. Codex 0.172.0 sends 10,000 of them for a command at most: the last one goes out with `last`, and the page says that the live output ends there. `item/completed` gives `tool.result` with the output and the exit code |
 | `fileChange` | A tool step named `Edit` (one path) or `MultiEdit` (more), with the list of `{path, kind, diff}` as input. `item/completed` gives `tool.result` |
 | `mcpToolCall`, `dynamicToolCall` | A tool step with the server and tool name, its input and its result |
 | `webSearch` | A tool step named `WebSearch` with the query |
@@ -254,7 +257,7 @@ The map of ACP:
 | `agent_message_chunk` | `text.delta` live, then the text of a model step when the next kind of update comes |
 | `agent_thought_chunk` | `thinking.delta` live, then a thinking step |
 | `tool_call` | `step.start` of a tool step. The ACP `kind` (`read`, `edit`, `execute`, `search`, `fetch`, `think` and more) and the title give the name and the input |
-| `tool_call_update` | `tool.output` live for new content. `tool.result` at status `completed` or `failed` |
+| `tool_call_update` | `tool.output` live for new content. A content that changed replaces the text before it. `tool.result` at status `completed` or `failed` |
 | `plan` | The `plan` event (section 5.9) |
 | `current_mode_update`, `config_option_update` | `thread.update` of the mode or the model, when it differs from the setting |
 | `available_commands_update` | The commands of the agent for the slash menu (thread protocol section 5.3). Not an event |
@@ -268,7 +271,7 @@ A Codex command approval and a Codex file change approval each become one `appro
 | Option | Kind | Codex answer |
 |---|---|---|
 | Allow | `allow_once` | `accept` |
-| Allow for this session | `allow_always` | `acceptForSession` |
+| A session answer that names its grant, when a button can show it whole | `allow_always` | `acceptForSession` |
 | Deny | `reject_once` | `decline` |
 | Deny and stop | `reject_once` | `cancel` |
 
@@ -306,16 +309,25 @@ type ProviderInfo = {
   notReady?: "not_installed" | "signed_out" | "outdated" | "unresponsive" // the same, for a client that acts on it
   models: { value: string; label: string; efforts: string[]; defaultEffort?: string }[]
   defaultModel: string
-  modes: { value: string; label: string }[]
+  modes: { value: string; label: string; line?: string }[] // `line`: what the mode does
   defaultMode: string
 }
 ```
 
-`notReady` is optional. Claude gives only `not_installed`, because the runner cannot see the sign-in of Claude. A runner before this field leaves it out. A newer runner can add a value, so a client reads a value it does not know as no value, and still reads the list.
+`notReady` is optional. Claude gives only `not_installed`: a signed-out Claude can still start a thread, and Settings shows its sign-in (below). A runner before this field leaves it out. A newer runner can add a value, so a client reads a value it does not know as no value, and still reads the list.
 
 - **Claude.** The models are the hand list of `choices.ts`, each with the efforts `low`, `medium`, `high`, `xhigh` and `max`. The runner checks that the `claude` CLI exists. It does not start a query to call `supportedModels()`, because a query costs a turn.
 - **Codex.** The runner starts a short-lived `codex app-server`, calls `initialize`, `account/read`, `model/list` and `account/rateLimits/read`, and ends the process. T3 Code probes the same way, apart from the process of a thread (section 2.5). The runner keeps the answer for 10m, and a new Codex process reads it again. The measured cost is 21ms warm and about 101 MB for the short life of the probe. The 10m has no source: this spec did not find the refresh time of T3 Code.
 - **ACP.** The models and the modes come from the last session of the agent (its `modes` and its config options of the category `model`). Before the first session, the list holds only "Default".
+
+**The state for Settings.** `GET /v1/providers?status=1` gives the same list, and each provider has a `status`: the version, whether the agent is signed in, and for a problem its words and the command that fixes it. Only Settings asks for it. The plain list and the answers of the door have no `status`.
+
+- The runner asks the agent itself, and reads no credential file. Claude: `claude --version`, then `claude auth status`, of which the runner keeps only `loggedIn`. Codex: the probe above. ACP: `initialize`, which gives a version but no sign-in, so the row says "Ready". When `claude auth status` gives no answer that the runner can read, the row shows the version alone.
+- The answer never waits for a check. It gives the last result, and starts a check when that result is old: 60s for a good one, 4s for a problem (or two times the time that the check took, when that is longer). One check of an agent runs at a time. Each one has a time limit: 10s for Claude, 5s for Codex, 15s for an ACP agent. The check of Codex and of an ACP agent also ends at 1 MB of output: a whole check of Codex 0.172.0 is 14 KB, `initialize` of ACP is one line of some KB, and an agent that prints with no end stops the event loop of the runner.
+- So a row follows a fix in a terminal with no restart: an open Settings page reads again each 5s while a problem shows, each 15s when all is well, and at a window focus.
+- A command shows only when the runner knows that it is right. An old Codex gets the update command of its installer, by its real path: Homebrew, or npm in a folder that the owner can write. Any other path, and an agent that is not installed, gets no command.
+- An agent that ends by itself gets the command that the check ran, with the path of that copy when a terminal finds another one. An agent that does not answer, or that the runner refuses to start, gets no command: in a terminal it can start normally.
+- When the runner does not answer in 2s, the page says so and shows no earlier state.
 
 `thread.create` gets an optional `effort`. The session frame gets an `effort` option with the efforts of the current model, when the list is not empty. `option.set` with the id `effort` writes `thread.update` with the new effort. Each is an added optional field, so it needs no version of its own (rule 7).
 
@@ -344,8 +356,9 @@ type PlanLimits = {
 - **Codex.** The runner reads `account/rateLimits/read` with the provider list (section 5.7), and each Codex process pushes `account/rateLimits/updated`. The primary window of 300 minutes is `five_hour`. The secondary window of 10080 minutes is `seven_day`. `usedPercent` divided by 100 is the utilization. Codex gives no status, so the runner sets one: `rejected` at 100% or more, `allowed_warning` at 90% or more, else `allowed`. 90% is the point where Codex CLI offers a switch to another model (section 2.2). A window of another length gets `window` as its length in minutes, such as `"1440m"`, and that string is its label.
 - **Claude.** Each Claude turn gives its windows and its status in the stream, and the runner keeps them. A turn can name only some of the windows, so each window keeps the time of its own reading. Before the first Claude turn on a new store, the runner has no Claude limits. The runner does not call the experimental usage call, for the reason in section 2.1. T3 Code does call it.
 - **ACP.** ACP has no plan limits. The provider gives no windows.
-- **The account.** The windows are of an account, so the runner keeps a hash of the account with them, and never its name. Claude Code names its account at the start of each process, and Codex answers `account/read`. When the account differs, the windows of the old one go. A signed-out Codex, or one with an API key, has no windows. A Codex that does not answer keeps its last ones. After a restart, a stored `rejected` window shows as `allowed_warning` until the agent names the same account: a stored number does not say that the limit stops a turn.
-- **Two machines.** The app joins the readings of its machines. Those of one account give the newest reading of each window. The windows of two accounts never mix: the app shows the account with the newest reading. A machine that does not name its account counts as an account of its own.
+- **The account.** The windows are of an account, so the runner keeps a hash of the account with them, and never its name. Claude Code names its account at the start of each process, and Codex answers `account/read`. When the account differs, the windows of the old one go. An agent process that still runs with the old account gives no more numbers. A signed-out Codex, or one with an API key, has no windows. A Codex that does not answer keeps its last ones. After a restart, a stored `rejected` window shows as `allowed_warning` until the agent names the same account: a stored number does not say that the limit stops a turn.
+- **The hash has no secret.** It must be the same on each machine, so a person who holds it can hash an email that they guess and see if it matches. Only a paired device gets it.
+- **Two machines.** The app joins the readings of its machines. Those of one account give the newest reading of each window. A reading that is clearly of the future comes from a wrong clock, so it counts as 15m old. The windows of two accounts never mix: the app shows the account with the newest reading. A machine that does not name its account counts as an account of its own.
 
 Each Codex turn also writes `rate_limit.sample` into the thread log, as Claude turns do now. So the limit line of a thread works for both.
 
@@ -379,7 +392,7 @@ The agent's plan above the composer (thread screens spec section 5.5) reads the 
 
 The owner adds an ACP agent in Settings → Providers → Add agent (section 7.2). The form has a name, a command, its arguments and its environment. Two new commands carry it: `acp_agent.add` and `acp_agent.remove`, sent like the other commands of the protocol. Each is a new command type (rule 7).
 
-The runner stores the list in a table `acp_agents` of its store: an id, the name, the command, the arguments and the environment. It checks each command at its start and at each add: it runs `initialize` and keeps the answer. A failed check shows the error under the agent, and the provider is not ready. The runner never downloads an agent.
+The runner stores the list in a table `acp_agents` of its store: an id, the name, the command, the arguments and the environment. It checks each command at its start and at each add: it runs `initialize` and keeps the answer. An open Settings page checks again (section 5.7). A failed check shows the error under the agent, and the provider is not ready. The runner never downloads an agent.
 
 The environment is stored as plain text in the store of the runner, as Zed keeps `env` in its settings file. The form says so under the field: "Stored as plain text on this Mac. Sign in through the agent when you can."
 

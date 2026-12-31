@@ -77,6 +77,11 @@ export const threads = sqliteTable("threads", {
   snoozedUntil: integer("snoozed_until"),
   /** When the owner set the snooze. */
   snoozedAt: integer("snoozed_at"),
+  /**
+   * The title that the agent wrote after the first turn, or null. A name in
+   * the log wins over it.
+   */
+  writtenTitle: text("written_title"),
 })
 
 /** Each entry of each log. */
@@ -667,6 +672,15 @@ export const automationReceipts = sqliteTable("automation_receipts", {
   /** The automation that the write made or changed. */
   automation: text("automation").notNull(),
   at: time("at").notNull(),
+})
+
+/**
+ * The work that each thread left in its folder, as JSON (`WorkFacts` of
+ * thread-work.ts).
+ */
+export const threadWork = sqliteTable("thread_work", {
+  thread: text("thread").primaryKey(),
+  facts: text("facts").notNull(),
 })
 
 /** The last tick of the clock of the automations. One row. */

@@ -2,7 +2,15 @@ import "fake-indexeddb/auto"
 import { expect, test } from "bun:test"
 
 import { type Command, type Draft, type SendHow } from "../../protocol"
-import { openOutbox, type OutboxBody, type OutboxRow } from "./outbox"
+import { memoryStorage } from "../threads"
+import {
+  openOutbox,
+  type Outbox,
+  type OutboxBody,
+  type OutboxRow,
+} from "./outbox"
+
+import type { ThreadCreate } from "../new-thread"
 
 const until = async (what: () => boolean) => {
   while (!what()) await new Promise((resolve) => setTimeout(resolve, 5))
@@ -28,6 +36,8 @@ function machineOf(name: string) {
     cut: 0,
     /** The next commands that the machine fails on. */
     broken: 0,
+    /** Why it refuses each new command, or null. */
+    refuses: null as string | null,
     /** Holds each command at the door until it resolves. */
     door: Promise.resolve(),
     async fetch(input: string, init?: RequestInit): Promise<Response> {
@@ -56,7 +66,11 @@ function machineOf(name: string) {
         const reason = { code: "id_reused", message: "Another body." }
         return Response.json({ command: command.id, state: "refused", reason })
       }
-      if (first === undefined) {
+      if (first === undefined && machine.refuses !== null) {
+        const reason = { code: "place_moved", message: machine.refuses }
+        const receipt = { command: command.id, state: "refused", reason }
+        answers.set(command.id, { body, receipt })
+      } else if (first === undefined) {
         machine.turns.push(command.draft.text)
         machine.hows.push(command.how)
         const receipt = { command: command.id, state: "accepted" }
@@ -241,5 +255,358 @@ test("four dropped connections and one error gave up my message", async () => {
   page.wake()
   await until(() => mac.turns.length > 0)
   expect(mac.turns).toEqual(["keep on"])
+  page.close()
+})
+
+test("I reloaded right after Send, and my message was gone", async () => {
+  const mac = machineOf("reload")
+  const storage = memoryStorage()
+  // The page ends before its database opens, and it reaches no machine.
+  const { open } = indexedDB
+  indexedDB.open = () => new EventTarget() as IDBOpenDBRequest
+  const never = () => new Promise<Response>(() => {})
+  const page = openOutbox({ ...mac, fetch: never, storage })
+  void page.send(message("keep me", "one"), "reload")
+  indexedDB.open = open
+
+  const next = openOutbox({ ...mac, fetch: mac.fetch, storage })
+  next.wake()
+  await until(() => mac.turns.length > 0)
+  await until(() => next.snapshot().rows.length === 0)
+  next.close()
+
+  // The page after it finds nothing to send again.
+  const last = openOutbox({ ...mac, fetch: mac.fetch, storage })
+  await last.ready
+  expect(last.snapshot().rows).toEqual([])
+  expect(mac.turns).toEqual(["keep me"])
+  last.close()
+
+  // No page has its words any more, so a refusal stays on its row too.
+  indexedDB.open = () => new EventTarget() as IDBOpenDBRequest
+  const gone = openOutbox({ ...mac, fetch: never, storage })
+  void gone.send(message("not now", "one"), "reload")
+  indexedDB.open = open
+  mac.refuses = "No."
+  const after = openOutbox({ ...mac, fetch: mac.fetch, storage })
+  after.wake()
+  await until(() => after.snapshot().rows[0]?.state === "refused")
+  expect(after.snapshot().rows[0]?.reason?.message).toBe("No.")
+  after.close()
+})
+
+/** So long, a page with no database waits for one before it sends. */
+const UNREAD = 8000
+
+/** A browser that opens no database, or one whose disk is full. */
+const databases = { works: null, blocked: "open", full: "write" } as const
+
+function breakDatabase(what: "open" | "write" | null): Disposable {
+  const { open } = indexedDB
+  const { transaction } = IDBDatabase.prototype
+  const no = () => {
+    throw new DOMException("No.", "QuotaExceededError")
+  }
+  if (what === "open") indexedDB.open = no
+  if (what === "write") {
+    IDBDatabase.prototype.transaction = function (names, mode, options) {
+      return mode === "readwrite"
+        ? no()
+        : transaction.call(this, names, mode, options)
+    }
+  }
+  return {
+    [Symbol.dispose]() {
+      indexedDB.open = open
+      IDBDatabase.prototype.transaction = transaction
+    },
+  }
+}
+
+for (const [name, broken] of Object.entries(databases)) {
+  // A "Send now" with no answer, a Retry that also got none, and a reload
+  // after each. The next Retry cut the turn of then, under a new id.
+  test(`${name}: a failed Retry lost track of my message`, async () => {
+    using _ = breakDatabase(broken)
+    const mac = machineOf(`retry-${name}`)
+    const storage = memoryStorage()
+    let time = Date.now()
+    const open = async () => {
+      const page = openOutbox({ ...mac, storage, now: () => time })
+      await page.ready
+      time += UNREAD
+      return page
+    }
+    const refused = async (page: Outbox) => {
+      time += 11_000
+      page.wake()
+      await until(() => page.snapshot().rows[0]?.state === "refused")
+      return page.snapshot().rows[0]?.id ?? ""
+    }
+    let page = await open()
+    mac.cut = 1
+    await page.send(message("only once", "one", "interrupt"), mac.id)
+    const id = await refused(page)
+
+    // The Retry, and the send after the next reload: both get cut too.
+    for (const cut of [1, 1, 0]) {
+      page.close()
+      page = await open()
+      const [row] = page.snapshot().rows
+      expect(row?.id).toBe(id)
+      mac.cut = cut
+      if (row?.state === "refused") await page.retry(id)
+      else page.wake()
+      await until(() => mac.cut === 0)
+    }
+    await until(() => page.snapshot().rows.length === 0)
+    expect(mac.turns).toEqual(["only once"])
+    expect(mac.hows).toEqual(["auto"])
+    page.close()
+  })
+
+  // The machine refused it, I reloaded, and my words were gone. One that I
+  // removed came back.
+  test(`${name}: a reload lost a refused message`, async () => {
+    using _ = breakDatabase(broken)
+    const mac = machineOf(`refused-${name}`)
+    const storage = memoryStorage()
+    let time = Date.now()
+    const open = async () => {
+      const page = openOutbox({ ...mac, storage, now: () => time })
+      await page.ready
+      time += UNREAD
+      return page
+    }
+    mac.refuses = "No."
+    const page = await open()
+    for (const text of ["keep me", "drop me"]) {
+      const sent = await page.send(message(text, "one"), mac.id)
+      expect(sent.state).toBe("refused")
+    }
+    page.close()
+
+    const next = await open()
+    expect(next.snapshot().rows).toHaveLength(2)
+    expect(await next.remove(idOf(next.snapshot().rows, "drop me"))).toBe(true)
+    next.close()
+
+    const last = await open()
+    const { rows } = last.snapshot()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      state: "refused",
+      reason: { message: "No." },
+    })
+    mac.refuses = null
+    expect((await last.retry(rows[0]?.id ?? "")).state).toBe("accepted")
+    expect(mac.turns).toEqual(["keep me"])
+    last.close()
+  })
+}
+
+test("a message in a full browser went twice, or before an older one", async () => {
+  const mac = machineOf("moves")
+  const storage = memoryStorage()
+  mac.on = false
+  const page = openOutbox({ ...mac, storage })
+  await page.send(message("first", "one"), mac.id)
+  {
+    using _ = breakDatabase("write")
+    await page.send(message("second", "one"), mac.id)
+    // The database still has this one, so its drop must hold too.
+    await page.send(message("third", "one"), mac.id)
+    expect(await page.takeBack(idOf(page.snapshot().rows, "first"))).toBe(true)
+  }
+  page.close()
+
+  const pages = [0, 1].map(() => openOutbox({ ...mac, storage }))
+  const [next] = pages
+  await Promise.all(pages.map((one) => one.ready))
+  expect(next?.snapshot().rows).toHaveLength(2)
+  mac.on = true
+  for (const one of pages) one.wake()
+  await until(() => next?.snapshot().rows.length === 0)
+  expect(mac.turns).toEqual(["second", "third"])
+  for (const one of pages) one.close()
+})
+
+/** The request answers only after `when`. */
+function answerLate<T extends IDBRequest>(request: T, when: Promise<unknown>) {
+  const { addEventListener } = request
+  request.addEventListener = (
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+  ) =>
+    addEventListener.call(request, type, (event) => {
+      const tell = () =>
+        typeof listener === "function"
+          ? listener(event)
+          : listener.handleEvent(event)
+      if (type === "success") void when.then(tell)
+      else tell()
+    })
+  return request
+}
+
+test("I took a message back in one tab, and the other tab sent it", async () => {
+  const mac = machineOf("tabs")
+  let time = Date.now()
+  const options = { ...mac, storage: memoryStorage(), now: () => time }
+  // The connection of one tab.
+  const { open } = indexedDB
+  let mine: IDBOpenDBRequest | null = null
+  indexedDB.open = (...args) => (mine = open.apply(indexedDB, args))
+  const stale = openOutbox(options)
+  indexedDB.open = open
+  const page = openOutbox(options)
+  await Promise.all([stale.ready, page.ready])
+  mac.refuses = "No."
+  await page.send(message("run once", "one"), mac.id)
+  mac.refuses = null
+  mac.on = false
+  // The next send asks first if the machine is there.
+  time += UNREAD
+  await page.send(message("delete it all", "two"), mac.id)
+  await until(() => stale.snapshot().rows.length === 2)
+  const { rows } = stale.snapshot()
+
+  // It fails, and the owner acts in the other tab.
+  let failed = 0
+  const db = (mine as IDBOpenDBRequest | null)?.result
+  if (db === undefined) throw new Error("The tab opened no database.")
+  db.transaction = () => {
+    failed += 1
+    throw new DOMException("The connection is gone.", "UnknownError")
+  }
+  stale.wake()
+  await until(() => failed > 1)
+  const old = stale.retry(idOf(rows, "run once")).catch(() => "no")
+  expect(await old).toBe("no")
+  expect(await page.takeBack(idOf(rows, "delete it all"))).toBe(true)
+  mac.on = true
+  expect((await page.retry(idOf(rows, "run once"))).state).toBe("accepted")
+  await until(() => stale.snapshot().rows.length === 0)
+
+  // Long after it, that tab still reads nothing, and a new message goes.
+  time += UNREAD
+  await stale.send(message("go on", "one"), mac.id)
+  expect(mac.turns).toEqual(["run once", "go on"])
+  for (const one of [stale, page]) one.close()
+})
+
+test("one slow read hid my message, and a newer one went first", async () => {
+  const mac = machineOf("slow")
+  const storage = memoryStorage()
+  mac.on = false
+  const before = openOutbox({ ...mac, storage })
+  await before.send(message("first", "one"), mac.id)
+  before.close()
+
+  const { getAll } = IDBObjectStore.prototype
+  IDBObjectStore.prototype.getAll = function (...args) {
+    IDBObjectStore.prototype.getAll = getAll
+    const late = new Promise((resolve) => setTimeout(resolve, 3300))
+    return answerLate(getAll.apply(this, args), late)
+  }
+  const page = openOutbox({ ...mac, storage })
+  await page.ready
+  expect(page.snapshot().rows).toHaveLength(0)
+  mac.on = true
+  await page.send(message("second", "one"), mac.id)
+  await until(() => mac.turns.length === 2)
+  expect(mac.turns).toEqual(["first", "second"])
+  page.close()
+}, 15_000)
+
+test("a tab with no locks said that it took back a message that ran", async () => {
+  const mac = machineOf("unlocked")
+  const options = { ...mac, storage: memoryStorage(), locks: null }
+  // One tab opens the database after the other one sent its message.
+  let answer = () => {}
+  const opened = new Promise<void>((resolve) => (answer = resolve))
+  const { open } = indexedDB
+  indexedDB.open = (...args) => answerLate(open.apply(indexedDB, args), opened)
+  const late = openOutbox(options)
+  const sent = late.send(message("ship it", "one"), mac.id)
+  indexedDB.open = open
+
+  let letIn = () => {}
+  mac.door = new Promise((resolve) => (letIn = resolve))
+  const page = openOutbox(options)
+  page.wake()
+  await until(() => page.snapshot().rows[0]?.starts === 1)
+  answer()
+  await late.ready
+  const { rows } = page.snapshot()
+  expect(await late.takeBack(idOf(rows, "ship it"))).toBe(false)
+  letIn()
+  await sent
+  expect(mac.turns).toEqual(["ship it"])
+  for (const one of [late, page]) one.close()
+})
+
+test("the app said that a message was safe, and no storage had it", async () => {
+  const mac = machineOf("nowhere")
+  const storage = {
+    get: () => null,
+    set: () => {
+      throw new DOMException("No.", "QuotaExceededError")
+    },
+  }
+  mac.on = false
+  const page = openOutbox({ ...mac, storage })
+  await page.send(message("old", "one"), mac.id)
+  {
+    using _ = breakDatabase("write")
+    await page.send(message("new", "one"), mac.id)
+    const { rows } = page.snapshot()
+    expect(rows.map((row) => row.unsaved)).toEqual([undefined, true])
+    // A reload brings this one back, so it is not true that it never goes.
+    const back = page.takeBack(idOf(rows, "old")).catch(() => "no")
+    expect(await back).toBe("no")
+    expect(page.snapshot().rows).toHaveLength(2)
+  }
+  mac.on = true
+  page.wake()
+  await until(() => page.snapshot().rows.length === 0)
+  expect(mac.turns).toEqual(["old", "new"])
+  page.close()
+})
+
+// I pressed Retry on a new thread that waited. The machine refused it again,
+// and my words were gone.
+test("a retry that is refused again deleted my message", async () => {
+  const mac = machineOf("again")
+  const page = openOutbox(mac)
+  const create = {
+    type: "thread.create",
+    id: crypto.randomUUID(),
+    thread: "one",
+    message: { id: crypto.randomUUID(), text: "fix it" },
+  } as unknown as ThreadCreate
+  const send = () => page.send({ kind: "command", command: create }, "again")
+
+  // The page that sends has the words in its field, so no row stays.
+  mac.refuses = "First."
+  expect((await send()).state).toBe("refused")
+  await until(() => page.snapshot().rows.length === 0)
+
+  // It waits, and the machine refuses it when no page has the words.
+  mac.on = false
+  create.id = crypto.randomUUID()
+  expect((await send()).state).toBe("waiting")
+  mac.on = true
+  page.wake()
+  await until(() => page.snapshot().rows[0]?.state === "refused")
+
+  for (const why of ["Second.", "Third."]) {
+    mac.refuses = why
+    const [row] = page.snapshot().rows
+    expect((await page.retry(row?.id ?? "")).state).toBe("refused")
+    await until(() => page.snapshot().rows[0]?.reason?.message === why)
+  }
+  const [kept] = page.snapshot().rows
+  expect(kept?.body).toMatchObject({ command: { message: { text: "fix it" } } })
   page.close()
 })

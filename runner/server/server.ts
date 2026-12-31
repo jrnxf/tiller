@@ -46,9 +46,14 @@ import { AttachmentRefused, type RefusedCode } from "../attachments/store"
 import { HostStopped, SettingsInvalid, type Runner } from "../core/core"
 import { threadHomeAnswer } from "../drivers/claude/thread-home"
 import { openFileLists } from "../files/file-list"
+import { GitError } from "../github/git"
 import { SOCKET_FILE } from "../launchd/paths"
 import { readLimits } from "../limits/read"
-import { providers } from "../providers"
+import {
+  providers,
+  providersForSettings,
+  type ClaudeChecks,
+} from "../providers"
 import { pushPath } from "../push/paths"
 import { startPush, type PushOptions } from "../push/push"
 import { ICON_FRESH_MS, openRepositoryIcons } from "../repositories/icons"
@@ -61,6 +66,7 @@ import {
 } from "../repositories/list"
 import { openTerminals, type Terminals } from "../terminal/terminals"
 import { readFileDiff } from "../thread/file-diff"
+import { readFolderBranch } from "../worktrees/folder-branch"
 import { accessPaths } from "./access-paths"
 import { automationPaths } from "./automation-paths"
 import { doorSettingsPath, openDoor } from "./door"
@@ -85,6 +91,8 @@ export const MAX_SOCKET_PATH_BYTES = 103
 export type ServerOptions = {
   /** Whether a Claude thread with no folder can start. None: it can. */
   sandbox?: Pick<SandboxCheck, "reason"> | null
+  /** The checks of Claude Code for Settings. None: a fake runner. */
+  claude?: ClaudeChecks | null
   /** The data folder of the runner. The core opened its store there first. */
   folder: string
   core: Runner
@@ -640,23 +648,35 @@ export function startServer(options: ServerOptions): RunnerServer {
 
   /**
    * What the composer of the new thread page needs of a folder before a
-   * thread runs in it (thread protocol 5.27): the files of the @ list and
-   * the slash commands. On the socket only. A folder that the owner does not
-   * trust gives none, as no thread can run there.
+   * thread runs in it (thread protocol 5.27): the files of the @ list, the
+   * slash commands and the branch. The door serves the branch only. A folder
+   * that the owner does not trust gives none, as no thread can run there.
    */
   async function folderPaths(
     request: Request,
     url: URL,
   ): Promise<Response | null> {
     const files = url.pathname === "/v1/folder-files"
-    if (!files && url.pathname !== "/v1/folder-commands") return null
+    const branch = url.pathname === "/v1/folder-branch"
+    if (!files && !branch && url.pathname !== "/v1/folder-commands") return null
     if (request.method !== "GET") return null
     const asked = url.searchParams.get("folder")
-    if (asked === "" || (files && asked === null)) {
+    if (asked === "" || ((files || branch) && asked === null)) {
       return problem(400, "query_invalid", "folder must not be empty.")
     }
     const trust = asked === null ? null : core.repositories.trusted(asked)
     const folder = trust?.kind === "trusted" ? trust.folder : null
+    if (branch) {
+      if (folder === null) return Response.json({ branch: null })
+      try {
+        return Response.json({
+          branch: await readFolderBranch(folder, core.threads()),
+        })
+      } catch (error) {
+        if (!(error instanceof GitError)) throw error
+        return problem(503, "branch_failed", error.message)
+      }
+    }
     if (files) {
       const found = await fileLists.findIn(folder, url.searchParams.get("q"))
       if (found.kind !== "list") {
@@ -955,6 +975,15 @@ export function startServer(options: ServerOptions): RunnerServer {
       return problem(400, `version_${version.update}`, version.message)
     }
     if (url.pathname === "/v1/providers" && method === "GET") {
+      if (url.searchParams.get("status") === "1") {
+        return Response.json({
+          providers: providersForSettings(
+            core.acpAgents,
+            options.sandbox?.reason() ?? null,
+            options.claude ?? null,
+          ),
+        })
+      }
       return Response.json({
         providers: await providers(
           core.acpAgents,
@@ -1046,15 +1075,15 @@ export function startServer(options: ServerOptions): RunnerServer {
     }
     if (url.pathname === "/v1/search" && method === "GET") {
       // The search of log text (thread protocol 5.22).
-      const query = readSearchQuery(url.searchParams)
-      if (query === null) {
+      const q = readSearchQuery(url.searchParams)
+      if (q === null) {
         return problem(
           400,
           "query_invalid",
-          "q must have 3 to 200 characters and no control character, and archived must be exclude or only.",
+          "q must have 1 to 200 characters and no control character.",
         )
       }
-      return Response.json(core.search(query))
+      return Response.json(core.searchAll(q))
     }
     if (url.pathname === "/v1/repository-icon" && method === "GET") {
       return repositoryIcon(url)

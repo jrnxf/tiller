@@ -235,6 +235,14 @@ export type MirrorErrorEvent = {
 }
 
 /**
+ * The agent dropped the conversation (`/clear`): it knows nothing from before
+ * this entry. The log keeps the entries before it.
+ */
+export type ContextClearEvent = {
+  type: "context.clear"
+}
+
+/**
  * A message that the owner sent into the live run (spec 5.8). The runner
  * records it when the message goes into the queue of the CLI. It is not in
  * the context yet: steer.read marks that, steer.remove and steer.drop end it
@@ -414,6 +422,11 @@ export type ApprovalOption = {
   id: string
   label: string
   kind: ApprovalOptionKind
+  /**
+   * The permission mode that the thread takes with this answer, as a pick of
+   * the owner. The options that build a plan have one.
+   */
+  mode?: string
 }
 
 /** The size of the changes of a card. */
@@ -663,6 +676,7 @@ export type StoredEventBody =
   | ResultEvent
   | BackgroundAgentsEvent
   | MirrorErrorEvent
+  | ContextClearEvent
   | SteerEvent
   | SteerReadEvent
   | SteerRemoveEvent
@@ -693,9 +707,9 @@ export type ThinkingDeltaEvent = {
 }
 
 /**
- * Output of a tool call while it runs (M4 8, E2). No runner sends it now.
- * The result of the call holds what the model got, so the log needs no
- * copy of it.
+ * Output of a tool call while it runs (M4 8, E2): plain text, at most one
+ * event each 250ms for a call. The result of the call holds what the model
+ * got, so the log needs no copy of it.
  */
 export type ToolOutputEvent = {
   type: "tool.output"
@@ -704,6 +718,16 @@ export type ToolOutputEvent = {
   text: string
   /** The output before this text is gone: this text replaces it. */
   cut?: true
+  /**
+   * This text is the whole output so far, and it replaces the text before
+   * it: a progress bar wrote its line again.
+   */
+  replace?: true
+  /**
+   * The agent sends no more output of this call while it runs, though the
+   * command goes on. The result holds the rest.
+   */
+  last?: true
   stored: false
 }
 

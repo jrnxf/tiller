@@ -26,7 +26,7 @@ The owner reads each change of a thread in the app, file by file, and tells the 
 |---|---|
 | The runner sends the changed files of a thread's folder in the `changes` field of the `session` frame: two views, `uncommitted` and `branch`, at most 200 files each (`PLACE_FILES_CAP`), with `more` for the rest. Each file has its path, its counts and its marks (`new`, `deleted`, `binary`, `uncounted`, `uncommitted`, `unreadable`, `unsearchable`, `stagedRemoval`) | `chat/protocol/session.ts`, `PlaceFile` and `PlaceChanges` |
 | **The runner serves no diff text of a changed file.** The only file path of a thread is `GET /v1/threads/:id/files`, the `@` list. So this build adds one read path | `runner/server/server.ts`, `runner/server/door-paths.ts` |
-| The list has no rename mark. A renamed file shows as one deleted file and one new file | `PlaceFile` |
+| A renamed file is one deleted row and one new row in the list. The new row names the old one (`moved`) | `PlaceFile` |
 | The runner reads the list only while a reader has the stream open, and sends a new frame only when the list changed. An edit that keeps the counts of a file sends no frame | The comment at the top of `runner/thread/changes.ts` |
 | An uncaught error in a changes read ends the runner and each of its threads. Code on that path must not throw | Found in a review of an earlier pull request on `runner/thread/changes.ts` |
 | A click on a file row of the panel opens nothing. The comment says: "A click on the row stays free for the full-screen review." "Open PR" links to GitHub | `web/src/components/thread/thread-panel.tsx`, `FileRow` and `Changes` |
@@ -129,6 +129,7 @@ It answers one file:
 | Field | What it holds |
 |---|---|
 | `path` | The path that was asked |
+| `from` | The old path, when the runner pairs this new file with a deleted file of the view. The diff then holds only the changed lines. Absent for every other file |
 | `diff` | The unified diff of the file as text, from its first `@@` line, with 3 lines of context. Empty for a change with no line (a new empty file, a new mode). Absent for a file with no text diff |
 | `state` | `text`, `binary`, `too_large` or `unreadable`. A file that left the view answers 404 `file_unknown` |
 | `key` | A short hash of the diff text, of the bytes of a binary file, or of the size and time of another file with no text. The viewed mark and the stale check compare it |
@@ -136,7 +137,7 @@ It answers one file:
 | `head` | The full id of `HEAD` at the read |
 | `cut` | True when the diff is over the limit and holds only its start |
 
-- **One file for each request.** The review asks for a file when it comes near the view, at most 4 at one time. So an answer has a size limit, a list of 200 files costs nothing until the owner scrolls, and one bad file fails alone. T3 Code loads the files of a long diff on demand the same way.
+- **One file for each request.** The review asks for a file when it comes near the view, at most 4 at one time. So an answer has a size limit, a list of 200 files costs nothing until the owner scrolls (a new file that can be a renamed one reads before that, two at a time), and one bad file fails alone. T3 Code loads the files of a long diff on demand the same way.
 - **The limits.** A diff over 1 MiB of text or 20,000 rows comes back `cut` at that point. A file over 8MB on either side is `too_large`, as the list already leaves it `uncounted`. [Issue 01](issues/01-diff-of-a-changed-file.md) measured the numbers and kept them.
 - **Safety.** The runner serves a diff only for a path that is in the list of that view at the read. Git never compares a file on disk: the runner reads both sides and makes the diff itself. It follows no link. A path that is not in the list answers 404. A read has the time limit of a changes read, and no failure throws (section 2.1).
 - **The door.** The path joins `DOOR_PATHS`, so the phone reads it. It names file contents of the thread's folder, as the events of the thread already do.
@@ -148,7 +149,7 @@ It answers one file:
 |---|---|
 | The list is `reading` | A skeleton in the shape of the screen: rail rows, one file header, bars for lines. No "Loading..." text |
 | The list has no file | "No changes yet." in the middle, and the rail stays closed |
-| The list read failed (`changesError`) | The reason and the retry time, as the panel shows them. The last good list stays below it. With no list, the reason is in the middle, with no skeleton |
+| The list read failed (`changesError`) | The reason and the retry time, as the panel shows them. The last good list stays below it. With no list, the reason is in the middle, with no skeleton and no rail |
 | A file waits for its diff | The header at once, from the list. Bars for its lines, up to 40, in a box with the height that its counts give (the changed lines and 6 lines of context), so the page holds its place when the diff comes |
 | A file's diff failed | In its box: one sentence with the reason, and "Try again". The other files are not touched |
 | `binary` | "Binary file. No text diff." and "Open in editor" where the shell has it |
@@ -156,12 +157,12 @@ It answers one file:
 | `cut` | The start of the diff, then "The rest is not shown: this diff is over 20,000 lines." |
 | A diff over 2,000 changed lines, a deleted file, or a generated file | Folded, with its counts and "Show diff". Generated: lock files and minified files by name, as GitHub hides generated files by default |
 | A new file | Every line added. In the split view it spans both columns, as GitHub does since 2026-10-22 |
-| A renamed file | Until [issue 09](issues/09-renamed-files.md): one deleted file and one new file, as the list gives them. After it: one file with "old path → new path" and only its changed lines |
+| A renamed file | One file with "old path → new path" and only its changed lines ([issue 09](issues/09-renamed-files.md)). The list names the pair (`moved`), so the row is right before its diff comes. When the list names none, the diff tells of it (`from`). Until then, and with a source that sends neither: one deleted file and one new file |
 | `unsearchable`, or the answer `unreadable` | The row and the header show the mark of the panel. The box says why no diff shows |
-| `unreadable` in the list (a quoted name) | The row and the header show the mark of the panel. The box waits for its diff as each other file |
+| `unreadable` in the list (a quoted name) | The row and the header show the mark of the panel. On a touch screen, a line over the diff says what the mark means. The box waits for its diff as each other file |
 | 404 `file_unknown` | The file leaves the page at the next list. Until then its box says "This file has no change now." |
 | More than 200 files | The rail ends with "and n more files, not listed". The list has a limit of 200 |
-| The thread has no place folder | No entry, and the route shows the "no changes" state |
+| The thread has no place folder, or no git repository | No entry. The route says "This thread has no git repository." and the rail stays closed |
 
 ### 3.5 Live changes
 
@@ -219,10 +220,11 @@ Each row gets a stable id in `web/src/lib/keys.ts`, in the form of the ids there
 
 The phone is the web UI at phone width (thread screens spec, rule 7). The more sheet of the phone holds the thread panel, so the file rows and the "Review" button of the Changes section are the entry. A tap closes the sheet and opens the review. Focus returns to the more button at close.
 
-- **Two screens on the push stack.** First the file list: the header (back, "Changes", the view switch), then the files with their marks and counts, at 44px a row. A tap on a file pushes that file.
-- **One file at a time.** The header: back, the file name, "n of m". Then the unified diff. A bottom bar: previous, "Viewed", next. This is layout 2: one scroll of each file is too long for a thumb.
+- **Two screens on the push stack.** First the file list: the header (back, "Changes", "n of m viewed", refresh), then the view switch, the filter with "Hide viewed" and the counts, then the files with their marks and counts, at 56px a row. With one view there is no switch, so the counts take its place and the filter never moves. A tap on a file pushes that file. Back goes from the file to the list, with the focus on its row and the scroll place kept, then to the thread. A link with `file=` opens that file, and back goes to the list.
+- **One file at a time.** The header: back, the file name, "n of m", the wrap switch. Then the full path and the unified diff, which is always open. A bottom bar: previous, "Viewed", next. These three replace the file, so back still goes to the list. A press on "Viewed" in the first 400ms of a file does nothing, so a double tap marks one file. This is layout 2: one scroll of each file is too long for a thumb.
+- **The open file leaves the list.** The screen stays and says "<name> has no change now", with a button to the list. A file that becomes a renamed one keeps its screen under the new name, with the same line at the top. When the rename ends, an open note takes the screen back to the old file. A note that is not added waits over the dock, and "Continue" opens its file first.
 - Notes use the phone sheet of `diff-sheet.tsx`: a tap picks a line, and the sheet has "Add a note".
-- The note dock is one row above the bottom bar ("3 notes · Send"). It opens the composer sheet of the thread.
+- The note dock is one row above the bottom bar ("3 notes · Send"). It opens the composer of the thread in its place, and the bottom bar goes until the composer folds, so the keyboard has room.
 - A long line wraps by default on the phone. A wide diff never scrolls the page sideways.
 
 ### 3.10 Motion
@@ -295,6 +297,7 @@ No browser test for a label, a layout, a width or a theme.
 | [08](issues/08-phone.md) | The phone screens | 04, 05 |
 | [09](issues/09-renamed-files.md) | Renamed files as one file | 01, 04 |
 | [10](issues/10-detail-pass.md) | The detail pass: motion, layout shift, interruption, hostile input, the desktop shell | 05 to 09 |
+| [11](issues/11-large-diff-speed.md) | The speed of a large diff: an edit while it is open, and its scroll | 07 |
 
 | Wave | Issues | In parallel |
 |---|---|---|
@@ -334,6 +337,10 @@ The owner's rule of 2026-12-30: a reversible choice takes the recommended option
 | 18 | A press on a line number opens the note field in the review | A press picks the line, and the + or a second press opens the field, as in a step diff | A letter typed after a bare pick reaches the shortcuts of the app. The notes are why the owner opens the review |
 | 19 | The browser skips the paint of each diff out of the view (`content-visibility`), and keeps the height that it laid out last. A changed diff is laid out once first | A virtual list with `@tanstack/react-virtual` | With it, 7 to 63 tasks are over 50ms in a scroll of 200 files at 4x CPU slowdown, from 364. A virtual list takes rows out of the page, so the browser cannot find a word in them |
 | 20 | The review looks up the line at the top before each change, and puts it back | The scroll anchor of the browser only | A diff that changes writes its new lines into the rows that are there. The browser keeps the row, and its text is another line |
+| 21 | On a phone, the previous and next buttons and "Viewed" replace the file in the history | Each one adds an entry | Back would go through each file that the owner saw. It has one place to go: the list |
+| 22 | On a phone, "Viewed" goes on past the last file to the first one that is not viewed, and to the list when none is left | Stay on the file. Stop at the end | Gerrit has a key that marks a file and goes to the next one that is not reviewed. No source says what a phone app does at the end |
+| 23 | The "Undo" toast shows on a phone only with "Hide viewed" on, as on the desktop | A toast after each "Viewed" | Without it the file stays in the list, and the previous button goes back to it. A toast at each file would cover the code |
+| 24 | A file of the phone has no fold: a large, deleted or generated file shows its diff at once | "Show diff", as on the desktop | The tap on the file is the request |
 
 ### 6.2 Costly to undo, for the owner
 
@@ -345,7 +352,7 @@ None in this spec. The new path adds to the protocol and stores nothing. The two
 2. Each state of section 3.4 shows as written, on the fake source.
 3. A note on a range of lines reaches the agent with its file, its lines and its copy.
 4. A file that changes while the review is open shows its new diff, and the row at the top of the view stays at its place.
-5. A diff of 10,000 lines opens in under 1s at 4x CPU slowdown, and no scroll frame is over 50ms. Issue 07 measures it and records the numbers.
+5. A diff of 10,000 lines opens in under 1s at 4x CPU slowdown, and no scroll frame is over 50ms. Issues 07 and 11 measure it and record the numbers. The scroll of one diff of 10,000 lines misses it.
 6. No "Loading..." text shows. No part moves when its data comes.
 7. Each key of section 3.8 works, and the key list shows it.
 8. `bun preflight` and `bun run test:desktop` pass.

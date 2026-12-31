@@ -39,7 +39,7 @@ One generic ACP driver covers the other agents (decision 0013). The process life
 - Approve picks only an allow-once option. When the agent offers none, the driver answers `cancelled` and logs one line: the card shows only Approve and Deny, so Approve never makes a permanent rule.
 - `session/new` and `session/load` send `mcpServers: []` until issue 12.
 - The real run found that OpenCode starts a tool call with no input, and gives the input and the path in a later `tool_call_update`. The driver now waits for the input (or for the call to run, or for a permission request) before it writes `tool.input`. Test 3 guards it.
-- A tool call content that changes, and does not only grow, sends no live output. The protocol `cut` means that the start of the output is gone, so the client dropped the first line and showed a cut mark. The live view keeps the output it had, and the `tool.result` holds the whole content. Test 5 guards it.
+- A tool call content that changes, and does not only grow, replaces the live output. A short content is whole (a progress bar wrote its line again), so it goes out with `replace` and shows no cut mark. OpenCode 1.18.32 keeps the last 30,000 characters of an output with `...` in front, so its content moves with each update: it goes out with `cut`. `runner/drivers/live-output.ts` limits both. Test 5 guards it.
 
 ## Tests
 
@@ -47,7 +47,7 @@ One generic ACP driver covers the other agents (decision 0013). The process life
 2. "an ACP agent that cannot load a session loses its context between two turns"
 3. "an ACP tool call whose input comes in a later update shows no path"
 4. "Approve on an ACP agent with only allow-always makes a permanent rule"
-5. "a changed ACP tool output sends no cut, so the client keeps its first line"
+5. "an ACP output that changes goes on live, and only a moving end is a cut"
 
 ## Dependencies
 

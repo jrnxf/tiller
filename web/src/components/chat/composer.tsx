@@ -84,6 +84,12 @@ export type ComposerShellProps = (PlainField | HostField) & {
     /** The name of the button. */
     label?: string
   }
+  /**
+   * Draws the Send button, which is the cancel button too, in a tooltip of
+   * the host. It keeps the same parts around both, so the button keeps its
+   * focus. Unset: the button has a title.
+   */
+  renderSend?: (button: React.ReactElement, cancels: boolean) => React.ReactNode
   /** Takes the files of a pick, a drop or a paste. Unset: no files. */
   files?: {
     add(files: File[]): void
@@ -100,14 +106,19 @@ export type ComposerShellProps = (PlainField | HostField) & {
   /** More items for the menu of the plus button. */
   menuItems?: React.ReactNode
   /**
-   * The plus button opens this in place of its menu, as the sheet of the
-   * phone. A drop or a paste still gives files.
+   * The phone layout: the plus button opens the file picker with no menu, and
+   * the foot is one row, where the names of the options give way.
    */
-  plus?: () => void
-  /** The plus button of `plus`, which its sheet gives the focus back. */
-  plusRef?: React.Ref<HTMLButtonElement>
+  phone?: boolean
   /** More buttons after the plus button. */
   tools?: React.ReactNode
+  /**
+   * Other ways to send, as "Queue": they show only with a message to send, and
+   * stand before the options. On a phone they take a row of their own over the
+   * foot, so an option keeps its place and its name when the owner types, and
+   * no button that sends comes under a tap on it.
+   */
+  sends?: React.ReactNode
   /** The options before Send, as a model menu. */
   options?: React.ReactNode
   /** What shows over the field, as the queue and a menu. */
@@ -138,13 +149,14 @@ export function ComposerShell({
   empty,
   send,
   cancel,
+  renderSend,
   files,
   tray,
   attachments,
   menuItems,
-  plus,
-  plusRef,
+  phone = false,
   tools,
+  sends,
   options,
   above,
   error,
@@ -167,10 +179,47 @@ export function ComposerShell({
     : disabled !== undefined ||
       send.pending ||
       (send.first === undefined && (!send.ready || empty))
-  const hasPlus =
-    plus !== undefined || files !== undefined || Boolean(menuItems)
+  const hasPlus = files !== undefined || Boolean(menuItems)
   const stopLabel = cancel?.label ?? "Cancel the run"
   const sendLabel = send.label ?? "Send"
+
+  const sendButton = (
+    <InputGroupButton
+      type={stop ? "button" : "submit"}
+      size="icon-round"
+      variant="default"
+      // Not `disabled`: Input Group fades as a whole around a
+      // disabled control, and the field must stay clear to read.
+      // aria-disabled keeps the button in the tab order, so a key
+      // press on it must not send the form.
+      aria-disabled={idle}
+      onClick={
+        stop
+          ? idle
+            ? undefined
+            : () => cancel.run()
+          : idle
+            ? (event) => event.preventDefault()
+            : undefined
+      }
+      aria-label={stop ? stopLabel : sendLabel}
+      title={stop ? (renderSend ? undefined : stopLabel) : sendLabel}
+      // A touch screen gives it a larger area, with no change to its look: 8px
+      // on three sides and 4px on the left. The option before it ends 6px away.
+      // The 2px between are free, because a browser moves a tap at an edge to
+      // the nearest button, and a tap on that option must never send or stop.
+      // The offsets count from inside the 1px border, so each is 1px more.
+      className="relative ml-1 aria-disabled:pointer-events-none aria-disabled:opacity-30 pointer-coarse:after:absolute pointer-coarse:after:-inset-2.25 pointer-coarse:after:-left-1.25"
+    >
+      {stop ? (
+        <SquareIcon className="size-3 fill-current" />
+      ) : send.pending ? (
+        <Spinner />
+      ) : (
+        <ArrowUpIcon />
+      )}
+    </InputGroupButton>
+  )
 
   function submit() {
     if (stop || idle) return
@@ -254,8 +303,21 @@ export function ComposerShell({
               tool that wraps takes the full width below it. So the plus
               never sits alone on a row above its tools, and a label that
               never shrinks ("No repository") still fits on its own row. */}
-          <PromptInputFooter className="flex-wrap">
-            <PromptInputTools className="relative min-h-8">
+          <PromptInputFooter
+            className={cn(
+              "flex-wrap",
+              // The gap over the foot is the touch area of its buttons.
+              phone && "gap-x-0.5 gap-y-2",
+            )}
+          >
+            {phone && sends && (
+              <div className="flex basis-full items-center gap-0.5">
+                {sends}
+              </div>
+            )}
+            <PromptInputTools
+              className={cn("relative min-h-8", phone && "shrink-0")}
+            >
               {files !== undefined && (
                 <input
                   ref={fileInput}
@@ -275,14 +337,18 @@ export function ComposerShell({
                     Boolean(tools) && "absolute top-0 left-0",
                   )}
                 >
-                  {plus !== undefined ? (
+                  {phone ? (
                     <PromptInputButton
-                      ref={plusRef}
-                      aria-label="Add files and more"
+                      aria-label="Add files"
                       size="icon-md"
-                      aria-haspopup="dialog"
+                      disabled={!takesFiles}
                       data-slot="composer-plus"
-                      onClick={plus}
+                      // On a touch screen it takes taps in a 44px area, with
+                      // no change to its look: 8px over and under it, up to
+                      // the field, 2px on the right, up to the next button,
+                      // and more on the left, which is free.
+                      className="relative pointer-coarse:after:absolute pointer-coarse:after:-inset-y-2.25 pointer-coarse:after:-right-0.75 pointer-coarse:after:-left-3.75"
+                      onClick={() => fileInput.current?.click()}
                     >
                       <PlusIcon />
                     </PromptInputButton>
@@ -324,38 +390,15 @@ export function ComposerShell({
                 </div>
               )}
             </PromptInputTools>
-            <PromptInputTools className="ml-auto min-h-8 flex-wrap justify-end-safe">
+            <PromptInputTools
+              className={cn(
+                "ml-auto min-h-8 flex-wrap justify-end-safe",
+                phone && "min-w-0 flex-1 flex-nowrap gap-0.5",
+              )}
+            >
+              {!phone && sends}
               {options}
-              <InputGroupButton
-                type={stop ? "button" : "submit"}
-                size="icon-round"
-                variant="default"
-                // Not `disabled`: Input Group fades as a whole around a
-                // disabled control, and the field must stay clear to read.
-                // aria-disabled keeps the button in the tab order, so a key
-                // press on it must not send the form.
-                aria-disabled={idle}
-                onClick={
-                  stop
-                    ? idle
-                      ? undefined
-                      : () => cancel.run()
-                    : idle
-                      ? (event) => event.preventDefault()
-                      : undefined
-                }
-                aria-label={stop ? stopLabel : sendLabel}
-                title={stop ? stopLabel : sendLabel}
-                className="ml-1 aria-disabled:pointer-events-none aria-disabled:opacity-30"
-              >
-                {stop ? (
-                  <SquareIcon className="size-3 fill-current" />
-                ) : send.pending ? (
-                  <Spinner />
-                ) : (
-                  <ArrowUpIcon />
-                )}
-              </InputGroupButton>
+              {renderSend?.(sendButton, stop) ?? sendButton}
             </PromptInputTools>
           </PromptInputFooter>
         </PromptInput>

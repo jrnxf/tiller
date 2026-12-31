@@ -6,6 +6,7 @@
 // reads the log of the view, so it opens no stream of its own.
 import {
   askToFixCommand,
+  branchLines,
   changesPanel,
   changesSum,
   checkLine,
@@ -76,11 +77,19 @@ import * as React from "react"
 
 import { ChildMark, childStateWords } from "./child-mark"
 import { CommitDialog, PullRequestDialog } from "./git-dialogs"
+import { PanelBranch } from "./panel-branch"
 import { PanelPlaceContext, useThreadView } from "./thread-context"
 import { HOME } from "@/api/other-machines"
 import { ownMachine, useOwnMachine } from "@/api/own-machine"
 import { useMachineKey } from "@/app/machine"
-import { COUNTS, Counts, FileMark } from "@/components/review/parts"
+import {
+  COUNTS,
+  Counts,
+  FileCounts,
+  FileMark,
+  QUIET_MARK,
+  QUOTED_MEANS,
+} from "@/components/review/parts"
 import { ChoiceControl } from "@/components/settings-row"
 import {
   filesText,
@@ -101,6 +110,11 @@ import {
 } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { WidthEdge } from "@/components/width-edge"
 import { OpenPathContext } from "@/lib/editor"
 import { type ReviewSearch, useReviewRoute } from "@/lib/review-route"
@@ -139,6 +153,17 @@ function Ring({ className }: { className?: string }) {
     />
   )
 }
+
+/**
+ * On a touch screen a button of the Changes head takes taps in a 44px area,
+ * with no change to its look. The rows under the head start after 2px, so the
+ * area grows up, over the gap to the section before.
+ */
+const HEAD_TOUCH_AREA =
+  "relative pointer-coarse:after:absolute pointer-coarse:after:-top-5.5 pointer-coarse:after:right-0 pointer-coarse:after:-bottom-0.5 pointer-coarse:after:w-full pointer-coarse:after:min-w-11"
+
+/** A row that can end the section before: it keeps its own taps. */
+const OVER_TOUCH_AREA = "relative z-1"
 
 function SectionLabel({
   children,
@@ -542,7 +567,7 @@ function PrRow({
       type="button"
       title={pr.title}
       onClick={() => onOpen(pr.number)}
-      className={cn(row, "w-[calc(100%+16px)] hover:bg-muted")}
+      className={cn(row, OVER_TOUCH_AREA, "w-[calc(100%+16px)] hover:bg-muted")}
     >
       {inner}
     </button>
@@ -637,7 +662,7 @@ function PullRequests({
                 // oxlint-disable-next-line jsx-a11y/control-has-associated-label -- the trigger passes its text to the button
                 <button
                   type="button"
-                  className="group/merged -mx-2 flex h-[30px] w-[calc(100%+16px)] items-center gap-1.75 rounded-md px-2 text-muted-foreground hover:bg-muted"
+                  className="group/merged relative z-1 -mx-2 flex h-[30px] w-[calc(100%+16px)] items-center gap-1.75 rounded-md px-2 text-muted-foreground hover:bg-muted"
                 />
               }
             >
@@ -708,29 +733,39 @@ function quotedRoom(dot: boolean, file: ChangedFile) {
 /**
  * The "quoted name" mark: the words, or a 24px quote pill when the name
  * box of the row has no room for them (a container query, so the mark is
- * never cut). The mark is a 24px high button: a tap, a hover, or Enter on
- * focus opens its meaning.
+ * never cut). A hover or the focus shows its meaning. A press does what the
+ * rest of the row does.
  */
-function QuotedMark({ room }: { room: { text: string; icon: string } }) {
+function QuotedMark({
+  room,
+  onPress,
+}: {
+  room: { text: string; icon: string }
+  onPress: (event: React.MouseEvent<HTMLButtonElement>) => void
+}) {
+  const means = React.useId()
   return (
-    <Popover>
-      <PopoverTrigger
-        openOnHover
+    <Tooltip>
+      <TooltipTrigger
         delay={300}
         render={
           // The empty title hides the title of the row (the path), so a
-          // hover shows one tooltip: the popover.
+          // hover shows one tooltip.
           <button
             type="button"
+            data-slot="thread-panel-quoted"
             aria-label="quoted name"
+            aria-describedby={means}
             title=""
+            onClick={onPress}
             className="group/mark relative flex h-6 min-w-6 shrink-0 cursor-default items-center justify-center outline-none"
           />
         }
       >
         <span
           className={cn(
-            "h-4 rounded bg-fail/12 px-1 meta-size leading-4 whitespace-nowrap text-fail group-focus-visible/mark:ring-2 group-focus-visible/mark:ring-ring/50",
+            "h-4 rounded px-1 meta-size leading-4 whitespace-nowrap group-focus-visible/mark:ring-2 group-focus-visible/mark:ring-ring/50",
+            QUIET_MARK,
             room.text,
           )}
         >
@@ -739,25 +774,19 @@ function QuotedMark({ room }: { room: { text: string; icon: string } }) {
         <span
           aria-hidden
           className={cn(
-            "hidden h-4 w-6 items-center justify-center rounded bg-fail/12 text-fail group-focus-visible/mark:ring-2 group-focus-visible/mark:ring-ring/50",
+            "hidden h-4 w-6 items-center justify-center rounded group-focus-visible/mark:ring-2 group-focus-visible/mark:ring-ring/50",
+            QUIET_MARK,
             room.icon,
           )}
         >
           <QuoteIcon className="size-3" />
         </span>
-      </PopoverTrigger>
-      <PopoverContent
-        fit
-        side="top"
-        aria-label="Quoted name"
-        className="max-w-[min(18rem,calc(100vw-2rem))]"
-      >
-        <p className="meta-size">
-          The name as git quotes it: it is not valid UTF-8, starts with a quote
-          or holds a control character.
-        </p>
-      </PopoverContent>
-    </Popover>
+      </TooltipTrigger>
+      <span id={means} hidden>
+        {QUOTED_MEANS}
+      </span>
+      <TooltipContent>{QUOTED_MEANS}</TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -800,6 +829,12 @@ function FileRow({
       {file.isDeleted && <FileMark tone="fail" word="deleted" room={room} />}
     </>
   )
+  const review = (event: React.MouseEvent<HTMLButtonElement>) => {
+    // Safari gives a pressed button no focus, and the focus comes back here
+    // when the review closes.
+    event.currentTarget.focus()
+    onReview({ changes: view, file: file.path })
+  }
   return (
     <li
       title={open ? `${file.path} · not committed` : file.path}
@@ -810,12 +845,7 @@ function FileRow({
         type="button"
         data-slot="thread-panel-review-file"
         aria-label={`Review ${file.path}`}
-        onClick={(event) => {
-          // Safari gives a pressed button no focus, and the focus comes back
-          // here when the review closes.
-          event.currentTarget.focus()
-          onReview({ changes: view, file: file.path })
-        }}
+        onClick={review}
         className="absolute inset-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
       />
       {file.unreadable ? (
@@ -827,7 +857,7 @@ function FileRow({
           <span className="min-w-0 truncate font-mono text-xs">{name}</span>
           {dot}
           <span data-slot="thread-panel-unreadable" className="contents">
-            {room && <QuotedMark room={room} />}
+            {room && <QuotedMark room={room} onPress={review} />}
           </span>
           {marks}
         </span>
@@ -854,26 +884,14 @@ function FileRow({
           <span className="ml-1.5 grow basis-7 truncate">{folder}</span>
         </span>
       )}
-      {file.binary || file.uncounted ? (
-        <span
-          data-slot={
-            file.unsearchable ? "thread-panel-unsearchable" : undefined
-          }
-          className="ml-auto shrink-0 meta-size text-muted-foreground"
-        >
-          {file.binary
-            ? "binary"
-            : file.unsearchable
-              ? "folder not readable"
-              : "not counted"}
-        </span>
-      ) : (
-        <Counts
-          added={file.added}
-          removed={file.removed}
-          className={cn(COUNTS, "ml-auto")}
-        />
-      )}
+      {/* It stands with nothing in it too, so the button after it keeps its
+          place at the end of the row. */}
+      <span
+        data-slot={file.unsearchable ? "thread-panel-unsearchable" : undefined}
+        className="ml-auto flex shrink-0 items-center"
+      >
+        <FileCounts says file={file} />
+      </span>
       {openPath !== null &&
         (shut ? (
           <span aria-hidden className="size-6 shrink-0" />
@@ -1178,6 +1196,7 @@ function PendingChanges({
 
 function Changes({
   changes,
+  place,
   error,
   offsetMs,
   reviewUrl,
@@ -1187,6 +1206,8 @@ function Changes({
   onReview,
 }: {
   changes: PlaceChanges | "reading" | undefined | null
+  /** Where the thread works, for the branch until the first read. */
+  place: ThreadPlace | undefined
   /** Why the last read failed, or null when it succeeded. */
   error: ChangesError | null
   /** The clock of the runner less the clock of the page, in ms. */
@@ -1207,6 +1228,7 @@ function Changes({
   const hasFiles = list !== null && list.files.length > 0
   const shown = step.kind === "step" ? step : null
   const line = step.kind === "blocked" ? step.line : (shown?.waits ?? null)
+  const branch = branchLines(changes, place)
   const section = React.useRef<HTMLElement>(null)
   // Runs while the cause is still in the page, so focus never falls to the
   // body, and no focus trap moves it elsewhere first.
@@ -1249,6 +1271,7 @@ function Changes({
                     if (shown.waits === null && !stepPending) onStep(shown.id)
                   }}
                   className={cn(
+                    HEAD_TOUCH_AREA,
                     "-mr-1.5 inline-flex h-5 items-center rounded px-1.5 font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
                     (shown.waits !== null || stepPending) &&
                       "cursor-default opacity-50 hover:bg-transparent",
@@ -1266,7 +1289,10 @@ function Changes({
                     event.currentTarget.focus()
                     onReview({ changes: panel.view })
                   }}
-                  className="-mr-1.5 inline-flex h-5 shrink-0 items-center rounded px-1.5 font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+                  className={cn(
+                    HEAD_TOUCH_AREA,
+                    "-mr-1.5 inline-flex h-5 shrink-0 items-center rounded px-1.5 font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                  )}
                 >
                   Review
                 </button>
@@ -1277,7 +1303,10 @@ function Changes({
                   target="_blank"
                   rel="noreferrer"
                   data-slot="thread-panel-review"
-                  className="-mr-1.5 inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 font-medium whitespace-nowrap text-foreground hover:bg-muted"
+                  className={cn(
+                    HEAD_TOUCH_AREA,
+                    "-mr-1.5 inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 font-medium whitespace-nowrap text-foreground hover:bg-muted",
+                  )}
                 >
                   Open PR
                   <ExternalLinkIcon className="size-3" />
@@ -1289,6 +1318,7 @@ function Changes({
       >
         Changes
       </SectionLabel>
+      {branch !== null && <PanelBranch {...branch} />}
       {line !== null && (
         <p
           data-slot="thread-panel-git-line"
@@ -1372,7 +1402,7 @@ function GitChanges({
   openPullRequest,
   github,
   mergedHeads,
-  branch,
+  threadPlace,
   offsetMs,
   reviewUrl,
 }: {
@@ -1383,7 +1413,8 @@ function GitChanges({
   /** The sign-in of `gh` on the machine of the thread. */
   github: GithubSignIn | "unknown"
   mergedHeads: readonly string[]
-  branch: string | null
+  /** Where the thread works, as its start or its summary says. */
+  threadPlace: ThreadPlace | undefined
   /** The clock of the runner less the clock of the page, in ms. */
   offsetMs: number
   reviewUrl: string | null
@@ -1459,6 +1490,7 @@ function GitChanges({
     <>
       <Changes
         changes={changes}
+        place={threadPlace}
         error={session?.changesError ?? null}
         offsetMs={offsetMs}
         reviewUrl={reviewUrl}
@@ -1492,7 +1524,7 @@ function GitChanges({
             thread={threadId}
             head={place.head}
             base={place.branch?.base ?? null}
-            branch={place.current ?? branch}
+            branch={place.current ?? threadPlace?.branch ?? null}
             draft={session?.gitDraft}
             waits={waits}
             send={send}
@@ -1840,7 +1872,6 @@ function Details({
   log,
   spentOfSummary,
   place,
-  branch,
   model,
   models,
   folder,
@@ -1849,7 +1880,6 @@ function Details({
   /** The `spent` of the summary of the thread, when its source gives one. */
   spentOfSummary: ThreadSpent | undefined
   place: string
-  branch: string | undefined
   model: string | null
   /** The models of the agent, with the names that the composer shows. */
   models: ModelChoices
@@ -1875,11 +1905,6 @@ function Details({
       <SectionLabel>Details</SectionLabel>
       <dl>
         <Detail label="Runs on">{place}</Detail>
-        {branch !== undefined && (
-          <Detail label="Branch" className="font-mono meta-size font-normal">
-            {branch}
-          </Detail>
-        )}
         {model !== null && (
           <Detail label="Model">{modelNameIn(models, model)}</Detail>
         )}
@@ -2487,7 +2512,7 @@ export function ThreadPanel({
           openPullRequest={panel.items.length > 0}
           github={github}
           mergedHeads={mergedHeads}
-          branch={start?.place.branch ?? summary?.place.branch ?? null}
+          threadPlace={threadPlace}
           offsetMs={log.clockOffsetMs}
           reviewUrl={reviewUrl}
         />
@@ -2527,7 +2552,6 @@ export function ThreadPanel({
         log={log}
         spentOfSummary={summary?.spent}
         place={place}
-        branch={start?.place.branch ?? summary?.place.branch}
         model={model}
         models={models}
         folder={

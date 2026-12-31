@@ -1,6 +1,7 @@
 import {
   query as sdkQuery,
   type PostModelSwitchHookInput,
+  type SDKConversationResetMessage,
   type SDKMessage,
   type SDKUserMessage,
   type SpawnOptions,
@@ -407,6 +408,114 @@ describe("the Claude driver", () => {
     expect(answers).toHaveLength(2)
     fake.release()
     await record.ended("turn-1")
+  })
+
+  // Bug: "Always allow `git push` here" lets through a call that its button
+  // does not name, or lives on after the thread or a restart of the runner.
+  test("a lasting grant answers a call that its button does not name", async () => {
+    type Call = {
+      command: string
+      cwd?: string
+      mode?: string
+      input?: Record<string, unknown>
+      facts?: Record<string, unknown>
+    }
+    /** A driver whose owner gives the lasting answer when a card has one. */
+    async function thread() {
+      const record = recordingSink(async (ask) => ({
+        answer: ask.options?.some((option) => option.id === "always")
+          ? { option: "always" }
+          : "deny",
+      }))
+      const { fake, driver } = make([heldTool], record.sink)
+      await driver.start("turn-1", { id: "d1", text: "Push it." })
+      await fake.held()
+      const options = fake.calls[0]?.options
+      const canUseTool = options?.canUseTool
+      const hook = options?.hooks?.PreToolUse?.find(
+        (one) => one.matcher === "^Bash$",
+      )?.hooks[0]
+      if (canUseTool === undefined || hook === undefined)
+        throw new Error("The query has no canUseTool or no Bash hook.")
+      const { signal } = new AbortController()
+      let calls = 0
+      /** Runs one call: the buttons of its card, or null with no card. */
+      const run = async ({ command, input, facts, ...at }: Call) => {
+        calls += 1
+        const id = `toolu_${calls}`
+        const tool_input = { command, description: "Push", ...input }
+        await hook(
+          {
+            hook_event_name: "PreToolUse",
+            session_id: savedSession,
+            transcript_path: "",
+            cwd: at.cwd ?? "/repo",
+            permission_mode: at.mode ?? "default",
+            tool_name: "Bash",
+            tool_use_id: id,
+            tool_input,
+          },
+          id,
+          { signal },
+        )
+        const before = record.calls.length
+        const result = await canUseTool("Bash", tool_input, {
+          signal,
+          toolUseID: id,
+          requestId: id,
+          description: "Push",
+          decisionReason: "This command requires approval",
+          ...facts,
+        })
+        const card = record.calls
+          .slice(before)
+          .find((call) => call.kind === "approval")
+        if (card?.kind !== "approval") {
+          expect(result?.behavior).toBe("allow")
+          return null
+        }
+        return card.request.options?.map((option) => option.label) ?? []
+      }
+      const end = async () => {
+        fake.release()
+        await record.ended("turn-1")
+      }
+      return { run, end }
+    }
+
+    const buttons = ["Approve", "Always allow `git push` here", "Deny"]
+    const first = await thread()
+    expect(await first.run({ command: "git push origin main" })).toEqual(
+      buttons,
+    )
+    expect(await first.run({ command: "git push origin next" })).toBeNull()
+
+    // Each of these asks again, with no lasting answer.
+    const others: Call[] = [
+      { command: "git push && rm -rf build" },
+      { command: "git push", mode: "plan" },
+      { command: "git push", input: { dangerouslyDisableSandbox: true } },
+      { command: "git push", input: { run_in_background: true } },
+      { command: "git push", input: { a_new_key: "x" } },
+      { command: "git push", facts: { blockedPath: "/etc" } },
+      { command: "git push", facts: { a_new_mark: "x" } },
+      { command: "git push", facts: { decisionReason: "An ask rule." } },
+    ]
+    for (const call of others) {
+      expect({ call, card: await first.run(call) }).toEqual({ call, card: [] })
+    }
+    // Another folder can be another repository, so it gets its own answer.
+    expect(await first.run({ command: "git push", cwd: "/repo/sub" })).toEqual(
+      buttons,
+    )
+    await first.end()
+
+    // A restart makes a new driver, and the grant is in no file.
+    const second = await thread()
+    expect(await second.run({ command: "git push origin main" })).toEqual(
+      buttons,
+    )
+    await second.end()
   })
 
   // Bug: a call with a deep input froze the runner for seconds while it made
@@ -1172,6 +1281,41 @@ describe("the Claude driver", () => {
 
     expect(outcome.result.text).toBe("Goodbye!")
     expect(fake.calls[0]?.interrupts).toBe(0)
+  })
+
+  // Bug: Claude Code clears before it reads the "/clear" back, so the log
+  // held the clear above its own message (measured on claude 2.1.332).
+  test("a /clear sent into a turn is read before it clears", async () => {
+    const late = load("steer-late")
+    const sentAt = late.findIndex((m) => m.type === "assistant") + 1
+    const readAt = late.findLastIndex(isReadBack)
+    const reset: SDKConversationResetMessage = {
+      type: "conversation_reset",
+      new_conversation_id: crypto.randomUUID(),
+      uuid: crypto.randomUUID(),
+      session_id: "s1",
+      trigger: "clear",
+    }
+    const messages = late.toSpliced(readAt, 0, reset)
+    const record = recordingSink()
+    const { fake, driver } = make([{ messages, holdAt: sentAt }], record.sink)
+    await driver.start("turn-1", { id: "d1", text: "Write about the sea." })
+    await fake.held()
+    await driver.steer("turn-1", { id: "d2", text: "/clear" })
+    // The fake reads the message off the input a tick later.
+    await tick()
+    reset.user_message_uuid = fake.calls[0]?.prompts[1]?.uuid
+    expect(reset.user_message_uuid).toBeString()
+    fake.release()
+    await record.ended("turn-1")
+
+    const order = record.calls.flatMap((c) =>
+      c.kind === "event" &&
+      (c.event.type === "steer.read" || c.event.type === "context.clear")
+        ? [c.event.type]
+        : [],
+    )
+    expect(order).toEqual(["steer.read", "context.clear"])
   })
 
   // Bug: the deadline for reading a steer cut off a slow answer even
@@ -2428,7 +2572,10 @@ describe("the Claude driver", () => {
 
 // A runner without /v1/providers still needs the same modes and model labels.
 test("the fallback provider holds the modes, the models and the default of the driver", () => {
-  expect(CLAUDE_PROVIDER.modes).toEqual([...claudeModes.modes])
+  // It has no lines: an older runner sends none.
+  expect(CLAUDE_PROVIDER.modes).toEqual(
+    claudeModes.modes.map(({ value, label }) => ({ value, label })),
+  )
   expect(CLAUDE_PROVIDER.defaultMode).toBe(claudeModes.default)
   expect(
     CLAUDE_PROVIDER.models.map((model) => ({

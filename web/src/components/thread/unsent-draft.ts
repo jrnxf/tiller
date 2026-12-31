@@ -8,6 +8,7 @@ import * as React from "react"
 import { unsentStore } from "@/api/unsent-threads"
 
 import type {
+  BranchPick,
   ThreadCreate,
   UnsentFields,
   UnsentThread,
@@ -28,11 +29,16 @@ export type UnsentSession = {
   kept: UnsentThread | null
   /** The draft that the address names now. */
   at: string | undefined
+  /** The key of the "New thread in" that opened it, if one did. */
+  press: string | undefined
 }
 
-function openSession(draft: string | undefined): UnsentSession {
+function openSession(
+  draft: string | undefined,
+  press: string | undefined,
+): UnsentSession {
   const kept = draft === undefined ? null : unsentStore.read(draft)
-  return { id: kept?.id ?? crypto.randomUUID(), kept, at: draft }
+  return { id: kept?.id ?? crypto.randomUUID(), kept, at: draft, press }
 }
 
 /**
@@ -53,24 +59,34 @@ export function useNewThreadEntry(path: NewThreadPath) {
 /**
  * The draft that the address names. The page of a session keeps its state while
  * the address gets the id. Any other change of the draft is a new session, also
- * "New thread" over an open draft.
+ * "New thread" over an open draft. "New thread in" a project is one too, also
+ * over an empty form: the page opens on another machine and folder.
  */
-export function useUnsentSession(draft: string | undefined): UnsentSession {
-  const [session, setSession] = React.useState(() => openSession(draft))
-  if (session.at !== draft) {
+export function useUnsentSession({
+  draft,
+  state: { startIn },
+}: ReturnType<typeof useNewThreadEntry>): UnsentSession {
+  const press = startIn?.key
+  const [session, setSession] = React.useState(() => openSession(draft, press))
+  if (press !== undefined && press !== session.press) {
+    setSession(openSession(draft, press))
+  } else if (session.at !== draft) {
     const sameOne =
       draft === session.id ||
       // The id of a draft that is gone leaves the address.
       (draft === undefined && session.at !== session.id)
-    setSession(sameOne ? { ...session, at: draft } : openSession(draft))
+    setSession(sameOne ? { ...session, at: draft } : openSession(draft, press))
   }
   return session
 }
 
+/** Why a send made no thread. `moved`: the place changed before it. */
+type SendFailure = { error: string; moved?: boolean }
+
 /** How a send ended: the thread of the draft, or why there is none. */
 export type SendEnd =
   | { thread: string; search: { machine?: string } }
-  | { error: string }
+  | SendFailure
 
 /**
  * The sends that run, by draft. A page that opens the draft again before the
@@ -79,10 +95,22 @@ export type SendEnd =
 const sends = new Map<string, Promise<SendEnd>>()
 
 /**
- * The `thread.create` of a send that failed, by draft. It may have reached the
+ * The `thread.create` of each send that failed, by draft. It may have reached the
  * runner, so a Send of the same draft sends it again, also from a later page.
  */
-const retries = new Map<string, ThreadCreate>()
+const retries = new Map<string, Retry>()
+
+/** A pick of the branch chip, for one folder of one machine. */
+export type BranchAt = { at: string; pick: BranchPick }
+
+/** `place`: where the chip said that the thread starts, if the page knew it. */
+type Retry = { command: ThreadCreate; place: BranchAt | null }
+
+/** The place of a send of the draft that failed, also from an earlier page. */
+export const sentPlace = (id: string) => retries.get(id)?.place ?? null
+
+/** True: a send of the draft runs in this window. */
+export const sendRuns = (id: string) => sends.has(id)
 
 /** Tells the other windows which draft a window sends. */
 const SEND_CHANNEL = "tiller-unsent-send"
@@ -166,7 +194,11 @@ function mergedFields(
   const parts = [
     ({ text }: UnsentFields) => ({ text }),
     ({ files }: UnsentFields) => ({ files }),
-    ({ machine, folder }: UnsentFields) => ({ machine, folder }),
+    ({ machine, folder, branch }: UnsentFields) => ({
+      machine,
+      folder,
+      branch,
+    }),
     ({ provider, model, effort, mode }: UnsentFields) => ({
       provider,
       model,
@@ -259,7 +291,7 @@ export function useUnsentWrites(
   /** Another window sends this draft. */
   onSending: () => void,
   /** A send of an earlier page or another window ended with no thread. */
-  onFailed: (error: string) => void,
+  onFailed: (end: SendFailure) => void,
 ) {
   const router = useRouter()
   const [writer] = React.useState(() => draftWriter(id))
@@ -309,7 +341,7 @@ export function useUnsentWrites(
     void running?.then((end) => {
       if (closed || router.history.location.pathname !== path) return
       if ("error" in end) {
-        failed(end.error)
+        failed(end)
         return
       }
       void router.navigate({
@@ -336,7 +368,7 @@ export function useUnsentWrites(
       following = false
       if (closed) return
       if (started) leave()
-      else failed(FAILED_ELSEWHERE)
+      else failed({ error: FAILED_ELSEWHERE })
     }
     // With no answer about the locks, the press of Send asks again.
     const look = () => void follow().catch(() => undefined)
@@ -363,18 +395,21 @@ export function useUnsentWrites(
     void router.navigate({
       to: path,
       search: (search) => ({ ...search, draft: wanted }),
-      // The page took both when it opened: a draft has its own picks.
-      state: ({ startFocus: _focus, noFolder: _none, ...state }) => state,
+      // The page took them when it opened: a draft has its own picks.
+      state: ({
+        startFocus: _focus,
+        noFolder: _none,
+        startIn: _in,
+        ...state
+      }) => state,
       replace: true,
       resetScroll: false,
     })
   }, [wanted, at, path, router])
 
   return {
-    /** True: the page opened during a send of its draft. */
-    opensSending: running !== undefined,
     /** The command of the last send, when it can have reached the runner. */
-    retry: () => retries.get(id) ?? null,
+    retry: () => retries.get(id)?.command ?? null,
     /** False: the owner left the page, or is on the way to another one. */
     here: () => mounted.current && router.history.location.pathname === path,
     /**
@@ -395,11 +430,11 @@ export function useUnsentWrites(
         show()
         resolve({ error: FAILED_ELSEWHERE })
         if (started) leave()
-        else if (mounted.current) onFailed(FAILED_ELSEWHERE)
+        else if (mounted.current) onFailed({ error: FAILED_ELSEWHERE })
         return null
       }
       tellSend(id)
-      return (end: SendEnd, retry?: ThreadCreate) => {
+      return (end: SendEnd, retry?: Retry) => {
         if (retry === undefined) retries.delete(id)
         else retries.set(id, retry)
         if ("thread" in end) {

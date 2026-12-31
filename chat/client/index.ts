@@ -15,6 +15,8 @@ export * from "./turns"
 // the pull request view model.
 export * from "./open-card"
 export * from "./owner-label"
+// What a thread with no next step left: landed, or only done.
+export * from "./finish"
 // The latest event of a summary in words.
 export * from "./latest-line"
 
@@ -52,7 +54,9 @@ export * from "./question-card"
 // before a thread exists, `thread.create`, the trust marks and the settings
 // port of the app.
 export * from "./new-thread"
+export * from "./branch-chip"
 export * from "./settings"
+export * from "./page-picks"
 export * from "./trust"
 // The repository list of the runner and its trust marks (thread screens
 // issue 12).
@@ -73,6 +77,7 @@ export * from "./sender"
 // The phone thread screen (thread screens issue 10): the draft of each
 // thread.
 export * from "./drafts"
+export * from "./queue-edits"
 
 // The new threads that were not sent (draft threads issue 01): their fields
 // and the bytes of their files, on this device.

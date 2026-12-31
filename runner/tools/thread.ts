@@ -7,6 +7,14 @@
 // the tool call (`ids.ts`). So a retry of the same call gets the first
 // receipt, and a restart cannot do the act twice.
 
+import {
+  TITLE_MAX,
+  titleSchema,
+  type Command,
+  type MessageFrom,
+  type Receipt,
+  type ThreadSummary,
+} from "@jrnxf/tiller/chat/protocol"
 import { isAbsolute } from "node:path"
 import { z } from "zod"
 
@@ -26,13 +34,6 @@ import { callerRank, modeRank } from "./modes"
 import { lastEndedTurn, turnAnswer } from "./read"
 import { defineTool, fail, ok, type ThreadMode, type ToolContext } from "./tool"
 import { waitResult } from "./wait-result"
-
-import type {
-  Command,
-  MessageFrom,
-  Receipt,
-  ThreadSummary,
-} from "@jrnxf/tiller/chat/protocol"
 
 import type { WaitOutcome } from "../core/children"
 
@@ -139,7 +140,9 @@ export const threadStart = defineTool({
   description:
     "Starts a thread with the prompt as its first message. By default it is a child thread in your folder: it runs on its own, call wait to get its answer, or go on with other work and get a notice when it ends. top true starts a top-level thread of the owner instead, with no parent, in the sidebar as any thread: give folder for another folder, or worktree with base for a new worktree. The thread gets your provider, and your model and mode unless you name a narrower mode or another model. A child cannot start threads.",
   input: z.object({
-    title: z.string().trim().min(1).max(200).describe("A short title."),
+    title: titleSchema.describe(
+      `A short title, of at most ${TITLE_MAX} characters.`,
+    ),
     prompt: z.string().min(1).describe("The first message of the child."),
     model: z.string().optional().describe("A model of your provider."),
     mode: z

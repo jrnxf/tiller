@@ -2,6 +2,7 @@
 // thread host for each thread, and runs the restart rule on each one before
 // any command of that thread (rule 6). It tells the keep-awake how many
 // turns run after each change.
+import { matchThreads } from "@jrnxf/tiller/chat/client/threads/search"
 import {
   ENTRY_MAX_BYTES,
   formatCursor,
@@ -14,6 +15,7 @@ import {
   isSettled,
   isSnoozeHeld,
   type HistoryPage,
+  SEARCH_THREADS_MAX,
 } from "@jrnxf/tiller/chat/protocol"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -40,7 +42,11 @@ import {
   type AcpAgents,
   type CheckAcpAgent,
 } from "../providers/acp"
-import { makeRepositories, type Repositories } from "../repositories/list"
+import {
+  checkoutOf,
+  makeRepositories,
+  type Repositories,
+} from "../repositories/list"
 import { realFolder } from "../repositories/path"
 import { threadFolders, writerOf } from "../repositories/thread-folders"
 import { startSettleLoop } from "../settle/loop"
@@ -56,14 +62,19 @@ import {
   type ThreadHost,
 } from "../thread/host"
 import { makeSystemProcesses, type ProcessTable } from "../thread/process"
+import { makeTitleWriter } from "../thread/title"
 import { causeId } from "../tools/ids"
 import { callerRank } from "../tools/modes"
+import { turnAnswer } from "../tools/read"
+import { namedFiles } from "../tools/references"
 import {
   endedAtOf,
   startWatch,
   type Watch,
   type WatchPace,
 } from "../watch/watch"
+import { makeWork } from "../work/work"
+import { workingIn, type WorkingThread } from "../worktrees/folder-branch"
 import { defaultWorktreeRoot } from "../worktrees/place"
 import { makeChildren, type Children } from "./children"
 import { makeThreadList, type ListFollow } from "./list"
@@ -80,6 +91,7 @@ import type {
   PrLinkEvent,
   Receipt,
   SearchAnswer,
+  SearchHits,
   SearchQuery,
   RunnerSettingsPatch,
   SlashCommand,
@@ -176,6 +188,14 @@ export type RunnerOptions = {
    * none.
    */
   asks?: Readonly<Record<string, Ask>>
+  /**
+   * The question to the small model of each provider that writes the title of
+   * a thread, by provider id (thread screens spec 5.2). A thread of a
+   * provider with none keeps its first message as its title.
+   */
+  titles?: Readonly<Record<string, Ask>>
+  /** The longest wait for a title. A test makes it short. */
+  titleLimitMs?: number
   /** The times of the watch. A test makes them short. */
   watchPace?: Partial<WatchPace>
   /**
@@ -274,7 +294,12 @@ export type Runner = {
    */
   markSeen(thread: string, seq: number): number | null
   /** The search of log text (protocol 5.22), from the index of the store. */
-  search(query: SearchQuery): SearchAnswer
+  search(query: SearchQuery): SearchHits
+  /**
+   * The answer of `GET /v1/search`: the messages that hold the words, and the
+   * archived threads that a hit names or that the words find by the title.
+   */
+  searchAll(q: string): SearchAnswer
   /**
    * The GitHub sign-in of the watch, for `GET /v1/info`, or undefined with
    * no watch or before its first check.
@@ -424,6 +449,9 @@ function commandKey(provider: string, folder: string | undefined): string {
   return JSON.stringify([provider, folder ?? null])
 }
 
+/** The mode of each provider in which the agent only writes a plan. */
+const PLAN_MODE = "plan"
+
 function modeOf(host: ThreadHost) {
   return (
     host.state().options.find((option) => option.id === "permissionMode")
@@ -514,6 +542,11 @@ export function startRunner(options: RunnerOptions): Runner {
         : null,
     repositories: () => repositories.list(),
   })
+  const titleWriter = makeTitleWriter(
+    options.titleLimitMs === undefined ? {} : { limitMs: options.titleLimitMs },
+  )
+  /** Ends the title call of each thread that waits for one. */
+  const titleCalls = new Map<string, AbortController>()
   // The keep-awake acts on the setting that the store keeps, so a change
   // holds after a restart (desktop shell spec 5.14).
   const keepAwake = options.keepAwake ?? makeKeepAwake()
@@ -597,6 +630,8 @@ export function startRunner(options: RunnerOptions): Runner {
     if ((previous?.id ?? null) === id) return
     turns.delete(thread)
     previous?.abort.abort()
+    if (id === null) work.turnEnded(thread, previous?.mode === PLAN_MODE)
+    else if (previous === undefined) work.turnStarted(thread)
     if (id !== null) {
       started.set(thread, (started.get(thread) ?? 0) + 1)
       turns.set(thread, {
@@ -607,6 +642,27 @@ export function startRunner(options: RunnerOptions): Runner {
     }
   }
 
+  // What each thread left in its folder (`gitWork` of the summary).
+  const work = makeWork({
+    rows: store.threadWork,
+    threads: () => [...hosts.keys()],
+    thread(id) {
+      const host = hosts.get(id)
+      if (host === undefined || host.closed || host.deleting) return null
+      const { place, parent, archived, section } = host.facts()
+      return {
+        folder: place.folder,
+        worktree: place.worktree !== undefined,
+        parent,
+        away: archived || section.settled !== null,
+        live: host.turn() !== null,
+        tasks: host.tasks().length > 0,
+      }
+    },
+    merged: () => watch?.merged() ?? { heads: [], commits: [] },
+    changed: show,
+  })
+
   function discard(host: ThreadHost) {
     const thread = host.thread
     if (hosts.get(thread) !== host) return
@@ -614,10 +670,12 @@ export function startRunner(options: RunnerOptions): Runner {
     turns.get(thread)?.abort.abort()
     turns.delete(thread)
     started.delete(thread)
+    titleCalls.get(thread)?.abort()
     clearTimeout(limitWakes.get(thread))
     limitWakes.delete(thread)
     modes.delete(thread)
     models.delete(thread)
+    work.deleted(thread)
     options.onDeleted?.(thread)
     notify(thread)
   }
@@ -669,6 +727,7 @@ export function startRunner(options: RunnerOptions): Runner {
     const tasks = host.tasks()
     const worktree = host.worktree()
     const pending = host.pending()
+    const gitWork = work.view(host.thread)
     const summary: ThreadSummary = {
       id: host.thread,
       runner: id,
@@ -705,8 +764,12 @@ export function startRunner(options: RunnerOptions): Runner {
       spent: facts.spent,
       ...(facts.subagents === null ? {} : { subagents: facts.subagents }),
       archived: facts.archived,
+      ...(facts.archivedAt === undefined
+        ? {}
+        : { archivedAt: facts.archivedAt }),
       ...(tasks.length === 0 ? {} : { tasks: [...tasks] }),
       ...(worktree === null ? {} : { worktree }),
+      ...(gitWork === undefined ? {} : { gitWork }),
       ...(pending.length === 0 ? {} : { pending: [...pending] }),
       ...pullRequestsOf(host.thread),
     }
@@ -916,10 +979,27 @@ export function startRunner(options: RunnerOptions): Runner {
     options.worktreeRoot ?? defaultWorktreeRoot(),
   ])
 
+  /** The list, with each thread that starts a turn as one that runs. */
+  function workNow(): WorkingThread[] {
+    const starts = [...hosts.values()].filter((host) => host.starting())
+    const ids = new Set(starts.map((host) => host.thread))
+    return [
+      ...list.summaries().filter((one) => !ids.has(one.id)),
+      ...starts.map((host) => ({
+        archived: false,
+        state: "running" as const,
+        place: host.facts().place,
+      })),
+    ]
+  }
+
   function makeHost(thread: string): ThreadHost {
     const host = makeThreadHost({
       ...(watch ? { pullRequest: watch.command } : {}),
-      git: ownerGit(thread, () => pulls),
+      git: (command, place) =>
+        work.during(thread, () =>
+          ownerGit(thread, () => pulls)(command, place),
+        ),
       ...(draftCall === undefined
         ? {}
         : {
@@ -965,6 +1045,14 @@ export function startRunner(options: RunnerOptions): Runner {
         if (stopped || hosts.get(thread) !== host) return
         children.turnEnded(thread, turn, result)
       },
+      // A title is never worth the runner: a failed read or write of the
+      // store keeps the first message.
+      onUntitled: (turn) => {
+        writeTitle(thread, turn).catch(() =>
+          console.error("runner: no thread title: the store failed"),
+        )
+      },
+      working: (folder) => workingIn(checkoutOf(folder), workNow()),
       // "" for a thread with no title, undefined for no thread: a link to
       // a thread that is gone gets its own reference block.
       titleOf: (id) => {
@@ -1078,6 +1166,7 @@ export function startRunner(options: RunnerOptions): Runner {
       }
       unhold(thread)
       show(thread)
+      if (failedAt !== undefined) work.opened(thread)
     }
     return host
       .recover({
@@ -1129,6 +1218,30 @@ export function startRunner(options: RunnerOptions): Runner {
     const host = hosts.get(thread)
     if (host === undefined || host.closed || host.deleting) return false
     return host.link(event, read).catch(() => false)
+  }
+
+  /** Asks the provider of a thread for its title, after its first good turn. */
+  async function writeTitle(thread: string, turn: string) {
+    const provider = hosts.get(thread)?.facts().provider ?? ""
+    const titles = options.titles ?? {}
+    const ask = Object.hasOwn(titles, provider) ? titles[provider] : undefined
+    const log = stopped || ask === undefined ? null : store.log(thread)
+    if (ask === undefined || log === null) return
+    const first = log.entries.find(({ event }) => event.type === "user.message")
+    const { text } = (first?.event ?? {}) as { text?: unknown }
+    const ended = new AbortController()
+    titleCalls.set(thread, ended)
+    const title = await titleWriter.write(
+      ask,
+      {
+        message: typeof text === "string" ? namedFiles(text) : "",
+        answer: turnAnswer(log.entries, turn),
+      },
+      ended.signal,
+    )
+    titleCalls.delete(thread)
+    // The thread can have another host now, after a failed step.
+    if (title !== null && !stopped) hosts.get(thread)?.writeTitle(title)
   }
 
   const draftCall = options.draft
@@ -1434,6 +1547,10 @@ export function startRunner(options: RunnerOptions): Runner {
       if (name !== null) hosts.get(id)?.nameRepository(name)
     }
   }
+  void ready.then(
+    () => work.start(),
+    () => undefined,
+  )
   void ready
     .then(() => (stopped ? undefined : nameThreads()))
     .catch((error: unknown) => {
@@ -1456,7 +1573,8 @@ export function startRunner(options: RunnerOptions): Runner {
     return {
       modes: modes.get(thread) ?? null,
       setting: modeOf(host),
-      running: turn === undefined ? null : turn.mode,
+      running:
+        turn === undefined ? null : (host.buildMode(turn.id) ?? turn.mode),
     }
   }
 
@@ -1622,6 +1740,17 @@ export function startRunner(options: RunnerOptions): Runner {
       return host.seen(seq)
     },
     search: (query) => store.search(query),
+    searchAll(q) {
+      const found = store.search({ q })
+      const rows = list.summaries("only")
+      const named = new Set([
+        ...found.hits.map((hit) => hit.thread),
+        ...matchThreads(rows, q)
+          .slice(0, SEARCH_THREADS_MAX)
+          .map((summary) => summary.id),
+      ])
+      return { ...found, archived: rows.filter(({ id }) => named.has(id)) }
+    },
     github: () => watch?.github(),
     githubChecked: () => watch?.checked ?? Promise.resolve(),
     checkGithub: () => watch?.checkSignIn(),
@@ -1651,14 +1780,15 @@ export function startRunner(options: RunnerOptions): Runner {
       // the owner set since, and the mode that the agent reports now: the
       // agent can narrow its own mode in the turn (Claude Code enters plan
       // mode by itself). None of them widens the others. As a caller, an
-      // unranked mode counts as the narrowest.
+      // unranked mode counts as the narrowest. A plan that the owner built
+      // in this turn puts the mode of the build in place of the first one.
       const agent = host.agentMode(turn.id)
       const mode = [modeOf(host), ...(agent === null ? [] : [agent])].reduce(
         (narrowest, one) =>
           callerRank(ranks, one) < callerRank(ranks, narrowest)
             ? one
             : narrowest,
-        turn.mode,
+        host.buildMode(turn.id) ?? turn.mode,
       )
       return {
         thread,
@@ -1696,8 +1826,10 @@ export function startRunner(options: RunnerOptions): Runner {
         if (sweepTimer !== null) clearInterval(sweepTimer)
         sweepStop.abort()
         drafts.stop()
+        titleWriter.stop()
         watch?.stop()
         settling.stop()
+        work.stop()
         watchers.clear()
         for (const kept of held.values()) clearTimeout(kept.timer)
         held.clear()

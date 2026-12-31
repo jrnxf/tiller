@@ -18,6 +18,7 @@ import {
   CannotWait,
   NoAnswer,
   outboxDelivery,
+  refusalText,
   outboxRowOf,
   MESSAGE_FILE,
   modelPick,
@@ -40,7 +41,7 @@ import {
   type Outgoing,
   type Outbox,
   type OutboxRow,
-  type PickView,
+  type QueueEdit,
   type ThreadLog,
 } from "@jrnxf/tiller/chat/client"
 import {
@@ -50,7 +51,7 @@ import {
   type Draft,
 } from "@jrnxf/tiller/chat/protocol"
 import { useQueryClient } from "@tanstack/react-query"
-import { ChevronDownIcon, ShieldIcon } from "lucide-react"
+import { ShieldIcon } from "lucide-react"
 import * as React from "react"
 
 import { type SendEnd, useComposerDock, useIsLent } from "./composer-dock"
@@ -70,21 +71,29 @@ import {
   useDraftFiles,
   type DraftFile,
 } from "./draft-files"
-import { keepSentFile } from "./file-bytes"
+import { fileBytes, keepSentFile } from "./file-bytes"
 import { useFileViewer } from "./file-viewer"
 import { QueueSender } from "./notice-row"
-import { useThreadActions } from "./thread-actions"
+import { Pick } from "./pick"
+import { useStopKey } from "./stop-key"
+import {
+  useReportFieldEmpty,
+  useServeEdit,
+  useThreadActions,
+  type EditMessage,
+} from "./thread-actions"
 import { ThreadEditor, type EditorHandle } from "./thread-editor"
 import { DeliveryLine, type DeliveryAction } from "./thread-lines"
-import { PlusSheet, plusSheetHasRows } from "./thread-phone"
+import { PhonePick } from "./thread-phone"
 import { ThreadMessage } from "./thread-reference"
 import { useThreadView } from "./thread-view"
+import { useTypeToField } from "./type-to-field"
 import { isMedia } from "@/api/attachments"
-import { usePlanLimits } from "@/api/limits"
+import { usePlanLimitsRead } from "@/api/limits"
 import { limitLine } from "@/api/limits-view"
 import { outboxAt, useOutbox } from "@/api/outbox"
 import { useOwnMachine } from "@/api/own-machine"
-import { appDrafts } from "@/api/thread-drafts"
+import { appDrafts, appQueueEdits } from "@/api/thread-drafts"
 import { useMachineKey } from "@/app/machine"
 import {
   ComposerShell,
@@ -102,35 +111,38 @@ import {
 import { NoteTray, useDraftNotes } from "@/components/notes/note-tray"
 import { isAway, useRunnerView } from "@/components/runner-state"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import { InputGroupButton } from "@/components/ui/input-group"
 import { Kbd } from "@/components/ui/kbd"
-import { Spinner } from "@/components/ui/spinner"
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useIsPhone } from "@/hooks/use-media-query"
-import { useMinute } from "@/hooks/use-minute"
 import { keyAria, keyLabel, keyRow, type KeyChord } from "@/lib/keys"
-import { usePickFocus } from "@/lib/pick-focus"
 import { cn } from "@/lib/utils"
 
-import type { Command, Note, SendHow } from "@jrnxf/tiller/chat/protocol"
+import type {
+  AttachmentRef,
+  Command,
+  Note,
+  SendHow,
+} from "@jrnxf/tiller/chat/protocol"
 
 import type { ProtocolClient } from "@/api/protocol-client"
 
 /** A message as the field held it. */
 type SentDraft = { text: string; files: readonly DraftFile[] }
+
+const EDIT_WAITS =
+  "The machine did not answer. Your queued message comes back to the field when it does."
+
+/** The words, the files and the notes of a message that the machine has. */
+type SentWords = {
+  text: string
+  attachments?: readonly AttachmentRef[] | undefined
+  notes?: readonly Note[] | undefined
+}
 
 /**
  * The first message of a thread that the new thread page started, by thread
@@ -206,26 +218,26 @@ export function ThreadComposer({
   const turn = cancelTurnOf(turns)
   // A plan limit of the provider of the thread that is close or reached
   // (more drivers spec 5.8), as one line under the field.
-  const limits = usePlanLimits()
-  const now = useMinute()
+  const { limits, now } = usePlanLimitsRead()
   const limit =
     provider === null || limits === undefined
       ? null
       : limitLine(limits, provider, now)
-  // The phone moves the mode and the model to the sheet of the plus button
-  // (spec 5.12).
+  // On the phone each pick opens its list in a sheet (spec 5.12).
   const phone = useIsPhone()
   // An option change that waits for a new process (issue 13, item 7): the
   // live query and its tasks run on until the next message.
   const waits = pendingLine(pending)
-  const [plusOpen, setPlusOpen] = React.useState(false)
-  const plusButton = React.useRef<HTMLButtonElement>(null)
 
   // The draft stays when the owner leaves the thread and comes back (spec
   // 5.6), and when the phone drops the page (decision 0013).
   const [text, setTextState] = React.useState(
     () => appDrafts.read(threadId).text,
   )
+  // The text of the field at once, before its render.
+  const inField = React.useRef(text)
+  // The text that this tab stored last. Another tab can have its own there.
+  const stored = React.useRef(text)
   // A draft over the entry limit, with "Send as a file" when its words can
   // go as a file (protocol issue 15). A new word in the field takes it away.
   const [large, setLarge] = React.useState<{
@@ -240,9 +252,11 @@ export function ThreadComposer({
   React.useEffect(() => () => filingNow.current?.abort(), [])
   const setText = React.useCallback(
     (next: string) => {
+      inField.current = next
       setTextState(next)
       setLarge(null)
-      appDrafts.write(threadId, { text: storedText(next) })
+      stored.current = storedText(next)
+      appDrafts.write(threadId, { text: stored.current })
     },
     [threadId],
   )
@@ -259,10 +273,8 @@ export function ThreadComposer({
 
   // A question of the agent takes the place of the composer while it waits
   // (spec 5.4). When it closes, the field comes back with the focus.
-  const question = React.useMemo(
-    () => openCardOf(log.entries)?.kind === "question",
-    [log.entries],
-  )
+  const openCard = React.useMemo(() => openCardOf(log.entries), [log.entries])
+  const question = openCard?.kind === "question"
   const hadQuestion = React.useRef(question)
   React.useEffect(() => {
     if (hadQuestion.current && !question) field.current?.focus()
@@ -401,15 +413,32 @@ export function ThreadComposer({
   }, [stopId, client, threadId])
   const [removing, setRemoving] = React.useState<string | null>(null)
   const [steering, setSteering] = React.useState<string | null>(null)
+  const [editing, setEditing] = React.useState<string | null>(null)
+  const queries = useQueryClient()
   const draftFiles = useDraftFiles({
     client,
     limits: controls.attachments,
     onError: setError,
+    readSent: async (ref, bytes) => {
+      if (!bytes) return (await client.attachmentFile(ref.id, false)).blob
+      const { id: key, name, kind, bytes: size } = ref
+      return queries.fetchQuery(
+        fileBytes(client, threadId, {
+          key,
+          name,
+          kind,
+          bytes: size,
+          local: null,
+        }),
+      )
+    },
   })
   const { files, refs, hold } = draftFiles
   const editor = React.useRef<EditorHandle>(null)
+  const focusEditor = React.useCallback(() => editor.current?.focus(), [])
+  // In the dock of the review, the letters are the keys of the review.
+  useTypeToField(field, focusEditor, !docked)
   const view = useFileViewer()
-  const queries = useQueryClient()
   const addFiles = (picked: File[]) =>
     editor.current?.insertFiles(draftFiles.add(picked))
   // The words and the files of each message on its way, by draft id: a
@@ -518,6 +547,8 @@ export function ThreadComposer({
 
   // A draft with notes and no text can send (notes spec 5.7).
   const empty = text.trim() === "" && files.length === 0 && notes.length === 0
+  // A space is text here: ⌘⌫ edits it.
+  useReportFieldEmpty(empty && text === "")
 
   /**
    * Puts each file whose last put is old again, then calls `go`. Gives
@@ -652,9 +683,18 @@ export function ThreadComposer({
 
   /** The draft leaves the field and goes. */
   function send(draft: Draft, how: SendHow) {
+    inField.current = ""
     setTextState("")
     setLarge(null)
-    appDrafts.write(threadId, { text: "", notes: [] })
+    // Only what goes leaves the store: the text of another tab can be a
+    // message that left the queue, and it is nowhere else.
+    const now = appDrafts.read(threadId)
+    const gone = new Set(draft.notes?.map(({ id }) => id))
+    appDrafts.write(threadId, {
+      ...(now.text === stored.current && { text: "" }),
+      notes: now.notes.filter(({ id }) => !gone.has(id)),
+    })
+    stored.current = ""
     for (const { ref, file } of files) {
       if (ref !== null && file !== null)
         keepSentFile(queries, threadId, ref.id, file)
@@ -684,30 +724,193 @@ export function ThreadComposer({
   ) {
     const { draft } = message.command
     setOutgoing((all) => all.filter((o) => o.command.draft.id !== draft.id))
-    // A take back calls this after an await, so the draft is read from the
-    // store, not from the render. The text comes back to the field, unless
-    // the owner wrote there since. The notes come back before the notes of
-    // the tray, so none is lost.
+    intoField({
+      // A message that waited has its words nowhere else.
+      over: outbox !== null,
+      back: () =>
+        draftFiles.restore(sent?.files ?? [], sent?.text ?? draft.text),
+      notes: draft.notes,
+    })
+  }
+
+  /**
+   * Puts the words and the notes of a message in the field. `over`: also
+   * when the owner wrote there since. Then the draft stays, after the words.
+   */
+  function intoField({
+    over,
+    back: words,
+    notes: backNotes = [],
+  }: {
+    over: boolean
+    back: () => string
+    notes: readonly Note[] | undefined
+  }) {
+    // Some callers come after an await, so nothing here is of the render. The
+    // notes come back before the notes of the tray, so none is lost.
     const now = appDrafts.read(threadId)
-    // The store has no names of files, so the field gives the text with them.
-    const { text: inField } = draftNow.current
-    const kept = storedText(inField) === now.text ? inField : now.text
+    // The field has the words: a full storage keeps an old draft and does not
+    // say so, and another tab writes the same one. Only a composer that is
+    // gone has no field.
+    const kept = open.current.signal.aborted ? now.text : inField.current
     const blank = kept.trim() === ""
-    // A message that waited has its words nowhere else.
-    if (blank || now.text.trim() === "" || outbox !== null) {
-      const back = draftFiles.restore(
-        sent?.files ?? [],
-        sent?.text ?? draft.text,
+    if (blank || storedText(kept).trim() === "" || over) {
+      const back = words()
+      setText(
+        [back, blank ? "" : kept].filter((part) => part !== "").join("\n\n"),
       )
-      setText(blank ? back : `${back}\n\n${kept}`)
     }
-    if (draft.notes !== undefined && draft.notes.length > 0) {
+    if (backNotes.length > 0) {
       appDrafts.write(threadId, {
-        notes: uniqueNotes([...draft.notes, ...now.notes]),
+        notes: uniqueNotes([...backNotes, ...now.notes]),
       })
     }
     field.current?.focus()
   }
+
+  /**
+   * Puts a message that the machine has in the field, and gives its text
+   * there. `at`: when its files left, or null while the log holds them.
+   */
+  function sentIntoField(message: SentWords, at: number | null): string {
+    let text = ""
+    intoField({
+      over: true,
+      back: () => {
+        text = draftFiles.restoreSent(
+          message.attachments ?? [],
+          message.text,
+          at,
+        )
+        return text
+      },
+      notes: message.notes,
+    })
+    return text
+  }
+
+  /**
+   * The pencil of a queued message. The message comes to the field only when
+   * the machine took it out of the queue, so it never runs and is edited too.
+   */
+  function editQueued(id: string) {
+    const message = state?.queued.find((q) => q.id === id)
+    if (message === undefined) return
+    // The machine does a command once, so a second press asks the same one.
+    const edit = appQueueEdits
+      .of(threadId)
+      .find((one) => one.message.id === id) ?? {
+      message,
+      command: removeCommand(threadId, id),
+    }
+    // Only the store has the message between the queue and the field.
+    if (!appQueueEdits.keep(edit)) {
+      setError(
+        "This browser cannot keep the message now, so it stays in the queue.",
+      )
+      return
+    }
+    setEditing(id)
+    setError(null)
+    // It waits for an answer already, so the press asks at once.
+    if (taking.current.has(id)) signAll()
+    else void takeQueued(edit)
+  }
+
+  // Ends with the composer: the next one of the thread asks again, because
+  // an answer after that would put the files in a field that is gone.
+  const open = React.useRef(new AbortController())
+  React.useEffect(() => {
+    const here = new AbortController()
+    open.current = here
+    return () => here.abort()
+  }, [])
+
+  /** The edits that this composer asks for, by the id of the message. */
+  const taking = React.useRef(new Set<string>())
+  /** Who hears a sign that the machine answers again. */
+  const signs = React.useRef(new Set<() => void>())
+  const signAll = () => {
+    for (const sign of signs.current) sign()
+  }
+
+  /** Brings the message of an edit to the field when the machine says so. */
+  async function takeQueued(edit: QueueEdit) {
+    const { id } = edit.message
+    const settled = () => {
+      setEditing((now) => (now === id ? null : now))
+      setError((now) => (now === EDIT_WAITS ? null : now))
+    }
+    taking.current.add(id)
+    try {
+      await appQueueEdits.take(edit, {
+        signal: open.current.signal,
+        ask: async () => {
+          const answer = await run(edit.command)
+          // A failure with no code: the message can be out of the queue.
+          return answer === "held" || answer?.code === null ? "lost" : answer
+        },
+        onLost: () => {
+          setEditing((now) => (now === id ? null : now))
+          setError((now) => now ?? EDIT_WAITS)
+        },
+        onSign: (again) => {
+          signs.current.add(again)
+          return () => signs.current.delete(again)
+        },
+        onAnswer: (answer) => {
+          settled()
+          if (answer === null) {
+            sentIntoField(edit.message, edit.message.at ?? null)
+            return
+          }
+          setError(
+            answer.code === REFUSAL.queuedUnknown
+              ? "This message left the queue already, so it did not come back to the field."
+              : answer.reason,
+          )
+        },
+      })
+    } finally {
+      taking.current.delete(id)
+      settled()
+    }
+  }
+
+  // An edit that did not end, also of a page that is gone, asks again with the
+  // same command. The machine then says if the edit took the message out, or if
+  // the message started. A new state is a sign that the machine answers again.
+  const settle = React.useEffectEvent(() => {
+    signAll()
+    for (const edit of appQueueEdits.of(threadId)) {
+      if (!taking.current.has(edit.message.id)) void takeQueued(edit)
+    }
+  })
+  React.useEffect(() => {
+    if (state !== null) queueMicrotask(settle)
+  }, [state])
+
+  // The last stopped message that came back, and its text in the field.
+  const returned = React.useRef<{ text: string; back: string } | null>(null)
+  /** The pencil of a stopped message, which stays in the thread. */
+  const editStopped: EditMessage = (message) => {
+    const { attachments = [], notes: own = [], text: words } = message
+    const now = draftNow.current
+    const last = returned.current
+    // A second press must not put the message there twice.
+    const there =
+      last !== null &&
+      last.text === words &&
+      now.text.includes(last.back) &&
+      attachments.every((ref) => now.files.some((f) => f.ref?.id === ref.id)) &&
+      own.every((note) => now.notes.some(({ id }) => id === note.id))
+    if (there) {
+      field.current?.focus()
+      return
+    }
+    returned.current = { text: words, back: sentIntoField(message, null) }
+  }
+  useServeEdit(editStopped, !controls.off)
 
   /** "Take back" of a message that waits on this device. */
   async function takeBack(message: Outgoing) {
@@ -731,7 +934,8 @@ export function ThreadComposer({
     const row = outboxRowOf(kept.rows, message)
     const sent = sentDrafts.current.get(message.command.draft.id)
     try {
-      if (row !== undefined) await outbox?.remove(row.id)
+      // False: another tab sent it again or removed it, so its line says so.
+      if (row !== undefined && !(await outbox?.remove(row.id))) return
       putBack(message, sent)
     } catch (failure) {
       setError(reasonOf(failure))
@@ -751,6 +955,13 @@ export function ThreadComposer({
     setError(await act(cancelCommand(threadId, turn)))
     setCancelling(false)
   }
+
+  // In the dock of the review, Esc closes the review.
+  const escape = useStopKey(
+    controls.stop && turn !== null && !cancelling && !docked
+      ? () => void cancel()
+      : null,
+  )
 
   async function remove(queued: string) {
     setRemoving(queued)
@@ -862,13 +1073,11 @@ export function ThreadComposer({
         : {
             status: <QueueSender from={notice} />,
           }),
-      // Only the words of the owner go into a turn that runs, and a message
-      // with a setup needs a turn of its own.
-      ...(steers &&
-      notice === null &&
-      q.session === undefined &&
-      q.options === undefined
-        ? { steers: true }
+      // Only the words of the owner go into a turn that runs or back to the
+      // field. A message with a setup needs a turn of its own, and the field
+      // cannot hold the setup.
+      ...(notice === null && q.session === undefined && q.options === undefined
+        ? { steers, edits: !controls.off }
         : {}),
     }
   })
@@ -886,14 +1095,16 @@ export function ThreadComposer({
     })
   }
 
-  // The files row of the plus sheet, off while the composer is off (as
-  // `takesFiles` turns off the menu row of the desktop). A sheet with no row
-  // has no plus button.
-  const phoneFiles = controls.attachments !== false && !controls.off
-  const plusRows = plusSheetHasRows({ mode, model, files: phoneFiles })
+  // On the phone a pick opens its list in a sheet.
+  const PickHere = phone ? PhonePick : Pick
 
   // No answer shows round the dock, so there is no text to select.
-  const placeholder = phone || docked ? "Message" : PLACEHOLDER
+  const planWaits = openCard?.kind === "approval" && openCard.plan !== undefined
+  const placeholder = planWaits
+    ? "Say what to change in the plan"
+    : phone || docked
+      ? "Message"
+      : PLACEHOLDER
   const renderField: NonNullable<ComposerShellProps["field"]> = (shell) => (
     <ThreadEditor
       {...shell}
@@ -901,6 +1112,7 @@ export function ThreadComposer({
       value={text}
       onChange={setText}
       {...(steers ? { queue: () => submit("auto") } : {})}
+      escape={escape}
       threadId={threadId}
       commands={state?.commands}
       findFiles={(q, signal) =>
@@ -931,7 +1143,10 @@ export function ThreadComposer({
           return (
             <PendingMessage
               key={message.command.draft.id}
-              message={message}
+              message={{
+                ...message,
+                reason: refusalText(message.reason, row),
+              }}
               delivery={delivery}
               takeBack={
                 delivery?.kind === "waiting"
@@ -981,12 +1196,18 @@ export function ThreadComposer({
                 },
               }
             : {})}
-          {...(controls.attachments === false || (phone && !plusRows)
+          renderSend={(button, cancels) => (
+            <StopTooltip
+              button={button}
+              on={cancels}
+              hasKey={!phone && !docked}
+            />
+          )}
+          // The phone shows no plus button while the composer is off.
+          {...(controls.attachments === false || (phone && controls.off)
             ? {}
             : { files: { add: addFiles } })}
-          {...(phone && plusRows
-            ? { plus: () => setPlusOpen(true), plusRef: plusButton }
-            : {})}
+          phone={phone}
           // Round 12: a 10px corner and a field of two lines, as in the mock.
           // The phone: a one-line field in a rounder box.
           className={phone ? PHONE_BOX : DESKTOP_BOX}
@@ -999,6 +1220,10 @@ export function ThreadComposer({
                 steer={{
                   run: (id) => void steerQueued(id),
                   pending: steering,
+                }}
+                edit={{
+                  run: editQueued,
+                  pending: editing,
                 }}
                 inFlow={docked}
                 remove={{
@@ -1036,27 +1261,33 @@ export function ThreadComposer({
               />
             )
           }
+          sends={
+            ((steers && !empty) || sendNow) && (
+              <>
+                {steers && !empty && (
+                  <SendOption
+                    label="Queue"
+                    hint="Wait for the next turn"
+                    chord={keyRow("queue-message").chord}
+                    off={off}
+                    run={() => submit("auto")}
+                  />
+                )}
+                {sendNow && (
+                  <SendOption
+                    label="Send now"
+                    hint="Stop the turn and send"
+                    off={off}
+                    run={() => submit("interrupt")}
+                  />
+                )}
+              </>
+            )
+          }
           options={
             <>
-              {steers && !empty && (
-                <SendOption
-                  label="Queue"
-                  hint="Wait for the next turn"
-                  chord={keyRow("queue-message").chord}
-                  off={off}
-                  run={() => submit("auto")}
-                />
-              )}
-              {sendNow && (
-                <SendOption
-                  label="Send now"
-                  hint="Stop the turn and send"
-                  off={off}
-                  run={() => submit("interrupt")}
-                />
-              )}
-              {!phone && mode !== null && (
-                <Pick
+              {mode !== null && (
+                <PickHere
                   pick={mode}
                   label="Mode"
                   icon={<ShieldIcon className="size-3.5" />}
@@ -1064,8 +1295,8 @@ export function ThreadComposer({
                   onPick={(value) => void pick(mode.option, value)}
                 />
               )}
-              {!phone && model !== null && (
-                <Pick
+              {model !== null && (
+                <PickHere
                   pick={model}
                   label="Model"
                   field={field}
@@ -1119,17 +1350,6 @@ export function ThreadComposer({
             </>
           }
         />
-        {phone && (
-          <PlusSheet
-            open={plusOpen}
-            onOpenChange={setPlusOpen}
-            mode={mode}
-            model={model}
-            onPick={(option, value) => void pick(option, value)}
-            addFiles={phoneFiles ? addFiles : null}
-            opener={plusButton}
-          />
-        )}
       </div>
     </div>
   )
@@ -1174,97 +1394,29 @@ function SendOption({
   )
 }
 
-/**
- * A pick of the foot: the value of the stream, and a menu of its choices.
- * The new thread page shows its picks with it too.
- */
-export function Pick({
-  pick,
-  label,
-  icon,
-  field,
-  onPick,
+/** The tooltip of Stop, with its key. Send draws it too, and it stays shut. */
+function StopTooltip({
+  button,
+  on,
+  hasKey,
 }: {
-  pick: PickView
-  label: string
-  icon?: React.ReactNode
-  /** The text field, which gets the focus after a pick. */
-  field: React.RefObject<HTMLElement | null>
-  onPick: (value: string, option: string) => void
+  button: React.ReactElement
+  on: boolean
+  /** Esc stops the turn here. */
+  hasKey: boolean
 }) {
-  const focus = usePickFocus(field)
-  const column = (item: PickView, name: string) => (
-    <DropdownMenuGroup className="min-w-0 flex-1">
-      <DropdownMenuLabel>{name}</DropdownMenuLabel>
-      <DropdownMenuRadioGroup
-        value={item.waiting ?? item.value}
-        onValueChange={(value: string) => {
-          if (value !== item.value || item.waiting !== null)
-            onPick(value, item.option)
-        }}
-      >
-        {item.choices.map((choice) => (
-          <DropdownMenuRadioItem
-            key={choice.value}
-            value={choice.value}
-            closeOnClick={item !== pick || !pick.effort}
-            onClick={focus.picked}
-            title={item.option === "provider" ? choice.label : choice.value}
-          >
-            <span className="truncate">{choice.label}</span>
-            {/* The empty model is the default of the agent. A runner that
-                knows that model names it, so the row says it is the
-                default, as the menu lists that model again by its id. */}
-            {item.option === "model" &&
-              choice.value === "" &&
-              choice.label !== "Default" && (
-                <span
-                  data-slot="composer-pick-default"
-                  className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground"
-                >
-                  default
-                </span>
-              )}
-          </DropdownMenuRadioItem>
-        ))}
-      </DropdownMenuRadioGroup>
-    </DropdownMenuGroup>
-  )
+  const { chord } = keyRow("stop-turn")
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <InputGroupButton
-            size="pick"
-            aria-label={`${label}: ${pick.label}`}
-            data-slot={`composer-pick-${pick.option}`}
-            className="min-w-0"
-          />
-        }
-      >
-        {icon}
-        <span className="truncate">{pick.label}</span>
-        {pick.waiting === null && (pick.effort?.waiting ?? null) === null ? (
-          <ChevronDownIcon className="size-3 opacity-60" />
-        ) : (
-          <Spinner className="size-3" />
-        )}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        side="top"
-        align="end"
-        ref={focus.menu}
-        finalFocus={focus.finalFocus}
-        className={pick.effort ? "flex w-72" : "w-48"}
-      >
-        {column(pick, label)}
-        {pick.effort && (
-          <div className="ml-1 w-28 border-l pl-1">
-            {column(pick.effort, "Effort")}
-          </div>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <Tooltip disabled={!on}>
+      <TooltipTrigger
+        render={button}
+        {...(on && hasKey ? { "aria-keyshortcuts": keyAria(chord) } : {})}
+      />
+      <TooltipContent>
+        Stop the turn
+        {hasKey && <Kbd className="lowercase">{keyLabel(chord)}</Kbd>}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 

@@ -426,10 +426,10 @@ export function SettingsDialog() {
   const [shown, setShown] = React.useState<SettingsPlace | null>(place)
   if (place !== null && place !== shown) setShown(place)
   const open = place !== null
-  // The agents of the runner load when the dialog opens, as the loader of
-  // the Settings screen did, so Providers has its rows at once.
+  // The agents of the runner load when the dialog opens, so Providers has its
+  // rows when the owner gets there.
   React.useEffect(() => {
-    if (open) void loadAcpAgents(queryClient)
+    if (open) loadAcpAgents(queryClient)
   }, [open])
   return (
     <DialogPrimitive.Root

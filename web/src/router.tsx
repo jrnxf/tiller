@@ -4,12 +4,14 @@ import {
   RouterProvider,
   createRootRoute,
   createRoute,
+  createBrowserHistory,
   createRouter,
   Link,
   lazyRouteComponent,
   redirect,
   useRouter,
   useRouterState,
+  type HistoryLocation,
   type ParsedLocation,
 } from "@tanstack/react-router"
 import * as React from "react"
@@ -39,7 +41,11 @@ import { queryClient } from "@/api/queries"
 import { loadSavedAutomations, savedAutomations } from "@/api/saved-automations"
 import { savedList, savedThreads, savedThreadsAt } from "@/api/saved-threads"
 import { shellMachines } from "@/api/shell-machines"
+import { unsentStore } from "@/api/unsent-threads"
+import { DiagramContext } from "@/components/ai/markdown"
 import { AutomationsSkeleton } from "@/components/automations/page-frame"
+import { Diagram } from "@/components/diagram/diagram"
+import { newThreadPage } from "@/components/nav"
 import { PageHeader, ScreenError } from "@/components/page"
 import { PhoneHome, PhoneHomeSkeleton } from "@/components/phone-home"
 import { Shell } from "@/components/shell"
@@ -60,6 +66,8 @@ import {
 import { ProtocolThreadPage, ThreadPending } from "@/routes/protocol-thread"
 import { RemovedScreen } from "@/routes/removed"
 import { PAIR_PATH, SignInPage } from "@/routes/sign-in"
+
+import type { GroupStart } from "@jrnxf/tiller/chat/client"
 
 import type { AutomationFormStart } from "@/api/automation-form-start"
 import type { MachineFacts } from "@/api/other-machines"
@@ -647,8 +655,42 @@ const routeTree = rootRoute.addChildren([
   signInRoute,
 ])
 
+/**
+ * True when `path` opens a new thread and the address is a new thread form
+ * with no words and no files. A query other than the draft is another place,
+ * such as the settings dialog over the form.
+ */
+function opensOverEmptyForm(path: string, at: HistoryLocation): boolean {
+  if (path !== newThreadPage.to && path !== newThreadPage.phoneTo) return false
+  if (at.pathname !== path) return false
+  const { draft, ...others } = Object.fromEntries(
+    new URLSearchParams(at.search),
+  )
+  if (Object.keys(others).length > 0) return false
+  // The store drops a draft when its content goes.
+  return draft === undefined || unsentStore.read(draft) === null
+}
+
+/**
+ * The history of the browser, with one entry for an empty form. New thread
+ * has a state of its own (`startFocus`), so the router pushes a second entry
+ * for the same address. After a send, Back would then open the first one.
+ */
+function appHistory() {
+  const history = createBrowserHistory()
+  const { push } = history
+  history.push = (path, state, options) => {
+    const write = opensOverEmptyForm(path, history.location)
+      ? history.replace
+      : push
+    write(path, state, options)
+  }
+  return history
+}
+
 export const router = createRouter({
   routeTree,
+  history: appHistory(),
   defaultPreload: "intent",
   // A hover preloads the data, so most screens open with no pending state.
   // When a load is slow, the skeleton shows after 150 ms and stays at least
@@ -678,16 +720,27 @@ declare module "@tanstack/history" {
      */
     noFolder?: boolean
     /**
-     * The entry that the thread page opens at: the `seq` of a hit of the
-     * log search of the palette (thread protocol 5.22), and a key of the
-     * pick, so a second hit of the open thread jumps again.
+     * "New thread in" of a project: the new thread page opens fresh, on its
+     * machine and with its folder picked. The key of the press makes a second
+     * press open it again.
      */
-    openAt?: { seq: number; key: string }
+    startIn?: GroupStart & { key: string }
+    /**
+     * The entry that the thread page opens at: the `seq` of a hit of the
+     * log search of the palette (thread protocol 5.22), its words, and a key
+     * of the pick, so a second hit of the open thread jumps again.
+     */
+    openAt?: { seq: number; words?: string; key: string }
     /**
      * The entry under this one is the thread of this review
      * (lib/review-route): the review closes with a step back.
      */
     reviewBelow?: boolean
+    /**
+     * The entry under this one is the file list of this review, as the phone
+     * shows it (lib/review-route): a file goes back to it.
+     */
+    reviewList?: boolean
     /** What the form of an automation starts with (routes/automation-form). */
     automationForm?: AutomationFormStart
     /**
@@ -700,10 +753,18 @@ declare module "@tanstack/history" {
   }
 }
 
+const drawDiagram = (code: string, block: React.ReactNode) => (
+  <Diagram key={code} code={code}>
+    {block}
+  </Diagram>
+)
+
 export function AppRouter() {
   return (
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <DiagramContext value={drawDiagram}>
+        <RouterProvider router={router} />
+      </DiagramContext>
     </QueryClientProvider>
   )
 }

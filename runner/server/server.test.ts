@@ -1106,13 +1106,46 @@ describe("the log search", () => {
           .hits.map((hit) => hit.thread),
       ).toEqual([thread])
     }
-    // A NUL reached SQLite and answered 500. Blank ends and code points
-    // count as the palette counts them.
-    for (const q of ["NE", "x".repeat(201), "ab\0", "  ab  ", "😀😀"]) {
+    // A NUL reached SQLite and answered 500. Blank ends do not count.
+    for (const q of ["", "   ", "x".repeat(201), "ab\0"]) {
       const refused = await search(q)
       expect(refused.status).toBe(400)
       expect(await refused.json()).toMatchObject({ code: "query_invalid" })
     }
+  })
+
+  // The bug: an archived thread was not found by its own title, and a hit of
+  // one named a thread that the reader did not hold.
+  test("the answer carries each archived thread that a title or a message finds", async () => {
+    const h = harness()
+    const thread = crypto.randomUUID()
+    await h.post(
+      `/v1/threads/${thread}/commands`,
+      create(thread, "Write the flag parser."),
+    )
+    await waitFor(
+      () => h.core.threads().find((one) => one.id === thread)?.state === "idle",
+      "the first turn",
+    )
+    await h.post(`/v1/threads/${thread}/commands`, {
+      type: "thread.update",
+      id: crypto.randomUUID(),
+      thread,
+      title: "Command line",
+      archived: true,
+    })
+    const search = async (q: string) => {
+      const found = await h.get(`/v1/search?${new URLSearchParams({ q })}`)
+      const { hits, archived } = searchAnswerSchema.parse(await found.json())
+      return [
+        hits.map((hit) => hit.thread),
+        archived?.map((summary) => summary.id),
+      ]
+    }
+    expect(await search("command")).toEqual([[], [thread]])
+    // One letter finds titles only.
+    expect(await search("c")).toEqual([[], [thread]])
+    expect(await search("parser")).toEqual([[thread], [thread]])
   })
 })
 
@@ -1590,11 +1623,14 @@ describe("the terminals of a thread", () => {
 // folder with no trust mark must give nothing, and a trusted one gives what
 // the first message there can name.
 describe("the composer of a folder with no thread yet", () => {
-  test("only a trusted folder gives its files and its slash commands", async () => {
+  test("only a trusted folder gives its files, its slash commands and its branch", async () => {
     const h = harness()
     const place = mkdtempSync(join(markableTempdir(), "runner-server-place-"))
     cleanups.push(() => rmSync(place, { recursive: true, force: true }))
     writeFileSync(join(place, "notes.md"), "n")
+    Bun.spawnSync(["git", "init", "--quiet", "--initial-branch=main"], {
+      cwd: place,
+    })
     const folder = encodeURIComponent(place)
     const files = async () =>
       (await h.get(`/v1/folder-files?folder=${folder}&q=no`)).json()
@@ -1602,9 +1638,13 @@ describe("the composer of a folder with no thread yet", () => {
       (
         await h.get(`/v1/folder-commands?provider=claude&folder=${folder}`)
       ).json()
+    const branch = async () =>
+      (await h.get(`/v1/folder-branch?folder=${folder}`)).json()
     expect(await files()).toEqual({ files: [], truncated: false })
+    expect(await branch()).toEqual({ branch: null })
 
     await h.core.repositories.add(place, true)
+    expect(await branch()).toMatchObject({ branch: { current: "main" } })
     expect(await files()).toEqual({
       files: [{ path: "notes.md", kind: "file" }],
       truncated: false,

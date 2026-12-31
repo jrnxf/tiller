@@ -108,6 +108,8 @@ import {
   type TurnEnd,
 } from "../restart/rule"
 import { LinkHeld, NO_SECTION_MARKS } from "../store/store"
+import { causeId } from "../tools/ids"
+import { placeCheck } from "../worktrees/folder-branch"
 import { copyIncluded, INCLUDE_FILE } from "../worktrees/include"
 import { lockWorktree, readLock, unlockWorktree } from "../worktrees/lock"
 import {
@@ -145,6 +147,7 @@ import {
 import { endIfSame, type ProcessTable } from "./process"
 import { cleanCommands } from "./slash-commands"
 import { trackOpen } from "./snapshot"
+import { cleanTitle } from "./title"
 
 import type { AttachmentCopies } from "../attachments/copies"
 import type { AttachmentStore } from "../attachments/store"
@@ -188,6 +191,8 @@ export type ThreadSettings = {
    * when the agent took plan mode by itself.
    */
   ownerMode?: string
+  /** False when no message of the owner started or steered the turn. */
+  ownerAsks?: boolean
 }
 
 /** Makes the driver of a thread, for the provider that the thread names. */
@@ -308,6 +313,11 @@ export type ThreadHost = {
    */
   tasks(): readonly ThreadTask[]
   /**
+   * True from the start of a turn to the write that shows it. The thread
+   * works in its folder then, and the list does not say so yet.
+   */
+  starting(): boolean
+  /**
    * The changes of the worktree of the place (runner spec 5.12), from the
    * read at the end of the last turn, or null for a place in no worktree
    * or before the first read.
@@ -323,6 +333,8 @@ export type ThreadHost = {
    * null when it reported none in that turn.
    */
   agentMode(turn: string): string | null
+  /** The mode in which the owner built a plan of this turn, or null. */
+  buildMode(turn: string): string | null
   /**
    * Asks the owner about an act of a tool handler of the runner, in this
    * thread, as the driver asks about a tool call (tools for threads spec,
@@ -345,6 +357,11 @@ export type ThreadHost = {
    * hand, or its tree came back. The end calls `onChange`.
    */
   endSnooze(): void
+  /**
+   * Gives the thread the title that the agent wrote after the first turn. A
+   * thread with a name keeps it. A write calls `onChange`.
+   */
+  writeTitle(title: string): void
   /**
    * Fills the repository of the place of a thread that was made with none,
    * as `owner/name`. A name that the place holds stays.
@@ -504,6 +521,16 @@ export type HostOptions = {
    * 5.6). A cut turn that the restart rule ends does not call it.
    */
   onTurnEnded?: (turn: string, result: ResultEvent) => void
+  /**
+   * The first turn that succeeded ended, and the thread has no name and no
+   * title of its agent (thread screens spec 5.2). It comes one time at most.
+   */
+  onUntitled?: (turn: string) => void
+  /**
+   * The threads that work, or start to, in the checkout of a folder now
+   * (`place_moved`). With none, no thread counts.
+   */
+  working?: (folder: string) => number
   /** The title of a thread, for the heading of a message that it sent. */
   titleOf?: (thread: string) => string | undefined
   /** The times of the reads of the changes of the place. A test makes them short. */
@@ -542,6 +569,8 @@ export type HostOptions = {
 export type ThreadFacts = {
   title?: string
   archived: boolean
+  /** When the thread went to the archive, while it is there. */
+  archivedAt?: number
   provider: string
   place: ThreadPlace
   model: string
@@ -654,7 +683,16 @@ type Facts = {
    * none (thread screens spec 5.2). Empty when that message has no words.
    */
   firstLine?: string
+  /** The title that the agent wrote (spec 5.2), or null. */
+  written: string | null
+  /**
+   * The count of turns that succeeded. A turn that failed, or that a stop or
+   * a restart of the runner cut, has no work to name the thread by.
+   */
+  turnsDone: number
   archived: boolean
+  /** The time of the entry that archived the thread. Null: not archived. */
+  archivedAt: number | null
   parent?: string
   /** The automation that sent the first message. Null: another sender. */
   origin?: AutomationFrom | null
@@ -769,7 +807,10 @@ function emptyFacts(): Facts {
   return {
     provider: "",
     place: {},
+    written: null,
+    turnsDone: 0,
     archived: false,
+    archivedAt: null,
     firstAt: null,
     listPlace: EMPTY_PLACE_FOLD,
     seq: 0,
@@ -871,7 +912,13 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       return
     case "thread.update":
       if (event.title !== undefined) facts.title = event.title
-      if (event.archived !== undefined) facts.archived = event.archived
+      if (event.archived !== undefined) {
+        // A second archive keeps the time of the first one.
+        facts.archivedAt = event.archived
+          ? (facts.archivedAt ?? entry.at)
+          : null
+        facts.archived = event.archived
+      }
       if (event.model !== undefined)
         facts.settings.model = savedValue(event.model, thread)
       if (event.model !== undefined || event.effort !== undefined) {
@@ -903,6 +950,7 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       return
     case "result":
       endSteers(facts, turn)
+      if (event.status === "success") facts.turnsDone += 1
       if (
         facts.turnOptions?.turn === turn &&
         event.subtype !== RESTART_SUBTYPE.resume
@@ -1018,16 +1066,24 @@ function ownerPicks(facts: Facts, event: TurnOptions) {
 }
 
 /**
+ * The thread has a name: a title in its log, from the owner, an agent or the
+ * create. The name wins over each other title.
+ */
+function hasName(facts: Facts): boolean {
+  return facts.title !== undefined && facts.title.trim() !== ""
+}
+
+/**
  * The title of a summary: the newest title of `thread.start` and
- * `thread.update`, else the first line of the first message, as the header
- * of the thread shows it (thread screens spec 5.2). A thread made in the app
- * has no title in its log. None when the thread has neither.
+ * `thread.update`, else the title that the agent wrote, else the first line
+ * of the first message, as the header of the thread shows it (thread screens
+ * spec 5.2). A thread made in the app has no title in its log. None when the
+ * thread has none of them.
  */
 function titleOf(facts: Facts): { title?: string } {
-  if (facts.title !== undefined && facts.title.trim() !== "") {
-    return { title: facts.title }
-  }
-  return facts.firstLine ? { title: facts.firstLine } : {}
+  if (hasName(facts)) return { title: facts.title }
+  const title = facts.written ?? facts.firstLine
+  return title ? { title } : {}
 }
 
 /** The turn has an entry in the log. */
@@ -1419,6 +1475,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   let commands: readonly SlashCommand[] | null = null
   /** The mode that the agent reported last, and the turn it ran in. */
   let agentMode: { turn: string; mode: string } | null = null
+  let buildMode: { turn: string; mode: string } | null = null
   /**
    * The worktree that the runner made, or makes, for this thread (runner
    * spec 5.12): from the store, or from the plan of the create before its
@@ -1489,6 +1546,14 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           facts: readLog(log.entries),
         }
   facts.seenSeq = store.seenSeq(thread) ?? 0
+  facts.written = store.writtenTitle(thread)
+  /** The last title that the agent gave its session before a turn succeeded. */
+  let sessionTitle: string | null = null
+  /**
+   * The first good turn ended in this run of the runner, so a title can still
+   * come. False for a thread from before: it keeps its title.
+   */
+  let titleOpen = false
   facts.section = store.sectionMarks(thread)
   /** The state name and the time it began (protocol 5.17). */
   let stateMark: StateMark | null = store.stateMark(thread)
@@ -1614,6 +1679,13 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       if (closed) return
       void serial(async () => followAgentModel(model)).catch(() => undefined)
     },
+    titled(text) {
+      if (closed) return
+      const title = cleanTitle(text)
+      if (title === null) return
+      if (facts.turnsDone === 0) sessionTitle = title
+      else writeTitle(title)
+    },
     commands(list) {
       if (closed) return
       const next = cleanCommands(list)
@@ -1680,8 +1752,10 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
    */
   function settingsNow(): ThreadSettings & { ownerMode: string } {
     const own = facts.turnOptions
+    // The owner sent the message of the turn, or steered the turn.
+    const ownerAsks = facts.asked.words !== null
     if (own === null) {
-      return { ...facts.settings, ownerMode: facts.ownerMode }
+      return { ...facts.settings, ownerMode: facts.ownerMode, ownerAsks }
     }
     const { options, mode } = own
     const model = options.model ?? facts.settings.model
@@ -1696,6 +1770,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       ...(effort ? { effort } : {}),
       permissionMode: options.permissionMode ?? facts.settings.permissionMode,
       ownerMode: mode ?? facts.ownerMode,
+      ownerAsks,
     }
   }
 
@@ -2297,6 +2372,8 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     ...Array.from(facts.steers.values(), (steer) => steer.queued),
     ...(store.queue(thread)?.queued ?? []),
   ]
+  /** See `ThreadHost.starting`. */
+  let starting = false
   const queue = makeQueue({
     driver: {
       get modes() {
@@ -2311,6 +2388,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       // so the trust check runs again here (runner spec 5.11).
       start: async (turn, message, setup, from) => {
         if (closed) throw new HostStopped(thread)
+        starting = true
         const draft = await withCopies(message)
         if (closed) throw new HostStopped(thread)
         // After the copies, so a mark taken back while they run stops it.
@@ -2745,6 +2823,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     for (const frame of after) emit(frame)
     emit({ type: "state", state: state() })
     options.onChange?.()
+    starting = false
   }
 
   function append(turn: string | undefined, event: { type: string }): Entry {
@@ -2984,6 +3063,24 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     changes.turnEnded()
     readWorktreeChanges()
     options.onTurnEnded?.(turn, ended)
+    if (ended.status !== "success" || facts.turnsDone !== 1) return
+    titleOpen = true
+    if (sessionTitle !== null) writeTitle(sessionTitle)
+    if (!hasName(facts) && facts.written === null) options.onUntitled?.(turn)
+  }
+
+  /**
+   * Writes the title of the agent, one for a thread. Not an entry and not a
+   * job of the lane, as the seen mark: it is no news, and it moves nothing.
+   * The check is here, at the write, as a name can come while the agent
+   * writes.
+   */
+  function writeTitle(title: string) {
+    if (closed || deleting || !titleOpen) return
+    if (hasName(facts) || facts.written !== null) return
+    store.writeTitle(thread, title)
+    facts.written = title
+    options.onChange?.()
   }
 
   /**
@@ -3356,6 +3453,105 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     }
   }
 
+  /**
+   * Writes the answer of an approval, then gives it to the driver. An answer
+   * that names a mode, as the build of a plan does, sets the mode of the
+   * thread in the same write, as a pick of the owner. So the pick of the app
+   * names the mode that the agent runs in, also after a restart. The driver
+   * takes the mode with the answer, so it gets no change here.
+   */
+  function answerApproval(
+    approval: Approval,
+    given: ApprovalReply["answer"],
+    note: string | undefined,
+    command: Command,
+  ): Receipt {
+    const { id, options: offered = [] } = approval.event
+    // A plain "approve" of a plan is its first build mode.
+    const option =
+      typeof given === "object"
+        ? offered.find((one) => one.id === given.option)
+        : given === "approve"
+          ? offered.find((one) => one.mode !== undefined)
+          : undefined
+    const answer =
+      typeof given === "string" && option === undefined
+        ? given
+        : { option: option?.id ?? "" }
+    const allowed =
+      answer === "approve" || option?.kind.startsWith("allow") === true
+    const event: ApprovalUpdateEvent = {
+      type: "approval.update",
+      id,
+      state: allowed ? "approved" : "denied",
+      note: note ?? null,
+      // The log keeps which option the owner chose, so a reader can show
+      // a lasting grant (spec 5.2).
+      ...(typeof answer === "object" ? { option: answer.option } : {}),
+    }
+    const entry = append(approval.turn, event)
+    const entries = [entry]
+    const mode = allowed ? option?.mode : undefined
+    if (mode !== undefined) {
+      buildMode = { turn: approval.turn, mode }
+      // The agent takes it with the answer. A later report still counts.
+      agentMode = buildMode
+    }
+    if (mode !== undefined && mode !== settingsNow().permissionMode) {
+      const update: ThreadUpdateEvent = {
+        type: "thread.update",
+        permissionMode: mode,
+      }
+      entries.push(append(undefined, update))
+    }
+    const receipt: Receipt = {
+      command: command.id,
+      state: "accepted",
+      seq: entry.seq,
+    }
+    kept.set(command.id, { command, receipt })
+    commit({ receipt: { command, receipt } }, entries)
+    const reply = approval.reply
+    approval.reply = undefined
+    reply?.resolve({ answer, ...(note === undefined ? {} : { note }) })
+    return receipt
+  }
+
+  /** The approvals of a plan that wait for the owner. */
+  function openPlans(): Approval[] {
+    return [...facts.approvals.values()].filter(
+      ({ state, turn, event }) =>
+        state === "open" &&
+        turnIsLive(turn) &&
+        event.options?.some((one) => one.mode !== undefined) === true,
+    )
+  }
+
+  /**
+   * A message of the owner says what to change in a plan that waits, so it
+   * closes the card as "Keep planning". The message went to the agent, or to
+   * the queue, before this.
+   */
+  function keepPlanning() {
+    for (const approval of openPlans()) {
+      const { id, options: offered = [] } = approval.event
+      const keep = offered.find((one) => one.kind === "reject_once")
+      const event: ApprovalUpdateEvent = {
+        type: "approval.update",
+        id,
+        state: "denied",
+        note: null,
+        ...(keep === undefined ? {} : { option: keep.id }),
+      }
+      commit({}, [append(approval.turn, event)])
+      const reply = approval.reply
+      approval.reply = undefined
+      reply?.resolve({
+        answer: keep === undefined ? "deny" : { option: keep.id },
+      })
+    }
+  }
+
   async function run(command: Command): Promise<Receipt> {
     const decided = decide(kept, view(), command)
     if (decided !== null && decided.kind !== "new") {
@@ -3394,7 +3590,15 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     // (runner issue 14). A turn in a missing folder would start in no
     // folder, so a new message waits for an unarchive.
     findGone()
+    // The owner writes to the thread again, so it leaves the archive, and
+    // its worktree comes back with it. A message of an agent does not take
+    // out what the owner put away.
+    const unarchives =
+      command.type === "message.send" &&
+      facts.archived &&
+      (command.from === undefined || isDeviceFrom(command.from))
     if (
+      !unarchives &&
       ownWorktree?.removedAt != null &&
       (command.type === "message.send" || command.type === "turn.retry")
     ) {
@@ -3428,13 +3632,42 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           keepReceipt(command, receipt)
           return receipt
         }
-        const queued = { ...command, draft }
-        return withFiles(command.draft, (holds) =>
+        if (unarchives) {
+          // Its own command, so a worktree comes back by the same steps, and
+          // a retry after a crash finds its receipt.
+          const back = await run({
+            id: causeId(`unarchive:${command.id}`),
+            thread,
+            type: "thread.update",
+            archived: false,
+          })
+          if (closed) throw new HostStopped(thread)
+          if (back.state === "refused") {
+            const receipt = refused(command, back.reason)
+            keepReceipt(command, receipt)
+            return receipt
+          }
+        }
+        // The agent stands at the card of a plan, so words about the plan go
+        // to it now, not after its turn.
+        const how =
+          command.how === "auto" && openPlans().length > 0
+            ? "steer"
+            : command.how
+        const queued = { ...command, draft, how }
+        const receipt = await withFiles(command.draft, (holds) =>
           runQueue(command, queued, holds),
         )
+        if (isOwnerTurn({ command, receipt })) keepPlanning()
+        return receipt
+      }
+      case "queue.steer": {
+        const receipt = await runQueue(command, command)
+        // The queue steers only a message of the owner.
+        if (receipt.state === "accepted") keepPlanning()
+        return receipt
       }
       case "queue.remove":
-      case "queue.steer":
       case "turn.cancel":
         return runQueue(command, command)
       case "turn.retry": {
@@ -3480,38 +3713,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         // decide() refused an unknown or an answered approval, and an
         // option that the approval does not offer.
         if (approval === undefined) throw new Error("No approval.")
-        const answer = command.answer
-        const allowed =
-          answer === "approve" ||
-          (typeof answer === "object" &&
-            (approval.event.options ?? []).some(
-              (o) => o.id === answer.option && o.kind.startsWith("allow"),
-            ))
-        const event: ApprovalUpdateEvent = {
-          type: "approval.update",
-          id: approval.event.id,
-          state: allowed ? "approved" : "denied",
-          note: command.note ?? null,
-          // The log keeps which option the owner chose, so a reader can show
-          // a lasting grant (spec 5.2).
-          ...(typeof answer === "object" ? { option: answer.option } : {}),
-        }
-        const entry = append(approval.turn, event)
-        const receipt: Receipt = {
-          command: command.id,
-          state: "accepted",
-          seq: entry.seq,
-        }
-        kept.set(command.id, { command, receipt })
-        commit({ receipt: { command, receipt } }, [entry])
-        const reply = approval.reply
-        approval.reply = undefined
-        reply?.resolve({
-          answer:
-            typeof answer === "string" ? answer : { option: answer.option },
-          ...(command.note === undefined ? {} : { note: command.note }),
-        })
-        return receipt
+        return answerApproval(approval, command.answer, command.note, command)
       }
       case "question.answer": {
         const question = facts.questions.get(command.question)
@@ -3875,6 +4077,8 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         if (repository !== null) place = { ...place, repository }
       }
     }
+    // The folder that the owner asked for, also with a worktree.
+    const asked = place.folder
     // The worktree place (runner spec 5.12): the plan goes in
     // `thread.start` and in the row of the step. The first start makes it.
     let worktree: NewWorktree | undefined
@@ -3980,9 +4184,21 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     prelude = { events: [start] }
     // The first message is a `message.send` with the id of the create, so
     // its `user.message` names the command that sent it.
-    return withFiles(command.message, (holds) =>
-      createStep(command, place, draft, holds, worktree),
-    )
+    return withFiles(command.message, async (holds) => {
+      if (asked !== undefined) {
+        const check = await placeCheck(asked, command)
+        if (closed) throw new HostStopped(thread)
+        // No wait from the count to `starting`, which the count of another
+        // start reads: of two starts, the second one sees the first.
+        const moved = check(options.working?.(asked) ?? 0)
+        if (moved !== null) {
+          closed = true
+          return refused(command, moved)
+        }
+        starting = true
+      }
+      return createStep(command, place, draft, holds, worktree)
+    })
   }
 
   async function createStep(
@@ -4266,6 +4482,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
           commit({ queue: step.state }, step.entries)
           return
         }
+        starting = false
         // A failed start writes no entry, so it comes only here.
         if (step.error !== undefined) markFailed(queueState)
         emit({ type: "state", state: state() })
@@ -4275,13 +4492,16 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     waitsForOwner,
     startsLater,
     tasks: () => tasks,
+    starting: () => starting && !closed,
     worktree: worktreeSummary,
     pending: () => pending,
     agentMode: (turn) => (agentMode?.turn === turn ? agentMode.mode : null),
+    buildMode: (turn) => (buildMode?.turn === turn ? buildMode.mode : null),
     ask: (turn, request) => sink.approval(turn, request),
     facts: () => ({
       ...titleOf(facts),
       archived: facts.archived,
+      ...(facts.archivedAt === null ? {} : { archivedAt: facts.archivedAt }),
       provider: facts.provider,
       place: facts.place,
       model: facts.settings.model,
@@ -4316,6 +4536,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       options.onChange?.()
       return stored
     },
+    writeTitle,
     // Not a job of the lane, as the seen mark.
     endSnooze() {
       if (deleting || facts.section.snooze === null) return

@@ -18,6 +18,7 @@ const fields = (text: string, files: UnsentFields["files"] = []) => ({
   files,
   machine: "home",
   folder: { folder: "/home/user/shop", label: "shop" },
+  branch: { worktree: true as const },
   provider: "claude",
   model: "opus",
   effort: "high",

@@ -152,7 +152,7 @@ The phone shows the same panel in its sheet. The dialog footer stacks below 640p
 
 - Four commands in `commandSchema`: `git.draft`, `git.commit`, `git.push` and `pr.create`.
 - The session field `gitDraft`.
-- Seven optional fields of `PlaceChanges`: `ahead` (commits that wait for a push), `filtered` (changed paths that have a git filter), `head` (the full id of `HEAD`, which each git command of the owner sends back) `current` (the short name of the current branch, left out on a detached `HEAD`), `operation` (what git is in the middle of, such as `merge` or `rebase`), `unborn` (the branch has no commit yet) and `offGithub` (the `origin` remote is missing or not on github.com). The runner leaves out `ahead` and `head` on the base branch, on a detached `HEAD`, before the first commit, and when it has no owner git. Then the app shows no git step.
+- Eight optional fields of `PlaceChanges`: `ahead` (commits that wait for a push), `filtered` (changed paths that have a git filter), `head` (the full id of `HEAD`, which each git command of the owner sends back) `current` (the short name of the current branch, left out on a detached `HEAD`), `operation` (what git is in the middle of, such as `merge` or `rebase`), `rebasing` (the branch that a rebase moves, while `HEAD` is detached), `unborn` (the branch has no commit yet) and `offGithub` (the `origin` remote is missing or not on github.com). The runner leaves out `ahead` and `head` on the base branch, on a detached `HEAD`, before the first commit, and when it has no owner git. Then the app shows no git step.
 - The refusal codes `turn_running`, `head_moved`, `clean_filter` and `git_failed`.
 
 ## 6. Decisions

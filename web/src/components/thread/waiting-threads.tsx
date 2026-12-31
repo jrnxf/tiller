@@ -5,7 +5,9 @@ import {
   folderItem,
   heldMessageOf,
   NO_FOLDER,
+  pickOfWorktree,
   outboxDelivery,
+  refusalText,
   repositoryLabel,
   type OutboxAnswer,
   type Outgoing,
@@ -75,6 +77,11 @@ function draftOf({ machine, command }: WaitingThread): UnsentFields {
               repository,
               label: repositoryLabel(place) ?? repository,
             },
+    // A default is no pick: the page finds the place again.
+    branch:
+      command.expects?.picked === false
+        ? null
+        : pickOfWorktree(command.worktree),
     provider: command.provider,
     model: command.model,
     effort: command.effort ?? null,
@@ -233,7 +240,7 @@ export function WaitingThreadPage({
   const outgoing: Outgoing = {
     command: message,
     state: refused ? "refused" : "held",
-    reason: row.reason?.message ?? null,
+    reason: refusalText(row.reason?.message ?? null, row),
     code: row.reason?.code ?? null,
   }
   const delivery = refused || gone ? null : outboxDelivery(row, machine)
@@ -254,7 +261,11 @@ export function WaitingThreadPage({
         <div className="mx-auto mt-auto flex w-full max-w-(--chat-width) flex-col gap-4">
           {!refused && place !== undefined && (
             <p className="text-center text-xs text-muted-foreground">
-              The thread starts in {place}.
+              The thread starts in{" "}
+              {command.worktree === undefined
+                ? "the checkout"
+                : "a new worktree"}{" "}
+              of {place}.
             </p>
           )}
           <PendingMessage
@@ -274,10 +285,7 @@ export function WaitingThreadPage({
             }
             onRetry={() => void act(async () => outbox?.retry(row.id))}
             onRemove={() =>
-              void drop(async () => {
-                await outbox?.remove(row.id)
-                return true
-              })
+              void drop(async () => (await outbox?.remove(row.id)) === true)
             }
           />
           {error !== null && (

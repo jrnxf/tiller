@@ -2,8 +2,9 @@
 // at the top, and the place that stays when the page changes round it.
 //
 // - After a jump the file stays at the top until the owner scrolls, so a
-//   diff above it that comes later does not move it. An edit that puts lines
-//   above the line at the top ends this too.
+//   diff above it that comes later does not move it. When the file turns
+//   out to be the old path of a renamed one, that one takes its place. An
+//   edit that puts lines above the line at the top ends this too.
 // - After that, the line at the top of the view stays. When the files
 //   change, `hold` finds the line in the new rows (`keep-line.tsx`). When a
 //   box only takes another height, the browser keeps it (scroll anchoring).
@@ -12,12 +13,14 @@
 import * as React from "react"
 
 import { type FileRead, fileContent, nearestFile } from "@/api/review"
+import { movedRows } from "@/components/notes/diff-anchor"
 import { nearestRow } from "@/components/notes/diff-move"
-import { lineBelow, lineTop } from "@/components/notes/diff-place"
+import { layOutNear, lineBelow, lineTop } from "@/components/notes/diff-place"
 
 import type { ChangedFile, DiffLine } from "@jrnxf/tiller/chat/client"
 
 import type { Shown } from "./keep-line"
+import type { OpenNote } from "@/components/notes/open-note"
 
 /** A box is at a part of a px, and the scroll is not. */
 const SAME_PX = 2
@@ -69,17 +72,26 @@ export type ReviewScroll = {
 export function useReviewScroll({
   scroller,
   order,
+  moved,
+  noted,
   filtered,
   layout,
+  sticks,
   landed,
 }: {
   scroller: HTMLElement | null
   /** The files in the order of the page. */
   order: readonly ChangedFile[]
+  /** The new path of each old path that has no box now. */
+  moved: ReadonlyMap<string, string>
+  /** The note of the open field, or null. */
+  noted: () => OpenNote | null
   /** The rail has a filter. */
   filtered: boolean
   /** Changes when the rows take another shape: the layout, wrap, width. */
   layout: string
+  /** The header of a file stays at the top of the view. */
+  sticks: boolean
   /** A jump ended. */
   landed: () => void
 }): ReviewScroll {
@@ -97,6 +109,11 @@ export function useReviewScroll({
   const boxes = React.useRef(new Map<string, HTMLElement>())
   /** The file of the last jump, until the owner scrolls. */
   const pin = React.useRef<string | null>(null)
+  /**
+   * The file that the owner went to. The page also holds a file that took the
+   * place of one that left, and that one follows no rename.
+   */
+  const goal = React.useRef<string | null>(null)
   const at = React.useRef<Place | null>(null)
   /** Where the filter took the owner from, until they go somewhere. */
   const home = React.useRef<Home | null>(null)
@@ -144,12 +161,18 @@ export function useReviewScroll({
       moveTo(scroller, box.offsetTop + (held ? 0 : px))
       look()
     }
+    // A jump to the old path of a renamed file goes on to the new one.
+    const now = (path: string) =>
+      path === goal.current ? (moved.get(path) ?? path) : path
     const here: Home =
       pin.current === null
         ? { path: place.path, px: place.px, held: false }
-        : { path: pin.current, px: 0, held: true }
+        : { path: now(pin.current), px: 0, held: true }
     const has = (path: string) => order.some((file) => file.path === path)
-    const back = home.current
+    const back = home.current && {
+      ...home.current,
+      path: now(home.current.path),
+    }
     if (back !== null && has(back.path)) {
       home.current = null
       go(back)
@@ -165,13 +188,14 @@ export function useReviewScroll({
           : { path: shown, px: 0, held: true },
       )
     }
-  }, [order, filtered, shown, scroller, look])
+  }, [order, moved, filtered, shown, scroller, look])
 
   const jump = React.useCallback(
     (path: string) => {
       const box = boxes.current.get(path)
       if (scroller === null || box === undefined) return false
       pin.current = path
+      goal.current = path
       home.current = null
       setCurrent(path)
       moveTo(scroller, box.offsetTop)
@@ -246,6 +270,11 @@ export function useReviewScroll({
     look()
   }, [layout, scroller, look])
 
+  /**
+   * The part of a px that the last `hold` could not scroll. A scroll goes by
+   * whole px, so without it each change of a series moves the line a little.
+   */
+  const rest = React.useRef({ top: -1, px: 0 })
   const hold = React.useCallback(
     (before: Shown, after: Shown) => {
       // At the start of the page there is no line above the view.
@@ -257,6 +286,24 @@ export function useReviewScroll({
         before.all === after.all
       )
         return null
+      // The file of the last jump is a renamed one now: that one takes its
+      // place at the top.
+      const joined =
+        pin.current !== null && pin.current === goal.current
+          ? moved.get(pin.current)
+          : undefined
+      if (
+        joined !== undefined &&
+        after.order.some((one) => one.path === joined)
+      )
+        return () => {
+          const now = boxes.current.get(joined)
+          if (now === undefined) return
+          pin.current = joined
+          moveTo(scroller, now.offsetTop)
+          look(after.order)
+        }
+      const owed = rest.current.top === scroller.scrollTop ? rest.current.px : 0
       const top = scroller.getBoundingClientRect().top
       // The line under the header that sticks. Its file can be the next one.
       let path: string | undefined
@@ -265,7 +312,7 @@ export function useReviewScroll({
         const rect = boxes.current.get(one)?.getBoundingClientRect()
         const head = boxes.current.get(one)?.firstElementChild
         if (rect === undefined || rect.bottom <= top + 1) continue
-        edge = top + (head?.getBoundingClientRect().height ?? 0)
+        edge = top + (sticks ? (head?.getBoundingClientRect().height ?? 0) : 0)
         path = one
         if (rect.bottom > edge + 1) break
       }
@@ -273,10 +320,21 @@ export function useReviewScroll({
       if (path === undefined || box === undefined) return null
       const lines = linesOf(before, path, before.reads.get(path))
       const line = lineBelow(box, edge)
-      const to = line === null ? null : nearestLine(line)
-      const from = to === null ? null : lineTop(box, to.from)
+      const own = spotIn(path, line)
       const start = box.getBoundingClientRect().top
-      const next = nearestFile(before.order, after.order, path)
+      // The lines of the open note go to the renamed file, or back to the old
+      // one, and the view goes with them. A phone shows that file alone, so the
+      // view follows it with no note too.
+      const note = noted()
+      const goes =
+        note?.file === path
+          ? (moved.get(note.on.file) ?? note.on.file)
+          : sticks
+            ? path
+            : (moved.get(path) ?? path)
+      const follows =
+        goes !== path && after.order.some((one) => one.path === goes)
+      const noteSpot = follows ? spotIn(goes, noteRow() ?? line) : null
       // How far the view is from the file of the last jump. Null with none.
       const past = () => {
         const pinned = boxes.current.get(pin.current ?? "")
@@ -286,17 +344,28 @@ export function useReviewScroll({
       }
       const was = past()
       return () => {
-        if (next === null) return
-        const now = boxes.current.get(next)
+        const line = noteSpot?.() ?? own()
+        const stays = after.order.some((one) => one.path === path)
+        const next =
+          follows && !stays
+            ? goes
+            : nearestFile(before.order, after.order, path)
+        const now = next === null ? undefined : boxes.current.get(next)
         if (now === undefined) return
-        const line = to === null ? null : lineTop(now, to.to)
-        const moved =
-          next !== path
-            ? now.getBoundingClientRect().top - top
-            : line !== null && from !== null
-              ? line - from
-              : now.getBoundingClientRect().top - start
-        if (Math.abs(moved) >= 0.5) moveTo(scroller, scroller.scrollTop + moved)
+        const far =
+          line !== null
+            ? line + owed
+            : next === path
+              ? now.getBoundingClientRect().top - start + owed
+              : now.getBoundingClientRect().top - top
+        const old = scroller.scrollTop
+        if (Math.abs(far) >= 0.5) moveTo(scroller, old + far)
+        const left = far - (scroller.scrollTop - old)
+        // More than a px: the page ends there.
+        rest.current = {
+          top: scroller.scrollTop,
+          px: Math.abs(left) < 1 ? left : 0,
+        }
         // The line went away from the header that the jump holds, or that file
         // left. The line is what the owner reads, so the jump ends here.
         const is = past()
@@ -306,14 +375,44 @@ export function useReviewScroll({
         look(after.order)
       }
 
-      function nearestLine(index: number) {
-        const next = path === undefined ? undefined : after.reads.get(path)
-        const now = linesOf(after, path ?? "", next)
-        if (now === lines) return { from: index, to: index }
-        return nearestRow(lines, now, index)
+      /** Gives how far the line went, or null when it does not show there. */
+      function spotIn(file: string, index: number | null) {
+        const now = linesOf(after, file, after.reads.get(file))
+        const to =
+          index === null
+            ? null
+            : now === lines
+              ? { from: index, to: index }
+              : nearestRow(lines, now, index)
+        const from =
+          to === null || box === undefined ? null : lineTop(box, to.from)
+        return () => {
+          const next = boxes.current.get(file)
+          if (to === null || next === undefined || scroller === null)
+            return null
+          layOutNear(next, to.to, scroller.clientHeight)
+          const line = lineTop(next, to.to)
+          return line === null || from === null ? null : line - from
+        }
+      }
+
+      /** The line of the open note, when it is in the view. */
+      function noteRow(): number | null {
+        if (note === null || box === undefined || scroller === null) return null
+        const { a, b } = note
+        const rows = movedRows(
+          note.lines,
+          [Math.min(a, b), Math.max(a, b)],
+          lines,
+        )
+        const at = rows === null ? null : lineTop(box, rows[1])
+        const end = scroller.getBoundingClientRect().bottom
+        return rows !== null && at !== null && at >= edge && at < end
+          ? rows[1]
+          : null
       }
     },
-    [scroller, look],
+    [scroller, look, sticks, moved, noted],
   )
 
   const place = React.useCallback((path: string, box: HTMLElement | null) => {

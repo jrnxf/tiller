@@ -34,22 +34,32 @@ const reply = (step: number): Steps => [
   ...textStep(step, whole).slice(1),
 ]
 
-const approval: Steps = [
+/** An approval that waits for its answer. */
+const ask = (
+  command: string,
+  question: string,
+  more: { effect?: string; fields?: { label: string; value: string }[] } = {},
+): Steps => [
   {
     kind: "approval",
     request: {
       step: null,
-      toolUseId: "tool-1",
+      toolUseId: command,
       toolName: "Bash",
-      input: { command: "bun run deploy" },
+      input: { command },
       reason: null,
-      question: "Run the deploy?",
-      effect: "It deploys the site.",
+      question,
+      effect: "",
       fields: [],
       body: null,
       calls: 1,
+      ...more,
     },
   },
+]
+
+const approval: Steps = [
+  ...ask("bun run deploy", "Run the deploy?"),
   ...textStep(1, "The deploy is done."),
 ]
 
@@ -65,6 +75,20 @@ test.beforeAll(async () => {
     resume: [],
     messages: [
       { has: "deploy", steps: approval },
+      {
+        has: "release",
+        steps: [
+          ...ask("git tag v2", "Make the tag?"),
+          ...ask("git push --tags", "Push the tag?"),
+        ],
+      },
+      {
+        has: "clean up",
+        steps: ask("rm -rf ~/projects", "Run the command?", {
+          effect: Array.from({ length: 8 }, () => "It makes room.").join("\n"),
+          fields: [{ label: "Command", value: "rm -rf ~/projects" }],
+        }),
+      },
       { has: "plan", steps: textStep(1, plan) },
       // The steps of a thread never repeat a number.
       { has: "signup", steps: reply(2) },
@@ -100,6 +124,90 @@ async function story(thread: string): Promise<unknown[]> {
           : [],
   )
 }
+
+// Value 65: Stop is a core control, and this key loses work when it goes
+// wrong. Only a page has the order of the parts that read one press.
+//
+// The bugs: the Esc that closes the list of the field also stops the turn. A
+// quick second Esc stops the turn of the queued message too.
+//
+// It runs before the first `release()`, which ends the holds of the file.
+test("Esc in the field closes its list first, then stops one turn", async ({
+  page,
+}) => {
+  await pair(page)
+  // A thread that the list of the field can name.
+  await runner.start("Say hello")
+  const thread = await runner.start("Fix the login form")
+  await page.locator(`[data-slot="thin-row"][data-thread="${thread}"]`).click()
+  const view = page.locator('[data-slot="thread-view"]')
+  await expect(view).toContainText(half)
+  const field = page.getByRole("textbox", { name: "Message" })
+  await field.fill("Check the signup form too")
+  await page.keyboard.press("ControlOrMeta+Enter")
+  await expect(view.getByText("1 queued for the next turn")).toBeVisible()
+
+  await field.pressSequentially("Ask @hel")
+  // The threads of the runner.
+  const list = page.getByRole("listbox")
+  await expect(list).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(list).toHaveCount(0)
+  expect(await story(thread)).not.toContain("aborted_streaming")
+
+  await page.keyboard.press("Escape")
+  await expect.poll(() => story(thread)).toContain("step 2")
+  await page.keyboard.press("Escape")
+  // The runner has the next message, so it had that Esc too. The turn of the
+  // queued message runs on. A reload right after the send loses nothing.
+  await page.keyboard.press("ControlOrMeta+Enter")
+  await expect(field).toHaveText("")
+  await page.reload()
+  await expect(view.getByText("1 queued for the next turn")).toBeVisible()
+  expect(await story(thread)).toEqual([
+    "Fix the login form",
+    "step 1",
+    "Check the signup form too",
+    "aborted_streaming",
+    "step 2",
+  ])
+})
+
+// Value 70: the pencil takes a message out of the queue before the field has
+// it, so a fault here loses words that exist nowhere else. The runner, the
+// storage of the browser and the new page decide it together.
+//
+// The bug: a reload before the answer of the pencil lost the message.
+//
+// It runs before the first `release()`, which ends the holds of the file.
+test("a queued message comes back to the field after a reload in the middle of its edit", async ({
+  page,
+}) => {
+  await pair(page)
+  const thread = await runner.start("Fix the login form")
+  await page.locator(`[data-slot="thin-row"][data-thread="${thread}"]`).click()
+  const view = page.locator('[data-slot="thread-view"]')
+  await expect(view).toContainText(half)
+  const field = page.getByRole("textbox", { name: "Message" })
+  await field.fill("Check the signup form too")
+  await page.keyboard.press("ControlOrMeta+Enter")
+  await expect(view.getByText("1 queued for the next turn")).toBeVisible()
+
+  // The runner does the first remove, and its answer never comes.
+  const asked: unknown[] = []
+  await page.route("**/commands", async (route) => {
+    const body = route.request().postData() ?? ""
+    if (!body.includes("queue.remove")) return route.continue()
+    asked.push(JSON.parse(body))
+    await (asked.length === 1 ? route.fetch() : route.continue())
+  })
+  await page.getByRole("button", { name: "Edit the queued message" }).click()
+  await expect(view.getByText("1 queued for the next turn")).toHaveCount(0)
+  await field.fill("And the footer")
+  await page.reload()
+  await expect(field).toHaveText(/^Check the signup form too\s*And the footer$/)
+  expect(asked[1]).toEqual(asked[0])
+})
 
 // Value 95: the core promise of the app, on a thread. The page, the door and
 // the runner core are all real, and each control crosses them all. No lower
@@ -162,6 +270,94 @@ test("a new thread streams, survives a reload, and goes on with the queued messa
   await expect(view).toContainText(whole)
   await expect(page.locator('[data-slot="thread-state"]')).toHaveText("Done")
   expect(problems).toEqual([])
+})
+
+// Value 75: approve and deny are core controls, and a wrong approval runs a
+// command on the machine. The unit test proves the rule on made-up times. Only
+// a page proves that the card, its place on the screen and the field feed it.
+//
+// The bug: a second press of ⌘↵, or a press at the moment when a card comes,
+// approves a command that the owner did not read.
+test("⌘↵ approves the card that stood there, and not the card that comes next", async ({
+  page,
+}) => {
+  await pair(page)
+  const thread = await runner.start("Make the release")
+  const answers = async () =>
+    (await runner.log(thread)).flatMap((event) =>
+      event.type === "approval.update" ? [event.state] : [],
+    )
+  await page.locator(`[data-slot="thin-row"][data-thread="${thread}"]`).click()
+  const card = page.locator('[data-slot="approval-card"]')
+  await expect(card).toContainText("Make the tag?")
+  // The next card gets a press at the moment when it comes.
+  await card.evaluate((first) => {
+    const mac = /mac/i.test(navigator.platform)
+    const observer = new MutationObserver(() => {
+      const next = document.querySelector('[data-slot="approval-card"]')
+      if (next === null || next === first) return
+      observer.disconnect()
+      next.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          metaKey: mac,
+          ctrlKey: !mac,
+          bubbles: true,
+        }),
+      )
+      document.body.dataset.pressed = "true"
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+  })
+  // The card takes a press once it stood for a second.
+  await expect(async () => {
+    await page.keyboard.press("ControlOrMeta+Enter")
+    await expect(card).toContainText("Push the tag?", { timeout: 200 })
+  }).toPass({ intervals: [100] })
+  await expect(page.locator("body")).toHaveAttribute("data-pressed", "true")
+
+  // The second card still waits, and takes a deny.
+  await expect(async () => {
+    await page.keyboard.press("ControlOrMeta+Backspace")
+    await expect(card).toHaveCount(0, { timeout: 200 })
+  }).toPass()
+  expect(await answers()).toEqual(["approved", "denied"])
+})
+
+// Value 70: a wrong approval runs a command on the machine, and only a browser
+// has the scroll and the buttons that stick over it.
+//
+// The bug: a long description of the agent pushed the command under the
+// buttons, and ⌘↵ approved it.
+test.describe("in a window that cuts the card", () => {
+  test.use({ viewport: { width: 1440, height: 480 } })
+
+  test("⌘↵ approves no command that is out of view", async ({ page }) => {
+    await pair(page)
+    const thread = await runner.start("Please clean up")
+    await page
+      .locator(`[data-slot="thin-row"][data-thread="${thread}"]`)
+      .click()
+    const card = page.locator('[data-slot="approval-card"]')
+    const keyOf = (name: string) =>
+      card.getByRole("button", { name }).locator("[aria-hidden]")
+    // The keys of the card work: its time is over.
+    await expect(keyOf("Deny")).toHaveCSS("opacity", "0.65")
+    await expect(keyOf("Approve")).toHaveCSS("opacity", "0.3")
+    await page.keyboard.press("ControlOrMeta+Enter")
+
+    await card
+      .getByText("rm -rf ~/projects")
+      .evaluate((node) => node.scrollIntoView({ block: "nearest" }))
+    await expect(keyOf("Approve")).toHaveCSS("opacity", "0.65")
+    expect(
+      (await runner.log(thread)).filter(
+        (event) => event.type === "approval.update",
+      ),
+    ).toEqual([])
+    await page.keyboard.press("ControlOrMeta+Enter")
+    await expect(card).toHaveCount(0)
+  })
 })
 
 // Value 62: only a browser lays out a page with scroll anchoring (PR 828).

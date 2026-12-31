@@ -31,8 +31,11 @@ import {
   BREAK_HEIGHT,
   CHUNK_FROM,
   CHUNK_ROWS,
+  keepChunks,
   ROW_HEIGHT,
   useDrawnChunks,
+  type Chunks,
+  type ChunkShape,
   type DrawnChunks,
 } from "./diff-window"
 import { NotePopover } from "./note-popover"
@@ -80,6 +83,8 @@ export type DiffRowsProps = {
   onSheet?: () => void
   /** A long diff draws its rows in chunks (`diff-window`). */
   windowed?: boolean
+  /** The unified view has one column of numbers, as a phone needs. */
+  oneNumber?: boolean
   /** The scroll box of the rows, for `windowed`. */
   scroller?: HTMLElement | null
 }
@@ -94,6 +99,7 @@ export function DiffRows(props: DiffRowsProps) {
         layout={props.layout}
         gutter={null}
         windowed={props.windowed ?? false}
+        oneNumber={props.oneNumber ?? false}
         scroller={props.scroller ?? null}
       />
     )
@@ -290,6 +296,7 @@ function NotedRows({
   afterAdd,
   held,
   windowed,
+  oneNumber,
   scroller,
   target = null,
   onTarget,
@@ -312,7 +319,8 @@ function NotedRows({
   }
   const note = React.useSyncExternalStore(field.subscribe, mine)
   const open = note !== null
-  // A field that is open from the start comes back: it takes no focus.
+  // A field that is open from the start comes back: it takes no focus, unless
+  // it had the focus in the file that the agent renamed.
   const [first] = React.useState(note)
   const range = React.useMemo(
     () =>
@@ -328,6 +336,9 @@ function NotedRows({
   const gone = open && range === null
   // The picked rows while no field is open.
   const [bare, setBare] = React.useState<Pick | null>(null)
+  // The open field takes the pick. So when the field parks or goes to another
+  // file, no old pick stays here, and no sheet of it covers the waiting note.
+  if (open && bare !== null) setBare(null)
   const pick = React.useMemo(() => {
     if (note === null) return bare
     if (range === null) return null
@@ -357,6 +368,10 @@ function NotedRows({
     field.set(null)
   }
   const comment = React.useRef<HTMLTextAreaElement>(null)
+  React.useLayoutEffect(
+    () => (open ? field.show(() => comment.current) : undefined),
+    [open, field],
+  )
   /** The line of the note takes the focus from the popover. */
   const [toLine, setToLine] = React.useState(false)
   /** The field has words, and they go with the next pick. */
@@ -817,6 +832,7 @@ function NotedRows({
         layout={layout}
         gutter={gutter}
         windowed={windowed ?? false}
+        oneNumber={oneNumber ?? false}
         scroller={scroller ?? null}
       />
       {/* It stays mounted, so it slides out as it closes. */}
@@ -836,6 +852,8 @@ function NotedRows({
           }}
           words={field.words}
           onWords={field.say}
+          caret={field.caret}
+          fieldRef={comment}
           blocked={gone ? GONE : null}
           onCompose={(composing, text) => {
             if (composing) {
@@ -843,10 +861,8 @@ function NotedRows({
               field.say(text)
             } else close()
           }}
-          onClear={() => {
-            field.set(null)
-            setBare(null)
-          }}
+          // The words that wait can be those of another note, so they stay.
+          onClear={() => setBare(null)}
           onAdd={(text) => add(text, false)}
           sheetRef={sheet}
         />
@@ -871,7 +887,11 @@ function NotedRows({
           text={field.words()}
           onText={field.say}
           blocked={gone ? GONE : null}
-          takesFocus={note !== first}
+          caret={() => field.caret(note === first)}
+          positionMethod="fixed"
+          // Under the header of the review, and over its dock. The box of a
+          // diff in the chat is too short for a popover.
+          within={held === undefined ? null : scroller}
           fieldRef={comment}
           returnsFocus={!toLine}
           onSubmit={add}
@@ -944,6 +964,9 @@ function breakText(line: DiffLine): React.ReactNode {
 
 /** A number column of a line: its width, its number, and room for the +. */
 type Column = { width: string; number: number | null; plus: boolean }
+
+/** One element for each row: React draws it once and then skips it. */
+const PLUS = <PlusIcon className="size-3" />
 
 /** A number column with its number, and the + when it has room. */
 function columnSpan(column: Column, plus: React.ReactNode, key: number) {
@@ -1038,9 +1061,6 @@ function textAt(lines: readonly DiffLine[], index: number): string {
   return isCodeLine(line) ? line.text : ""
 }
 
-/** A chunk of rows: its height before it draws, and its range of lines. */
-type ChunkShape = { height: number; lo: number; hi: number }
-
 /** The chunks of a long diff: lines in a unified view, rows in a split one. */
 function chunksOf(
   lines: readonly DiffLine[],
@@ -1050,21 +1070,28 @@ function chunksOf(
   const count = split ? rows.length : lines.length
   const out: ChunkShape[] = []
   for (let from = 0; from < count; from += CHUNK_ROWS) {
-    const shape = { height: 0, lo: Infinity, hi: -1 }
+    const shape = {
+      height: 0,
+      lo: Infinity,
+      hi: -1,
+      rows: new Array<readonly number[]>(),
+    }
     for (let at = from; at < Math.min(from + CHUNK_ROWS, count); at += 1) {
       const row = rows[at]
-      const indexes = split
+      const cells = split
         ? row === undefined
           ? []
           : "other" in row
             ? [row.other]
-            : [row.left, row.right].filter((index) => index !== -1)
+            : [row.left, row.right]
         : [at]
+      shape.rows.push(cells)
       const isBreak = split
         ? row !== undefined && "other" in row
         : !isCodeLine(lines[at])
       shape.height += isBreak ? BREAK_HEIGHT : ROW_HEIGHT
-      for (const index of indexes) {
+      for (const index of cells) {
+        if (index === -1) continue
         shape.lo = Math.min(shape.lo, index)
         shape.hi = Math.max(shape.hi, index)
       }
@@ -1106,7 +1133,8 @@ function chunkSig(
 
 type ChunkProps = {
   chunk: number
-  height: number
+  /** The same object while the chunk shows the same lines. */
+  shape: ChunkShape
   split: boolean
   drawn: boolean
   sig: string
@@ -1120,12 +1148,12 @@ type ChunkProps = {
  * It draws again only when its props other than `render` change.
  */
 const Chunk = React.memo(
-  function Chunk({ chunk, height, split, drawn, observe, render }: ChunkProps) {
+  function Chunk({ chunk, shape, split, drawn, observe, render }: ChunkProps) {
     return (
       <span
         ref={(element) => observe(chunk, element)}
         data-chunk={chunk}
-        style={{ "--chunk-h": `${height}px` } as React.CSSProperties}
+        style={{ "--chunk-h": `${shape.height}px` } as React.CSSProperties}
         className={cn(
           "-mx-2.5 grid px-2.5 [contain-intrinsic-height:auto_var(--chunk-h)] [content-visibility:auto]",
           split
@@ -1139,7 +1167,7 @@ const Chunk = React.memo(
   },
   (a, b) =>
     a.chunk === b.chunk &&
-    a.height === b.height &&
+    a.shape === b.shape &&
     a.split === b.split &&
     a.drawn === b.drawn &&
     a.sig === b.sig &&
@@ -1152,15 +1180,28 @@ function RowsView({
   layout,
   gutter,
   windowed,
+  oneNumber,
   scroller,
 }: {
   lines: readonly DiffLine[]
   layout: DiffLayout
   gutter: Gutter | null
   windowed: boolean
+  oneNumber: boolean
   scroller: HTMLElement | null
 }) {
-  const widths = React.useMemo(() => numberWidths(lines), [lines])
+  const unifiedCols = oneNumber
+    ? "grid-cols-[auto_1fr]"
+    : "grid-cols-[auto_auto_1fr]"
+  const { bare, plus: plusWidth } = React.useMemo(
+    () => numberWidths(lines),
+    [lines],
+  )
+  // The same object while the numbers keep their count of digits.
+  const widths = React.useMemo(
+    () => ({ bare, plus: plusWidth }),
+    [bare, plusWidth],
+  )
   const rows = React.useMemo(() => splitRows(lines), [lines])
   const split = layout === "split"
   const rowOf = React.useMemo(
@@ -1177,20 +1218,24 @@ function RowsView({
   // The scroll box comes after the first render: the chunks do not wait
   // for it, or the first render draws each row.
   const chunked = windowed && count >= CHUNK_FROM
-  const chunks = React.useMemo(
-    () => (chunked ? chunksOf(lines, rows, split) : []),
+  const made = React.useMemo<Chunks>(
+    () => ({ shapes: chunked ? chunksOf(lines, rows, split) : [], lines }),
     [chunked, lines, rows, split],
   )
-  const forced = chunked
-    ? (gutter?.pinned ?? []).map((index) =>
-        Math.floor(
-          (rowOf === null ? index : (rowOf.get(index) ?? -CHUNK_ROWS)) /
-            CHUNK_ROWS,
-        ),
-      )
-    : []
+  const [kept, setKept] = React.useState({ made, chunks: made })
+  let { chunks } = kept
+  if (kept.made !== made) {
+    chunks = keepChunks(chunks, made)
+    setKept({ made, chunks })
+  }
+  const chunkOf = (index: number) =>
+    Math.floor(
+      (rowOf === null ? index : (rowOf.get(index) ?? -CHUNK_ROWS)) / CHUNK_ROWS,
+    )
+  const forced = chunked ? (gutter?.pinned ?? []).map(chunkOf) : []
   const drawn = useDrawnChunks({
-    chunks: chunks.length,
+    chunks,
+    chunkOf,
     scroller: chunked ? (scroller ?? null) : null,
     forced,
     rows: count,
@@ -1198,8 +1243,8 @@ function RowsView({
   })
   const plain = gutter === null
   const base = React.useMemo(
-    () => ({ lines, layout, widths, plain }),
-    [lines, layout, widths, plain],
+    () => ({ layout, widths, plain, oneNumber }),
+    [layout, widths, plain, oneNumber],
   )
   const longest = React.useMemo(
     () => (chunked && !split ? longestText(lines) : ""),
@@ -1248,16 +1293,18 @@ function RowsView({
         data-plus
         aria-hidden
         className={cn(
-          "absolute top-px right-0 z-10 flex size-4.5 items-center justify-center rounded-sm bg-primary text-primary-foreground shadow-sm ring-1 ring-background hover:scale-110",
-          showPlus ? "opacity-100" : "pointer-events-none opacity-0",
+          "absolute top-px right-0 z-10 size-4.5 items-center justify-center rounded-sm bg-primary text-primary-foreground shadow-sm ring-1 ring-background hover:scale-110",
+          // A hidden + has no box: with `opacity-0`, each row of a long diff
+          // paid for its layout and its layer in a scroll.
+          showPlus ? "flex" : "hidden",
           // The + shows on the row under the pointer and on the focused
           // line, but not while a drag goes.
           !showPlus &&
             !gutter.dragging &&
-            "group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-visible/cell:opacity-100",
+            "group-hover/row:flex group-focus-visible/cell:flex",
         )}
       >
-        <PlusIcon className="size-3" />
+        {PLUS}
       </span>
     )
     return (
@@ -1281,8 +1328,10 @@ function RowsView({
         onClick={(event) => live.current?.onClick(event, index, side)}
         onKeyDown={(event) => live.current?.onKeyDown(event, index, side)}
         className={cn(
-          "group/cell grid cursor-pointer touch-none rounded-sm tabular-nums outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50",
-          columns.length > 1 && "col-span-2 grid-cols-subgrid",
+          "group/cell flex cursor-pointer touch-none rounded-sm tabular-nums outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50",
+          // Each column has its own width, so a flex row gives the same
+          // place as a subgrid and costs less layout.
+          columns.length > 1 && "col-span-2 gap-x-3",
           on
             ? "font-medium text-note-foreground"
             : "text-muted-foreground hover:text-foreground",
@@ -1305,16 +1354,18 @@ function RowsView({
           key={index}
           ref={gutter?.cellRef(`lead:${index}`)}
           data-line={index}
-          className={cn(rowBase, "grid-cols-[auto_auto_1fr]", breakClass)}
+          className={cn(rowBase, unifiedCols, breakClass)}
         >
           <span
             style={{ "--number-w": widths.bare } as React.CSSProperties}
             className="w-(--number-w)"
           />
-          <span
-            style={{ "--number-w": widths.plus } as React.CSSProperties}
-            className="w-(--number-w)"
-          />
+          {!oneNumber && (
+            <span
+              style={{ "--number-w": widths.plus } as React.CSSProperties}
+              className="w-(--number-w)"
+            />
+          )}
           <span className="min-w-0">{breakText(line)}</span>
         </span>
       )
@@ -1349,7 +1400,7 @@ function RowsView({
         className={cn(
           "group/row",
           rowBase,
-          "grid-cols-[auto_auto_1fr]",
+          unifiedCols,
           TONE[line.kind],
           gutter?.marks.has(index) && "bg-note!",
           on &&
@@ -1357,18 +1408,30 @@ function RowsView({
           gutter?.dragging && "select-none",
         )}
       >
-        {numbers(index, "u", [
-          {
-            width: widths.bare,
-            number: line.kind === "added" ? null : line.oldLine,
-            plus: false,
-          },
-          {
-            width: widths.plus,
-            number: line.kind === "removed" ? null : line.line,
-            plus: true,
-          },
-        ])}
+        {numbers(
+          index,
+          "u",
+          oneNumber
+            ? [
+                {
+                  width: widths.bare,
+                  number: line.kind === "removed" ? line.oldLine : line.line,
+                  plus: false,
+                },
+              ]
+            : [
+                {
+                  width: widths.bare,
+                  number: line.kind === "added" ? null : line.oldLine,
+                  plus: false,
+                },
+                {
+                  width: widths.plus,
+                  number: line.kind === "removed" ? null : line.line,
+                  plus: true,
+                },
+              ],
+        )}
         <span
           data-slot="code-block-line-content"
           className={cn(textClass, "whitespace-pre")}
@@ -1502,7 +1565,9 @@ function RowsView({
 
   function plainUnified(from: number, to: number) {
     const out: React.ReactNode[] = []
-    const pad = `calc(${widths.bare} + ${widths.plus} + 2.125rem)`
+    const pad = oneNumber
+      ? `calc(${widths.bare} + 1.375rem)`
+      : `calc(${widths.bare} + ${widths.plus} + 2.125rem)`
     let at = from
     while (at < to) {
       const line = lines[at]
@@ -1566,28 +1631,31 @@ function RowsView({
             aria-hidden
             className={cn(
               rowBase,
-              "invisible h-0 min-h-0 grid-cols-[auto_auto_1fr] overflow-hidden select-none",
+              "invisible h-0 min-h-0 overflow-hidden select-none",
+              unifiedCols,
             )}
           >
             <span
               style={{ "--number-w": widths.bare } as React.CSSProperties}
               className="w-(--number-w)"
             />
-            <span
-              style={{ "--number-w": widths.plus } as React.CSSProperties}
-              className="w-(--number-w)"
-            />
+            {!oneNumber && (
+              <span
+                style={{ "--number-w": widths.plus } as React.CSSProperties}
+                className="w-(--number-w)"
+              />
+            )}
             <span className={cn(textClass, "whitespace-pre")}>{longest}</span>
           </span>
         )}
-        {chunks.map((chunk, at) => {
+        {chunks.shapes.map((chunk, at) => {
           const from = at * CHUNK_ROWS
           const to = Math.min(from + CHUNK_ROWS, count)
           return (
             <Chunk
               key={at}
               chunk={at}
-              height={chunk.height}
+              shape={chunk}
               split={split}
               drawn={drawn.drawn(at)}
               sig={chunkSig(gutter, chunk.lo, chunk.hi, lo, hi, plusAt)}

@@ -10,6 +10,7 @@ import {
   linkAfterReload,
   machineOriginsQuery,
   removeMachine,
+  runThere,
 } from "@/api/machine-pairing"
 import { HOME, useOtherMachines, type MachineFacts } from "@/api/other-machines"
 import { useAllWaiting } from "@/api/outbox"
@@ -47,7 +48,7 @@ function troubleOf(
     return "Another machine answers at this address. Add this one again at its new address, or remove it."
   }
   if (listed === false) {
-    return `${home} does not list it any more. Run there: tiller-runner machine add ${machine.origin}`
+    return `${home} does not list it any more. Add it in the tiller app on ${home}. Or ${runThere(`machine add ${machine.origin}`)}.`
   }
   if (view === undefined) return null
   if (view.state === "version") {
@@ -230,7 +231,7 @@ function AddMachine({ home }: { home: string }) {
         }
       >
         {error ??
-          `First add the machine in the tiller app on ${home}. Then run “tiller-runner pair” on the machine and paste its link here.`}
+          `First add the machine in the tiller app on ${home}. Then run “./tiller-runner pair” on the machine, in “~/.tiller/runner/versions/<version>/”, and paste its link here.`}
       </p>
     </form>
   )

@@ -4,6 +4,7 @@ import { afterEach, expect, test } from "bun:test"
 import {
   mkdirSync,
   mkdtempSync,
+  renameSync,
   rmSync,
   symlinkSync,
   truncateSync,
@@ -93,6 +94,62 @@ test("the review shows other changed lines than git diff", async () => {
       .replace(/^(@@ .*? @@).*$/gm, "$1")
     expect({ name, diff }).toEqual({ name, diff: hunks })
   }
+})
+
+// The bug: the owner cannot see what changed in a file that the agent moved. A
+// second bug: the pair depends on the file that is asked first, or on a
+// `git add`, so an old path shows in two files or in none.
+test("a moved file with a small edit shows as a whole new file", async () => {
+  const text = (name: string) =>
+    Array.from({ length: 20 }, (_, at) => `${name} ${at}\n`).join("")
+  const folder = repository({
+    "edit.ts": text("edit"),
+    // Two equal files, and a new file that is like both of them.
+    "one.ts": text("same"),
+    "two.ts": text("same"),
+    "gone.ts": text("gone"),
+  })
+  mkdirSync(join(folder, "to"))
+  for (const name of ["edit.ts", "one.ts", "two.ts"])
+    renameSync(join(folder, name), join(folder, "to", name))
+  rmSync(join(folder, "gone.ts"))
+  const edited = text("edit").replace("edit 9\n", "changed\n")
+  writeFileSync(join(folder, "to/edit.ts"), edited)
+  writeFileSync(join(folder, "to/like.ts"), `${text("same")}more\n`)
+
+  const pairs = async (names: string[]) => {
+    const from: Record<string, string | undefined> = {}
+    for (const name of names) from[name] = (await diffOf(folder, name)).from
+    return from
+  }
+  const names = ["to/edit.ts", "to/like.ts", "to/one.ts", "to/two.ts"]
+  const expected = {
+    "to/edit.ts": "edit.ts",
+    "to/like.ts": undefined,
+    "to/one.ts": "one.ts",
+    "to/two.ts": "two.ts",
+  }
+  expect(await pairs(names)).toEqual(expected)
+  git(folder, "add", "-A")
+  expect(await pairs(names.toReversed())).toEqual(expected)
+
+  const { diff } = await diffOf(folder, "to/edit.ts")
+  expect(diff?.match(/^[-+].*/gm)).toEqual(["-edit 9", "+changed"])
+
+  // The list says the same, so a review pairs the rows before a diff comes.
+  // A slow machine names a pair in a later read: the list waits a short time.
+  const newRows = async () => {
+    const list = await readChanges(folder)
+    return list?.uncommitted.files.filter((file) => file.new) ?? []
+  }
+  let said = await newRows()
+  while (said.filter((file) => file.moved).length < 3) said = await newRows()
+  expect(said.map(({ path, moved }) => [path, moved])).toEqual([
+    ["to/edit.ts", { from: "edit.ts", added: 1, removed: 1 }],
+    ["to/like.ts", undefined],
+    ["to/one.ts", { from: "one.ts", added: 0, removed: 0 }],
+    ["to/two.ts", { from: "two.ts", added: 0, removed: 0 }],
+  ])
 })
 
 // The bug: a review request reads a file outside the thread's folder. Here

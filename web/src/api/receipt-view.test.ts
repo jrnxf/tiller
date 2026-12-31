@@ -7,6 +7,7 @@ import {
 import { describe, expect, test } from "bun:test"
 
 import {
+  ageWords,
   factsOf,
   foldedWords,
   isCurrent,
@@ -166,4 +167,24 @@ describe("the old values", () => {
     )
     expect(oldWhen("Every hour", "At 9:00 AM")).toBe("Every hour")
   })
+})
+
+// The bug: a reminder 9s away said "in 1m", and a run that failed 9s ago
+// said "1m ago".
+test("a time under a minute shows its seconds", () => {
+  const until = (ms: number) => nextTimes([ms], ZONE, 0)?.until
+  expect([1, 9000, 59_999, 60_000, 3_600_000].map(until)).toEqual([
+    "in 1s",
+    "in 9s",
+    "in 59s",
+    "in 1m",
+    "in 1h",
+  ])
+  expect([0, 9000, 59_999, 60_000, 86_400_000].map(ageWords)).toEqual([
+    "1s",
+    "9s",
+    "59s",
+    "1m",
+    "1d",
+  ])
 })

@@ -26,6 +26,7 @@ import type {
   ChangeSummary,
   ChatShowEvent,
   CommandDeltaEvent,
+  ContextClearEvent,
   CostEvent,
   Cut,
   DeltaEvent,
@@ -259,6 +260,7 @@ export const approvalOptionSchema = z.looseObject({
   id: z.string(),
   label: z.string(),
   kind: approvalOptionKindSchema,
+  mode: z.string().optional(),
 })
 
 export const changeSummarySchema = z.looseObject({
@@ -394,6 +396,10 @@ export const mirrorErrorEventSchema = z.looseObject({
   type: z.literal("mirror_error"),
   error: z.string(),
   sessionId: z.string(),
+})
+
+export const contextClearEventSchema = z.looseObject({
+  type: z.literal("context.clear"),
 })
 
 export const steerEventSchema = z.looseObject({
@@ -665,6 +671,7 @@ export const storedEventSchemas = {
   result: resultEventSchema,
   "background.agents": backgroundAgentsEventSchema,
   mirror_error: mirrorErrorEventSchema,
+  "context.clear": contextClearEventSchema,
   steer: steerEventSchema,
   "steer.read": steerReadEventSchema,
   "steer.remove": steerRemoveEventSchema,
@@ -698,6 +705,7 @@ export const storedEventBodySchema = z.union([
   resultEventSchema,
   backgroundAgentsEventSchema,
   mirrorErrorEventSchema,
+  contextClearEventSchema,
   steerEventSchema,
   steerReadEventSchema,
   steerRemoveEventSchema,
@@ -732,6 +740,8 @@ export const toolOutputEventSchema = z.looseObject({
   toolUseId: z.string(),
   text: z.string(),
   cut: z.literal(true).optional(),
+  replace: z.literal(true).optional(),
+  last: z.literal(true).optional(),
   stored: z.literal(false),
 })
 
@@ -789,7 +799,13 @@ export const sessionOptionSchema = z.looseObject({
   id: z.string(),
   label: z.string(),
   value: z.string(),
-  choices: z.array(z.looseObject({ value: z.string(), label: z.string() })),
+  choices: z.array(
+    z.looseObject({
+      value: z.string(),
+      label: z.string(),
+      line: z.string().optional().catch(undefined),
+    }),
+  ),
 })
 
 export const draftSchema = z.looseObject({
@@ -909,6 +925,13 @@ export const placeFileSchema = z.looseObject({
   unreadable: z.literal(true).optional(),
   unsearchable: z.literal(true).optional(),
   stagedRemoval: z.literal(true).optional(),
+  moved: z
+    .looseObject({
+      from: z.string(),
+      added: z.number().int().nonnegative(),
+      removed: z.number().int().nonnegative(),
+    })
+    .optional(),
 })
 
 export const placeFileListSchema = z.looseObject({
@@ -919,15 +942,21 @@ export const placeFileListSchema = z.looseObject({
 export const placeChangesSchema = z.looseObject({
   uncommitted: placeFileListSchema,
   branch: z
-    .looseObject({ ...placeFileListSchema.shape, base: z.string() })
+    .looseObject({
+      ...placeFileListSchema.shape,
+      base: z.string(),
+      commits: z.number().int().nonnegative().optional(),
+    })
     .optional(),
   ahead: z.number().int().nonnegative().optional(),
   filtered: z.array(z.string()).optional(),
   head: commitShaSchema.optional(),
   current: z.string().optional(),
   operation: z.string().optional(),
+  rebasing: z.string().optional(),
   unborn: z.literal(true).optional(),
   offGithub: z.literal(true).optional(),
+  linked: z.literal(true).optional(),
 })
 
 export const changesErrorSchema = z.looseObject({
@@ -940,6 +969,7 @@ export const changesViewSchema = z.enum(["uncommitted", "branch"])
 /** The answer of `GET /v1/threads/:thread/diff` (thread protocol 5.32). */
 export const fileDiffSchema = z.looseObject({
   path: z.string(),
+  from: z.string().optional(),
   state: z.enum(["text", "binary", "too_large", "unreadable"]),
   diff: z.string().optional(),
   key: z.string(),
@@ -1425,6 +1455,7 @@ export type SchemaProofs = [
   Expect<Proof<BackgroundAgentsEvent, typeof backgroundAgentsEventSchema>>,
   Expect<Proof<MirrorErrorEvent, typeof mirrorErrorEventSchema>>,
   Expect<Proof<SteerEvent, typeof steerEventSchema>>,
+  Expect<Proof<ContextClearEvent, typeof contextClearEventSchema>>,
   Expect<Proof<SteerReadEvent, typeof steerReadEventSchema>>,
   Expect<Proof<SteerRemoveEvent, typeof steerRemoveEventSchema>>,
   Expect<Proof<SteerDropEvent, typeof steerDropEventSchema>>,

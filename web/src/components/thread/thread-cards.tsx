@@ -7,30 +7,48 @@
 // `approval.answer`. The buttons stay pending until `approval.update`
 // comes: then the open card closes, and the turn shows the answer line.
 import {
+  modeName,
   openCardOf,
   partsAt,
   type OpenApprovalCard,
   type OpenQuestionCard,
+  type PlanAsk,
   type ThreadRow,
 } from "@jrnxf/tiller/chat/client"
 import { plainTitle } from "@jrnxf/tiller/chat/protocol"
 import { Link } from "@tanstack/react-router"
 import {
+  ChevronDownIcon,
   GitPullRequestIcon,
+  ListChecksIcon,
   MessageSquarePlusIcon,
   ShieldIcon,
 } from "lucide-react"
 import * as React from "react"
 
+import { useApprovalKeys, type Subject } from "./approval-keys"
 import { ChildMark } from "./child-mark"
 import { QuestionCardView, type QuestionAnswer } from "./question-card"
+import { useThreadActions } from "./thread-actions"
 import { useThreadViewLog } from "./thread-log-context"
 import { useReportOpenCard } from "@/app/thread-list"
+import { MarkdownText } from "@/components/ai/markdown"
 import { ShownText } from "@/components/shown-text"
 import { Button, buttonVariants } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
+import { useIsPhone } from "@/hooks/use-media-query"
+import { keyAria, keyLabel, keyRow } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 
 import type { TextPart } from "@jrnxf/tiller/chat/protocol"
@@ -57,11 +75,20 @@ function CardFrame({
 }
 
 /** The head of a card: its mark and its name, in the attention color. */
-function CardHead({ children }: { children: React.ReactNode }) {
+function CardHead({
+  className,
+  children,
+}: {
+  className?: string
+  children: React.ReactNode
+}) {
   return (
     <h2
       data-slot="card-head"
-      className="flex min-w-0 items-center gap-1.5 text-ui font-semibold text-attn [&_svg]:size-3.5 [&_svg]:shrink-0"
+      className={cn(
+        "flex min-w-0 items-center gap-1.5 text-ui font-semibold text-attn [&_svg]:size-3.5 [&_svg]:shrink-0",
+        className,
+      )}
     >
       {children}
     </h2>
@@ -177,11 +204,60 @@ function changesText(changes: {
 }
 
 /**
+ * The part of a card that says what an Approve allows: a field by its index,
+ * or another part.
+ */
+type SubjectPlace =
+  | number
+  | "pull request"
+  | "changes"
+  | "effect"
+  | "question"
+  | "head"
+
+// The rows of the runner about the ask itself: why it comes, how long a
+// grant lasts, and what the card cut.
+const ASIDES = new Set(["Why", "Session", "Cut"])
+
+/**
+ * What must be in view for ⌘↵. The command has rows above it that the agent
+ * can make long (the network hosts), so it goes before the first row.
+ */
+function subjectOf(card: OpenApprovalCard): SubjectPlace {
+  const fields = card.fields ?? []
+  const command = fields.findIndex(
+    (field) => field.raw !== true && field.label === "Command",
+  )
+  if (command !== -1) return command
+  const first = fields.findIndex(
+    (field) => field.raw === true || !ASIDES.has(field.label),
+  )
+  if (first !== -1) return first
+  if ((card.pullRequest ?? null) !== null) return "pull request"
+  if ((card.changes ?? null) !== null) return "changes"
+  if (card.effect.trim() !== "") return "effect"
+  return card.question.trim() === "" ? "head" : "question"
+}
+
+const TEXT_START = [/\S/]
+// The effect of a Codex card names the folder first, then the command or the
+// input on a line of its own.
+const EFFECT_START = [/^(?:\$|Input:) /m, ...TEXT_START]
+
+/**
  * The facts of an approval: its fields, and for a `pr.open` card the pull
  * request and the size of the changes. Each row shows only when the event
  * fills it.
  */
-function ApprovalFacts({ card }: { card: OpenApprovalCard }) {
+function ApprovalFacts({
+  card,
+  subject,
+  subjectRef,
+}: {
+  card: OpenApprovalCard
+  subject: SubjectPlace
+  subjectRef: React.RefObject<HTMLElement | null>
+}) {
   const fields = card.fields ?? []
   const pr = card.pullRequest ?? null
   const changes = card.changes ?? null
@@ -196,7 +272,10 @@ function ApprovalFacts({ card }: { card: OpenApprovalCard }) {
       {pr !== null && (
         <>
           <dt className="text-muted-foreground">Pull request</dt>
-          <dd className="flex min-w-0 items-center gap-1.5 text-foreground">
+          <dd
+            ref={subject === "pull request" ? subjectRef : undefined}
+            className="flex min-w-0 items-center gap-1.5 text-foreground"
+          >
             <GitPullRequestIcon
               aria-hidden
               className="size-3.5 shrink-0 text-muted-foreground"
@@ -217,7 +296,10 @@ function ApprovalFacts({ card }: { card: OpenApprovalCard }) {
       {changes !== null && (
         <>
           <dt className="text-muted-foreground">Changes</dt>
-          <dd className="min-w-0 text-foreground num">
+          <dd
+            ref={subject === "changes" ? subjectRef : undefined}
+            className="min-w-0 text-foreground num"
+          >
             {changesText(changes)}
           </dd>
         </>
@@ -233,7 +315,10 @@ function ApprovalFacts({ card }: { card: OpenApprovalCard }) {
           >
             {field.label}
           </dt>
-          <dd className="min-w-0 wrap-break-word whitespace-pre-wrap text-foreground">
+          <dd
+            ref={subject === index ? subjectRef : undefined}
+            className="min-w-0 wrap-break-word whitespace-pre-wrap text-foreground"
+          >
             <ShownText
               text={field.value}
               parts={partsAt(card.parts?.fields, index, fields.length)}
@@ -260,6 +345,8 @@ type AnswerButton = {
   labelParts?: readonly TextPart[]
   answer: ApprovalAnswer
   primary: boolean
+  /** The key that presses it. A lasting grant has none. */
+  shortcut?: "approve" | "deny"
 }
 
 /**
@@ -270,12 +357,25 @@ type AnswerButton = {
 export function approvalButtons(card: OpenApprovalCard): AnswerButton[] {
   if (card.options === undefined || card.options.length === 0) {
     return [
-      { key: "approve", label: "Approve", answer: "approve", primary: true },
-      { key: "deny", label: "Deny", answer: "deny", primary: false },
+      {
+        key: "approve",
+        label: "Approve",
+        answer: "approve",
+        primary: true,
+        shortcut: "approve",
+      },
+      {
+        key: "deny",
+        label: "Deny",
+        answer: "deny",
+        primary: false,
+        shortcut: "deny",
+      },
     ]
   }
   const { options } = card
   const lead = options.find((option) => option.kind === "allow_once")
+  const no = options.find((option) => option.kind === "reject_once")
   return options.map((option, index) => {
     const labelParts = partsAt(card.parts?.options, index, options.length)
     return {
@@ -284,8 +384,39 @@ export function approvalButtons(card: OpenApprovalCard): AnswerButton[] {
       ...(labelParts === undefined ? {} : { labelParts }),
       answer: { option: option.id },
       primary: option === lead,
+      ...(option === lead ? { shortcut: "approve" as const } : {}),
+      ...(option === no ? { shortcut: "deny" as const } : {}),
     }
   })
+}
+
+/** The label of an answer. A value in backticks shows as code. */
+function AnswerLabel({ button }: { button: AnswerButton }) {
+  const [before, code, after, ...more] = button.label.split("`")
+  if (
+    button.labelParts === undefined &&
+    after !== undefined &&
+    more.length === 0
+  ) {
+    return (
+      // One box, so the gap of the button does not come between the pieces.
+      <span>
+        {before}
+        <code className="rounded-sm bg-current/8 box-decoration-clone px-1 font-mono wrap-anywhere">
+          {code}
+        </code>
+        {after}
+      </span>
+    )
+  }
+  return (
+    <ShownText
+      text={button.label}
+      parts={button.labelParts}
+      interactive={false}
+      filled={button.primary}
+    />
+  )
 }
 
 /**
@@ -297,9 +428,12 @@ export function approvalButtons(card: OpenApprovalCard): AnswerButton[] {
 function ApprovalEffect({
   text,
   parts,
+  subjectRef,
 }: {
   text: string
   parts: readonly TextPart[] | undefined
+  /** Set when the effect says what the card approves. */
+  subjectRef: React.RefObject<HTMLElement | null> | undefined
 }) {
   const id = React.useId()
   const ref = React.useRef<HTMLParagraphElement>(null)
@@ -329,7 +463,9 @@ function ApprovalEffect({
           !open && "line-clamp-8",
         )}
       >
-        <ShownText text={text} parts={parts} />
+        <span ref={subjectRef}>
+          <ShownText text={text} parts={parts} />
+        </span>
       </CardText>
       {(folds || open) && (
         <button
@@ -404,16 +540,160 @@ export function ApprovalCardView({
   const [noteOpen, setNoteOpen] = React.useState(false)
   const [note, setNote] = React.useState("")
   const busy = pending !== null
+  const phone = useIsPhone()
+  const cardRef = React.useRef<HTMLElement>(null)
+  const approveRef = React.useRef<HTMLButtonElement>(null)
+  const denyRef = React.useRef<HTMLButtonElement>(null)
+  const subjectRef = React.useRef<HTMLElement>(null)
+  const actionsRef = React.useRef<HTMLDivElement>(null)
+  const place = subjectOf(card)
+  const subject: Subject = {
+    ref: subjectRef,
+    starts: place === "effect" ? EFFECT_START : TEXT_START,
+  }
+  const live = useApprovalKeys({
+    // The same approval can come again with another command.
+    mark: `${card.id} ${card.seq}`,
+    on: !phone,
+    composer: useThreadActions()?.field,
+    card: cardRef,
+    approve: approveRef,
+    deny: denyRef,
+    subject,
+    actions: actionsRef,
+  })
   const question = card.question.trim()
   const effect = card.effect.trim()
-  const actionsRef = React.useRef<HTMLDivElement>(null)
+  return (
+    <CardShell
+      ref={cardRef}
+      actionsRef={actionsRef}
+      data-approval-id={card.id}
+      aria-busy={busy}
+      aria-label={`Wants to run ${card.toolName}`}
+      error={error}
+      actions={
+        <>
+          {approvalButtons(card).map((button) => (
+            <Button
+              key={button.key}
+              size="xs"
+              variant={button.primary ? "default" : "outline"}
+              // An option label of the agent can be long: it wraps inside the
+              // card, and a one-line button keeps the 24px of size xs.
+              className={cn(
+                "h-auto min-h-6 max-w-full py-0.75 text-left wrap-break-word whitespace-normal",
+                touchArea,
+              )}
+              disabled={busy}
+              {...(button.shortcut === undefined || phone
+                ? {}
+                : {
+                    ref: button.shortcut === "approve" ? approveRef : denyRef,
+                    "aria-keyshortcuts": keyAria(keyRow(button.shortcut).chord),
+                  })}
+              onClick={() => {
+                const text = note.trim()
+                onAnswer(button.key, button.answer, text === "" ? null : text)
+              }}
+            >
+              {pending === button.key && (
+                <Spinner aria-label="Sending" className="size-3.5" />
+              )}
+              <AnswerLabel button={button} />
+              {button.shortcut !== undefined && !phone && (
+                <span
+                  aria-hidden
+                  // Dim while a press does nothing: the card just came, the
+                  // field holds a draft, or the command is out of view.
+                  className={cn(
+                    "text-xs font-normal transition-opacity pointer-coarse:hidden",
+                    live[button.shortcut] ? "opacity-65" : "opacity-30",
+                  )}
+                >
+                  {keyLabel(keyRow(button.shortcut).chord)}
+                </span>
+              )}
+            </Button>
+          ))}
+          {!noteOpen && (
+            <Button
+              size="xs"
+              variant="ghost"
+              className={cn("ml-auto", touchArea)}
+              disabled={busy}
+              onClick={() => setNoteOpen(true)}
+            >
+              <MessageSquarePlusIcon aria-hidden />
+              Add a note
+            </Button>
+          )}
+        </>
+      }
+    >
+      <CardHead>
+        <ShieldIcon aria-hidden />
+        <span
+          ref={place === "head" ? subjectRef : undefined}
+          className="min-w-0 truncate"
+        >
+          Wants to run{" "}
+          <code
+            // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
+            className="font-mono text-[12.5px] font-semibold"
+          >
+            {card.toolName}
+          </code>
+        </span>
+      </CardHead>
+      {question !== "" && (
+        <CardText>
+          <span ref={place === "question" ? subjectRef : undefined}>
+            <ShownText text={question} parts={card.parts?.question} />
+          </span>
+        </CardText>
+      )}
+      {effect !== "" && (
+        <ApprovalEffect
+          text={effect}
+          parts={card.parts?.effect}
+          subjectRef={place === "effect" ? subjectRef : undefined}
+        />
+      )}
+      <ApprovalFacts card={card} subject={place} subjectRef={subjectRef} />
+      {noteOpen && (
+        <NoteField value={note} onChange={setNote} disabled={busy} />
+      )}
+    </CardShell>
+  )
+}
+
+/**
+ * The frame of a card that waits for an answer: its text scrolls, and its
+ * buttons stay at the end.
+ */
+function CardShell({
+  actions,
+  actionsRef,
+  error,
+  children,
+  ...props
+}: React.ComponentProps<"section"> & {
+  actions: React.ReactNode
+  /** Gets the row of the buttons. */
+  actionsRef?: React.RefObject<HTMLDivElement | null>
+  /** Why the last answer did not count. */
+  error: string | null
+}) {
+  const ownRef = React.useRef<HTMLDivElement>(null)
+  const rowRef = actionsRef ?? ownRef
   const errorRef = React.useRef<HTMLParagraphElement>(null)
   const scrollRef = React.useRef<HTMLDivElement>(null)
   // The buttons cover the end of the scroll, so what scrolls into view (the
   // note) stops above them and their 1rem fade: the scroll padding takes
   // their height, which grows when a long label wraps.
   React.useLayoutEffect(() => {
-    const row = actionsRef.current
+    const row = rowRef.current
     const root = scrollRef.current
     if (row === null || root === null) return
     const observer = new ResizeObserver(() => {
@@ -421,21 +701,18 @@ export function ApprovalCardView({
     })
     observer.observe(row)
     return () => observer.disconnect()
-  }, [])
+  }, [rowRef])
   // The reason sits under the buttons, so on a short screen it can start
   // below the end of the card: it scrolls into the card when it comes. A
   // reason taller than the card shows its start, under the buttons.
   React.useEffect(() => {
     if (error === null) return
     errorRef.current?.scrollIntoView({ block: "nearest" })
-    actionsRef.current?.scrollIntoView({ block: "nearest" })
-  }, [error])
+    rowRef.current?.scrollIntoView({ block: "nearest" })
+  }, [error, rowRef])
   return (
     <CardFrame
       data-slot="approval-card"
-      data-approval-id={card.id}
-      aria-busy={busy}
-      aria-label={`Wants to run ${card.toolName}`}
       // It shrinks to the room above the composer, with no floor: a floor
       // ran over the composer in a dock that shrinks. A long text scrolls
       // in the card. The card takes at most half of a tall window, and not
@@ -443,6 +720,7 @@ export function ApprovalCardView({
       // (449px). The clip holds the scroll thumb, which is a frame late to
       // size when the text starts to overflow.
       className="max-h-[max(50dvh,29rem)] min-h-0 overflow-hidden"
+      {...props}
     >
       {/* On a short screen the card takes the room above the composer and
           its text scrolls, in one scroller. The ring of a focused button
@@ -457,32 +735,9 @@ export function ApprovalCardView({
         scrollbarGutter
       >
         <div className="flex flex-col gap-1.5 p-1 pointer-coarse:pb-2.5">
-          <CardHead>
-            <ShieldIcon aria-hidden />
-            <span className="min-w-0 truncate">
-              Wants to run{" "}
-              <code
-                // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
-                className="font-mono text-[12.5px] font-semibold"
-              >
-                {card.toolName}
-              </code>
-            </span>
-          </CardHead>
-          {question !== "" && (
-            <CardText>
-              <ShownText text={question} parts={card.parts?.question} />
-            </CardText>
-          )}
-          {effect !== "" && (
-            <ApprovalEffect text={effect} parts={card.parts?.effect} />
-          )}
-          <ApprovalFacts card={card} />
-          {noteOpen && (
-            <NoteField value={note} onChange={setNote} disabled={busy} />
-          )}
+          {children}
           <div
-            ref={actionsRef}
+            ref={rowRef}
             data-slot="approval-actions"
             // The buttons stay at the end of the card while its text scrolls,
             // with room for their ring under them. A fade above them shows
@@ -490,46 +745,7 @@ export function ApprovalCardView({
             // buttons stand 20px apart, so their touch areas do not overlap.
             className="sticky bottom-0 -mb-1 flex flex-wrap items-center gap-1.5 bg-card pt-1 pb-1 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-linear-to-t before:from-card before:opacity-0 group-data-overflow-y-end/approval:before:opacity-100 pointer-coarse:gap-y-5 pointer-coarse:pb-2.5 pointer-coarse:last:-mb-2.5"
           >
-            {approvalButtons(card).map((button) => (
-              <Button
-                key={button.key}
-                size="xs"
-                variant={button.primary ? "default" : "outline"}
-                // An option label of the agent can be long: it wraps inside the
-                // card, and a one-line button keeps the 24px of size xs.
-                className={cn(
-                  "h-auto min-h-6 max-w-full py-0.75 text-left wrap-break-word whitespace-normal",
-                  touchArea,
-                )}
-                disabled={busy}
-                onClick={() => {
-                  const text = note.trim()
-                  onAnswer(button.key, button.answer, text === "" ? null : text)
-                }}
-              >
-                {pending === button.key && (
-                  <Spinner aria-label="Sending" className="size-3.5" />
-                )}
-                <ShownText
-                  text={button.label}
-                  parts={button.labelParts}
-                  interactive={false}
-                  filled={button.primary}
-                />
-              </Button>
-            ))}
-            {!noteOpen && (
-              <Button
-                size="xs"
-                variant="ghost"
-                className={cn("ml-auto", touchArea)}
-                disabled={busy}
-                onClick={() => setNoteOpen(true)}
-              >
-                <MessageSquarePlusIcon aria-hidden />
-                Add a note
-              </Button>
-            )}
+            {actions}
           </div>
           {error !== null && (
             <p
@@ -543,6 +759,117 @@ export function ApprovalCardView({
         </div>
       </ScrollArea>
     </CardFrame>
+  )
+}
+
+/**
+ * The card of a finished plan. "Build it" leaves plan mode and starts the
+ * work in the mode of the menu beside it. "Keep planning" stays in plan mode,
+ * and so does a message that the owner types.
+ */
+function PlanCardView({
+  card,
+  plan,
+  onAnswer,
+  pending,
+  error,
+}: {
+  card: OpenApprovalCard
+  plan: PlanAsk
+  onAnswer: (key: string, answer: ApprovalAnswer, note: string | null) => void
+  pending: string | null
+  error: string | null
+}) {
+  const [picked, setPicked] = React.useState<string | null>(null)
+  const busy = pending !== null
+  const build =
+    plan.builds.find((option) => option.id === picked) ?? plan.builds[0]
+  if (build === undefined) return null
+  const { keep } = plan
+  const answer = (option: { id: string }) =>
+    onAnswer(option.id, { option: option.id }, null)
+  return (
+    <CardShell
+      data-approval-id={card.id}
+      aria-busy={busy}
+      aria-label="The plan is ready"
+      error={error}
+      actions={
+        <>
+          <Button
+            size="xs"
+            className={touchArea}
+            disabled={busy}
+            onClick={() => answer(build)}
+          >
+            {pending === build.id && (
+              <Spinner aria-label="Sending" className="size-3.5" />
+            )}
+            Build it
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  size="xs"
+                  variant="outline"
+                  className={touchArea}
+                  disabled={busy}
+                  aria-label={`Mode of the build: ${modeName(build.mode)}`}
+                />
+              }
+            >
+              {modeName(build.mode)}
+              <ChevronDownIcon aria-hidden className="size-3 opacity-60" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="top" align="start" className="w-48">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Build in the mode</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={build.id}
+                  onValueChange={(value: string) => setPicked(value)}
+                >
+                  {plan.builds.map((option) => (
+                    <DropdownMenuRadioItem
+                      key={option.id}
+                      value={option.id}
+                      closeOnClick
+                    >
+                      {modeName(option.mode)}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Button
+            size="xs"
+            variant="ghost"
+            className={cn("ml-auto", touchArea)}
+            disabled={busy}
+            onClick={() => answer(keep)}
+          >
+            {pending === keep.id && (
+              <Spinner aria-label="Sending" className="size-3.5" />
+            )}
+            {keep.label}
+          </Button>
+        </>
+      }
+    >
+      <CardHead className="text-foreground">
+        <ListChecksIcon aria-hidden />
+        The plan is ready
+      </CardHead>
+      {plan.text !== "" && (
+        <div data-slot="plan-text" className="text-sm">
+          <MarkdownText
+            text={plan.text}
+            className="[&_h1]:text-sm [&_h2]:text-sm [&_h3]:text-sm"
+          />
+        </div>
+      )}
+    </CardShell>
   )
 }
 
@@ -660,13 +987,11 @@ function OpenApproval({
         setError(failure(cause, "The answer did not reach the thread."))
       })
   }
-  return (
-    <ApprovalCardView
-      card={card}
-      onAnswer={answer}
-      pending={pending}
-      error={error}
-    />
+  const props = { card, onAnswer: answer, pending, error }
+  return card.plan === undefined ? (
+    <ApprovalCardView {...props} />
+  ) : (
+    <PlanCardView {...props} plan={card.plan} />
   )
 }
 

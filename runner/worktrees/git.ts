@@ -102,10 +102,13 @@ export async function readNul(
   args: readonly string[],
   {
     limitMs = WORKTREE_GIT_LIMIT_MS,
+    env = {},
     input,
     accept = [],
   }: {
     limitMs?: number
+    /** More environment keys, such as the filter drivers that are off. */
+    env?: Record<string, string>
     /** Bytes for the stdin of git, such as a NUL-separated list of paths. */
     input?: Uint8Array
     /** Exit codes other than 0 that still mean an answer, such as 1. */
@@ -116,7 +119,7 @@ export async function readNul(
   try {
     const done = await git(folder, args, {
       limitMs,
-      env: { GIT_OPTIONAL_LOCKS: "0" },
+      env: { GIT_OPTIONAL_LOCKS: "0", ...env },
       ...(input === undefined ? {} : { input }),
       onStdout: (chunk) => {
         chunks.push(chunk.slice())
@@ -144,11 +147,21 @@ function lines(text: string): string[] {
     .filter((line) => line !== "")
 }
 
-/** The last line of what git said, for the message of a failed step. */
+const DUBIOUS = "fatal: detected dubious ownership"
+
+/**
+ * The last line of what git said, for the message of a failed step. For a
+ * folder of another owner that line is a bare command, so the sentence with
+ * the reason comes before it.
+ */
 export function lastLine(done: Done): string {
+  const said = lines(done.err)
+  const owner = said.findIndex((line) => line.startsWith(DUBIOUS))
+  if (owner !== -1) {
+    const [reason = "", ...fix] = said.slice(owner)
+    return [`${reason.replace("fatal:", "Git")}.`, ...fix].join(" ")
+  }
   return (
-    lines(done.err).at(-1) ??
-    lines(done.out).at(-1) ??
-    `git exited with ${done.code}.`
+    said.at(-1) ?? lines(done.out).at(-1) ?? `git exited with ${done.code}.`
   )
 }

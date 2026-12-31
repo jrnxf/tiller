@@ -3,9 +3,10 @@
 // takes the wanted file that is nearest to the view then. So a file that the
 // owner scrolled past does not stand in front of the one they stopped at.
 //
-// A folded file with a viewed mark needs its answer too: only that says that
-// the mark still holds. The owner sees no diff of it, so it is a check. The
-// checks run in quiet, after each diff near the view has its answer.
+// Some files need an answer with no diff in the view: a folded file with a
+// viewed mark, because only that says that the mark still holds, and a file
+// far away that can be a renamed one. These are checks. They run in quiet,
+// after each diff near the view has its answer.
 // No React here.
 
 /** The diffs that load at one time. */
@@ -80,7 +81,8 @@ export function createReadQueue({
 }: {
   /** Whether a file needs an answer now. */
   wants: (path: string) => boolean
-  /** The files that need an answer but show no diff, the first one first. */
+  /** The files that need an answer but show no diff in the view, the first
+   * one first. */
   checks: () => readonly string[]
   /** Asks for a diff. It ends with the answer, a failure or the signal. */
   ask: (path: string, signal: AbortSignal) => Promise<void>
@@ -101,8 +103,10 @@ export function createReadQueue({
   /** Looks for files to ask for. It measures only those near the view. */
   const look = () => {
     frame = 0
-    // Before the first look of the observer, nothing says what is near.
-    if (scroller === null || settle !== undefined || !looked) return
+    if (scroller === null || settle !== undefined) return
+    // Before the first look of the observer, nothing says what is near. With
+    // no box, as on the list of the phone, there is nothing to look at.
+    if (!looked && boxes.size > 0) return
     const quiet = checks()
     const checked = new Set(quiet)
     const waits = (path: string) => !running.has(path) && wants(path)

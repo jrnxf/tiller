@@ -32,6 +32,8 @@ import {
   inSentence,
   openRun,
   pastTime,
+  runTimesOf,
+  timesOf,
   waitingRun,
   type HistoryRow,
 } from "@/api/automation-view"
@@ -89,11 +91,8 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { useIsPhone } from "@/hooks/use-media-query"
-import { useClockValue } from "@/lib/clock"
+import { useNearClock } from "@/lib/clock"
 import { cn } from "@/lib/utils"
-
-/** The view draws again at this step, so no age is far behind. */
-const STEP_MS = 10_000
 
 export function AutomationScreen({ id }: { id: string }) {
   const found = useAutomationDetail(id)
@@ -206,7 +205,8 @@ type LayoutProps = {
   note: NoteProps
   history: DetailHistoryProps
   /** What the owner must read about an act, or about the machine. */
-  line: { text: string; failed: boolean } | null
+  /** `rest`: words with an age, which a screen reader does not hear move. */
+  line: { text: string; rest?: string; failed: boolean } | null
 }
 
 function Detail({
@@ -218,7 +218,10 @@ function Detail({
 }) {
   const { automation, away, keeps, history, starting, busy, act } = detail
   const held = useHeldAutomations().has(automation.id)
-  const now = useClockValue((clock) => Math.floor(clock / STEP_MS)) * STEP_MS
+  const now = useNearClock([
+    ...timesOf(automation),
+    ...(history.runs ?? []).flatMap(runTimesOf),
+  ])
   const [openedAt] = React.useState(() => Date.now())
   const [focus, setFocus] = React.useState<Pressed | null>(null)
   const onFocused = React.useCallback(() => setFocus(null), [])
@@ -304,7 +307,7 @@ function Detail({
     history: {
       title: reminder ? "Pushes" : "Runs",
       rows: starting && rows !== null ? [startingRow(reminder), ...rows] : rows,
-      empty: emptyWords(automation, now),
+      empty: emptyWords(automation),
       zone: zone === ownZone() ? null : zoneWords(zone),
       ...(isEvent(automation) && {
         status: <GitHubRead automation={automation} runner={detail.runner} />,
@@ -328,12 +331,16 @@ function Detail({
       detail.problem !== null
         ? { text: detail.problem, failed: true }
         : away
-          ? {
-              text: keeps
-                ? `${noAnswer}. ${copyWords(detail.inStepAt, now)} A change waits for it.`
-                : `${noAnswer}, so these buttons do not work. This page shows the last state that it gave.`,
-              failed: false,
-            }
+          ? keeps
+            ? {
+                text: `${noAnswer}.`,
+                rest: `${copyWords(detail.inStepAt, now)} A change waits for it.`,
+                failed: false,
+              }
+            : {
+                text: `${noAnswer}, so these buttons do not work. This page shows the last state that it gave.`,
+                failed: false,
+              }
           : detail.late
             ? {
                 text: `The ${reminder ? "push" : "run"} did not start yet. It starts when the machine can start it, and then shows in the history.`,
@@ -364,7 +371,7 @@ const startingRow = (reminder: boolean): HistoryRow => ({
   thread: null,
 })
 
-function emptyWords(automation: Automation, now: number): string {
+function emptyWords(automation: Automation): string {
   const [none, starts] =
     automation.kind === "reminder"
       ? ["No push yet.", "comes"]
@@ -373,17 +380,13 @@ function emptyWords(automation: Automation, now: number): string {
   if (automation.state === "paused") {
     return `${none} None ${starts} while it is paused.`
   }
-  if (isEvent(automation)) {
-    return `${none} The first one ${starts} with the next event.`
-  }
-  const next = nextTimes(automation.next, zoneOf(automation), now)
-  return next === null
-    ? none
-    : `${none} The first one ${starts} ${inSentence(next.time)}.`
+  return isEvent(automation)
+    ? `${none} The first one ${starts} with the next event.`
+    : none
 }
 
-/** "Active · Next today, 12:00 PM · in 1h" */
-function StateLine({ facts, short }: { facts: DetailFacts; short?: boolean }) {
+/** "Active · Next in 1h" */
+function StateLine({ facts }: { facts: DetailFacts }) {
   const { state, attention, more } = headLine(facts.automation, facts.now)
   return (
     <>
@@ -395,7 +398,7 @@ function StateLine({ facts, short }: { facts: DetailFacts; short?: boolean }) {
       >
         {state}
       </span>
-      {(short === true ? more.slice(0, 1) : more).map((part) => (
+      {more.map((part) => (
         <React.Fragment key={part}> · {part}</React.Fragment>
       ))}
     </>
@@ -421,13 +424,13 @@ function Lines({ layout: { line, detail } }: { layout: LayoutProps }) {
 function Line({ line }: Pick<LayoutProps, "line">) {
   return line === null ? null : (
     <p
-      role={line.failed ? "alert" : "status"}
       className={cn(
         "text-ui leading-5 text-pretty",
         line.failed ? "text-destructive" : "text-muted-foreground",
       )}
     >
-      {line.text}
+      <span role={line.failed ? "alert" : "status"}>{line.text}</span>{" "}
+      {line.rest}
     </p>
   )
 }
@@ -748,7 +751,7 @@ function PhoneLayout(layout: LayoutProps) {
         title={automation.name}
         line={
           <span className="truncate num">
-            <StateLine facts={facts} short />
+            <StateLine facts={facts} />
           </span>
         }
         action={deleted ? undefined : <MoreMenu layout={layout} phone />}
@@ -824,7 +827,7 @@ function PhoneLayout(layout: LayoutProps) {
         opener={opener}
       >
         <div data-panel="automation-settings">
-          <SettingsList facts={facts} />
+          <SettingsList facts={facts} when />
         </div>
         <div data-panel="automation-prompt" className="border-t pt-3">
           <Prompt automation={automation} />
@@ -882,7 +885,7 @@ function DetailSkeleton({ phone }: { phone: boolean }) {
     <>
       <PageHeader
         title={<Skeleton className="h-4 w-56 max-w-full" />}
-        sub={<Skeleton render={<span />} className="inline-block h-3 w-40" />}
+        sub={<Skeleton render={<span />} className="inline-block h-3 w-28" />}
       >
         <Skeleton className="size-7" />
         <Skeleton className="h-7 w-16" />
@@ -910,7 +913,6 @@ function DetailSkeleton({ phone }: { phone: boolean }) {
                   <Bars
                     rows
                     widths={[
-                      "w-4/5",
                       "w-11/12",
                       "w-1/2",
                       "w-3/5",

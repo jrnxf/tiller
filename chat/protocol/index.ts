@@ -10,6 +10,7 @@ export * from "./commands"
 export * from "./copy"
 export * from "./events"
 export * from "./failed-turn"
+export * from "./folder-branch"
 export * from "./plan-mode"
 export * from "./question"
 export * from "./runner"
@@ -34,6 +35,9 @@ export * from "./history"
 
 // More drivers, issue 08.
 export * from "./limits"
+
+// The output of a command, live and final.
+export * from "./terminal-text"
 
 // Desktop shell issue 24: the numbers of a machine.
 export * from "./machine"

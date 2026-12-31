@@ -18,8 +18,10 @@ import {
   type SessionState,
   type SummaryCardAnswer,
   type TextPart,
+  type ThreadGitWork,
 } from "../protocol"
 import { formatDuration } from "./duration"
+import { finishOf } from "./finish"
 import { resetLabel } from "./local-time"
 import { openCardOf, partsAt, type OpenCard } from "./open-card"
 
@@ -62,6 +64,8 @@ export type OwnerInput = {
   lastCardAnswer?: SummaryCardAnswer | null
   /** The pull requests of the thread. A closed or merged one is left out. */
   pullRequests?: readonly PullRequestView[]
+  /** What the thread left in its folder. Absent: nobody knows. */
+  gitWork?: ThreadGitWork
   /**
    * The time now, in ms, for the time of a running check and the end of a
    * limit. Absent: no time, and a limit holds.
@@ -91,6 +95,7 @@ export type OwnerCase =
   | "failed-check"
   | "ready"
   | "ci"
+  | "landed"
   | "done"
 
 /** A command of the thread that an action sends, with no id and no thread. */
@@ -152,6 +157,7 @@ export type OwnerLabel = {
     | "Ready for you"
     | "Waiting for CI"
     | "Done"
+    | "Landed"
   /** One line of text. */
   text: string
   /**
@@ -324,7 +330,16 @@ function cardActions(card: OpenCard): OwnerAction[] {
   }
   // The first `allow_once` option is primary (spec 5.4).
   const primary = options.find((option) => option.kind === "allow_once")
-  return options.map((option, index) => {
+  // A row has room for two buttons. The card of a plan has the other modes.
+  // A row shows no whole command either, so a grant that lasts waits for the
+  // card.
+  const shown = options.filter((option) =>
+    card.plan === undefined
+      ? option.kind !== "allow_always"
+      : option === primary || option.id === card.plan.keep.id,
+  )
+  return shown.map((option) => {
+    const index = options.indexOf(option)
     const labelParts = partsAt(card.parts?.options, index, options.length)
     return {
       kind: "option",
@@ -515,12 +530,13 @@ export function ownerOf(input: OwnerInput): OwnerLabel {
       case: "ci",
     }
   }
+  const finish = finishOf(input)
   return {
     who: "none",
-    label: "Done",
-    text: "Nothing left to do",
+    label: finish.landed ? "Landed" : "Done",
+    text: finish.text,
     actions: [],
-    case: "done",
+    case: finish.landed ? "landed" : "done",
   }
 }
 

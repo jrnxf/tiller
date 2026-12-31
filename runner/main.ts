@@ -51,6 +51,7 @@ import {
   makeSandboxCheck,
   type SandboxCheck,
 } from "./drivers/claude/sandbox-check"
+import { checkClaudeStatus, sdkCli } from "./drivers/claude/status-check"
 import {
   claudePlace,
   makeThreadHome,
@@ -77,14 +78,16 @@ import { readShellEnv, readShellPath } from "./launchd/shell-path"
 import { admitStart } from "./launchd/starts"
 import { makeTokenRegistry } from "./mcp/registry"
 import { startToolServer, type ToolServer } from "./mcp/server"
-import { claudeProvider } from "./providers"
+import { claudeProvider, type ClaudeChecks } from "./providers"
 import {
   codexModels,
+  smallCodexModel,
   codexPath,
   codexProvider,
   installCodex,
   waitForCodexModels,
 } from "./providers/codex"
+import { makeRecheck } from "./providers/recheck"
 import {
   PLAIN_ENV,
   processStart,
@@ -392,6 +395,7 @@ async function makeDriver(
       options: () => claudeThreadOptions(settings()),
       onNoSandbox: () => void sandbox?.check(),
       ownerMode: () => settings().ownerMode ?? "",
+      ownerAsks: () => settings().ownerAsks ?? true,
       ...(data !== null && isClaudeData(data) ? { data } : {}),
     })
   }
@@ -652,6 +656,20 @@ async function main() {
     script === null
       ? makeSandboxCheck({ ...claude, cwd: join(folder, "sandbox-check") })
       : null
+  // Settings asks for it. From source the runner starts the CLI of the SDK.
+  const statusCli = script === null ? (cli?.path ?? sdkCli()) : null
+  const claudeChecks: ClaudeChecks | null =
+    statusCli === null
+      ? null
+      : makeRecheck({
+          run: () =>
+            checkClaudeStatus({
+              ...claude,
+              executable: statusCli,
+              cwd: join(folder, "claude-check"),
+            }),
+          good: (facts) => facts.problem === undefined,
+        })
   const driver = await makeDriver(
     tools,
     dataFolder(),
@@ -685,6 +703,10 @@ async function main() {
             }),
             codex: makeCodexAsk({ path: codexPath }),
           },
+          titles: {
+            claude: makeClaudeAsk({ ...claude, cwd: join(folder, "titles") }),
+            codex: makeCodexAsk({ path: codexPath, model: smallCodexModel }),
+          },
         }
       : {}),
   })
@@ -692,7 +714,14 @@ async function main() {
   const terminals = openTerminals({ core })
   let server: RunnerServer
   try {
-    server = startServer({ folder, core, name, sandbox, terminals })
+    server = startServer({
+      folder,
+      core,
+      name,
+      sandbox,
+      claude: claudeChecks,
+      terminals,
+    })
   } catch (error) {
     await tools.stop()
     await core.stop()

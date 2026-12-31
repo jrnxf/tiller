@@ -88,6 +88,34 @@ function copyOf(note: Note): string {
   }
 }
 
+/** The time that a browser takes from the end of a press to its click. */
+const CLICK_MS = 100
+
+/**
+ * Holds the width of each chip while a press is down. A press outside saves
+ * the note that is open, and its chip then gets wider: the × under the
+ * pointer would move away before the click.
+ */
+function holdWidths(event: React.PointerEvent<HTMLUListElement>) {
+  const tray = event.currentTarget
+  // The popover of a chip is a child in React, but not on the page.
+  if (!(event.target instanceof Node) || !tray.contains(event.target)) return
+  const chips = [...tray.children].filter((chip) => chip instanceof HTMLElement)
+  const widths = chips.map((chip) => chip.getBoundingClientRect().width)
+  for (const [index, chip] of chips.entries())
+    chip.style.width = `${widths[index]}px`
+  const ended = new AbortController()
+  const end = () => {
+    ended.abort()
+    setTimeout(() => {
+      for (const chip of chips) chip.style.width = ""
+    }, CLICK_MS)
+  }
+  // On the window: the press can end outside the tray.
+  window.addEventListener("pointerup", end, { signal: ended.signal })
+  window.addEventListener("pointercancel", end, { signal: ended.signal })
+}
+
 /** The tray: nothing when the draft has no note. */
 export function NoteTray({
   notes,
@@ -102,6 +130,7 @@ export function NoteTray({
     <ul
       data-slot="note-tray"
       aria-label="Notes"
+      onPointerDownCapture={holdWidths}
       // Two rows of chips, then the tray scrolls: 2 × 24px + a 6px gap.
       className={cn(
         "flex gap-1.5",

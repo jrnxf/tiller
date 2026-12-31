@@ -70,8 +70,10 @@ import {
   settings,
   threads,
   worktrees,
+  threadWork,
 } from "./schema"
 import { searchLog, searchRowid } from "./search"
+import { threadWorkRows, type ThreadWorkRows } from "./thread-work"
 
 import type {
   Command,
@@ -81,7 +83,7 @@ import type {
   QueuedDraft,
   KeepAwake,
   Receipt,
-  SearchAnswer,
+  SearchHits,
   SearchQuery,
   RunnerSettingsPatch,
   ThreadPlace,
@@ -421,6 +423,10 @@ export type Store = {
    * stored one. It gives the mark after the write, or null for no thread.
    */
   raiseSeen(thread: string, seq: number): number | null
+  /** The title that the agent wrote for a thread, or null. */
+  writtenTitle(thread: string): string | null
+  /** A write outside a step (rule 2): the title is not an entry. */
+  writeTitle(thread: string, title: string): void
   /** The section marks of a thread: none for no thread. */
   sectionMarks(thread: string): SectionMarks
   /**
@@ -452,7 +458,7 @@ export type Store = {
    */
   namePlace(thread: string, repository: string): void
   /** The search of log text (thread protocol 5.22). */
-  search(query: SearchQuery): SearchAnswer
+  search(query: SearchQuery): SearchHits
   /** The rows of the attachment store (runner spec 5.16). */
   readonly attachments: AttachmentRows
   /** The repository list, by folder. */
@@ -502,6 +508,7 @@ export type Store = {
   readonly acpAgents: AcpAgentRows
   /** The last plan limits of each provider (more drivers spec 5.8). */
   readonly planLimits: PlanLimitRows
+  readonly threadWork: ThreadWorkRows
   /** The approvals of git shell settings (runner spec 5.11). */
   readonly approvedCommands: ApprovedCommandRows
   /** What the runner remembers of its reads of GitHub (event triggers 5.6). */
@@ -1298,6 +1305,7 @@ export function openStore(options: StoreOptions): Store {
     runnerId: () => id,
     attachments: files,
     planLimits: planLimitRows(orm),
+    threadWork: threadWorkRows(orm),
     approvedCommands: approvedCommandRows(orm, now),
     events: eventRows(orm, now),
     eventReads: eventReadRows(orm),
@@ -1749,6 +1757,27 @@ export function openStore(options: StoreOptions): Store {
       )
     },
 
+    writtenTitle(thread) {
+      const row = run(() =>
+        orm
+          .select({ writtenTitle: threads.writtenTitle })
+          .from(threads)
+          .where(eq(threads.id, thread))
+          .get(),
+      )
+      return row?.writtenTitle ?? null
+    },
+
+    writeTitle(thread, title) {
+      run(() =>
+        orm
+          .update(threads)
+          .set({ writtenTitle: title })
+          .where(eq(threads.id, thread))
+          .run(),
+      )
+    },
+
     sectionMarks(thread) {
       const row = run(() =>
         orm.select().from(threads).where(eq(threads.id, thread)).get(),
@@ -1822,6 +1851,9 @@ export function openStore(options: StoreOptions): Store {
           }
           run(() => tx.delete(queued).where(eq(queued.thread, thread)).run())
           run(() => tx.delete(driver).where(eq(driver.thread, thread)).run())
+          run(() =>
+            tx.delete(threadWork).where(eq(threadWork.thread, thread)).run(),
+          )
           run(() =>
             tx
               .delete(pullRequests)

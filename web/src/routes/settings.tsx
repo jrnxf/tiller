@@ -5,9 +5,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import * as React from "react"
 
-import { useAcpAgentsAnswered } from "@/api/acp-agents"
 import { readsMacRunner } from "@/api/runner-settings"
-import { AcpAgentsSetting } from "@/components/acp-agents-setting"
+import { AgentsSetting } from "@/components/acp-agents-setting"
 import { AppIconSetting } from "@/components/app-icon-setting"
 import {
   DevicePushSetting,
@@ -284,21 +283,16 @@ export function NotificationsSection() {
 /** The shell only: the browser has no global key. */
 export const ShortcutSection = ShortcutSetting
 
-/**
- * The agents of the runner. The number of rows is not known until the list
- * answers, so the group waits for it, and no row moves under the pointer.
- */
+/** The agents of the runner of this Mac. */
 export function ProvidersSection() {
-  const answered = useAcpAgentsAnswered()
-  if (!answered) return null
   return (
     <SettingsGroup label="On this Mac" data-slot="providers">
-      <AcpAgentsSetting />
+      <AgentsSetting />
     </SettingsGroup>
   )
 }
 
-/** Phone: the door of the runner of this Mac, and its paired phones. */
+/** Phone: the door of the runner of this Mac, and its paired devices. */
 export function PhoneSection() {
   return <PhoneSettings />
 }

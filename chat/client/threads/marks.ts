@@ -114,11 +114,3 @@ export function withoutSnooze(marks: LocalMarks, thread: string): LocalMarks {
   const { [thread]: _moved, ...snoozes } = marks.snoozes
   return { ...marks, snoozes }
 }
-
-/** "Snooze until tomorrow": 09:00 of the next day, in the local time zone. */
-export function tomorrowMorning(now: number): number {
-  const date = new Date(now)
-  date.setDate(date.getDate() + 1)
-  date.setHours(9, 0, 0, 0)
-  return date.getTime()
-}

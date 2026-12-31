@@ -1,11 +1,15 @@
 // What the box of a file shows when it has no plain rows (review screen spec
 // 3.4): one sentence with the reason, and the act that helps.
 import { Button } from "@/components/ui/button"
+import { useIsPhone } from "@/hooks/use-media-query"
+
+import type * as React from "react"
 
 import type { FileContent } from "@/api/review"
 
 const WORDS = {
   no_lines: "No line changed in this file.",
+  moved: "Renamed. The content is the same.",
   binary: "Binary file. No text diff.",
   too_large: "Too large to show here.",
   gone: "This file has no change now.",
@@ -16,6 +20,12 @@ const UNREADABLE = {
   folder: "No diff shows, because the folder of this file cannot be opened.",
   file: "No diff shows, because this file cannot be read.",
 } as const
+
+/** The act of a state. On a phone it is as high as a thumb needs. */
+function ActButton(props: React.ComponentProps<typeof Button>) {
+  const size = useIsPhone() ? "touch" : "sm"
+  return <Button variant="outline" size={size} {...props} />
+}
 
 const LINE = "flex flex-wrap items-center gap-x-3 gap-y-2 px-4 text-xs"
 
@@ -38,11 +48,7 @@ export function FileNote({
   return (
     <div className={`${LINE} min-h-12 py-2.5 text-muted-foreground`}>
       <span>{word}</span>
-      {opens && (
-        <Button variant="outline" size="sm" onClick={onOpen}>
-          Open in editor
-        </Button>
-      )}
+      {opens && <ActButton onClick={onOpen}>Open in editor</ActButton>}
     </div>
   )
 }
@@ -67,9 +73,7 @@ export function FileFailure({
         {stale ? "This diff may be old. " : ""}
         {/[.!?]$/.test(reason) ? reason : `${reason}.`}
       </span>
-      <Button variant="outline" size="sm" onClick={onAgain}>
-        Try again
-      </Button>
+      <ActButton onClick={onAgain}>Try again</ActButton>
     </div>
   )
 }
@@ -79,9 +83,7 @@ export function ShowDiff({ why, onShow }: { why: string; onShow: () => void }) {
   return (
     <div className={`${LINE} min-h-12 py-2.5 text-muted-foreground`}>
       <span>{why}</span>
-      <Button variant="outline" size="sm" onClick={onShow}>
-        Show diff
-      </Button>
+      <ActButton onClick={onShow}>Show diff</ActButton>
     </div>
   )
 }

@@ -1,6 +1,6 @@
 # Proposal: edit a sent message, or branch a thread from an earlier point
 
-Status: a proposal of 2026-12-30, for the owner. Not decided. Not built. It is the last of three builds of that day, after the [review screen](../review-screen/spec.md) and [diagrams and images in replies](../reply-media/spec.md).
+Status: the owner decided the branch on 2026-12-30: a new thread in the same folder, with no restore of files (section 5). Not built. Editing a sent message in place is not decided. It is the last of three builds of that day, after the [review screen](../review-screen/spec.md) and [diagrams and images in replies](../reply-media/spec.md).
 
 The coordinator of that build refines this file after it reads the code named in section 5. It builds a part only if that part proves additive and easy to revert, and only after the two builds before it. Else this file is the plan for the owner's return.
 
@@ -52,7 +52,9 @@ Not checked: whether the Codex driver and the generic ACP driver can start a ses
 - It matches the rule of this app that a log never changes.
 - The SDK says that a fork branches the history and not the files, so the branch starts with the files as they are now. The new thread must say so in one line.
 
-**The choices that are costly to undo, for the owner:**
+**Decided by the owner on 2026-12-30:** the branch opens as a new thread in the same folder, and no file goes back. The question to the owner did not name the stop of the first thread, so that part of choice 1 stays the pick of the planner.
+
+**The choices that are costly to undo:**
 
 1. **Where a branch runs.** In the folder of the first thread (two threads then write the same files), or in a new worktree from the commit of that point (the runner must know that commit, and uncommitted work of that time is gone). The planner's pick: the same folder, with the first thread stopped first, because no stored snapshot exists.
 2. **Whether "edit" ever rewinds in place** (option b). It adds an event that each reader keeps for good. The planner's pick: no, until option (a) has been used for a time.

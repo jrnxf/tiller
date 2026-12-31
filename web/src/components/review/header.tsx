@@ -1,5 +1,6 @@
 // The header of the review (review screen spec 3.2). Its width decides what
-// it shows: under 780px the counts go, under 640px the words get short.
+// it shows: under 780px the counts go, under 640px the words get short. The
+// phone has the headers of `phone.tsx`.
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -21,7 +22,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { useIsPhone } from "@/hooks/use-media-query"
 import { keyAria, type KeyId, keyLabel, keyRow } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 
@@ -119,13 +119,11 @@ export function ReviewHeader({
   onRefresh,
   pullRequest,
 }: ReviewHeaderProps) {
-  const phone = useIsPhone()
   return (
     <header className="@container/review flex h-13 shrink-0 items-center border-b">
       <div className="flex h-full w-full min-w-0 items-center gap-2 px-3.5 @max-[640px]/review:px-3 @max-[460px]/review:gap-1">
-        {/* The window bar while the sidebar is hidden. The phone has the
-            back button below. */}
-        {!phone && <SidebarButton />}
+        {/* The window bar while the sidebar is hidden. */}
+        <SidebarButton />
         <IconButton
           label="Back to the thread"
           shortcut="escape"
@@ -142,10 +140,13 @@ export function ReviewHeader({
             {title}
           </span>
         </h1>
-        <span
-          aria-hidden
-          className="mx-0.5 h-4 w-px shrink-0 bg-border @max-[640px]/review:hidden"
-        />
+        {(rail !== null || views !== null || sum !== null) && (
+          <span
+            aria-hidden
+            data-slot="review-divider"
+            className="mx-0.5 h-4 w-px shrink-0 bg-border @max-[640px]/review:hidden"
+          />
+        )}
         {rail !== null && (
           <IconButton
             label={rail.open ? "Hide the files" : "Show the files"}
@@ -249,7 +250,15 @@ const FOUND = {
  * read the box of the file has the reason, so the button shows nothing. A
  * slow read turns the icon, so a press never looks lost.
  */
-function Refresh({ onRefresh }: { onRefresh: () => Promise<Refreshed> }) {
+export function Refresh({
+  onRefresh,
+  touch = false,
+}: {
+  onRefresh: () => Promise<Refreshed>
+  /** 44px, for a thumb. */
+  touch?: boolean
+}) {
+  const icon = touch ? "size-5" : "size-3.5"
   const [found, setFound] = React.useState<Refreshed | null>(null)
   const [busy, setBusy] = React.useState(false)
   const timer = React.useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -279,14 +288,15 @@ function Refresh({ onRefresh }: { onRefresh: () => Promise<Refreshed> }) {
       <IconButton
         label="Read the changes again"
         aria-busy={busy || undefined}
+        className={cn(touch && "size-11")}
         onClick={() => void press()}
       >
         {found === "same" ? (
-          <CheckIcon className="size-3.5 text-pass" />
+          <CheckIcon className={cn(icon, "text-pass")} />
         ) : (
           <RefreshCwIcon
             className={cn(
-              "size-3.5",
+              icon,
               ICON,
               busy && "motion-safe:animate-spin motion-reduce:opacity-50",
             )}

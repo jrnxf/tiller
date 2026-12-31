@@ -432,6 +432,33 @@ test("the commands of an ACP agent reach the sink, and an empty list clears them
   ])
 })
 
+// Bug: the title that the agent gives its session is lost, or it shows as an
+// unknown update, so a thread of an ACP agent keeps its first message.
+test("the title of an ACP session reaches the sink", async () => {
+  const record = recordingSink()
+  const info = (more: object) =>
+    update({ sessionUpdate: "session_info_update", ...more })
+  const { driver } = make(
+    [
+      ...boot(),
+      prompt([
+        info({ updatedAt: "2026-12-30T10:00:00Z" }),
+        info({ title: "Unknown error on push" }),
+        info({ title: null }),
+        say("Done."),
+      ]),
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Go."))
+  await record.ended("turn-1")
+  expect(
+    record.calls.flatMap((call) =>
+      call.kind === "titled" ? [call.title] : [],
+    ),
+  ).toEqual(["Unknown error on push"])
+})
+
 // Bug: the agent (OpenCode 1.18) starts a call with no input and gives the
 // input and the path in an update, so the step shows no path.
 test("an ACP tool call whose input comes in a later update shows no path", async () => {
@@ -480,63 +507,122 @@ test("an ACP tool call whose input comes in a later update shows no path", async
   ])
 })
 
-// Bug: an ACP tool output that changes, and does not only grow, loses its
-// first line on the client and shows a cut mark while the call runs.
-test("a changed ACP tool output sends no cut, so the client keeps its first line", async () => {
+// Bug: OpenCode starts a command with only its folder, so its row said "Run
+// bash". It calls a command that failed "completed", so its row said "exit 0".
+test("a failed OpenCode command shows its command and its exit code", async () => {
   const record = recordingSink()
-  const run = (status: string, text?: string) =>
+  const write = (status: string, more: object) =>
     update({
       sessionUpdate: status === "pending" ? "tool_call" : "tool_call_update",
       toolCallId: "call-3",
+      kind: "execute",
       status,
-      ...(status === "pending"
-        ? {
-            title: "bun test",
-            kind: "execute",
-            rawInput: { command: "bun test" },
-          }
-        : {}),
-      ...(text === undefined
-        ? {}
-        : { content: [{ type: "content", content: { type: "text", text } }] }),
+      ...more,
     })
   const { driver } = make(
     [
       ...boot(),
       prompt([
-        run("pending"),
-        run("in_progress", "line 1\nline 2"),
-        run("in_progress", "line 1\nline 3"),
-        run("completed"),
+        write("pending", { title: "bash", rawInput: { cwd: "/home/user" } }),
+        write("in_progress", {
+          title: "bun test",
+          rawInput: { command: "bun test", cwd: "/home/user" },
+        }),
+        write("completed", {
+          content: [
+            { type: "content", content: { type: "text", text: "1 fail\n" } },
+          ],
+          rawOutput: { output: "1 fail\n", metadata: { exit: 3 } },
+        }),
+        update({
+          sessionUpdate: "tool_call",
+          toolCallId: "call-4",
+          title: "false",
+          kind: "execute",
+          status: "pending",
+          rawInput: { command: "false" },
+        }),
+        update({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call-4",
+          status: "completed",
+          content: [{ type: "content", content: { type: "text", text: "" } }],
+          rawOutput: { output: "", metadata: { exit: 1 } },
+        }),
+        say("Done."),
       ]),
     ],
     record.sink,
   )
   await driver.start("turn-1", draft("d1", "Run the tests."))
   await record.ended("turn-1")
-
-  // A live output without `cut` adds to what the client has. A `cut` says
-  // that the start of the output is gone, so the client drops the first
-  // line and shows a cut mark (`chat/protocol/stream.ts`).
-  const live = record.calls.flatMap((call) =>
-    call.kind === "live" && call.delta.type === "tool.output"
-      ? [call.delta]
-      : [],
-  )
-  expect(live).toEqual([
-    {
-      type: "tool.output",
-      step: expect.any(Number),
-      toolUseId: "call-3",
-      text: "line 1\nline 2",
-      stored: false,
-    },
+  const events = record.eventsOf("turn-1")
+  expect(events.filter((one) => one.type === "tool.input")).toMatchObject([
+    { input: { command: "bun test" } },
+    { input: { command: "false" } },
   ])
-  // The result holds the whole content as it changed.
-  const result = record
-    .eventsOf("turn-1")
-    .find((one) => one.type === "tool.result")
-  expect(result).toMatchObject({ output: "line 1\nline 3" })
+  expect(events.filter((one) => one.type === "tool.result")).toMatchObject([
+    { isError: true, output: "1 fail\nExit code 3" },
+    // This one printed nothing: its JSON is no output.
+    { isError: true, output: "\nExit code 1" },
+  ])
+})
+
+// Bug: the live output of an OpenCode command stands still after 30,000
+// characters, as OpenCode then sends only the end of it with a mark in front.
+// A content that only changed, as a progress bar does, must show no cut.
+test("an ACP output that changes goes on live, and only a moving end is a cut", async () => {
+  const lines = (from: number, to: number) =>
+    Array.from({ length: to - from }, (_, at) => `line ${from + at}\n`).join("")
+  const tail = (text: string) => `...\n\n${text.slice(-30_000)}`
+  const live = async (...contents: string[]) => {
+    const record = recordingSink()
+    const run = (status: string, text?: string) =>
+      update({
+        sessionUpdate: status === "pending" ? "tool_call" : "tool_call_update",
+        toolCallId: "call-3",
+        status,
+        ...(status === "pending"
+          ? {
+              title: "bun test",
+              kind: "execute",
+              rawInput: { command: "bun test" },
+            }
+          : {}),
+        ...(text === undefined
+          ? {}
+          : {
+              content: [{ type: "content", content: { type: "text", text } }],
+            }),
+      })
+    const { driver } = make(
+      [
+        ...boot(),
+        prompt([
+          run("pending"),
+          ...contents.map((text) => run("in_progress", text)),
+          // No result for the call: what waits goes out at the end.
+        ]),
+      ],
+      record.sink,
+    )
+    await driver.start("turn-1", draft("d1", "Run the tests."))
+    await record.ended("turn-1")
+    return record.calls.flatMap((call) =>
+      call.kind === "live" && call.delta.type === "tool.output"
+        ? [call.delta]
+        : [],
+    )
+  }
+
+  const moved = (await live(tail(lines(0, 9000)), tail(lines(0, 9500)))).at(-1)
+  expect(moved).toMatchObject({ cut: true })
+  expect(moved?.text).toMatch(/^line \d+\n/)
+  expect(moved?.text.endsWith("line 9499\n")).toBe(true)
+
+  const bar = (await live("get\n50%", "get\n99%")).at(-1)
+  expect(bar).toMatchObject({ text: "get\n99%", replace: true })
+  expect(bar?.cut).toBeUndefined()
 })
 
 // Bug: an ACP tool prints the start of the thread token, then changes its
@@ -969,6 +1055,52 @@ test("an ACP agent with a 5 MB model name gives a clean list", async () => {
   const saved = record.calls.findLast((call) => call.kind === "saved")
   expect(saved?.kind === "saved" ? saved.data["models"] : null).toEqual(kept)
   expect(told.at(-1)).toEqual({ modes: [], models: kept })
+})
+
+// Bug: a mode of an ACP agent showed its name only, though the agent says what
+// the mode does. An agent sends its modes in one of two shapes.
+test.each([
+  {
+    modes: {
+      currentModeId: "ask",
+      availableModes: [
+        { id: "ask", name: "Ask", description: "Asks\nfirst" },
+        { id: "code", name: "Code", description: null },
+      ],
+    },
+  },
+  {
+    configOptions: [
+      {
+        id: "mode",
+        name: "Mode",
+        category: "mode",
+        type: "select",
+        currentValue: "ask",
+        options: [
+          { value: "ask", name: "Ask", description: "Asks\nfirst" },
+          { value: "code", name: "Code" },
+        ],
+      },
+    ],
+  },
+])("a mode of an ACP agent keeps its description: %j", async (lists) => {
+  const record = recordingSink()
+  const { driver } = make(
+    [
+      ...boot().slice(0, 1),
+      { method: "session/new", result: { sessionId: session, ...lists } },
+      prompt([say("Hi.")]),
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Hi."))
+  await record.ended("turn-1")
+
+  expect(driver.modes.modes.slice(-2)).toEqual([
+    { value: "ask", label: "Ask", line: "Asks first" },
+    { value: "code", label: "Code" },
+  ])
 })
 
 // Bug: a store that already holds a 5 MB list keeps the loop after the

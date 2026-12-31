@@ -25,7 +25,8 @@ export function WaitingNote({
   /** The note is added or dropped. */
   onDone: () => void
 }) {
-  const size = useIsPhone() ? "touch" : "sm"
+  const phone = useIsPhone()
+  const size = phone ? "touch" : "sm"
   const { on } = note
   const place = `${on.file.slice(on.file.lastIndexOf("/") + 1)}:${diffLineRange(on)}`
   return (
@@ -35,13 +36,24 @@ export function WaitingNote({
       data-slot="review-waiting-note"
       className="flex min-h-12 shrink-0 items-center gap-2 border-t bg-note py-1.5 pr-3 pl-4 text-xs max-md:flex-wrap"
     >
+      {/* On a phone the words have a line of their own, and a long name of
+          the file goes to one too before it shortens. */}
       <p
         role="status"
-        className="flex min-w-0 flex-1 items-center gap-2 max-md:basis-full"
+        className="flex min-w-0 flex-1 items-center gap-x-2 gap-y-0.5 max-md:basis-full max-md:flex-wrap max-md:pt-1"
       >
         <span className="shrink-0 font-medium">Note not added</span>
-        <NotePlace kind="diff" place={place} nameClass="max-w-36" />
-        <span className="min-w-0 truncate text-muted-foreground" title={words}>
+        <span className="max-w-full min-w-0">
+          <NotePlace
+            kind="diff"
+            place={place}
+            nameClass={phone ? undefined : "max-w-36"}
+          />
+        </span>
+        <span
+          className="min-w-0 truncate text-muted-foreground max-md:basis-full"
+          title={words}
+        >
           {words}
         </span>
       </p>

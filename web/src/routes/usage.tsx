@@ -11,7 +11,6 @@ import { Meter } from "@/components/chat/meter"
 import { PageHeader, SectionLabel } from "@/components/page"
 import { Skeleton } from "@/components/ui/skeleton"
 import { WorkspaceColumn } from "@/components/workspace/parts"
-import { useMinute } from "@/hooks/use-minute"
 import { cn } from "@/lib/utils"
 
 /** The parts of a meter card. The skeleton uses them too. */
@@ -70,10 +69,9 @@ function MetersSkeleton() {
  * says how old it is.
  */
 function PlanLimitsSection() {
-  const { limits, failed } = usePlanUsageRead()
+  const { limits, failed, now } = usePlanUsageRead()
   const providers = useMacProviders()
   const words = wordsOf(useOwnMachine(), useOtherMachines().length > 0)
-  const now = useMinute()
   const meters = limits === undefined ? null : limitMeters(limits, now)
   const signIn =
     meters !== null && !failed && codexSignInLine(providers, meters)

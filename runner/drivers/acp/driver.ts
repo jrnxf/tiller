@@ -33,6 +33,7 @@ import {
 import { cleanChoices } from "../../thread/choices"
 import { servedTools } from "../../tools/tool"
 import { endProcessGroup, killGroup } from "../claude/process"
+import { liveOutputSink } from "../live-output"
 import { scrubSecrets } from "../scrub"
 import { makeAcpMap, noTokens, type MapOut } from "./map"
 
@@ -323,20 +324,25 @@ function usageOf(response: unknown): TokenCounts | null {
   }
 }
 
+/** What the agent says that a mode does. `cleanChoices` cleans it. */
+function lineOf({ description }: { description?: string | null }) {
+  return description ? { line: description } : {}
+}
+
 function selectValues(
   option: acp.SessionConfigOption,
   from: Parameters<typeof cleanChoices>[1],
 ): DriverChoice[] {
   if (option.type !== "select") return []
   return cleanChoices(
-    option.options.flatMap((one) =>
-      "group" in one
-        ? one.options.map((choice) => ({
-            value: choice.value,
-            label: choice.name,
-          }))
-        : [{ value: one.value, label: one.name }],
-    ),
+    option.options
+      .flatMap((one) => ("group" in one ? one.options : [one]))
+      .map((one) => ({
+        value: one.value,
+        label: one.name,
+        // Only the list of modes shows what a choice does.
+        ...(from.list === "mode" ? lineOf(one) : {}),
+      })),
     from,
   )
 }
@@ -392,9 +398,13 @@ export function makeAcpDriver(
   // The MCP config of the agent holds the token, and an agent can echo it,
   // so each value and each log line of the driver drops it first.
   const redact = tokenRedactor(config.threadTools)
-  const sink = redactedSink(config.sink, config.threadTools)
   const now = config.now ?? Date.now
   const timers = config.timers ?? realTimers
+  const sink = liveOutputSink(
+    redactedSink(config.sink, config.threadTools),
+    timers,
+    agent.env,
+  )
   const idleMs = config.idleMs ?? defaultIdleMs
   const idleNoLoadMs = config.idleNoLoadMs ?? defaultIdleNoLoadMs
   const stopGraceMs = config.stopGraceMs ?? defaultStopGraceMs
@@ -543,6 +553,7 @@ export function makeAcpDriver(
         session.modes.availableModes.map((one) => ({
           value: one.id,
           label: one.name,
+          ...lineOf(one),
         })),
         { agent: agent.name, list: "mode" },
       )
@@ -584,6 +595,11 @@ export function makeAcpDriver(
           }
         }),
       )
+      return
+    }
+    // The title that the agent gives its session. It can come after the turn.
+    if (update.sessionUpdate === "session_info_update") {
+      if (typeof update.title === "string") sink.titled(update.title)
       return
     }
     // `session/load` replays the history of the session as updates: only

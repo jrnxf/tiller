@@ -419,6 +419,36 @@ export const startedBySchema = z.looseObject({
 })
 
 /**
+ * What the thread left in its folder, as the runner read it at the end of the
+ * last turn. A runner that does not say leaves it out: then nobody may claim
+ * that the work is safe.
+ */
+export const threadGitWorkSchema = z.looseObject({
+  /**
+   * `reading`: the read after a turn goes on. `known`: the counts hold.
+   * `no-git`: the folder is in no git work tree, or there is no folder.
+   * `unknown`: the read failed. Another word reads as `unknown`.
+   */
+  state: z.string(),
+  /** The files of the thread with changes in no commit. */
+  uncommitted: z.number().int().nonnegative(),
+  /** The commits of the thread that no remote and no merge has. */
+  unpushed: z.number().int().nonnegative(),
+  /** The entries of the stash that the thread left. Absent: none. */
+  stashed: z.number().int().nonnegative().optional(),
+  /** The commits of the thread that a remote or a merged pull request has. */
+  pushed: z.number().int().nonnegative(),
+  /**
+   * Another thread worked in the folder at the same time, so the counts are
+   * of the folder and not of this thread alone.
+   */
+  shared: z.boolean().optional(),
+  /** The last turn ran in plan mode. */
+  plan: z.boolean().optional(),
+})
+export type ThreadGitWork = z.infer<typeof threadGitWorkSchema>
+
+/**
  * One thread in the list of threads: `GET /v1/threads` and
  * `GET /v1/threads/events`.
  */
@@ -427,7 +457,11 @@ export const threadSummarySchema = z.looseObject({
   id: z.uuid(),
   /** The id of the runner that owns the thread. */
   runner: z.string(),
-  /** The title. A thread that has no title yet leaves it out. */
+  /**
+   * The title: the name in the log, else the one that the agent wrote after
+   * the first turn, else the first line of the first message. A thread with
+   * none of them leaves it out.
+   */
   title: z.string().optional(),
   /** The state name of the thread (spec 5.3). */
   state: sessionStateSchema,
@@ -484,6 +518,11 @@ export const threadSummarySchema = z.looseObject({
   returnedAt: z.number().optional(),
   archived: z.boolean(),
   /**
+   * When the thread went to the archive, in ms. A thread that is not
+   * archived, or an older runner, leaves it out.
+   */
+  archivedAt: z.number().optional(),
+  /**
    * The pull requests of the thread, merged and closed ones too. A runner
    * with no watch, or with no GitHub sign-in, leaves it out.
    */
@@ -506,6 +545,8 @@ export const threadSummarySchema = z.looseObject({
    * gone. A thread that runs in no worktree leaves it out.
    */
   worktree: threadWorktreeSchema.optional(),
+  /** What the thread left in its folder (`threadGitWorkSchema`). */
+  gitWork: threadGitWorkSchema.optional(),
   /**
    * The options whose change waits for a new agent process (runner spec
    * 5.13): `model`, `mode` or `effort`. The live query and its tasks run on

@@ -15,6 +15,47 @@ import {
 
 export const REVIEW_ID = "5b8f2c17-3e94-4a6d-b0c8-91d7e4f2a635"
 
+/**
+ * The renamed files, by the new path: the old path, and the counts of the
+ * diff against it. The list has a deleted row and a new row for each, and the
+ * new row names the old one.
+ */
+export const RENAMED: Readonly<
+  Record<string, { from: string; added: number; removed: number }>
+> = {
+  // The two paths do not fit in one header.
+  "packages/timing/src/devices/chip-readers/formatting/format-passing-for-display.ts":
+    {
+      from: "packages/timing/src/integrations/vendor-readers/passings/format-passing-for-display.ts",
+      added: 6,
+      removed: 3,
+    },
+  // The content is the same.
+  "src/race/zones/clock.ts": {
+    from: "src/race/clock.ts",
+    added: 0,
+    removed: 0,
+  },
+  "src/race/zones/split-label.ts": {
+    from: "src/race/split-label.ts",
+    added: 4,
+    removed: 2,
+  },
+}
+
+const renamed: PlaceFile[] = Object.entries(RENAMED).flatMap(
+  ([path, { from, added, removed }]) => [
+    { path: from, added: 0, removed: 48, deleted: true },
+    {
+      path,
+      added: 48 + added - removed,
+      removed: 0,
+      new: true,
+      moved: { from, added, removed },
+    },
+  ],
+)
+
 /** One file for each state. The names sort before those of `routine`. */
 const states: PlaceFile[] = [
   // A name that is not UTF-8, as git quotes it.
@@ -28,6 +69,7 @@ const states: PlaceFile[] = [
   { path: "data/track-points.json", added: 0, removed: 0, uncounted: true },
   // No line changed, such as a new mode.
   { path: "scripts/import.sh", added: 0, removed: 0 },
+  ...renamed,
   { path: "src/riders/legacy-zone.ts", added: 0, removed: 64, deleted: true },
   { path: "src/riders/zone.test.ts", added: 38, removed: 0, new: true },
   { path: "src/riders/zone.ts", added: 21, removed: 9 },
@@ -86,6 +128,7 @@ export const review: FakeFixture = {
     uncommitted: { files, more: 14 },
     branch: {
       base: "main",
+      commits: 3,
       files: [...states, ...refused].map((file) => ({
         ...file,
         uncommitted: true as const,

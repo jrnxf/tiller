@@ -153,6 +153,8 @@ function namedIn({ state }: Editor): ReadonlySet<string> {
 
 /** What the host does to the text of the field. */
 export type EditorHandle = {
+  /** Focuses the field, with the caret where it was, or at the end. */
+  focus(): void
   /** Names the files at the caret. */
   insertFiles(files: readonly DraftFile[]): void
   /** Takes each name of a file out of the text. */
@@ -215,6 +217,11 @@ type Props = {
   submit(): void
   /** Queues the message (the `queue-message` key). Unset: the key submits. */
   queue?(): void
+  /**
+   * Takes an Esc that no list of the editor took. Gives true when it did
+   * something with it.
+   */
+  escape?(event: KeyboardEvent): boolean
   disabled: boolean
   placeholder: string
   label: string
@@ -318,11 +325,16 @@ export function ThreadEditor(props: Props) {
   }
 
   function handleKey(event: KeyboardEvent) {
-    if (open && !event.shiftKey) {
-      if (event.key === "Escape") {
+    if (event.key === "Escape") {
+      // The files of an `@` come late: the press is for the list that is
+      // about to show, too.
+      if (match !== null && (open || match.kind === "reference")) {
         setMatch(null)
         return true
       }
+      return props.escape?.(event) ?? false
+    }
+    if (open && !event.shiftKey) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         const next =
           (active + (event.key === "ArrowDown" ? 1 : -1) + count) % count
@@ -500,6 +512,9 @@ export function ThreadEditor(props: Props) {
   React.useImperativeHandle(
     props.handleRef,
     () => ({
+      // The view puts the caret in place at once. A focus of the element does
+      // it later, and a letter would land at the start of the draft.
+      focus: () => editor.current?.view.focus(),
       insertFiles(added) {
         const instance = editor.current
         if (!instance || added.length === 0) return

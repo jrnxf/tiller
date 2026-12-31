@@ -173,6 +173,7 @@ export function ownerGit(
           : {
               branch: {
                 ...changes.branch,
+                commits: (changes.branch.commits ?? 0) + 1,
                 files: changes.branch.files.map((file) =>
                   ticked.has(file.path) ? committed(file) : file,
                 ),
@@ -186,6 +187,14 @@ export function ownerGit(
       return answer.accepted(command)
     }
     case "git.push":
+      store.setGaps(thread.id, {
+        gitWork: {
+          state: "known",
+          uncommitted: 0,
+          unpushed: 0,
+          pushed: changes.ahead ?? 0,
+        },
+      })
       setChanges(store, thread, { ...changes, ahead: 0 })
       return answer.accepted(command)
     case "pr.create": {

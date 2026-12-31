@@ -6,11 +6,14 @@
 // stopped turn writes its end after the message of the next turn. No React
 // and no DOM, so `bun test` covers it.
 import {
+  EXIT_PLAN_TOOL,
   askedWords,
   causeOf,
   descriptionOf,
   foldTurn,
   fromSdkName,
+  changedPaths,
+  pathWords,
   prLinkEventSchema,
   prMergeCancelledEventSchema,
   reminderEventSchema,
@@ -27,6 +30,7 @@ import {
   type ApprovalEvent,
   type QuestionCard,
   type SessionEvent,
+  type ShownImageRef,
   type SessionState,
   type ThreadPlace,
   type PrLinkEvent,
@@ -34,6 +38,7 @@ import {
   type TaskStoppedEvent,
   type TasksEndedEvent,
   type ThreadStartEvent,
+  type ThreadSummary,
   type TurnFold,
   type UserMessageEvent,
   plainTitle,
@@ -73,7 +78,7 @@ import {
 } from "./turns"
 import { workedMs } from "./work-time"
 
-import type { RunView, StreamStep } from "./run-stream"
+import type { RunShown, RunView, StreamStep } from "./run-stream"
 import type { TerminalView } from "./steps"
 import type { ThreadEntry, ThreadLog } from "./thread-log"
 
@@ -128,6 +133,18 @@ export type LiveRow = {
   ms: number
 }
 
+/** A file that the agent showed to the owner with `chat.show`. */
+export type ThreadShown = {
+  file: ShownImageRef
+  /** The size of the image as it shows. Null when the entry has none. */
+  size: { width: number; height: number } | null
+  caption: string | null
+  /** The text that it comes after, as for a `ThreadSteer`. */
+  after: number | null
+  /** The step that it comes after, as for a `ThreadSteer`. */
+  afterStep: number | null
+}
+
 /**
  * A message that the owner sent into the turn while it ran (`steer`). One
  * that the turn ended without reading (`steer.drop`) is left out: it comes
@@ -147,6 +164,28 @@ export type ThreadSteer = {
    * the agent read it, and the end of the turn until then.
    */
   after: number | null
+  /**
+   * The last step of any kind that started before the same place, for an open
+   * fold, which shows each step. Null: it comes before each step.
+   */
+  afterStep: number | null
+  /** Its place in the log: the `seq` of its read. Infinity while it waits. */
+  place: number
+}
+
+/**
+ * "Context cleared": the agent dropped the conversation (`context.clear`), so
+ * it does not know what is above the line.
+ */
+export type ThreadClear = {
+  /** The `seq` of its entry. */
+  place: number
+  /** When it took effect, or null when the log has no time for it. */
+  at: number | null
+  /** The text that it comes after, as for a `ThreadSteer`. */
+  after: number | null
+  /** The step that it comes after, as for a `ThreadSteer`. */
+  afterStep: number | null
 }
 
 /** A `user.message` with `from`: a notice row, never a message of the owner. */
@@ -263,6 +302,10 @@ export type ThreadTurn = {
   messages: UserMessageEvent[]
   /** The messages that the owner sent into the turn while it ran, in order. */
   steers: ThreadSteer[]
+  /** Where the agent dropped the conversation in the turn, in order. */
+  clears: ThreadClear[]
+  /** The files that the agent showed in the turn, in order. */
+  shown: ThreadShown[]
   /** When each of `messages` came, in their order. */
   sentAt: (number | null)[]
   /**
@@ -538,6 +581,10 @@ function argumentOf(step: StreamStep, folder: string | null): string {
       ? "1 child thread"
       : `${child.threads.length} child threads`
   }
+  const changed = changedPaths(step.toolName, step.input)
+  if (changed.length > 0) {
+    return pathWords(changed.map((path) => shortPath(path, folder)))
+  }
   const argument = callArgument(step)
   const { paths } = classifyCall(step, folder)
   const path = paths[0]
@@ -551,6 +598,27 @@ function stepEnd(step: StreamStep): number | null {
     return step.startedAt + step.durationMs
   }
   return step.resultAt
+}
+
+/**
+ * The steps of a turn that ended, where an open step is a stopped one. The
+ * runner drops each event of the driver after a stop, so the end of the step
+ * never comes, and its command would say "running" for good. Its time ends
+ * at `end`.
+ */
+function stopOpenSteps(steps: RunView["steps"], end: number): RunView["steps"] {
+  if (steps.every((s) => s.status !== "running")) return steps
+  return steps.map((s) =>
+    s.status === "running"
+      ? {
+          ...s,
+          status: "stopped" as const,
+          durationMs:
+            s.durationMs ??
+            (s.startedAt === null ? null : Math.max(0, end - s.startedAt)),
+        }
+      : s,
+  )
 }
 
 type StepLabel = Pick<ThreadStep, "verb" | "argument" | "child"> & {
@@ -856,6 +924,9 @@ export function answerHead(state: string): string | null {
   }
 }
 
+/** The line of a plan that the owner did not build yet: it was no refusal. */
+export const KEPT_PLANNING = "Kept planning"
+
 /** The line of each answered approval and closed question of a turn. */
 function answerLines(
   turn: readonly ThreadEntry[],
@@ -890,6 +961,7 @@ function answerLines(
     const lasting = label === null ? "" : ` with “${label}”`
     const head = answerHead(answer.state)
     if (head === null) return []
+    const kept = answer.state === "denied" && event.toolName === EXIT_PLAN_TOOL
     const line = (
       kind: ThreadLine["kind"],
       ...facts: (string | null)[]
@@ -910,7 +982,7 @@ function answerLines(
       return [
         {
           kind,
-          text: `${head}${lasting}: ${asked}`,
+          text: kept ? KEPT_PLANNING : `${head}${lasting}: ${asked}`,
           at: answer.at,
           ...(detail === null ? {} : { detail }),
         },
@@ -922,7 +994,7 @@ function answerLines(
       case "not_used":
         return line("approved", "The agent did not use it")
       case "denied":
-        return line("denied", "Never ran")
+        return kept ? line("unanswered") : line("denied", "Never ran")
       case "cancelled":
         return line("unanswered", "Never ran")
       default:
@@ -1530,10 +1602,27 @@ export function threadTurns(
     const running = working && id !== NO_TURN && !isEnded(entries)
     const waiting = running && waitsForOwner(entries, updates, questions)
     const waits = [...(view?.waits ?? []), ...approvalWaits(entries)]
-    const { main, subagentOf } = placeSteps(view?.steps ?? emptyRun)
     // A stop ends the work at its `run.cancel`. The `result` comes later:
     // after the driver ends, and after the next message for "Send now".
     const stopAt = entries.find((e) => e.event.type === "run.cancel")?.at
+    // A stopped turn leaves its call open: its time ends with the stop.
+    // An entry with no turn that `byTurn` put here (a `pr.link`, a
+    // `restart.failed` or a `reminder`) does not end the time of the turn.
+    const end = running
+      ? now
+      : (stopAt ??
+        entries.findLast(
+          (e) =>
+            e.at !== null &&
+            e.turn !== null &&
+            // It can come after the end of its turn.
+            (e.event.type as string) !== "automation.link",
+        )?.at ??
+        now)
+    const ran = view?.steps ?? emptyRun
+    const { main, subagentOf } = placeSteps(
+      running ? ran : stopOpenSteps(ran, end),
+    )
     const endedAt = running
       ? null
       : (stopAt ??
@@ -1643,20 +1732,6 @@ export function threadTurns(
         !(s.kind === "text" && s.text.trim() === "") &&
         !(s.kind !== "tool" && s.text.trim() === "" && s.status !== "running"),
     )
-    // A stopped turn leaves its call open: its time ends with the stop.
-    // An entry with no turn that `byTurn` put here (a `pr.link`, a
-    // `restart.failed` or a `reminder`) does not end the time of the turn.
-    const end = running
-      ? now
-      : (stopAt ??
-        entries.findLast(
-          (e) =>
-            e.at !== null &&
-            e.turn !== null &&
-            // It can come after the end of its turn.
-            (e.event.type as string) !== "automation.link",
-        )?.at ??
-        now)
     const steps = shown.map((s) => threadStep(s, folder, waits, end))
     // The end of the turn, by the fold that the runner sets `failed` with,
     // at the time now.
@@ -1751,14 +1826,18 @@ export function threadTurns(
                 (state === "idle" || state === "failed"),
             },
           )
+    const texts = [...notes, ...(answerStep === null ? [] : [answerStep])]
     const turn: ThreadTurn = {
       id,
       origin: entries.some((e) => isTaskStart(e.event)) ? "task" : null,
       startLines,
-      steers: steersOf(entries, {
-        texts: [...notes, ...(answerStep === null ? [] : [answerStep])],
-        running,
-      }),
+      steers: steersOf(entries, { texts, running }),
+      clears: entries.flatMap(({ event, seq, at }) =>
+        (event.type as string) === "context.clear"
+          ? [{ place: seq, at, ...placeAfter(stepStarts(entries), texts, seq) }]
+          : [],
+      ),
+      shown: (view?.shown ?? []).map((one) => shownOf(one, texts)),
       marker: markerOf(entries, index),
       messages: sent.map((entry) => entry.event),
       sentAt: sent.map((entry) => entry.at),
@@ -1832,6 +1911,54 @@ export function threadTurns(
   }
 }
 
+/** A shown file after the last text in view before its call. */
+function shownOf(
+  { file, caption, afterStep }: RunShown,
+  texts: readonly StreamStep[],
+): ThreadShown {
+  const { width = 0, height = 0 }: ShownImageRef = file
+  return {
+    file,
+    size: width > 0 && height > 0 ? { width, height } : null,
+    caption,
+    afterStep,
+    after:
+      afterStep === null
+        ? null
+        : (texts.findLast(({ step }) => step <= afterStep)?.step ?? null),
+  }
+}
+
+/**
+ * The `seq` of the start of each step. Codex takes a message while it still
+ * writes a text, and that text stays above the message.
+ */
+function stepStarts(entries: readonly ThreadEntry[]): Map<number, number> {
+  const starts = new Map<number, number>()
+  for (const { event, seq } of entries) {
+    const step = field(event, "step")
+    if (event.type === "step.start" && typeof step === "number") {
+      starts.set(step, seq)
+    }
+  }
+  return starts
+}
+
+/** The last text and the last step that started before a place in the log. */
+function placeAfter(
+  starts: ReadonlyMap<number, number>,
+  /** The texts in view, in order. */
+  texts: readonly StreamStep[],
+  place: number,
+): { after: number | null; afterStep: number | null } {
+  const before = (step: number) =>
+    (starts.get(step) ?? Number.POSITIVE_INFINITY) < place
+  return {
+    after: texts.findLast(({ step }) => before(step))?.step ?? null,
+    afterStep: [...starts.keys()].findLast(before) ?? null,
+  }
+}
+
 /** The steers of a turn, each after the last text before its read. */
 function steersOf(
   entries: readonly ThreadEntry[],
@@ -1841,15 +1968,12 @@ function steersOf(
     running: boolean
   },
 ): ThreadSteer[] {
-  // By its start: Codex takes a message while it still writes a text, and
-  // that text stays above the message.
-  const starts = new Map<unknown, number>()
+  const starts = stepStarts(entries)
   const read = new Map<unknown, number>()
   const gone = new Set<unknown>()
   for (const { event, seq } of entries) {
     const type = event.type as string
-    if (type === "step.start") starts.set(field(event, "step"), seq)
-    else if (type === "steer.read") read.set(field(event, "id"), seq)
+    if (type === "steer.read") read.set(field(event, "id"), seq)
     else if (type === "steer.drop" || type === "steer.remove") {
       gone.add(field(event, "id"))
     }
@@ -1861,10 +1985,7 @@ function steersOf(
     const { id, text, attachments, notes, from } = parsed.data
     const waiting = turn.running && !read.has(id)
     const place = waiting ? Number.POSITIVE_INFINITY : (read.get(id) ?? seq)
-    const before = turn.texts.findLast(
-      ({ step }) =>
-        waiting || (starts.get(step) ?? Number.POSITIVE_INFINITY) < place,
-    )
+    const { after, afterStep } = placeAfter(starts, turn.texts, place)
     return [
       {
         id,
@@ -1878,7 +1999,10 @@ function steersOf(
         },
         at,
         waiting,
-        after: before?.step ?? null,
+        // A text of a waiting turn can have no start in the log yet.
+        after: waiting ? (turn.texts.at(-1)?.step ?? null) : after,
+        afterStep,
+        place,
       },
     ]
   })
@@ -1915,11 +2039,15 @@ export function threadStartOf(
 
 /**
  * The title of a thread: the newest `title` of `thread.start` and
- * `thread.update`. When it is empty, the first line of the first message of
- * the owner: the runner writes no title for a thread that the app makes
- * (spec 5.2). As plain text (`plainTitle`). Null when the thread has neither.
+ * `thread.update`. When it is empty, the title of the summary: the runner
+ * writes the title of the agent there, and never in the log (spec 5.2). With
+ * no summary, the first line of the first message of the owner. As plain text
+ * (`plainTitle`). Null when the thread has none of them.
  */
-export function threadTitle(entries: readonly ThreadEntry[]): string | null {
+export function threadTitle(
+  entries: readonly ThreadEntry[],
+  summary?: Pick<ThreadSummary, "title"> | null,
+): string | null {
   let title: string | null = null
   for (const { event } of entries) {
     if (event.type !== "thread.start" && event.type !== "thread.update") {
@@ -1928,6 +2056,7 @@ export function threadTitle(entries: readonly ThreadEntry[]): string | null {
     const value = field(event, "title")
     if (typeof value === "string") title = plainTitle(value)
   }
+  title ??= plainTitle(summary?.title)
   if (title !== null) return title
   const first = entries.find((e) => isUserMessage(e.event))?.event
   const line =

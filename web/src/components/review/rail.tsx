@@ -8,16 +8,14 @@
 import { CheckIcon, ChevronDownIcon } from "lucide-react"
 import * as React from "react"
 
-import { Fading, FileFacts } from "./parts"
+import { countsWord, Fading, FileCounts, FileMarks } from "./parts"
 import { cn } from "@/lib/utils"
 
-import type { ChangedFile } from "@jrnxf/tiller/chat/client"
-
-import type { ReviewNode } from "@/api/review"
+import type { ReviewFile, ReviewNode } from "@/api/review"
 
 type Row = { id: string; name: string; depth: number } & (
   | { kind: "folder"; path: string; shut: boolean }
-  | { kind: "file"; file: ChangedFile }
+  | { kind: "file"; file: ReviewFile }
 )
 
 /** The rows of the tree that show: a shut folder hides its own. */
@@ -56,6 +54,11 @@ const MARGIN = 28
 
 const ROW =
   "flex h-7 w-full items-center rounded-md pr-2 pl-(--indent) text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset hover:bg-sidebar-accent/60"
+
+/** The letters of a name that show before its marks do. */
+const NAME_LEAST = 9
+/** The width of a letter of the code font. */
+const MONO_EM = 0.6
 
 const RailRow = React.memo(
   function RailRow({
@@ -109,18 +112,44 @@ const RailRow = React.memo(
       <button
         {...shared}
         aria-current={current || undefined}
-        title={row.file.path}
+        title={
+          row.file.from === undefined
+            ? row.file.path
+            : `${row.file.from} → ${row.file.path}`
+        }
         className={cn(
           ROW,
           "relative gap-2 aria-[current=true]:bg-sidebar-accent aria-[current=true]:text-foreground",
           viewed ? "text-muted-foreground" : "text-soft-foreground",
         )}
       >
-        <span className="min-w-0 truncate font-mono">{row.name}</span>
-        <span className="ml-auto flex shrink-0 items-center gap-2">
-          <FileFacts file={row.file} />
+        {/* The box shows its first line. A mark that leaves the name less
+            than its least width wraps out of sight, the last one first, and
+            the name takes its room. */}
+        <span
+          style={
+            {
+              "--least": `${Math.min(row.name.length, NAME_LEAST) * MONO_EM}em`,
+            } as React.CSSProperties
+          }
+          className="flex h-5 min-w-0 flex-[1_1_var(--least)] flex-wrap content-start items-center gap-x-2 overflow-hidden"
+        >
+          <span className="min-w-0 grow basis-(--least) truncate font-mono leading-5">
+            {row.name}
+          </span>
+          <FileMarks file={row.file} />
+        </span>
+        {/* A word, as "folder not readable", shortens before the name does.
+            The counts do not. */}
+        <span
+          className={cn(
+            "flex items-center gap-2",
+            countsWord(row.file) === null ? "shrink-0" : "min-w-0 shrink-[999]",
+          )}
+        >
+          <FileCounts says shortens file={row.file} />
           {/* Each row holds the room, so a mark moves no counts. */}
-          <span className="-mr-0.5 flex size-3.5 items-center">
+          <span className="-mr-0.5 flex size-3.5 shrink-0 items-center">
             {viewed && (
               <CheckIcon
                 role="img"

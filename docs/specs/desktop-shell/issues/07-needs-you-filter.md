@@ -8,7 +8,7 @@ Wave 6. Spec: [the desktop shell](../spec.md), sections 5.10 and 5.23.
 
 ## What
 
-1. A click on "Needs you" (or ⌘⌥A) filters the thin sidebar and the full list to the threads that need you (the set of issue 04). A second click, or Esc, clears it. The empty view says "Nothing needs you." This issue binds ⌘⌥A itself. Issue 11 takes it into the key table.
+1. A click on "Needs you" (or ⌘⌥A) filters the thin sidebar and the full list to the threads that need you (the set of issue 04). A second click, or Esc, clears it. The empty view says "Nothing needs you. To leave this filter, press the Needs you button below." This issue binds ⌘⌥A itself. Issue 11 takes it into the key table.
 2. For each thread in the state `waiting`, the shared core opens `GET /v1/threads/:thread/events?tail=0`, which reads the last turn. It reads the open approval, its id and its options. The filter and the full list both use these streams.
 3. At most 5 thread streams are open at once for each source, the stream of the open thread included. So the tail streams are the 5 threads with the newest last entry, or 4 of them while a thread is open. Another row opens its stream when it scrolls into view, and the oldest stream out of view closes. A stream closes when its thread leaves the state `waiting`. A failed thread gets no tail stream.
 4. Until a source has the tail read (protocol section 5.13, issue 07), the core reads the log of that thread with no cursor.
@@ -36,7 +36,7 @@ The owner's main job in the app is to answer what blocks an agent. The filter pu
 - The same thread shows "Retry". A click sends one `turn.retry`.
 - No row shows "Merge" or "Ask to fix #n" with a real source.
 - For each case of the owner label table and of its fallback table (thread screens spec, section 5.8), a row with that input in the fake source of the thread screens shows the output of `ownerOf` in part 3. A case that reads the last `result` (a cut turn that waits, a failed turn in the state `idle`, "Stopped") gets it, with the `run.cancel` and the last card answer of its turn, from the summary field of the gap row of spec section 5.24, which issue 05 adds to the fixture summaries. With that field absent, the row shows the fallback of a row with no stream.
-- With no thread that needs you, the filter says "Nothing needs you."
+- With no thread that needs you, the filter says "Nothing needs you. To leave this filter, press the Needs you button below."
 - `bun preflight` passes.
 
 ## Tests

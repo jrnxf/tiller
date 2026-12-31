@@ -137,24 +137,45 @@ function useOverflows(
   return overflows
 }
 
+// How much of a text finds it in another one.
+const PROBE_CHARS = 200
+
+/** The lines that came in front of a text, less the lines that left it. */
+function linesInFront(before: string, now: string): number {
+  const left = before.indexOf(now.slice(0, PROBE_CHARS))
+  if (left >= 0) return 1 - before.slice(0, left).split("\n").length
+  const came = now.indexOf(before.slice(0, PROBE_CHARS))
+  return came < 0 ? 0 : now.slice(0, came).split("\n").length - 1
+}
+
 /**
  * Keeps a live output at its newest line, as a terminal does, until the
- * reader scrolls up. It follows again when the reader is back at the end.
- * The result is the scroll handler of the element.
+ * reader scrolls up. Then the lines that the reader sees stay in place, also
+ * when the output loses its start. It follows again when the reader is back
+ * at the end. The final output keeps the place of the live one. The result
+ * is the scroll handler of the element.
  */
 function useFollowEnd(
   ref: React.RefObject<HTMLElement | null>,
   text: string,
   live: boolean,
+  stands: boolean,
 ): React.UIEventHandler<HTMLElement> {
   const atEnd = React.useRef(true)
+  const last = React.useRef({ text, live })
   React.useLayoutEffect(() => {
     const element = ref.current
-    if (live && element !== null && atEnd.current) {
-      element.scrollTop = element.scrollHeight
+    const before = last.current
+    last.current = { text, live }
+    if (element === null || (!live && !before.live)) return
+    if (atEnd.current) element.scrollTop = element.scrollHeight
+    else if (before.text !== "" && !text.startsWith(before.text)) {
+      element.scrollTop +=
+        linesInFront(before.text, text) *
+        Number.parseFloat(getComputedStyle(element).lineHeight)
     }
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- new text scrolls to the end again
-  }, [ref, text, live])
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the line that says that the output stands still scrolls to the end too
+  }, [ref, text, live, stands])
   return React.useCallback((event) => {
     const element = event.currentTarget
     atEnd.current =
@@ -236,7 +257,7 @@ export function TerminalBlock({
   /** One line under the output, as "Ran for 2s". */
   foot?: string
 }) {
-  const { command, end, head, tail, cut } = view
+  const { command, end, head, tail, cut, stands = false } = view
   const [open, setOpen] = React.useState(false)
   const [wrap, setWrap] = React.useState(false)
   const title = React.useRef<HTMLDivElement>(null)
@@ -244,7 +265,7 @@ export function TerminalBlock({
   const overflows = useOverflows(title, firstLine)
   const live = end.kind === "running"
   const content = React.useRef<HTMLPreElement>(null)
-  const onScroll = useFollowEnd(content, head, live)
+  const onScroll = useFollowEnd(content, head, live, stands)
   // An open command has no cut text, so it keeps its arrow.
   const folds = open || overflows || command.includes("\n")
   return (
@@ -310,6 +331,11 @@ export function TerminalBlock({
           </CodeBlockLine>
         ) : (
           <CodeBlockLine>{head}</CodeBlockLine>
+        )}
+        {stands && (
+          <CutLine className="mt-1.5">
+            The rest shows when the command ends.
+          </CutLine>
         )}
         {cut?.at === "end" && (
           <CutLine className="mt-1.5">

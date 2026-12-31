@@ -187,8 +187,16 @@ function readRunner(path: string): Promise<unknown> {
   })
 }
 
-/** The folder of a thread of the runner of this Mac, or a refusal code. */
-async function folderOf(thread: string): Promise<string | Refusal> {
+/**
+ * The folder of a thread of the runner of this Mac, or a refusal code. With
+ * `project`, a thread in a worktree gives the main checkout of its
+ * repository. The runner writes the path of the worktree and refuses it from
+ * a client. An app names the folder of a thread itself when it starts one.
+ */
+async function folderOf(
+  thread: string,
+  of: "thread" | "project" = "thread",
+): Promise<string | Refusal> {
   let body: unknown
   try {
     body = await readRunner("/v1/threads")
@@ -199,9 +207,15 @@ async function folderOf(thread: string): Promise<string | Refusal> {
   if (!Array.isArray(threads)) return refuse("runner_unreachable")
   const summary = (threads as unknown[]).find(
     (one) => (one as { id?: unknown } | null)?.id === thread,
-  ) as { place?: { folder?: unknown } } | undefined
+  ) as
+    | { place?: { folder?: unknown; worktree?: { main?: unknown } } }
+    | undefined
   if (summary === undefined) return refuse("thread_not_here")
-  const folder = summary.place?.folder
+  const { place } = summary
+  const folder =
+    of === "project" && place?.worktree !== undefined
+      ? place.worktree.main
+      : place?.folder
   if (typeof folder !== "string" || !isAbsolute(folder)) {
     return refuse("no_folder")
   }
@@ -247,6 +261,17 @@ async function topOf(folder: string): Promise<{ git: string; top: string }> {
     }
     if (dirname(dir) === dir) return { git: folder, top: folder }
   }
+}
+
+/** The real path of a folder, or a refusal when no folder is there. */
+async function realFolderOf(folder: string): Promise<string | Refusal> {
+  try {
+    const real = await realpath(folder)
+    if ((await stat(real)).isDirectory()) return real
+  } catch {
+    // Gone, or not readable: the same refusal.
+  }
+  return refuse("folder_gone")
 }
 
 /** The most bytes git reads of a `.git` file (`read_gitfile_gently`). */
@@ -450,13 +475,8 @@ export async function openInEditor(raw: unknown): Promise<OpenInEditorResult> {
   }
   const folder = await folderOf(request.thread)
   if (typeof folder !== "string") return folder
-  let realFolder: string
-  try {
-    realFolder = await realpath(folder)
-    if (!(await stat(realFolder)).isDirectory()) return refuse("folder_gone")
-  } catch {
-    return refuse("folder_gone")
-  }
+  const realFolder = await realFolderOf(folder)
+  if (typeof realFolder !== "string") return realFolder
   const { git, top } = await topOf(realFolder)
   let target = realFolder
   if (request.path !== undefined) {
@@ -547,11 +567,32 @@ export async function showThreadHome(
   return { ok: true }
 }
 
+/**
+ * Shows the folder of the project of a thread in Finder, for "Open folder"
+ * of the project menu. The window names the thread and nothing else, so it
+ * cannot name a path, a file or an app.
+ */
+export async function showProjectFolder(
+  thread: unknown,
+): Promise<OpenInEditorResult> {
+  if (typeof thread !== "string" || !UUID.test(thread)) {
+    return refuse("request_invalid")
+  }
+  const folder = await folderOf(thread, "project")
+  if (typeof folder !== "string") return folder
+  const target = await realFolderOf(folder)
+  if (typeof target !== "string") return target
+  shell.showItemInFolder(target)
+  console.log("[editor] showed the folder of a project in Finder")
+  return { ok: true }
+}
+
 export const editorFeature: Feature = {
   name: "editor",
   handlers: {
     listEditors: () => listEditors(),
     openInEditor: (_context, request) => openInEditor(request),
     showThreadHome: (_context, thread) => showThreadHome(thread),
+    showProjectFolder: (_context, thread) => showProjectFolder(thread),
   },
 }

@@ -58,6 +58,7 @@ const MAX_BODY = 65_536
 
 const SIGN_IN =
   "Sign in to GitHub with `gh auth login` on the machine that runs the agents."
+const NO_ANSWER = "GitHub gave no answer. Try again."
 const INSTALL = refusedReason("The GitHub CLI (`gh`)")
 
 /** A sentence for the agent or the owner, as a tool result or a refusal. */
@@ -81,6 +82,7 @@ export async function checkedPulls(
   const signIn = await pulls.signIn()
   if (signIn === "missing") throw new PrRefusal(INSTALL)
   if (signIn === "signed_out") throw new PrRefusal(SIGN_IN)
+  if (signIn === "timeout") throw new PrRefusal(NO_ANSWER)
   return pulls
 }
 

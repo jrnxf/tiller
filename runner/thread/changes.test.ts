@@ -25,6 +25,7 @@ import { scheduler } from "node:timers/promises"
 
 import {
   ChangesTimeout,
+  failedRead,
   GitFailed,
   gitSaid,
   makeChangesWatch,
@@ -718,6 +719,7 @@ describe("readChanges", () => {
     const before = await readChanges(folder)
     expect(before?.branch).toEqual({
       base: "main",
+      commits: 1,
       files: [
         { path: "a.txt", added: 1, removed: 0, uncommitted: true },
         { path: "c.txt", added: 1, removed: 0, new: true },
@@ -735,6 +737,7 @@ describe("readChanges", () => {
       uncommitted: { files: [], more: 0 },
       branch: {
         base: "main",
+        commits: 2,
         files: [
           { path: "a.txt", added: 1, removed: 0 },
           { path: "c.txt", added: 1, removed: 0, new: true },
@@ -1026,7 +1029,9 @@ describe("readChanges", () => {
 
     // A remote branch counts only the commits that it lacks.
     git(folder, "update-ref", "refs/remotes/origin/feat", "HEAD~1")
-    expect((await readChanges(folder))?.ahead).toBe(1)
+    const pushed = await readChanges(folder)
+    expect(pushed?.ahead).toBe(1)
+    expect(pushed?.branch?.commits).toBe(2)
 
     for (const args of [
       ["switch", "-q", "main"],
@@ -1037,6 +1042,26 @@ describe("readChanges", () => {
       expect(changes?.head).toBeUndefined()
       expect(changes?.ahead).toBeUndefined()
     }
+  })
+
+  // The count stays in the memo of a watch: a key that misses one side
+  // keeps "1 commit ahead" after the next commit, or after a fetch.
+  test("a watch counts again when the branch or its base moves", async () => {
+    const folder = repository()
+    const worktree = join(folder, "linked")
+    git(folder, "worktree", "add", "-q", "-b", "feat", worktree)
+    const memo = newChangesMemo()
+    const read = async (place: string) => {
+      const changes = await readChanges(place, { memo })
+      return [changes?.branch?.commits, changes?.linked]
+    }
+
+    expect(await read(worktree)).toEqual([0, true])
+    git(worktree, "commit", "-q", "--allow-empty", "-m", "one")
+    expect(await read(worktree)).toEqual([1, true])
+    git(folder, "merge", "-q", "--ff-only", "feat")
+    expect(await read(worktree)).toEqual([0, true])
+    expect((await readChanges(folder))?.linked).toBeUndefined()
   })
 
   // Bug: the panel said `git switch -c <name>` during a merge or a rebase,
@@ -1062,7 +1087,51 @@ describe("readChanges", () => {
     ] as const) {
       stops(...start)
       expect(await operation()).toBe(name)
+      // Bug: the panel said "No branch checked out" during a rebase.
+      const { current, rebasing } = (await readChanges(folder)) ?? {}
+      expect({ current, rebasing }).toEqual(
+        name === "rebase"
+          ? { current: undefined, rebasing: "main" }
+          : { current: "main", rebasing: undefined },
+      )
+      if (name === "rebase") {
+        // Bug: the panel said "Rebasing" with no name for a cut file.
+        const kind = start[1] === "--apply" ? "rebase-apply" : "rebase-merge"
+        const at = join(folder, ".git", kind, "head-name")
+        const whole = readFileSync(at, "utf8")
+        writeFileSync(at, "refs/heads/")
+        const cut = await readChanges(folder)
+        expect(cut?.operation).toBe("rebase")
+        expect(cut?.rebasing).toBeUndefined()
+        writeFileSync(at, whole)
+      }
       git(folder, name, "--abort")
+      expect(await operation()).toBeUndefined()
+    }
+  })
+
+  // Bug: between two commits of one cherry-pick or revert, the panel offered
+  // Push for half the work.
+  test("a cherry-pick of two commits ends at the commit of the first one", async () => {
+    const folder = repository()
+    const commit = (text: string) => {
+      writeFileSync(join(folder, "a.txt"), `${text}\n`)
+      git(folder, "commit", "-q", "-am", text)
+    }
+    git(folder, "switch", "-q", "-c", "side")
+    for (const text of ["one", "two"]) commit(text)
+    git(folder, "switch", "-q", "main")
+    for (const text of ["three", "four", "five"]) commit(text)
+    const operation = async () => (await readChanges(folder))?.operation
+
+    for (const [name, commits] of [
+      ["cherry-pick", "main..side"],
+      ["revert", "HEAD~3..HEAD~1"],
+    ] as const) {
+      expect(() => git(folder, name, commits)).toThrow()
+      commit(`${name} resolved`)
+      expect(await operation()).toBe(name)
+      git(folder, name, "--quit")
       expect(await operation()).toBeUndefined()
     }
   })
@@ -1212,6 +1281,28 @@ test("the cause of a failed read never shows the runner's own home folder", () =
     expect(cause).not.toContain(home)
     expect(cause.startsWith("git diff failed: ")).toBe(true)
   }
+})
+
+// The bug: with the folder of the thread gone, the review said "ENOENT: no
+// such file or directory, posix_spawn '…/bin/git'", as if git were missing.
+test("a folder that is gone and a git that is gone each give their cause", async () => {
+  const start = (program: string, cwd: string): unknown => {
+    try {
+      Bun.spawn([program], { cwd })
+    } catch (error) {
+      return error
+    }
+    return null
+  }
+  const folder = repository()
+  const gone = join(folder, "gone")
+  const error = await readChanges(gone).catch((failed: unknown) => failed)
+  expect(await failedRead(gone, error)).toBe(
+    "The folder of this thread is gone.",
+  )
+  expect(await failedRead(folder, start(join(gone, "git"), folder))).toBe(
+    "The runner cannot start git, because the git program is gone.",
+  )
 })
 
 // The bug: a 40,000-character git line held the runner for 857ms on each

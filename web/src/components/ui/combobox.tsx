@@ -88,8 +88,10 @@ export function ComboboxPopup({
   side = "bottom",
   sideOffset = 4,
   align = "start",
+  anchor,
   ...props
 }: ComboboxPrimitive.Popup.Props & {
+  anchor?: ComboboxPrimitive.Positioner.Props["anchor"]
   align?: ComboboxPrimitive.Positioner.Props["align"]
   sideOffset?: ComboboxPrimitive.Positioner.Props["sideOffset"]
   side?: ComboboxPrimitive.Positioner.Props["side"]
@@ -97,6 +99,7 @@ export function ComboboxPopup({
   return (
     <ComboboxPrimitive.Portal>
       <ComboboxPrimitive.Positioner
+        anchor={anchor}
         align={align}
         className="z-50 select-none"
         data-slot="combobox-positioner"

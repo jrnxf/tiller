@@ -274,9 +274,25 @@ export const OWNER_TABLE_CASES: OwnerCaseRow[] = [
     },
   ],
   [
+    "the work is on the remote",
+    {
+      state: "idle",
+      gitWork: { state: "known", uncommitted: 0, unpushed: 0, pushed: 2 },
+    },
+    {
+      who: "none",
+      label: "Landed",
+      text: "Pushed · 2 commits",
+      actions: [],
+    },
+  ],
+  [
     "else",
-    { state: "idle" },
-    { who: "none", label: "Done", text: "Nothing left to do", actions: [] },
+    {
+      state: "idle",
+      gitWork: { state: "known", uncommitted: 2, unpushed: 0, pushed: 1 },
+    },
+    { who: "none", label: "Done", text: "Uncommitted: 2 files", actions: [] },
   ],
 ]
 
@@ -426,6 +442,6 @@ export const OWNER_FALLBACK_CASES: OwnerCaseRow[] = [
   [
     "else",
     { state: "idle", lastSeq: 9, seenSeq: 4 },
-    { who: "none", label: "Done", text: "Nothing left to do", actions: [] },
+    { who: "none", label: "Done", text: "Changes not known", actions: [] },
   ],
 ]

@@ -560,6 +560,18 @@ describe("mirror error", () => {
   })
 })
 
+test("a /clear leaves no trace in the log, so nobody sees why the agent forgot", () => {
+  const mapper = createEventMapper({ now: () => 0 })
+  const reset = {
+    type: "conversation_reset",
+    trigger: "clear",
+    new_conversation_id: "788d2054-c303-4e30-b46b-0b29619c03a1",
+    uuid: "788d2054-c303-4e30-b46b-0b29619c03a1",
+    session_id: "c30dbf73-84b4-475a-aee3-bec0fddee26a",
+  } satisfies SDKMessage
+  expect(mapper.map(reset)).toMatchObject([{ type: "context.clear" }])
+})
+
 describe("steer", () => {
   test("a steer event gets the next seq number, and the numbers go on", () => {
     const mapper = createEventMapper({ now: () => 0 })

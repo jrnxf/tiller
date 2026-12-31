@@ -11,8 +11,8 @@ import {
   type ChangesView,
   type FileDiff,
   type PlaceChanges,
+  type PlaceFileList,
 } from "@jrnxf/tiller/chat/protocol"
-import { realpath } from "node:fs/promises"
 
 import {
   attributes,
@@ -24,7 +24,9 @@ import {
   GITLINK,
   inspect,
   LIMIT,
+  LINK,
   listCandidates,
+  LITERAL,
   matchSteps,
   pause,
   stamp,
@@ -35,13 +37,13 @@ import {
   CHANGES_LIMIT_MS,
   ChangesTimeout,
   comparedCommits,
+  failedRead,
   locate,
   readChanges,
-  readFailure,
   refsOf,
-  runnerRoots,
   wirePath,
 } from "./changes"
+import { plainName, renamedFrom } from "./renames"
 
 /** The most rows and bytes of one diff. A longer one is cut. */
 export const DIFF_ROWS = 20_000
@@ -93,14 +95,6 @@ function leavePlace() {
   const next = waiting.shift()
   if (next === undefined) reading--
   else next()
-}
-
-/** A name is no pattern. An inherited setting of another kind fails git. */
-const LITERAL = {
-  GIT_LITERAL_PATHSPECS: "1",
-  GIT_GLOB_PATHSPECS: "0",
-  GIT_NOGLOB_PATHSPECS: "0",
-  GIT_ICASE_PATHSPECS: "0",
 }
 
 export type FileDiffResult =
@@ -321,14 +315,6 @@ function keyOf(...parts: (string | Buffer | undefined)[]): string {
   return hash.digest("hex").slice(0, 16)
 }
 
-/**
- * A name that git takes as an argument on each system: macOS can change the
- * form of another character, and a quoted name is not the name.
- */
-function plainName(path: string): boolean {
-  return /^[ !#-~][ -~]*$/.test(path)
-}
-
 /** The text that git shows for a submodule. */
 function submodule(id: string | undefined): Buffer | undefined {
   return id === undefined ? undefined : Buffer.from(`Subproject commit ${id}\n`)
@@ -338,6 +324,7 @@ async function readDiff(
   folder: string,
   view: ChangesView,
   path: string,
+  { files: rows, more }: PlaceFileList,
   signal: AbortSignal,
 ): Promise<FileDiff | null> {
   const place = await locate(folder, signal)
@@ -355,7 +342,7 @@ async function readDiff(
     git,
     { rows: new Map() },
     signal,
-    plainName(path) ? path : undefined,
+    plainName(path) ? [path] : [],
   )
   const file = files.find((each) => wirePath(each.path).path === path)
   if (file === undefined) return null
@@ -369,6 +356,41 @@ async function readDiff(
     state: "binary" | "too_large" | "unreadable",
     ...content: (string | Buffer | undefined)[]
   ): FileDiff => ({ ...said, state, key: keyOf(state, old?.id, ...content) })
+
+  /** The diff against the deleted file that this new one came from. */
+  const movedDiff = async (
+    after: Buffer,
+    mode: string,
+  ): Promise<FileDiff | null> => {
+    const shown = { top, gitDir, view, rows, more, from, mergeBase, git }
+    const renamed = await renamedFrom(shown, path, signal)
+    if (renamed === null) return null
+    const { id, mode: was } = renamed.blob
+    const before = (await blobs(git, new Set([id]))).get(id)
+    if (before === undefined) return null
+    const same = before.equals(after)
+    const key = (...content: (string | Buffer)[]) =>
+      keyOf("renamed", renamed.path, was, mode, ...content)
+    // A file with a `-diff` attribute can pair by its lines.
+    if (!same && binaryDiff(before, after, attr, settings))
+      return {
+        ...said,
+        from: renamed.path,
+        state: "binary",
+        key: key(id, after),
+      }
+    const hunks = await hunksOf(before, after, signal)
+    // Past a limit, the new file alone can still show its start.
+    if (hunks === null) return null
+    return {
+      ...said,
+      from: renamed.path,
+      state: "text",
+      diff: hunks.bytes.toString("utf8"),
+      key: key(hunks.bytes, ...(hunks.cut || same ? [id, after] : [])),
+      cut: hunks.cut,
+    }
+  }
 
   const ids = new Set<string>()
   for (const blob of [
@@ -411,6 +433,10 @@ async function readDiff(
     const listed = file.other || (view === "branch" && file.committed)
     if (!listed && old?.mode === work?.mode && before.equals(after)) return null
     const link = old?.mode === GITLINK || work?.mode === GITLINK
+    if (!old && work && work.mode !== LINK && !link && after.length > 0) {
+      const moved = await movedDiff(after, work.mode)
+      if (moved !== null) return moved
+    }
     if (!link && binaryDiff(before, after, attr, settings))
       return noText("binary", after)
     const hunks = await hunksOf(before, after, signal)
@@ -456,21 +482,18 @@ export async function readFileDiff(
     const signal =
       dropped === undefined ? limit : AbortSignal.any([limit, dropped])
     const changes = list ?? (await readChanges(folder, { signal }))
-    if (!changes?.[view]?.files.some((file) => file.path === path))
+    const listed = changes?.[view]
+    if (!listed?.files.some((file) => file.path === path))
       return { kind: "gone" }
-    const diff = await readDiff(folder, view, path, signal)
+    const diff = await readDiff(folder, view, path, listed, signal)
     return diff === null ? { kind: "gone" } : { kind: "diff", diff }
   } catch (error) {
     const ended =
       error instanceof DOMException &&
       (error.name === "TimeoutError" || error.name === "AbortError")
-    const real = await realpath(folder).catch(() => folder)
     return {
       kind: "failed",
-      reason: readFailure(
-        ended ? new ChangesTimeout() : error,
-        runnerRoots([folder, real]),
-      ),
+      reason: await failedRead(folder, ended ? new ChangesTimeout() : error),
     }
   } finally {
     if (placed) leavePlace()

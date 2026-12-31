@@ -6,7 +6,7 @@
 // the first turn, so the driver makes nothing (spec rule 4). A step that fails
 // then ends that turn, and `turn.retry` makes it again.
 import { REFUSAL, type Refusal } from "@jrnxf/tiller/chat/protocol"
-import { existsSync, mkdirSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync } from "node:fs"
 import { basename, dirname, join, relative } from "node:path"
 
 import { fetchOrigin } from "../github/fetch"
@@ -83,7 +83,7 @@ function failed(message: string): { refusal: Refusal } {
 }
 
 /** The commit that a name of `folder` names, or null. */
-function commitOf(folder: string, name: string): Promise<string | null> {
+export function commitOf(folder: string, name: string): Promise<string | null> {
   return read(folder, [
     "rev-parse",
     "--verify",
@@ -98,7 +98,7 @@ function commitOf(folder: string, name: string): Promise<string | null> {
  * fetch saw it, else `main` or `master` when one exists, else the branch of
  * the main checkout. Null on a detached head with none of those.
  */
-async function defaultBranch(main: string): Promise<string | null> {
+export async function defaultBranch(main: string): Promise<string | null> {
   const head = await read(main, [
     "symbolic-ref",
     "--quiet",
@@ -302,24 +302,49 @@ async function baseOf(
       : { commit }
   }
   const commit = base.startsWith("-") ? null : await commitOf(folder, base)
+  // The new thread page sends the full name of a ref.
+  const name = base.replace(/^refs\/(?:heads|remotes)\//, "")
   return commit === null
-    ? failed(`${base} is not a commit of this repository.`)
+    ? failed(`${name} is not a branch or a commit of this repository.`)
     : { commit }
 }
 
 /**
+ * True when `folder` is the top of a checkout of the repository of `main`.
+ * A plain folder can lie in another repository, which then answers for it, so
+ * the top counts too.
+ */
+async function isWorktreeOf(main: string, folder: string): Promise<boolean> {
+  const common = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
+  const [own, found] = await Promise.all([
+    read(main, common),
+    read(folder, [...common, "--show-toplevel"]),
+  ])
+  const [shared, top] = found?.split("\n") ?? []
+  if (own === null || shared === undefined || top === undefined) return false
+  const repository = realFolder(own)
+  return (
+    repository !== null &&
+    realFolder(shared) === repository &&
+    realFolder(top) === realFolder(folder)
+  )
+}
+
+/**
  * Makes the worktree of a row from its main checkout, when its folder does
- * not exist yet (spec 5.12, step 4). A branch that exists is checked out as
+ * not exist yet or is empty (spec 5.12, step 4). A folder with something else
+ * in it is a failure: a turn there would run outside the worktree. A branch that exists is checked out as
  * it is. A new branch starts from the base, with no upstream: its commits
  * are not ahead of the default branch until a push sets one. git makes the
  * worktree with the lock of the thread, so it never stands with none. Null
- * when the worktree is there, else the last line of git.
+ * when the worktree is there, else the reason.
  */
 export async function makeWorktree(
   row: Pick<StoredWorktree, "thread" | "main" | "folder" | "branch" | "base">,
   place: string,
 ): Promise<string | null> {
-  if (realFolder(row.folder) === null) {
+  const real = realFolder(row.folder)
+  if (real === null || readdirSync(real).length === 0) {
     mkdirSync(dirname(row.folder), { recursive: true, mode: 0o700 })
     const existing = await existingBranch(row.main, row.branch)
     const add = [
@@ -338,6 +363,8 @@ export async function makeWorktree(
           : [...add, "--track", "-b", row.branch, row.folder, existing.ref]
     const done = await run(row.main, args)
     if (done.code !== 0) return lastLine(done)
+  } else if (!(await isWorktreeOf(row.main, real))) {
+    return `The folder ${row.folder} exists, and it is not a worktree of this repository. Move it away, then try again.`
   } else {
     // The folder of a make that a crash cut, or of an archive that failed
     // half way: it can stand with no lock. A failure stops no thread.

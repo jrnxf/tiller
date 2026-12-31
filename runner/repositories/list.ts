@@ -141,7 +141,7 @@ export class CommandBlocked extends Error {
  * checkout itself shows the same script that a new worktree runs. The
  * folder itself when none is found.
  */
-function checkoutOf(folder: string): string {
+export function checkoutOf(folder: string): string {
   for (let dir = folder; ; dir = dirname(dir)) {
     if (existsSync(join(dir, ".git"))) return dir
     if (dirname(dir) === dir) return folder
@@ -171,7 +171,7 @@ async function repositoryOf(folder: string): Promise<string | null> {
 }
 
 /** The models that the settings of a folder name, by agent. */
-function defaultsView(folder: string): Repository["defaults"] {
+export function defaultsView(folder: string): Repository["defaults"] {
   try {
     const claude = claudeDefault(folder)
     return claude === null ? {} : { claude }

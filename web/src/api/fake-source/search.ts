@@ -1,14 +1,15 @@
 // The search of log text of the fake runner (thread protocol 5.22): `GET
 // /v1/search`, with the text rule and the snippet of the protocol. A plain
-// search with no case stands in for the trigram index. The threads keep
-// the list order, and the best entry of a thread is its latest match.
+// search with no case stands in for the trigram index. The hit of a thread
+// is its latest match, and the threads keep the list order.
+import { matchThreads } from "@jrnxf/tiller/chat/client"
 import {
-  matchesArchived,
   readSearchQuery,
   SEARCH_THREADS_MAX,
+  searchTerms,
   searchText,
   snippetOf,
-  titleText,
+  type SearchAnswer,
   type SearchHit,
 } from "@jrnxf/tiller/chat/protocol"
 
@@ -18,43 +19,38 @@ export const searchModule: FakeModule = {
   name: "search",
   handle(request, url, store) {
     if (url.pathname !== "/v1/search" || request.method !== "GET") return null
-    const query = readSearchQuery(url.searchParams)
-    if (query === null) {
+    const q = readSearchQuery(url.searchParams)
+    if (q === null) {
       return problem(
         400,
         "query_invalid",
-        "q must have 3 to 200 characters and no control character, and archived must be exclude or only.",
+        "q must have 1 to 200 characters and no control character.",
       )
     }
-    const words = query.q.toLowerCase()
+    const { long, short } = searchTerms(q.toLowerCase())
+    const summaries = store.summaries()
     const hits: SearchHit[] = []
-    for (const summary of store.summaries()) {
-      if (!matchesArchived(summary, query.archived)) continue
+    for (const summary of long.length === 0 ? [] : summaries) {
       const entries = store.thread(summary.id)?.entries ?? []
-      // The title row is the last title that the log set.
-      const title = entries.findLast((entry) => {
-        return titleText(entry.event) !== undefined
-      })
       const found = entries.findLast((entry) => {
-        const text =
-          entry === title
-            ? titleText(entry.event)
-            : (searchText(entry.event) ?? undefined)
-        return text?.toLowerCase().includes(words) === true
+        const text = searchText(entry.event)?.toLowerCase()
+        return [...long, ...short].every((word) => text?.includes(word))
       })
       if (found === undefined) continue
-      const text =
-        (found === title ? titleText(found.event) : searchText(found.event)) ??
-        ""
       hits.push({
         thread: summary.id,
         seq: found.seq,
-        snippet: snippetOf(text, query.q),
+        at: found.at,
+        snippet: snippetOf(searchText(found.event) ?? "", q),
       })
     }
+    const named = new Set(hits.map((hit) => hit.thread))
+    const gone = summaries.filter((summary) => summary.archived)
+    const byTitle = new Set(matchThreads(gone, q).map((summary) => summary.id))
     return Response.json({
       hits: hits.slice(0, SEARCH_THREADS_MAX),
       more: hits.length > SEARCH_THREADS_MAX,
-    })
+      archived: gone.filter(({ id }) => named.has(id) || byTitle.has(id)),
+    } satisfies SearchAnswer)
   },
 }

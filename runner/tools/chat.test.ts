@@ -2,6 +2,7 @@ import {
   REFUSAL,
   type ChatShowEvent,
   type Command,
+  type ShownImageRef,
 } from "@jrnxf/tiller/chat/protocol"
 // chat.show on a real runner core and a real tool server, with the fake
 // driver (runner spec 5.10, issue 11). Each test speaks HTTP to the `chat`
@@ -28,6 +29,7 @@ import { dirname, join, sep } from "node:path"
 import { FILES_FOLDER, THREADS_FOLDER } from "../attachments/copies"
 import * as limits from "../attachments/limits"
 import { MIB } from "../attachments/limits"
+import { animationOf, pngOf } from "../attachments/png.fixtures"
 import { ATTACHMENTS_FOLDER } from "../attachments/store"
 import { startRunner, type Runner } from "../core/core"
 import { makeFakeDriver, stoppedResult, type FakeDriver } from "../drivers/fake"
@@ -35,14 +37,7 @@ import { makeTokenRegistry } from "../mcp/registry"
 import { startToolServer, type ToolServer } from "../mcp/server"
 import { FolderTooWide } from "../repositories/list"
 import { markableHomeDir, markableTempdir } from "../repositories/markable-temp"
-import {
-  isGuarded,
-  NO_FOLDER,
-  NO_GUARD,
-  NO_TEMP,
-  NOT_A_FILE,
-  OUTSIDE,
-} from "./chat"
+import { isGuarded, NO_GUARD, NO_TEMP, NOT_A_FILE, OUTSIDE } from "./chat"
 import { threadTools, toolInstructions } from "./index"
 
 import type { ProcessTable } from "../thread/process"
@@ -175,7 +170,7 @@ async function noShowIn(
   s: Setup,
   folder: string,
   path: string,
-  error = NO_FOLDER,
+  error = OUTSIDE,
 ) {
   if (!(await trust(s, folder))) {
     const receipt = await s.runner.command(
@@ -188,7 +183,7 @@ async function noShowIn(
     return
   }
   const thread = await threadIn(s, folder)
-  expect(await show(s, thread, { path })).toEqual({ error, value: null })
+  expect((await show(s, thread, { path })).error).toContain(error)
 }
 
 function post(s: Setup, thread: string, body: unknown) {
@@ -201,6 +196,12 @@ function post(s: Setup, thread: string, body: unknown) {
     },
     body: JSON.stringify(body),
   })
+}
+
+/** The names of the files in the attachment store. */
+function stored(s: Setup): string[] {
+  const store = join(s.data, ATTACHMENTS_FOLDER)
+  return existsSync(store) ? readdirSync(store) : []
 }
 
 /** Calls `show` as `thread`. Gives the text of the answer and its kind. */
@@ -236,7 +237,7 @@ function shown(s: Setup, thread: string): ChatShowEvent[] {
   )
 }
 
-function hashOf(text: string): string {
+function hashOf(text: string | Uint8Array): string {
   return new Bun.CryptoHasher("sha256").update(text).digest("hex")
 }
 
@@ -244,46 +245,47 @@ test("the agent shows a file from outside its folder through a link", async () =
   const s = setup()
   const place = tempFolder("chat-show-place-")
   const away = tempFolder("chat-show-away-")
-  const page = "<!doctype html><title>Notes</title><p>The plan.</p>"
-  writeFileSync(join(place, "notes.html"), page)
+  const image = pngOf(40, 30)
+  writeFileSync(join(place, "plan.png"), image)
   const secret = "the private key"
   writeFileSync(join(away, "id_ed25519"), secret)
   symlinkSync(join(away, "id_ed25519"), join(place, "key"))
   symlinkSync(away, join(place, "keys"))
+  symlinkSync("/dev/zero", join(place, "zero"))
   const thread = await threadIn(s, place)
 
   const toolUseId = "toolu_show_1"
   expect(
-    await show(
-      s,
-      thread,
-      { path: "notes.html", caption: "The plan" },
-      toolUseId,
-    ),
-  ).toEqual({ error: null, value: "Shown to the owner: notes.html" })
+    await show(s, thread, { path: "plan.png", caption: "The plan" }, toolUseId),
+  ).toEqual({ error: null, value: "Shown to the owner: plan.png" })
   const [event, ...more] = shown(s, thread)
   expect(more).toEqual([])
+  const file: ShownImageRef = {
+    id: hashOf(image),
+    name: "plan.png",
+    kind: "image",
+    bytes: image.length,
+    width: 40,
+    height: 30,
+  }
   expect(event).toEqual({
     type: "chat.show",
     toolUseId,
-    file: {
-      id: hashOf(page),
-      name: "notes.html",
-      kind: "file",
-      bytes: page.length,
-    },
+    file,
     caption: "The plan",
   })
   // `GET /v1/attachments/:id` reads this.
-  const opened = await s.runner.attachments.open(hashOf(page))
-  expect(await opened?.file.text()).toBe(page)
+  const opened = await s.runner.attachments.open(hashOf(image))
+  expect(await opened?.file.bytes()).toEqual(new Uint8Array(image))
   // A show makes no folder of copies.
   expect(existsSync(join(s.data, THREADS_FOLDER, thread))).toBe(false)
 
-  // A link to a file, a link to a folder, `../` and an absolute path.
+  // A link to a file, a link to a folder, a link to a device that never
+  // ends, `../` and an absolute path.
   for (const path of [
     "key",
     "keys/id_ed25519",
+    "zero",
     `../${away.split("/").at(-1) ?? ""}/id_ed25519`,
     join(away, "id_ed25519"),
   ]) {
@@ -305,7 +307,7 @@ test("the agent shows a file from outside its folder through a link", async () =
     jsonrpc: "2.0",
     id: 1,
     method: "tools/call",
-    params: { name: "show", arguments: { path: "notes.html" } },
+    params: { name: "show", arguments: { path: "plan.png" } },
   })
   expect(after.status).toBe(401)
   expect(shown(s, thread)).toHaveLength(1)
@@ -318,7 +320,7 @@ test("a file that the agent shows shows every character of its name", async () =
   const s = setup()
   const place = tempFolder("chat-show-place-")
   const name = "no\u200Btes\u{E0041}\u202Etxt\\x.x\u0334\u0334\u0334\u0334xe"
-  writeFileSync(join(place, name), "The notes.")
+  writeFileSync(join(place, name), pngOf(4, 4))
   const thread = await threadIn(s, place)
 
   const plain = "no_tes__txt_x.x\u0334\u0334\u0334_xe"
@@ -418,11 +420,11 @@ test("a link in place of the files folder does not widen the roots", async () =>
   const thread = await threadIn(s, place)
   const files = join(s.data, THREADS_FOLDER, thread, FILES_FOLDER)
   mkdirSync(files, { recursive: true })
-  writeFileSync(join(files, "copy.txt"), "a copy")
+  writeFileSync(join(files, "copy.png"), pngOf(4, 4))
 
-  expect(await show(s, thread, { path: join(files, "copy.txt") })).toEqual({
+  expect(await show(s, thread, { path: join(files, "copy.png") })).toEqual({
     error: null,
-    value: "Shown to the owner: copy.txt",
+    value: "Shown to the owner: copy.png",
   })
 
   rmSync(files, { recursive: true })
@@ -451,10 +453,10 @@ test("parallel shows store more than the total of a thread", async () => {
     const size = 350 * KIB
     expect(3 * size).toBeGreaterThan(MIB)
     for (const n of [1, 2, 3]) {
-      writeFileSync(join(place, `part-${n}.bin`), Buffer.alloc(size, n))
+      writeFileSync(join(place, `part-${n}.png`), pngOf(n, 1, size))
     }
     // After the two, 300 KiB more fits in the total.
-    writeFileSync(join(place, "part-4.bin"), Buffer.alloc(300 * KIB, 4))
+    writeFileSync(join(place, "part-4.png"), pngOf(4, 1, 300 * KIB))
     const thread = await threadIn(s, place)
     const record = s.runner.shows.record
     let reached = 0
@@ -468,18 +470,18 @@ test("parallel shows store more than the total of a thread", async () => {
       return record(...args)
     }
 
-    const first = show(s, thread, { path: "part-1.bin" })
+    const first = show(s, thread, { path: "part-1.png" })
     await waitFor(() => reached === 1, "the first show records")
-    const second = show(s, thread, { path: "part-2.bin" })
+    const second = show(s, thread, { path: "part-2.png" })
     await waitFor(() => reached === 2, "the second show records")
-    expect((await show(s, thread, { path: "part-3.bin" })).error).toContain(
+    expect((await show(s, thread, { path: "part-3.png" })).error).toContain(
       "1 MiB in all",
     )
     open()
     expect((await first).error).toBeNull()
     expect((await second).error).toBeNull()
     // Each show gave its bytes back when it ended.
-    expect((await show(s, thread, { path: "part-4.bin" })).error).toBeNull()
+    expect((await show(s, thread, { path: "part-4.png" })).error).toBeNull()
     const total = shown(s, thread).reduce((sum, e) => sum + e.file.bytes, 0)
     expect(total).toBe(2 * size + 300 * KIB)
   } finally {
@@ -492,29 +494,28 @@ test("parallel shows store more than the total of a thread", async () => {
 test("a refused show keeps no file in the store", async () => {
   const s = setup()
   const place = tempFolder("chat-show-place-")
-  writeFileSync(join(place, "log.txt"), "the first line")
-  writeFileSync(join(place, "page.html"), "<p>The page.</p>")
+  writeFileSync(join(place, "log.png"), pngOf(4, 4))
+  writeFileSync(join(place, "chart.png"), pngOf(5, 5))
   const thread = await threadIn(s, place)
-  const store = join(s.data, ATTACHMENTS_FOLDER)
-  const stored = () => (existsSync(store) ? readdirSync(store) : [])
-  const { put, record } = s.runner.shows
+  const { log } = s.runner
+  const { record } = s.runner.shows
 
   // The file grows between the check of its size and its read.
-  s.runner.shows.put = (body, name) => {
-    appendFileSync(join(place, "log.txt"), ", and a second one")
-    return put(body, name)
+  s.runner.log = (id) => {
+    appendFileSync(join(place, "log.png"), "more")
+    return log(id)
   }
-  expect((await show(s, thread, { path: "log.txt" })).error).toBe(
-    "log.txt was not shown: it grew while the runner read it.",
+  expect((await show(s, thread, { path: "log.png" })).error).toBe(
+    "log.png was not shown: it grew while the runner read it.",
   )
-  expect(stored()).toEqual([])
+  s.runner.log = log
+  expect(stored(s)).toEqual([])
 
-  s.runner.shows.put = put
   s.runner.shows.record = async () => false
-  expect((await show(s, thread, { path: "page.html" })).error).toBe(
+  expect((await show(s, thread, { path: "chart.png" })).error).toBe(
     "The calling turn ended.",
   )
-  expect(stored()).toEqual([])
+  expect(stored(s)).toEqual([])
   s.runner.shows.record = record
   expect(shown(s, thread)).toEqual([])
 })
@@ -545,7 +546,7 @@ test("a place that holds the home, temp or data folder shows a file of the owner
   writeFileSync(join(user, "T", "draft"), "a temp file of another app")
   writeFileSync(join(above, "beside"), "a file beside the data folder")
   const place = folder("place-")
-  writeFileSync(join(place, "notes.txt"), "the notes")
+  writeFileSync(join(place, "notes.png"), pngOf(4, 4))
 
   const realOs = { ...os }
   const realChild = { ...childProcess }
@@ -570,29 +571,31 @@ test("a place that holds the home, temp or data folder shows a file of the owner
     },
   }))
   try {
-    const refused = (folder: string, path: string, error = NO_FOLDER) =>
+    const refused = (folder: string, path: string, error = OUTSIDE) =>
       noShowIn(s, folder, path, error)
     await refused(parent, "hosts")
     await refused(vars, "secret")
-    await refused(join(user, "T"), "draft")
+    // The temp folder shows an image, whatever the folder of the thread is.
+    const noImage = "its content is not a PNG"
+    await refused(join(user, "T"), "draft", noImage)
     await refused(above, "beside")
     // No mark covers a folder in the temp folder (runner spec 5.11).
     expect(await trust(s, join(user, "T", "app"))).toBe(false)
-    await refused(user, "T/draft")
+    await refused(user, "T/draft", noImage)
     if (process.platform === "darwin") {
       const thread = await threadIn(s, place)
-      expect(await show(s, thread, { path: "notes.txt" })).toEqual({
+      expect(await show(s, thread, { path: "notes.png" })).toEqual({
         error: null,
-        value: "Shown to the owner: notes.txt",
+        value: "Shown to the owner: notes.png",
       })
       // With no temp folder of the user, no file is shown.
       owner.getconf = false
-      await refused(place, "notes.txt", NO_TEMP)
+      await refused(place, "notes.png", NO_TEMP)
       owner.getconf = true
     }
     // A home folder with no real path: no file is shown.
     owner.home = join(parent, "gone")
-    await refused(place, "notes.txt", NO_GUARD)
+    await refused(place, "notes.png", NO_GUARD)
   } finally {
     mock.module("node:child_process", () => realChild)
     mock.module("node:os", () => realOs)
@@ -637,7 +640,8 @@ test.if(process.platform === "darwin")(
         "/System/Volumes/Data",
       ]
       for (const folder of folders) {
-        await noShowIn(s, folder, "any")
+        // A folder of the thread would answer NOT_A_FILE.
+        await noShowIn(s, folder, ".")
       }
       // No mark covers a folder in the temp folders of the users (runner spec 5.11).
       const app = mkdtempSync(join(temp, "chat-show-app-"))
@@ -649,18 +653,104 @@ test.if(process.platform === "darwin")(
   },
 )
 
+// Bug: the agent names a wrong file, such as its key or the source of a
+// page, and the runner keeps a copy that each paired device can read. Or an
+// image of few bytes takes all the memory of the page.
+test("a file that is no whole image of a fair size reaches the reply", async () => {
+  const s = setup()
+  const place = tempFolder("chat-show-place-")
+  const png = pngOf(40, 30)
+  // One wrong byte in the pixels: a browser shows a blank or a wrong image.
+  const damaged = png.with(41, 0)
+  const files: [name: string, bytes: string | Uint8Array, why: string][] = [
+    ["key.png", "the private key", "its content is not a PNG"],
+    ["chart.svg", "<svg><script>alert(1)</script></svg>", "save a PNG of it"],
+    ["page.html", "<!doctype html><p>The page.</p>", "save a PNG of it"],
+    [
+      "header.png",
+      Buffer.concat([png.subarray(0, 33), Buffer.from("the private key")]),
+      "not a whole one",
+    ],
+    ["cut.png", png.subarray(0, -4), "not a whole one"],
+    ["damaged.png", damaged, "not a whole one"],
+    ["bomb.png", pngOf(30_000, 30_000), "at most 50 million"],
+    ["film.gif", animationOf("gif", 3_001), "more than 3000 frames"],
+    ["large.png", pngOf(40, 30, 10 * MIB + 1), "at most 10 MiB"],
+  ]
+  for (const [name, bytes] of files) writeFileSync(join(place, name), bytes)
+  const thread = await threadIn(s, place)
+
+  for (const [name, , why] of files) {
+    expect((await show(s, thread, { path: name })).error).toContain(why)
+  }
+  expect(shown(s, thread)).toEqual([])
+  expect(stored(s)).toEqual([])
+})
+
+// Bug: an agent that loops puts hundreds of images in one reply.
+test("a turn shows more images than its limit", async () => {
+  const s = setup()
+  const place = tempFolder("chat-show-place-")
+  writeFileSync(join(place, "chart.png"), pngOf(4, 4))
+  const thread = await threadIn(s, place)
+  const limit = limits.attachmentLimits.turnShows
+  // At the same time, so the calls that run count too.
+  const answers = await Promise.all(
+    Array.from({ length: limit + 3 }, () =>
+      show(s, thread, { path: "chart.png" }),
+    ),
+  )
+  const refused = answers.filter(({ error }) => error !== null)
+  expect(refused).toHaveLength(3)
+  expect(refused[0]?.error).toContain("one turn shows at most")
+  expect(shown(s, thread)).toHaveLength(limit)
+})
+
+// Bug: agents save a screenshot in the temp folder, and the runner refused
+// it there. But the temp folder is no way around the other checks: the data
+// folder of the runner in it, a link out of it, and a file of another user.
+test("a screenshot in the temp folder does not show, or opens more than itself", async () => {
+  const temp = mkdtempSync(join(os.tmpdir(), "chat-show-"))
+  cleanups.push(() => rmSync(temp, { recursive: true, force: true }))
+  const s = setup(join(temp, "data"))
+  const place = tempFolder("chat-show-place-")
+  const away = tempFolder("chat-show-away-")
+  for (const folder of [temp, away, join(temp, "data")]) {
+    writeFileSync(join(folder, "shot.png"), pngOf(4, 4))
+  }
+  symlinkSync(join(away, "shot.png"), join(temp, "link.png"))
+  const thread = await threadIn(s, place)
+
+  const path = join(temp, "shot.png")
+  expect((await show(s, thread, { path })).error).toBeNull()
+  for (const closed of [
+    join(temp, "link.png"),
+    join(temp, "data", "shot.png"),
+  ]) {
+    expect((await show(s, thread, { path: closed })).error).toBe(OUTSIDE)
+  }
+  const uid = process.getuid?.() ?? 0
+  const spy = spyOn(process as { getuid(): number }, "getuid")
+  spy.mockReturnValue(uid + 1)
+  try {
+    expect((await show(s, thread, { path })).error).toContain("another user")
+  } finally {
+    spy.mockRestore()
+  }
+  expect(shown(s, thread)).toHaveLength(1)
+})
+
 test("a shown file is removed by the sweep while the thread still names it", async () => {
   const s = setup()
   const place = tempFolder("chat-show-place-")
-  writeFileSync(join(place, "chart.svg"), "<svg/>")
+  writeFileSync(join(place, "chart.png"), pngOf(4, 4))
   const thread = await threadIn(s, place)
-  expect((await show(s, thread, { path: "chart.svg" })).error).toBeNull()
-  const id = hashOf("<svg/>")
-  const stored = () => existsSync(join(s.data, ATTACHMENTS_FOLDER, id))
+  expect((await show(s, thread, { path: "chart.png" })).error).toBeNull()
+  const id = hashOf(pngOf(4, 4))
 
   s.clock.t += 25 * HOUR
   await s.runner.attachments.sweep(s.clock.t)
-  expect(stored()).toBe(true)
+  expect(stored(s)).toContain(id)
 
   // A delete of the thread lets the file go.
   expect(
@@ -671,7 +761,7 @@ test("a shown file is removed by the sweep while the thread still names it", asy
     }),
   ).toMatchObject({ state: "accepted" })
   await s.runner.attachments.sweep(s.clock.t)
-  expect(stored()).toBe(false)
+  expect(stored(s)).not.toContain(id)
 })
 
 // Bug: a place at a folder that holds the home, temp or data folder showed

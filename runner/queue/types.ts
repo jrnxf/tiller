@@ -335,6 +335,12 @@ export type DriverSink = {
    */
   modelChanged(model: string): void
   /**
+   * The agent gave its session a title of its own (`session_info_update` of
+   * ACP). The thread host decides if the thread takes it: a name wins over
+   * it. Not optional, as `mode`.
+   */
+  titled(title: string): void
+  /**
    * The commands and skills that the agent takes as `/name` now, for the
    * slash menu. Each list replaces the one before. Not in the store. A
    * driver whose agent lists none never calls it. Not optional, as `mode`.
@@ -370,7 +376,12 @@ export type TasksEnded = {
 export type DriverData = { [key: string]: unknown }
 
 /** A value of an option of a driver, with the name that the owner reads. */
-export type DriverChoice = { value: string; label: string }
+export type DriverChoice = {
+  value: string
+  label: string
+  /** What the choice does, in one short sentence, as a mode has. */
+  line?: string
+}
 
 /** The permission modes of a provider, and the one it starts in. */
 export type DriverModes = {

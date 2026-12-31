@@ -3,6 +3,8 @@
 // Nothing on the screen looks as if the change is done already: the machine
 // can still start a run before it gets a pause.
 import {
+  lossOf,
+  refusalText,
   type OutboxAnswer,
   type OutboxRow,
   type QueuedChange,
@@ -87,7 +89,8 @@ const UNTIL_THEN: Record<string, string> = {
 /** "Edit did not work.", with the reason. */
 export function refusedChangeWords({ row, change }: WaitingChange): string {
   const what = WHAT[change.does]
-  const why = row.reason?.message ?? "The machine refused it."
+  const why =
+    refusalText(row.reason?.message ?? null, row) ?? "The machine refused it."
   return what === undefined ? why : `${what} did not work. ${why}`
 }
 
@@ -96,13 +99,13 @@ function lineOf(one: WaitingChange, name: string): string {
   if (row.state === "refused") return refusedChangeWords(one)
   const what = WHAT[change.does]
   if (row.starts > 0) {
-    const sent = `sent to ${name}, no answer yet.`
+    const sent = `sent to ${name}, no answer yet${lossOf(row)}.`
     return what === undefined
       ? `${sent[0]?.toUpperCase() ?? ""}${sent.slice(1)}`
       : `${what} ${sent}`
   }
-  if (what === undefined) return `Waiting for ${name}.`
-  return `${what} waits for ${name}.${UNTIL_THEN[change.does] ?? ""}`
+  if (what === undefined) return `Waiting for ${name}${lossOf(row)}.`
+  return `${what} waits for ${name}${lossOf(row)}.${UNTIL_THEN[change.does] ?? ""}`
 }
 
 /** One change that waits, with "Take back". A refused one says why. */
@@ -137,7 +140,7 @@ function ChangeLine({
     offerUndo(one, "Taken back")
   }
   const remove = async () => {
-    await outbox?.remove(row.id)
+    if ((await outbox?.remove(row.id)) !== true) return
     offerUndo(one, "Removed")
   }
   const button = (label: string, command: string, run: () => void) => (
