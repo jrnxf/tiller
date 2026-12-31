@@ -291,3 +291,21 @@ test("a long ACP call loses a part in silence", () => {
   }))
   expect(() => cardOf({ title: "Edit" }, many)).toThrow(AskRefused)
 })
+
+// Bug: a long input holds the runner for half a second, and the spaces of its
+// indentation push most of it out of the card.
+test("a 1 MB ACP input takes long to show, and loses room to spaces", () => {
+  const values = Array.from({ length: 500_000 }, () => 1)
+  const call = { title: "Run", rawInput: { values } }
+  const start = performance.now()
+  const card = cardOf(call)
+  expect(performance.now() - start).toBeLessThan(200)
+  expect(card.fields[0]?.label).toBe("Cut")
+  expect(card.fields[1]?.value).toStartWith("[1,1,1,")
+
+  // It fits the card, but not with its indentation.
+  const most = values.slice(0, 15_000)
+  expect(cardOf({ title: "Run", rawInput: { values: most } }).fields).toEqual([
+    { label: "values", value: JSON.stringify(most), raw: true },
+  ])
+})
