@@ -37,6 +37,9 @@ final class LiveActivities {
 
   private func follow(_ activity: MachineActivity) {
     guard followed.insert(activity.id).inserted else { return }
+    // One from an earlier run of the app can have a token that its machine did
+    // not take then, and iOS can tell only of a new one.
+    if activity.pushToken != nil { settle(activity) }
     Task {
       for await _ in activity.pushTokenUpdates { settle(activity) }
     }
