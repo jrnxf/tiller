@@ -193,7 +193,7 @@ export function makeChildren(deps: ChildDeps): Children {
     const parent = child?.parent
     if (child === undefined || parent === undefined) return
     if (!summaries.some((one) => one.id === parent)) return
-    if (!wasCut && goesOn(thread, end)) return
+    if (goesOn(thread, end)) return
     const waits = coversOf(parent, thread)
     for (const wait of waits) wait.ended.set(thread, end)
     if (waits.length === 0) void send(child, parent, end, wasCut)
@@ -277,11 +277,9 @@ export function makeChildren(deps: ChildDeps): Children {
     changed(thread) {
       const end = cuts.get(thread)
       if (end === undefined || deps.startsLater(thread)) return
-      cuts.delete(thread)
-      const child = deps.threads().find((one) => one.id === thread)
-      // The message started its turn. A refused one has a turn in the log
-      // that never ran, so the log does not say it.
-      if (child?.turn === undefined) tell(thread, end, true)
+      // A message that started, or that the trust check refused, has a turn
+      // in the log, and the end of that turn sends the notice.
+      tell(thread, end, true)
     },
     deleted(parent) {
       for (const child of deps.threads()) {

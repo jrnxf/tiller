@@ -1159,7 +1159,10 @@ describe("a wait for a thread with a queued message", () => {
     refuseStart(fails)
     refuseStart(
       untrusted,
-      new StartRefused({ code: "no_trust", message: "No." }, stoppedResult),
+      new StartRefused(
+        { code: "no_trust", message: "No." },
+        { ...stoppedResult, subtype: "no_trust" },
+      ),
     )
     s.runner.changeSettings({ paused: true })
     for (const child of [removed, fails, untrusted, starts, deleted]) {
@@ -1185,6 +1188,9 @@ describe("a wait for a thread with a queued message", () => {
     for (const child of [fails, untrusted]) {
       await waitFor(() => notices(child) === 1, "the notice after the start")
     }
+    // The refused message has the one notice, not the turn that it cut.
+    expect(texts(fails)[0]).toContain("was stopped: ")
+    expect(texts(untrusted)[0]).toContain("(no_trust)")
     await waitFor(() => s.runner.caller(starts) !== null, "the held message")
     expect(notices(starts)).toBe(0)
     await endTurn(s, starts)
@@ -1251,6 +1257,57 @@ describe("a wait for a thread with a queued message", () => {
     await c.runner.recovered
     await c.runner.ready
     expect(counts(c)).toEqual([0, 1, 1, 1])
+  })
+
+  // Bug: a child took a message ("accepted"), its folder lost the trust, and
+  // the message was refused when its turn came. The parent heard of it only
+  // after the next start of the runner.
+  test("a held message that the trust check refuses leaves the parent with no notice", async () => {
+    const clock = { t: 1_767_225_600_000 }
+    const a = setup({ clock })
+    const parent = await ownerThread(a, "default")
+    const distrust = (child: string) => {
+      const driver = a.drivers.get(child)
+      if (driver === undefined) throw new Error("No driver")
+      const result = { ...stoppedResult, subtype: "folder_untrusted" }
+      const refusal = { code: "folder_untrusted", message: "No." }
+      driver.start = () => Promise.reject(new StartRefused(refusal, result))
+    }
+    const sendTo = async (child: string) => {
+      const sent = await call(a, parent, "send", {
+        thread: child,
+        text: "Also.",
+      })
+      expect(sent.value).toMatchObject({ state: "accepted" })
+    }
+    const refused = expect.stringContaining("(folder_untrusted)")
+    const finished = expect.stringContaining(" finished: ")
+
+    // The queue of a child that runs: its own end comes first.
+    const busy = await startChild(a, parent)
+    await sendTo(busy)
+    distrust(busy)
+    await endTurn(a, busy)
+    await waitFor(() => noticesOf(a, parent, busy).length === 2, "both notices")
+    expect(noticesOf(a, parent, busy)).toEqual([finished, refused])
+
+    // An idle child: the pause holds the messages, and one notice covers them.
+    const idle = await startChild(a, parent)
+    await endTurn(a, idle)
+    await waitFor(() => noticesOf(a, parent, idle).length === 1, "its end")
+    a.runner.changeSettings({ paused: true })
+    await sendTo(idle)
+    await sendTo(idle)
+    distrust(idle)
+    a.runner.changeSettings({ paused: false })
+    await waitFor(() => noticesOf(a, parent, idle).length === 2, "the refusal")
+    expect(noticesOf(a, parent, idle)).toEqual([finished, refused])
+
+    const b = setup({ folder: killCopy(a.folder), clock, resume: false })
+    await b.runner.recovered
+    for (const child of [busy, idle]) {
+      expect(noticesOf(b, parent, child)).toHaveLength(2)
+    }
   })
 
   // Bug: a failed step opens the thread again with a new host, which lost
