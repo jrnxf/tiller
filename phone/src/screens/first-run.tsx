@@ -47,7 +47,17 @@ export function FirstRun() {
   const { top, bottom } = useSafeAreaInsets()
   return (
     <>
-      <Stack.Screen options={{ headerShown: false }} />
+      <Stack.Screen
+        // Home has the same route, and its options stay when it leaves. An
+        // empty header, because a hidden one keeps the search field of Home.
+        options={{
+          headerShown: true,
+          title: "",
+          headerLargeTitle: false,
+          headerSearchBarOptions: undefined,
+          unstable_headerRightItems: undefined,
+        }}
+      />
       <ScrollView
         contentContainerStyle={[
           styles.page,

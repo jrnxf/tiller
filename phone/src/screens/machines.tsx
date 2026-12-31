@@ -1,6 +1,6 @@
 import { Stack, useRouter } from "expo-router"
 import { Monitor } from "lucide-react-native"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Alert, Linking, ScrollView, StyleSheet, View } from "react-native"
 
 import { pairing } from "../machines"
@@ -169,6 +169,11 @@ function MachineCard({ machine }: { machine: MachineView }) {
 export function Machines() {
   const router = useRouter()
   const views = useMachineViews()
+  const isEmpty = views.length === 0
+  // The first screen says how to connect a machine.
+  useEffect(() => {
+    if (isEmpty) router.dismissTo("/")
+  }, [isEmpty, router])
   return (
     <>
       <Stack.Screen
