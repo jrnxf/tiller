@@ -212,8 +212,14 @@ test("a reminder on a Mac that the owner left does not count as seen", async () 
   await expect.poll(() => reminders.size).toBe(1)
 
   await mac(119, "unlocked")
-  remind("here")
-  await expect.poll(() => fronts("here")).toEqual([true])
+  // The window waits 1s for the shell and then says "not here", so a slow
+  // machine asks again.
+  await expect(async () => {
+    const before = fronts("here").length
+    remind("here")
+    await expect.poll(() => fronts("here").length).toBeGreaterThan(before)
+    expect(fronts("here").at(-1)).toBe(true)
+  }).toPass()
   await mac(0, "locked")
   remind("locked")
   await expect.poll(() => fronts("locked")).toEqual([false])
