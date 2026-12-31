@@ -2139,3 +2139,345 @@ describe("the task turns", () => {
     ])
   })
 })
+
+describe("the subagents of a turn", () => {
+  const start = (turn: string, step: number, at: number, title: string) =>
+    bash(turn, step, "", at).map((line) => ({
+      ...line,
+      body: {
+        ...line.body,
+        toolName: "Agent",
+        ...(line.body.type === "tool.input" && {
+          input: { description: title, subagent_type: "general-purpose" },
+        }),
+      },
+    }))
+  /** The end of the call that started one in the background, as its task. */
+  const launched = (step: number, from: number, at: number): Line[] =>
+    bash("a", step, "", from, at)
+      .slice(2)
+      .map((line) => ({
+        ...line,
+        body: {
+          ...line.body,
+          ...(line.body.type === "tool.result" && {
+            output: `Async agent launched successfully.\nagentId: agent-${step}`,
+          }),
+        },
+      }))
+  const works = (at: number, ids: string[], end?: string): Line => ({
+    turn: "a",
+    at,
+    body: {
+      type: "background.agents",
+      count: ids.length,
+      ids,
+      ...(end !== undefined && { end }),
+    },
+  })
+  const under = (parent: string, lines: Line[]): Line[] =>
+    lines.map((line) => ({
+      ...line,
+      body: { ...line.body, parentToolUseId: parent },
+    }))
+  const one: Line[] = [
+    { turn: "a", at: 0, body: message("Show the results live") },
+    { turn: "a", at: 0, body: runStart() },
+    works(s, ["tool-1"]),
+    ...start("a", 1, s, "Send each split to the page"),
+    ...launched(1, s, s),
+  ]
+  const at = (lines: Line[], now: number) =>
+    threadTurns({ log: play(lines), now, clock })[0]
+
+  // Bug: a turn with a subagent in the background said only "Working", and
+  // the command that the owner approved for it showed as one of the main agent.
+  test("a command of a subagent shows under its title, not as the one of the main agent", () => {
+    const push = under("tool-1", bash("a", 2, "git push", 4 * s))
+    const asked: Line[] = [
+      ...one,
+      ...bash("a", 3, "bun test", 3 * s),
+      ...push,
+      {
+        turn: "a",
+        at: 5 * s,
+        body: {
+          type: "approval",
+          id: "approval-1",
+          step: 2,
+          toolUseId: "tool-2",
+          toolName: "Bash",
+          input: { command: "git push" },
+          question: "Run the push?",
+          reason: null,
+          fields: [],
+          body: null,
+          calls: 1,
+        },
+      },
+    ]
+    expect(at(asked, 9 * s)?.subagents).toMatchObject([
+      {
+        title: "Send each split to the page",
+        ms: 8 * s,
+        line: { kind: "waits", argument: "git push", ms: 4 * s },
+      },
+    ])
+    const approved = at(
+      [
+        ...asked,
+        {
+          turn: "a",
+          at: 10 * s,
+          body: {
+            type: "approval.update",
+            id: "approval-1",
+            state: "approved",
+          },
+        },
+      ],
+      12 * s,
+    )
+    // The time of the command leaves out the wait for the owner.
+    expect(approved?.subagents[0]?.line).toMatchObject({
+      kind: "call",
+      argument: "git push",
+      ms: 3 * s,
+    })
+    expect(approved?.liveStep).toMatchObject({ argument: "bun test" })
+  })
+
+  // Bug: a subagent that failed looked the same as one that was done, or
+  // its row left while the turn ran and the rows under it jumped up.
+  test("a subagent that failed says why until the turn ends", () => {
+    const failed: Line[] = [
+      ...one,
+      {
+        turn: null,
+        at: 6 * s,
+        body: {
+          type: "task.ended",
+          task: "agent-1",
+          kind: "agent",
+          description: "Send each split to the page",
+          status: "failed",
+          exitCode: null,
+          command: null,
+          durationMs: 5 * s,
+          output:
+            "Agent terminated early due to an API error: API Error: 400 the connection to the model closed",
+        },
+      },
+      works(6 * s, [], "error"),
+    ]
+    const running = at(failed, 60 * s)
+    expect(running?.subagents).toMatchObject([
+      {
+        ms: 5 * s,
+        line: {
+          kind: "failed",
+          argument: "· the connection to the model closed",
+        },
+      },
+    ])
+    expect(running?.lines).toEqual([])
+    const ended = at(
+      [...failed, { turn: "a", at: 61 * s, body: result("success") }],
+      62 * s,
+    )
+    expect(ended?.subagents).toEqual([])
+    expect(ended?.lines).toMatchObject([{ kind: "taskFailed" }])
+  })
+
+  // Bug: the row began with the words that Claude Code puts before each
+  // error, so the reason was cut off on a phone.
+  test("the reason of a failed subagent has no prefix, and is never empty", () => {
+    const early = "Agent terminated early due to an API error: "
+    const json = (message: string) =>
+      `{"type":"error","error":{"type":"overloaded_error"${message}}}`
+    const bad = json(String.raw`,"message":"Bad \"id\":\tcaf\u00e9\nMore"`)
+    const cases = [
+      [`${early}API Error: 400 due to tool use.`, "· due to tool use."],
+      [`${early}No such model`, "· No such model"],
+      [`API Error: 400 ${bad}`, '· Bad "id":\tcafé'],
+      // The output of a tool can be cut.
+      [`API Error: 400 ${bad.slice(0, -5)}`, '· Bad "id":\tcafé'],
+      [`API Error: 529 ${json(',"message":""')}`, "· overloaded_error"],
+      [`API Error: 529 ${json("")}`, "· overloaded_error"],
+      ["API error 529: too busy", "· too busy"],
+      ["API error handling is broken", "· API error handling is broken"],
+      [`${early}API Error: 529`, "· API error 529"],
+      [early, "· API error"],
+      ["400 files are too many", "· 400 files are too many"],
+    ]
+    for (const [output, argument] of cases) {
+      const ended: Line = {
+        turn: null,
+        at: 6 * s,
+        body: {
+          type: "task.ended",
+          task: "agent-1",
+          kind: "agent",
+          description: "Send each split to the page",
+          status: "failed",
+          exitCode: null,
+          command: null,
+          durationMs: 5 * s,
+          output,
+        },
+      }
+      const turn = at([...one, ended, works(6 * s, [], "error")], 9 * s)
+      expect(turn?.subagents[0]?.line.argument).toBe(argument)
+    }
+    // A call that could not start one: its own output says why.
+    const refused = launched(1, s, s).map((line) => ({
+      ...line,
+      body: {
+        ...line.body,
+        ...(line.body.type === "tool.result" && {
+          output: "Agent type 'x' not found.",
+          isError: true,
+        }),
+      },
+    }))
+    const turn = at([...one.slice(0, -2), ...refused, works(s, [], "error")], s)
+    expect(turn?.subagents[0]?.line).toMatchObject({
+      kind: "failed",
+      argument: "· Agent type 'x' not found.",
+    })
+  })
+
+  // Bug: the reason went by the title, so the first of two subagents with
+  // one title changed to the reason of the second.
+  test("two subagents with one title each keep their own reason", () => {
+    const title = "Send each split to the page"
+    const fails = (
+      at: number,
+      one: number,
+      output: string,
+      left: string[],
+    ): Line[] => [
+      {
+        turn: null,
+        at,
+        body: {
+          type: "task.ended",
+          task: `agent-${one}`,
+          kind: "agent",
+          description: title,
+          status: "failed",
+          exitCode: null,
+          command: null,
+          durationMs: at,
+          output,
+        },
+      },
+      works(at, left, "error"),
+    ]
+    const both: Line[] = [
+      ...one,
+      works(s, ["tool-1", "tool-2"]),
+      ...start("a", 2, s, title),
+      ...launched(2, s, s),
+    ]
+    const reasons = (lines: Line[]) =>
+      at([...both, ...lines], 9 * s)?.subagents.map(({ line }) => line.argument)
+    const first = fails(3 * s, 1, "no such model", ["tool-2"])
+    expect(reasons(first)).toEqual(["· no such model", ""])
+    // The ends can come in another order than the lists.
+    const [firstEnd, firstList] = first
+    const [secondEnd, secondList] = fails(3 * s, 2, "out of credit", [])
+    const mixed = [secondEnd, firstEnd, firstList, secondList]
+    expect(reasons(mixed.flatMap((line) => line ?? []))).toEqual([
+      "· no such model",
+      "· out of credit",
+    ])
+    for (const later of [3 * s, 6 * s]) {
+      expect(
+        reasons([...first, ...fails(later, 2, "out of credit", [])]),
+      ).toEqual(["· no such model", "· out of credit"])
+    }
+  })
+
+  // Bug: the stop of one subagent showed two times, in its row and in a line
+  // that moved the rows up, or showed until the row said it a moment later.
+  // The stop of a command has no row, so its line stays.
+  test("the stop of a subagent shows once, in its row", () => {
+    const stop = (task: string, description: string): Line => ({
+      turn: null,
+      at: 6 * s,
+      body: {
+        type: "task.stopped",
+        task,
+        description,
+        command: null,
+        durationMs: 5 * s,
+        output: null,
+      },
+    })
+    const first = [...one, stop("agent-1", "Send each split to the page")]
+    expect(at(first, 6 * s)?.lines).toEqual([])
+    const turn = at(
+      [
+        ...first,
+        works(6 * s, [], "stopped"),
+        stop("shell-1", "Watch the build"),
+      ],
+      9 * s,
+    )
+    expect(turn?.subagents).toMatchObject([{ line: { kind: "ended" } }])
+    expect(turn?.lines).toMatchObject([{ text: "Stopped: watch the build" }])
+  })
+
+  // Bug: a subagent that was done and got a new message stayed "Done", or
+  // its clock began again at 0s.
+  test("a new message to a done subagent goes on with its row and its clock", () => {
+    const lines: Line[] = [
+      ...one,
+      ...under("tool-1", bash("a", 2, "ls src", 2 * s, 4 * s)),
+      works(5 * s, []),
+      ...bash("a", 3, "", 20 * s).map((line) => ({
+        ...line,
+        body: {
+          ...line.body,
+          toolName: "SendMessage",
+          ...(line.body.type === "tool.input" && {
+            input: { to: "agent-1", message: "Also test a late split" },
+          }),
+        },
+      })),
+      works(20 * s, ["tool-1"]),
+    ]
+    expect(at(lines.slice(0, -3), 10 * s)?.subagents).toMatchObject([
+      { ms: 4 * s, line: { kind: "done", argument: "· 1 call" } },
+    ])
+    expect(at(lines, 21 * s)?.subagents).toMatchObject([
+      {
+        ms: 5 * s,
+        endLines: 2,
+        line: { kind: "thinking" },
+        still: { line: { argument: "· Also test a late split" } },
+      },
+    ])
+  })
+
+  // Bug: an agent that tells no steps of its subagents got a row that says
+  // "Thinking" for the whole turn.
+  test("a turn of Codex shows no row of a subagent", () => {
+    const codex: Line = {
+      turn: null,
+      at: 0,
+      body: {
+        type: "thread.start",
+        runner: "runner-1",
+        place: { repository: "/home/user/shop", folder: "/home/user/shop" },
+        provider: "codex",
+        model: "gpt-5",
+        permissionMode: "default",
+      },
+    }
+    const turn = at([codex, ...one.slice(0, 2), ...one.slice(3, 5)], 9 * s)
+    expect(turn?.subagents).toEqual([])
+    expect(turn?.liveStep?.argument).toContain("Send each split to the page")
+  })
+})

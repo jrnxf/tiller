@@ -134,6 +134,8 @@ function turn(
     fold: null,
     liveStep: null,
     liveOpening: null,
+    subagents: [],
+    liveIdle: false,
     liveText: false,
     notes: [],
     answer: null,

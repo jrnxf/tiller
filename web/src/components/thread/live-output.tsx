@@ -42,6 +42,7 @@ export function LiveStepRow({
   quiet,
   clock = !quiet,
   opens,
+  tone,
 }: {
   verb: string
   argument: string
@@ -52,6 +53,8 @@ export function LiveStepRow({
   clock?: boolean
   /** Unset for a row with nothing to open. */
   opens?: Opens
+  /** The color of the words. Unset for the color of the row. */
+  tone?: string
 }) {
   const button = React.useRef<HTMLButtonElement>(null)
   const takeFocus = opens?.takeFocus
@@ -60,7 +63,7 @@ export function LiveStepRow({
   }, [takeFocus])
   const content = (
     <>
-      <span className="min-w-0 truncate text-left">
+      <span className={cn("min-w-0 truncate text-left", tone)}>
         {quiet ? (
           verb
         ) : (
