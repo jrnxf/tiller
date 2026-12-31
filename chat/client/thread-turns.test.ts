@@ -2278,6 +2278,45 @@ describe("the subagents of a turn", () => {
     expect(ended?.lines).toMatchObject([{ kind: "taskFailed" }])
   })
 
+  // Bug: the reason went by the title, so the first of two subagents with
+  // one title changed to the reason of the second.
+  test("two subagents with one title each keep their own reason", () => {
+    const title = "Send each split to the page"
+    const fails = (at: number, output: string, left: string[]): Line[] => [
+      {
+        turn: null,
+        at,
+        body: {
+          type: "task.ended",
+          task: `agent-${output}`,
+          kind: "agent",
+          description: title,
+          status: "failed",
+          exitCode: null,
+          command: null,
+          durationMs: at,
+          output,
+        },
+      },
+      works(at, left, "error"),
+    ]
+    const both: Line[] = [
+      ...one,
+      works(s, ["tool-1", "tool-2"]),
+      ...start("a", 2, s, title),
+      ...launched(2, s, s),
+    ]
+    const reasons = (lines: Line[]) =>
+      at([...both, ...lines], 9 * s)?.subagents.map(({ line }) => line.argument)
+    const first = fails(3 * s, "no such model", ["tool-2"])
+    expect(reasons(first)).toEqual(["· no such model", ""])
+    for (const later of [3 * s, 6 * s]) {
+      expect(reasons([...first, ...fails(later, "out of credit", [])])).toEqual(
+        ["· no such model", "· out of credit"],
+      )
+    }
+  })
+
   // Bug: the stop of one subagent showed two times, in its row and in a line
   // that moved the rows up. The stop of a command has no row, so its line stays.
   test("the stop of a subagent shows once, in its row", () => {

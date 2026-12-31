@@ -202,15 +202,9 @@ function workOf(
     }
   }
   // The list of the background does not say why a subagent failed. The end
-  // of its task does.
-  const failures = new Map<string, string>()
-  for (const { event } of entries) {
-    if ((event.type as string) !== "task.ended") continue
-    const { data } = taskEndedEventSchema.safeParse(event)
-    if (data?.status === "failed") {
-      failures.set(data.description, reasonOf(data.output))
-    }
-  }
+  // of its task does, and comes right before the list that it leaves. Two
+  // that end together give two lists. The title is no key: two can share it.
+  let reason = ""
   let time = 0
   for (const { event, at } of entries) {
     time = at ?? time
@@ -233,6 +227,11 @@ function workOf(
         one.reason = failed ? reasonOf(one.root.output) : ""
       }
       note(one, time)
+    } else if ((event.type as string) === "task.ended") {
+      const { data } = taskEndedEventSchema.safeParse(event)
+      if (data?.kind === "agent") {
+        reason = data.status === "failed" ? reasonOf(data.output) : ""
+      }
     } else if (event.type === "background.agents") {
       const { data } = backgroundAgentsEventSchema.safeParse(event)
       if (data?.ids === undefined) continue
@@ -245,7 +244,8 @@ function workOf(
               : data.end === "stopped"
                 ? "ended"
                 : "done"
-          one.reason = failures.get(textOf(one.root, "description")) ?? ""
+          one.reason = one.end === "failed" ? reason : ""
+          reason = ""
         }
         one.listed = listed
         note(one, time)
