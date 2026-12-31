@@ -98,6 +98,7 @@ export function usePageActs(
             const shown = toast.add({
               title: `Deleted “${name}”`,
               timeout: UNDO_MS,
+              data: { undo: true },
               actionProps: {
                 children: "Undo",
                 onClick: () => {

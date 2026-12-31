@@ -17,6 +17,7 @@ import type {
   Refusal,
   ResultEvent,
   RunCancelEvent,
+  RunOrigin,
   RunStartEvent,
   SlashCommand,
   SteerDropEvent,
@@ -316,8 +317,13 @@ export type DriverSink = {
    * and false when it did not: another turn runs, or the host stopped.
    * `model` is the model that the agent runs the turn on, when the driver
    * knows it: the owner can change it after the last `run.start`.
+   * `origin` says why the turn opened. The `run.start` of the turn keeps it.
    */
-  begin(turn: string, model?: string): Promise<boolean>
+  begin(
+    turn: string,
+    model: string | undefined,
+    origin: RunOrigin,
+  ): Promise<boolean>
   /**
    * The live tasks of the agent in the background, the whole list, which
    * replaces the last one (runner spec 5.13). It lives in memory only.
@@ -625,9 +631,13 @@ export type ThreadQueue = {
   /**
    * Take a turn that the driver started by itself (runner spec 5.13), in
    * the serial lane of the queue, as `resume` does with no driver call.
-   * The step holds the first entry of the turn: a `run.start` with
-   * `origin: "task"`. A turn that runs refuses it: the step holds no entry,
-   * and `taken` is false.
+   * The step holds the first entry of the turn: a `run.start` with that
+   * `origin`. A turn that runs refuses it: the step holds no entry, and
+   * `taken` is false.
    */
-  task(turn: string, from: ResumeFrom): Promise<Step & { taken: boolean }>
+  task(
+    turn: string,
+    from: ResumeFrom,
+    origin: RunOrigin,
+  ): Promise<Step & { taken: boolean }>
 }

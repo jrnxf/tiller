@@ -22,6 +22,7 @@ import {
   isCutWork,
   isTimedWork,
   replayQuestions,
+  silentTurns,
   runCancelEventSchema,
   restartFailedEventSchema,
   taskEndedEventSchema,
@@ -31,6 +32,7 @@ import {
   turnEndsOf,
   threadStartEventSchema,
   type ApprovalEvent,
+  type Entry,
   type QuestionCard,
   type SessionEvent,
   type ShownImageRef,
@@ -295,8 +297,8 @@ export type ThreadTurn = {
    * Who started the turn when no message did (runner spec 5.13): `task`
    * for a turn that the agent started at the end of a task in the
    * background. Such a turn has no bubble.
-   * Null for a turn of a message, and for an origin that the app does not
-   * know.
+   * Null for a turn of a message, for one that opened for the card of a
+   * sub-agent, and for an origin that the app does not know.
    */
   origin: "task" | null
   /**
@@ -1216,6 +1218,18 @@ function isTaskStart(event: { type: string }): boolean {
   return event.type === "run.start" && field(event, "origin") === "task"
 }
 
+/** The `run.start` of a turn that opened for the card of a sub-agent. */
+function isCardStart(event: { type: string }): boolean {
+  return event.type === "run.start" && field(event, "origin") === "approval"
+}
+
+/** The turn opened only for the card of a sub-agent, and ended silently. */
+function isSilentTurn(entries: readonly ThreadEntry[]): boolean {
+  const start = entries.find(({ event }) => event.type === "run.start")
+  if (start === undefined || !isCardStart(start.event)) return false
+  return silentTurns(entries as readonly Entry[]).size > 0
+}
+
 export { descriptionOf }
 
 /** A name of a task or a step as one line. */
@@ -1484,12 +1498,12 @@ function isEnded(entries: readonly ThreadEntry[]): boolean {
 }
 
 /**
- * The turn that runs now: the turn of the last `user.message` or task
- * turn start, while no stop and no result that was not deferred ended it.
- * Null when none runs. A cut turn can write entries (a cost, an approval
- * update) after the next message, so only a message or the `run.start` of
- * a task turn starts a turn. The fake source and the thread panel share
- * this rule.
+ * The turn that runs now: the turn of the last `user.message`, or of the
+ * last start with no message (of a task, or of the card of a sub-agent),
+ * while no stop and no result that was not deferred ended it. Null when none
+ * runs. A cut turn can write entries (a cost, an approval update) after the
+ * next message, so only a message or such a `run.start` starts a turn. The
+ * fake source and the thread panel share this rule.
  */
 export function runningTurnOf(
   entries: Iterable<{ turn?: string | null; event: { type: string } }>,
@@ -1498,7 +1512,13 @@ export function runningTurnOf(
   let last: string | null = null
   for (const { event, turn } of entries) {
     if (turn === undefined || turn === null) continue
-    if (event.type === "user.message" || isTaskStart(event)) last = turn
+    if (
+      event.type === "user.message" ||
+      isTaskStart(event) ||
+      isCardStart(event)
+    ) {
+      last = turn
+    }
     if (endsTurn(event)) ended.add(turn)
   }
   return last !== null && !ended.has(last) ? last : null
@@ -1612,6 +1632,9 @@ export function threadTurns(
   const grouped = [...byTurn(log.entries)].filter(
     ([id, entries]) => !tail || id === NO_TURN || startsTurn(entries[0]),
   )
+  // The turn that a retry starts again. A silent turn after it changes
+  // nothing about the thread.
+  const lastIndex = grouped.findLastIndex(([, own]) => !isSilentTurn(own))
   const shared =
     cache === undefined ? "" : sharedKey(log.entries[0], updates, questions)
   // A log from before `task.ended` names no task. A tail can hold the turn
@@ -1630,7 +1653,7 @@ export function threadTurns(
     cancel: number | null,
     usesNow: boolean,
   ): unknown[] => {
-    const isLast = index === grouped.length - 1
+    const isLast = index === lastIndex
     return [
       entries[0],
       entries.at(-1),
@@ -1749,7 +1772,7 @@ export function threadTurns(
     const folder = placeFolder ?? workFolder(main)
     const cut = cutLineOf(
       entries.map((e) => e.event),
-      { last: index === grouped.length - 1, queued },
+      { last: index === lastIndex, queued },
     )
     // The answer is the last text of the turn, when no call came after it.
     // A cut turn has its line in place of the answer: its last text stays a
@@ -1927,8 +1950,7 @@ export function threadTurns(
             },
             {
               retry:
-                index === grouped.length - 1 &&
-                (state === "idle" || state === "failed"),
+                index === lastIndex && (state === "idle" || state === "failed"),
             },
           )
     const texts = [...notes, ...(answerStep === null ? [] : [answerStep])]
@@ -2309,7 +2331,9 @@ export function threadStatus(
   if (state === "failed") return { kind: "failed" }
   // After a limit resets, the runner state stays `idle`, and the last turn
   // ends with its failed line or its cut line with Retry (spec 5.8).
-  const last = turns.at(-1)
+  const last = turns.findLast(
+    ({ id }) => !isSilentTurn(log.entries.filter(({ turn }) => turn === id)),
+  )
   const limited = last?.lines.some((line) => line.kind === "limit") === true
   if (last?.failed != null || (last?.cut?.action === "retry" && !limited)) {
     return { kind: "failed" }

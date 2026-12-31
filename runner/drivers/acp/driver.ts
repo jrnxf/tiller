@@ -7,6 +7,7 @@
 // ACP v1 has no message into a running prompt, so `steer` rejects and the
 // thread queues the message (`can.send.whileBusy: "queue"`).
 import * as acp from "@agentclientprotocol/sdk"
+import { runnerLineId } from "@jrnxf/tiller/chat/protocol"
 import { spawn, type ChildProcess } from "node:child_process"
 import { existsSync } from "node:fs"
 import { isAbsolute } from "node:path"
@@ -845,7 +846,7 @@ export function makeAcpDriver(
             turn,
             map.notice(
               agent.name,
-              `${turn.id}:${call.toolCallId}:runner:${notices}`,
+              runnerLineId(turn.id, call.toolCallId, notices),
               error.message,
             ),
           )

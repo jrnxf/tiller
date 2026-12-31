@@ -520,6 +520,7 @@ export function AutomationForm({
       id: "automation-form-cancel",
       title: edit ? "Your changes are gone" : "The automation is not saved",
       timeout: 8_000,
+      data: { undo: true },
       actionProps: {
         children: "Undo",
         onClick: () => {
@@ -555,6 +556,7 @@ export function AutomationForm({
       id: `automation-deleted-${id}`,
       title: `Deleted “${base.name}”`,
       timeout: 8_000,
+      data: { undo: true },
       actionProps: {
         children: "Undo",
         onClick: () => {

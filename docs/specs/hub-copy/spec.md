@@ -341,6 +341,7 @@ The hub pushes for runner threads with the Web Push of today. The push of host r
 - The switch holds the time that it went on. A thread that ended before then sends no push.
 - A child thread sends none: it reports to its parent. The parent sends none while a child has a turn, or while a subagent runs in the background (a task of the kind `agent`), because the end of either one starts a turn of the parent, and that turn sends "Done". The hub claims the first end, so it does not go in the moment between the two. A shell in the background holds nothing back: a dev server never ends.
 - A queued message starts in the same write as the end of the turn before it, so the thread is never idle between them, and only the last turn sends "Done". With new runs paused, the thread rests until the owner acts, so each end sends one.
+- A turn that opened only for the card of a sub-agent of Codex sends none: the sub-agent still works (more drivers spec 5.5).
 - An archived thread sends none. The hub claims the end, so it does not go when the thread leaves the archive.
 - An end at or under the seen mark sends none. So a Mac that was away and connects again sends no "Done" for what the owner read on it.
 - A snooze is a mark of one device, and a new turn ends it, so the hub looks at no snooze.

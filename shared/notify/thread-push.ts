@@ -124,10 +124,13 @@ function openCardIn(entries: readonly Entry[]): OpenCard | null {
  * `lastResult` while the newest turn has none. A source with no facts
  * leaves it to the status of the last result.
  */
-function lastTurnFailedIn(summary: ThreadSummary, result: Entry): boolean {
+function lastTurnFailedIn(
+  summary: ThreadSummary,
+  result: Entry | undefined,
+): boolean {
   const last = summary.lastResult
   if (last === undefined) {
-    return (result.event as ResultEvent).status === "error"
+    return (result?.event as ResultEvent | undefined)?.status === "error"
   }
   return (
     last !== null &&
@@ -199,15 +202,27 @@ export function threadPushOf(input: ThreadPushInput): ThreadPush | null {
       ? null
       : { key: entryKey(input.logId, entry.seq), title, body }
 
-  const result = entries.findLast((entry) => entry.event.type === "result")
+  const newest = entries.findLast((entry) => entry.event.type === "result")
+  // The turn of a card of a sub-agent can end after the turn that the summary
+  // names (`lastResult`), and tells nothing.
+  const last = summary.lastResult
+  const result =
+    last == null
+      ? newest
+      : entries.findLast(
+          (entry) =>
+            entry.event.type === "result" && (entry.turn ?? null) === last.turn,
+        )
   const card = openCardIn(entries)
   // A card older than the last result waits no more, even when no update
   // closed it. A card after the last result still pushes.
   const cardWaits =
-    card !== null && (result === undefined || card.entry.seq > result.seq)
+    card !== null && (newest === undefined || card.entry.seq > newest.seq)
   if (summary.needsYou && summary.state === "failed" && !cardWaits) {
-    if (result !== undefined && lastTurnFailedIn(summary, result)) {
-      return push(result, PUSH_TEXT.failed)
+    if (lastTurnFailedIn(summary, result)) {
+      // Many cards after the failure can push its entry out of the read. Its
+      // push went before them.
+      return result === undefined ? null : push(result, PUSH_TEXT.failed)
     }
     // A provider that is gone is a fact of the Mac, not of a turn: a runner
     // start marks each recent thread failed at once. The lists show the

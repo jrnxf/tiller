@@ -12,6 +12,7 @@ import {
   summaryStatus,
   threadStatus,
   answersRowAbove,
+  runningTurnOf,
   threadTurns,
   threadTitle,
 } from "./thread-turns"
@@ -1536,6 +1537,38 @@ describe("threadTurns", () => {
       { text: "No result.", retry: false, unapproved: false },
       null,
     ])
+
+    // Bug: the card of a sub-agent took Retry away from the turn that failed,
+    // and "Stopped" from the turn that the owner stopped.
+    const card: Line[] = [
+      { turn: "c", at: 2 * s, body: { type: "run.start", origin: "approval" } },
+      ...ask.map((line) => ({ ...line, turn: "c", at: 3 * s })),
+      { turn: "c", at: 4 * s, body: result("success") },
+    ]
+    const withCard = (end: Line[], name: "idle" | "failed") => {
+      const log = state(
+        play([{ turn: "a", at: 0, body: message("Fix it") }, ...end, ...card]),
+        name,
+      )
+      const turns = threadTurns({ log, now: 9 * s, clock })
+      return { turns, status: threadStatus(log, turns) }
+    }
+    const failure = withCard(
+      [{ turn: "a", at: 1 * s, body: failed({ errors: ["No result."] }) }],
+      "failed",
+    )
+    expect(failure.turns.map((t) => t.failed)).toEqual([
+      { text: "No result.", retry: true, unapproved: false },
+      null,
+    ])
+    const stop = withCard(
+      [
+        { turn: "a", at: 1 * s, body: { type: "run.cancel", from: "running" } },
+        { turn: "a", at: 1 * s, body: result("error") },
+      ],
+      "idle",
+    )
+    expect(stop.status).toMatchObject({ kind: "stopped" })
   })
 })
 
@@ -1978,6 +2011,24 @@ describe("the task turns", () => {
     expect(turns[1]?.messages).toEqual([])
     // Nothing in this log names the task, so the turn shows the old marker.
     expect(turns.map((turn) => turn.marker)).toEqual([false, true])
+  })
+
+  // Bug: a turn that opened for the card of a sub-agent showed the words
+  // "A background task ended.", while the sub-agent still worked. They came
+  // back when Codex took the ask back before its card was in the log.
+  test("a turn that a sub-agent opens for its approval says of no task that it ended", () => {
+    const log = play([
+      { turn: "a", at: 0, body: message("Check the tests") },
+      { turn: "a", at: 0, body: runStart() },
+      { turn: "a", at: 2 * s, body: result("success") },
+      { turn: "b", at: 6 * s, body: { ...runStart(true), origin: "approval" } },
+      { turn: "b", at: 6 * s, body: result("success") },
+    ])
+    const turns = threadTurns({ log, now: 7 * s, clock })
+    expect(turns.map((turn) => turn.marker)).toEqual([false, false])
+    // The turn runs until its result, so the page can stop it.
+    expect(runningTurnOf(log.entries.slice(0, -1))).toBe("b")
+    expect(runningTurnOf(log.entries)).toBeNull()
   })
 
   // Bug: the row said "A background task ended." for each task, and the

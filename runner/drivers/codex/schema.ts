@@ -80,6 +80,21 @@ export const turnPage = z.looseObject({
   ),
   nextCursor: z.string().nullish(),
 })
+/**
+ * The answer of `thread/read` for a sub-agent. It has a path (`/root/tests`) or
+ * only a nickname, as its model gives (measured on Codex CLI 0.172.0).
+ */
+export const agentRead = z.looseObject({
+  thread: z.looseObject({
+    agentNickname: z.string().nullish(),
+    source: z.unknown(),
+  }),
+})
+export const agentSource = z.looseObject({
+  subAgent: z.looseObject({
+    thread_spawn: z.looseObject({ agent_path: z.string().nullish() }),
+  }),
+})
 /** The approval modes of the MCP servers in a config, by the server name. */
 type McpServer = {
   [key: string]: unknown
@@ -143,6 +158,10 @@ export const isolatedOpened = z.looseObject({
 })
 export const turnStarted = z.looseObject({ turn })
 export const turnNotice = z.looseObject({ threadId: z.string(), turn })
+/** Codex needs no answer to a request any more, also when it got none. */
+export const resolvedNotice = z.looseObject({
+  requestId: z.union([z.string(), z.number()]),
+})
 const onTurn = { threadId: z.string(), turnId: z.string() }
 export const itemNotice = z.looseObject({
   ...onTurn,

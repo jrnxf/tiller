@@ -10,13 +10,18 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { makeFakeDriver, stoppedResult, type FakeDriver } from "../drivers/fake"
+import {
+  makeFakeDriver,
+  stoppedResult,
+  type FakeDriver,
+  type FakeTurn,
+} from "../drivers/fake"
 import { makeTokenRegistry } from "../mcp/registry"
 import { startToolServer } from "../mcp/server"
 import { threadTools } from "../tools"
 import { startRunner } from "./core"
 
-import type { ToolServerAccess } from "../queue/types"
+import type { ApprovalAsk, ToolServerAccess } from "../queue/types"
 
 const cleanups: (() => Promise<void> | void)[] = []
 afterEach(async () => {
@@ -39,6 +44,20 @@ async function waitFor(check: () => boolean, what: string) {
   }
 }
 
+/** The card of a sub-agent. */
+const cardAsk: ApprovalAsk = {
+  step: null,
+  toolName: "Bash",
+  toolUseId: "toolu_card",
+  input: { command: "ls" },
+  reason: null,
+  question: "Run ls?",
+  effect: "It lists the folder.",
+  fields: [],
+  body: null,
+  calls: 1,
+}
+
 /** One thread of a runner. Each turn stands still until `finish`. */
 function setUp() {
   const folder = mkdtempSync(join(tmpdir(), "quiet-run-"))
@@ -50,22 +69,42 @@ function setUp() {
   })
   let driver: FakeDriver | undefined
   let access: ToolServerAccess | undefined
-  const runner = startRunner({
-    folder,
-    keepAwake: { setTurns() {}, stop() {} },
-    makeDriver({ thread: name, sink, automation: startedBy }) {
-      access = server.access(name, startedBy)
-      driver = makeFakeDriver({
-        sink,
-        script: () => ({
-          steps: [{ kind: "hold" }],
-          result: { ...stoppedResult, status: "success", subtype: "success" },
-        }),
-      })
-      return driver
-    },
-  })
-  server.bind(runner)
+  const success = {
+    ...stoppedResult,
+    status: "success",
+    subtype: "success",
+  } as const
+  let work: FakeTurn = { steps: [{ kind: "hold" }], result: success }
+  let withdrawal = new AbortController()
+  const open = () => {
+    const core = startRunner({
+      folder,
+      keepAwake: { setTurns() {}, stop() {} },
+      makeDriver({ thread: name, sink, automation: startedBy }) {
+        access = server.access(name, startedBy)
+        driver = makeFakeDriver({
+          sink,
+          script: ({ kind }) =>
+            kind === "task"
+              ? {
+                  steps: [
+                    {
+                      kind: "approval",
+                      request: cardAsk,
+                      withdrawn: withdrawal.signal,
+                    },
+                  ],
+                  result: success,
+                }
+              : work,
+        })
+        return driver
+      },
+    })
+    server.bind(core)
+    return core
+  }
+  let runner = open()
   cleanups.push(async () => {
     await server.stop()
     await runner.stop()
@@ -77,6 +116,13 @@ function setUp() {
     expect((await runner.command(command)).state).toBe("accepted")
     await waitFor(() => runner.caller(thread) !== null, "the turn runs")
     await driver?.held()
+  }
+
+  async function ended(): Promise<ThreadSummary> {
+    await waitFor(() => runner.caller(thread) === null, "the turn ends")
+    const summary = runner.thread(thread)
+    if (summary === null) throw new Error("The thread is gone.")
+    return summary
   }
 
   return {
@@ -106,7 +152,61 @@ function setUp() {
     /** The owner starts the last message again. */
     retry: () =>
       turnOf({ id: crypto.randomUUID(), thread, type: "turn.retry" }),
+    /**
+     * A sub-agent needs the owner, and no turn runs. The owner answers, or
+     * the agent takes the card back.
+     */
+    async card(
+      close: "approve" | "deny" | "taken back",
+    ): Promise<ThreadSummary> {
+      withdrawal = new AbortController()
+      expect(await driver?.task("approval")).toBeString()
+      await waitFor(
+        () => runner.thread(thread)?.state === "waiting",
+        "the card waits",
+      )
+      expect(runner.thread(thread)?.needsYou).toBe(true)
+      if (close === "taken back") withdrawal.abort()
+      else {
+        const ask = runner
+          .log(thread)
+          ?.findLast(({ event }) => event.type === "approval")
+        await runner.command({
+          id: crypto.randomUUID(),
+          thread,
+          type: "approval.answer",
+          approval: String((ask?.event as { id?: string } | undefined)?.id),
+          answer: close,
+        })
+      }
+      return ended()
+    },
+    /** What the next turns of the owner play. */
+    plays(turn: FakeTurn) {
+      work = turn
+    },
+    success,
+    stop: () =>
+      runner.command({
+        id: crypto.randomUUID(),
+        thread,
+        type: "turn.cancel",
+        turn: runner.caller(thread)?.turn ?? "",
+      }),
+    async restart(): Promise<ThreadSummary> {
+      await runner.stop()
+      runner = open()
+      await runner.ready
+      return ended()
+    },
+    /** The messages that the driver got since the start of the runner. */
+    asked: () =>
+      driver?.requests.flatMap((one) =>
+        one.kind === "start" ? one.message.text : [],
+      ),
     summary: () => runner.thread(thread),
+    /** The owner sees the end of the thread. */
+    see: () => runner.markSeen(thread, runner.thread(thread)?.seq ?? 0),
     archive: (archived: boolean) =>
       runner.command({
         id: crypto.randomUUID(),
@@ -154,12 +254,9 @@ function setUp() {
       expect(result.isError ?? false).toBe(false)
     },
     /** Ends the turn, and gives the summary after it. */
-    async finish(): Promise<ThreadSummary> {
+    finish(): Promise<ThreadSummary> {
       driver?.release()
-      await waitFor(() => runner.caller(thread) === null, "the turn ends")
-      const summary = runner.thread(thread)
-      if (summary === null) throw new Error("The thread is gone.")
-      return summary
+      return ended()
     },
   }
 }
@@ -288,4 +385,84 @@ test("a message of the owner ends a snooze, and one of an automation does not", 
 
   await s.start(null)
   expect((await s.finish()).snooze).toBeUndefined()
+})
+
+// Bug: each card of a sub-agent of Codex that outlived its turn made the
+// thread unread and "Done", while the sub-agent still worked. It must not hide
+// the answer that the owner did not read yet.
+test("the turn of a card of a sub-agent is news at its end", async () => {
+  const s = setUp()
+  await s.start(null)
+  const first = await s.finish()
+  const missed = await s.card("approve")
+  expect(missed.lastResult).toEqual(first.lastResult)
+  expect(unread(missed)).toBe(true)
+  // The card is the last news, not the end of its turn.
+  expect(missed.newsSeq).toBeLessThan(missed.seq)
+
+  await s.see()
+  expect(unread(await s.card("deny"))).toBe(false)
+})
+
+/** What a thread says about its last work. */
+const endOf = (summary: ThreadSummary | null) => ({
+  state: summary?.state,
+  needsYou: summary?.needsYou,
+  lastResult: summary?.lastResult,
+  limit: summary?.limit,
+  lastCardAnswer: summary?.lastCardAnswer,
+  latestEvent: summary?.latestEvent,
+})
+
+// Bug: a turn failed, hit a limit or was stopped while its sub-agent worked.
+// The card of the sub-agent then made the thread "Done", with no Retry. Codex
+// can take the card back by itself, so the owner never heard of the failure.
+test("the card of a sub-agent hides how the last turn ended", async () => {
+  const error = { ...stoppedResult, terminalReason: null, subtype: "broken" }
+  const limit = {
+    type: "rate_limit.sample",
+    provider: "claude",
+    window: "five_hour",
+    status: "rejected",
+    utilization: 100,
+    resetsAt: Math.floor(Date.now() / 1000) + 3600,
+  } as const
+  const hold = { kind: "hold" } as const
+  const ends: [string, FakeTurn, Partial<ThreadSummary>][] = [
+    ["failed", { steps: [hold], result: error }, { state: "failed" }],
+    [
+      "limit",
+      { steps: [{ kind: "event", event: limit }, hold], result: error },
+      {
+        state: "idle",
+        limit: { window: "five_hour", resetsAt: limit.resetsAt },
+      },
+    ],
+    ["stopped", { steps: [hold], result: error }, { state: "idle" }],
+  ]
+  for (const [name, turn, expected] of ends) {
+    const s = setUp()
+    s.plays(turn)
+    await s.start(null)
+    if (name === "stopped") await s.stop()
+    await s.finish()
+    await waitFor(() => Boolean(s.summary()?.lastResult), "the end is stored")
+    const before = endOf(s.summary())
+    expect(before).toMatchObject(expected)
+    for (const close of ["approve", "deny", "taken back"] as const) {
+      expect([name, close, endOf(await s.card(close))]).toEqual([
+        name,
+        close,
+        before,
+      ])
+    }
+    expect([name, endOf(await s.restart())]).toEqual([name, before])
+    if (name !== "failed") continue
+
+    // Retry sends the message of the turn that failed, not an empty one.
+    s.plays({ steps: [hold], result: s.success })
+    await s.retry()
+    expect(s.asked()).toEqual(["Watch the deploy."])
+    expect((await s.finish()).state).toBe("idle")
+  }
 })

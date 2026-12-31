@@ -25,7 +25,12 @@ import {
   type FakeDriver,
   type FakeTurn,
 } from "../drivers/fake"
-import { ForkRefused, type DriverData, type ForkPoint } from "../queue/types"
+import {
+  ForkRefused,
+  type ApprovalAsk,
+  type DriverData,
+  type ForkPoint,
+} from "../queue/types"
 import { markableTempdir } from "../repositories/markable-temp"
 import { planBranch } from "../thread/branch"
 import { startRunner, type Runner } from "./core"
@@ -45,6 +50,20 @@ const done: ResultEvent = {
   ...stoppedResult,
   status: "success",
   subtype: "success",
+}
+
+/** The card of a sub-agent that outlived its turn. */
+const cardAsk: ApprovalAsk = {
+  step: null,
+  toolName: "Bash",
+  toolUseId: "toolu_card",
+  input: { command: "ls" },
+  reason: null,
+  question: "Codex sub-agent `tests` wants to run `ls`.",
+  effect: "It lists the folder.",
+  fields: [],
+  body: null,
+  calls: 1,
 }
 
 type Fork = { thread: string; point: ForkPoint | null; title: string }
@@ -77,8 +96,11 @@ function setUp() {
           it.data.set(thread, data)
           const driver = makeFakeDriver({
             sink,
-            script: ({ text }): FakeTurn => ({
+            script: ({ kind, text }): FakeTurn => ({
               steps: [
+                ...(kind === "task"
+                  ? [{ kind: "approval", request: cardAsk } as const]
+                  : []),
                 {
                   kind: "event",
                   event: {
@@ -374,6 +396,77 @@ test("a branch before a message sent now cuts the end of the turn before it", ()
   expect(plan.point).toEqual({ session: "s-1", turn: "b" })
   expect(planBranch(log.slice(0, 6), 4)).toMatchObject({
     refusal: { code: REFUSAL.turnRunning },
+  })
+})
+
+// A card of a sub-agent opens a turn with no message. In the copy it is work of
+// the first thread: no card waits there, and no fact of the branch names it.
+test("a branch after the card of a sub-agent waits for that card, or takes its facts", async () => {
+  const it = setUp()
+  await it.start()
+  const first = await it.thread(["one"])
+  const openCard = async () => {
+    const turn = await it.drivers.get(first)?.task("approval")
+    const deadline = Date.now() + 10_000
+    while (it.summary(first)?.state !== "waiting") {
+      if (Date.now() > deadline) throw new Error("The card did not open.")
+      await Bun.sleep(2)
+    }
+    const card = it
+      .log(first)
+      .findLast(({ event }) => event.type === "approval")
+    return { turn, id: String(card?.event.id) }
+  }
+  const answered = await openCard()
+  await it.core.command({
+    id: crypto.randomUUID(),
+    thread: first,
+    type: "approval.answer",
+    approval: answered.id,
+    answer: "deny",
+  })
+  await it.ended(first, 2)
+  // The next message cuts the turn of a card that is open.
+  const open = await openCard()
+  await it.core.command({
+    id: crypto.randomUUID(),
+    thread: first,
+    type: "message.send",
+    draft: { id: crypto.randomUUID(), text: "two" },
+    how: "interrupt",
+  })
+  await it.ended(first, 4)
+
+  const command = it.branch(first, "two")
+  expect((await it.core.command(command)).state).toBe("accepted")
+  const branch = command.thread
+  expect(it.forks.at(-1)?.point).toEqual({
+    session: "s-1",
+    turn: it.message(first, "two").turn ?? "",
+  })
+  const turns = new Set(it.log(branch).map(({ turn }) => turn))
+  expect([turns.has(answered.turn ?? ""), turns.has(open.turn ?? "")]).toEqual([
+    true,
+    true,
+  ])
+  const row = it.summary(branch)
+  expect(row).toMatchObject({ state: "idle", needsYou: false, newsSeq: 0 })
+  expect(row?.lastResult ?? null).toBeNull()
+  expect(row?.lastCardAnswer ?? null).toBeNull()
+  expect(row?.latestEvent ?? null).toBeNull()
+  expect(row?.subagents ?? []).toEqual([])
+  expect(row?.tasks ?? []).toEqual([])
+
+  await it.start()
+  expect(it.summary(branch)).toEqual(row)
+  await it.send(branch, "three")
+  await it.ended(branch, 4)
+  const last = it.log(branch).at(-1)
+  expect(it.summary(branch)).toMatchObject({
+    state: "idle",
+    lastResult: { turn: last?.turn, status: "success" },
+    lastCardAnswer: null,
+    newsSeq: last?.seq,
   })
 })
 

@@ -5,16 +5,78 @@ import { XIcon } from "lucide-react"
 import * as React from "react"
 
 import { buttonVariants } from "@/components/ui/button"
+import { Kbd } from "@/components/ui/kbd"
+import { keyLabel, keyRow, matchesKey } from "@/lib/keys"
+import { isTextTarget } from "@/lib/shortcut"
 import { cn } from "@/lib/utils"
+
+export type ToastData = {
+  /** The action takes back an act: ⌘Z presses it too, and its key shows. */
+  undo?: boolean
+}
 
 /**
  * The one toast manager of the app. Code outside React (a mutation callback)
  * adds a toast with `toast.add`, and `Toaster` shows it.
  */
-export const toast = ToastPrimitive.createToastManager()
+export const toast = ToastPrimitive.createToastManager<ToastData>()
+
+/** When the page last took typed text, from `performance.now()`. */
+let typedAt = -Infinity
+
+/**
+ * ⌘Z presses the Undo of the newest toast that offers one. In a text field
+ * the field keeps ⌘Z for its own text once the owner types after the toast
+ * shows, so ⌘Z takes back the newest act either way.
+ */
+function useUndoKey(
+  toasts: ReturnType<
+    typeof ToastPrimitive.useToastManager<ToastData>
+  >["toasts"],
+  actions: Map<string, HTMLButtonElement>,
+  shownAt: Map<string, number>,
+) {
+  React.useEffect(() => {
+    const onInput = () => {
+      typedAt = performance.now()
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat) return
+      if (!matchesKey(event, "undo-toast")) return
+      const newest = toasts.find(
+        (item) =>
+          item.data?.undo === true && item.transitionStatus !== "ending",
+      )
+      if (newest === undefined) return
+      const button = actions.get(newest.id)
+      if (button === undefined) return
+      const since = shownAt.get(newest.id) ?? Infinity
+      if (isTextTarget(event.target) && typedAt > since) return
+      event.preventDefault()
+      button.click()
+    }
+    document.addEventListener("input", onInput, true)
+    document.addEventListener("keydown", onKey)
+    return () => {
+      document.removeEventListener("input", onInput, true)
+      document.removeEventListener("keydown", onKey)
+    }
+  }, [toasts, actions, shownAt])
+}
 
 function ToastList() {
-  const { toasts } = ToastPrimitive.useToastManager()
+  const { toasts } = ToastPrimitive.useToastManager<ToastData>()
+  const [actions] = React.useState(() => new Map<string, HTMLButtonElement>())
+  const [shownAt] = React.useState(() => new Map<string, number>())
+  React.useEffect(() => {
+    const ids = new Set(toasts.map((item) => item.id))
+    for (const item of toasts) {
+      if (!shownAt.has(item.id)) shownAt.set(item.id, performance.now())
+    }
+    for (const id of shownAt.keys()) if (!ids.has(id)) shownAt.delete(id)
+  }, [toasts, shownAt])
+  useUndoKey(toasts, actions, shownAt)
+  const undoKey = keyLabel(keyRow("undo-toast").chord)
   return toasts.map((item) => (
     <ToastPrimitive.Root
       key={item.id}
@@ -40,7 +102,21 @@ function ToastList() {
       </ToastPrimitive.Content>
       {item.actionProps && (
         <ToastPrimitive.Action
+          ref={(button) => {
+            if (button === null) actions.delete(item.id)
+            else actions.set(item.id, button)
+          }}
           className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+          // Base UI puts the children of `actionProps` over our own, so the
+          // key goes in through `render`.
+          render={(props) => (
+            <button type="button" {...props}>
+              {props.children}
+              {item.data?.undo === true && (
+                <Kbd className="-mr-1">{undoKey}</Kbd>
+              )}
+            </button>
+          )}
         />
       )}
       <ToastPrimitive.Close

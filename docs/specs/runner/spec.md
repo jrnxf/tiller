@@ -705,7 +705,7 @@ All changes are additive under protocol rule 7. The protocol spec records each o
 | `thread.create` gets optional `worktree: {branch?, base?}` | `chat/protocol/commands.ts` |
 | The place gets optional `worktree: {main, base}` | `chat/protocol/schema.ts` (`threadPlaceSchema`) |
 | The summary gets optional `worktree: {changed, ahead, removed}` and `tasks` | `chat/protocol/thread.ts` |
-| `run.start` gets optional `origin`, with the value `task`. A reader treats a value that it does not know as no origin | `chat/protocol/schema.ts` |
+| `run.start` gets optional `origin`, with the value `task`, or `approval` for a turn that opened for the card of a sub-agent of Codex (more drivers spec section 5.5). A reader treats a value that it does not know as no origin | `chat/protocol/schema.ts` |
 | A new command `task.stop`, with `thread` and `task` | `chat/protocol/commands.ts` |
 | A new `result` subtype `worktree_failed` | `chat/protocol/` |
 | The settings answer gets optional `paused` | `chat/protocol/settings.ts` |
