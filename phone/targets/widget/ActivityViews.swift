@@ -12,7 +12,7 @@ struct MachineActivity: Widget {
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
           HStack(spacing: 8) {
-            Leaf(size: 18).foregroundStyle(Tone.brand)
+            Leaf(size: 18).foregroundStyle(state.mark)
             Text(state.name).geist(.medium, 14).foregroundStyle(Tone.mutedFg).lineLimit(1)
           }
           .padding(.leading, 8)
@@ -21,7 +21,7 @@ struct MachineActivity: Widget {
           CountsLine(state: state, isWide: true).padding(.horizontal, 8)
         }
       } compactLeading: {
-        Leaf(size: 19).foregroundStyle(Tone.brand).padding(.leading, 2)
+        Leaf(size: 19).foregroundStyle(state.mark).padding(.leading, 2)
       } compactTrailing: {
         Text("\(state.first)").geist(.strong, 16, .callout).foregroundStyle(state.tone)
           .contentTransition(.numericText(value: Double(state.first)))
@@ -57,6 +57,9 @@ private struct Shown {
   /// The number that counts most.
   var first: Int { counts.needsYou > 0 ? counts.needsYou : counts.working }
 
+  /// The color of the leaf: grey with old counts.
+  var mark: Tone { isStale ? .mutedFg : .brand }
+
   var tone: Tone {
     if isStale { return .mutedFg }
     return counts.needsYou > 0 ? .attn : counts.working > 0 ? .live : .mutedFg
@@ -83,7 +86,7 @@ private struct LockScreen: View {
     let state = Shown(context)
     VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 7) {
-        Leaf(size: 16).foregroundStyle(state.isStale ? Tone.mutedFg : .brand)
+        Leaf(size: 16).foregroundStyle(state.mark)
         Text(state.name).geist(.medium, 13)
         Spacer(minLength: 8)
         if state.isStale { Text(state.since).geist(.regular, 13).layoutPriority(1) }
