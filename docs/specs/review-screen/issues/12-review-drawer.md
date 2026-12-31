@@ -1,6 +1,6 @@
 # The review in a drawer
 
-Status: Built on 2026-12-31 (PR #NNNN).
+Status: Built on 2026-12-31 (PR #1321).
 
 Wave 6. Spec: [the review screen](../spec.md), sections 3.1, 3.2, 3.8 and 3.10, and decision 1. Depends on: issues 04 to 08.
 
