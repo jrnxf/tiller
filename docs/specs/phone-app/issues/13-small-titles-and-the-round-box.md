@@ -19,7 +19,7 @@ The owner found the large titles too big, and the old box did not fit the screen
 - The native bar puts the first row at 116. The mock has 114. The system wins.
 - The mock has a plus button in the box. The app has no attachments, so the button is not there. Lost: a place for them later.
 - "Paste the link" is the title of the bar, also under the question that confirms a link.
-- A row that scrolls under the bar goes behind a hard edge. The soft edge of iOS let the text of a row run through the title.
+- On Home, a row that scrolls under the bar goes behind a hard edge. The soft edge of iOS let the text of a row run through the title.
 - Each button of the box keeps a 44 touch area, though the row looks lower.
 
 ## Acceptance check

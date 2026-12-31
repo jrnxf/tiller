@@ -53,6 +53,12 @@ export function FirstRun() {
         options={{
           headerShown: true,
           title: "",
+          scrollEdgeEffects: {
+            top: "automatic",
+            bottom: "automatic",
+            left: "automatic",
+            right: "automatic",
+          },
           headerSearchBarOptions: undefined,
           unstable_headerRightItems: undefined,
         }}

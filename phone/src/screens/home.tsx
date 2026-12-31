@@ -308,6 +308,14 @@ export function Home() {
         options={{
           headerShown: true,
           title: "Threads",
+          // The rows under the bar must not run through its title. Only here:
+          // a page that is not a long list gets a tinted bar at rest from it.
+          scrollEdgeEffects: {
+            top: "hard",
+            bottom: "automatic",
+            left: "automatic",
+            right: "automatic",
+          },
           headerSearchBarOptions: {
             placeholder: "Search",
             hideWhenScrolling: false,

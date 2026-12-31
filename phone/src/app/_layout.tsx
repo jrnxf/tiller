@@ -92,13 +92,6 @@ export default function Layout() {
               headerBackButtonDisplayMode: "minimal",
               headerShadowVisible: false,
               headerTransparent: true,
-              // The rows under the bar must not run through its title.
-              scrollEdgeEffects: {
-                top: "hard",
-                bottom: "automatic",
-                left: "automatic",
-                right: "automatic",
-              },
               headerTitleStyle: { fontFamily: font.strong, fontSize: 17 },
             }}
           >
