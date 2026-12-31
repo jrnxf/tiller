@@ -1,6 +1,6 @@
 # Home
 
-Status: open.
+Status: done on 2026-12-31, except the parts that need a later task: the New thread button, the page of a thread (its title shows now), the web pages in the top menu, and the saved copy after a restart. No one measured the scroll on a real iPhone yet.
 
 Wave 4. Spec: [the native phone app](../spec.md).
 
