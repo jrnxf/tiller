@@ -12,6 +12,8 @@ export type Env = {
   APPLE_TEAM_ID?: string
   /** "on" lets a new machine in. */
   NEW_MACHINES?: string
+  /** The most pushes of a machine in a day, in place of the one in the code. */
+  PUSHES_A_DAY?: string
   /** The addresses of blocked machines, with a space or a new line between. */
   BLOCKED?: string
 }

@@ -1,6 +1,7 @@
 // The signature of a request to the relay. It covers the relay, the method, the
-// path, the body, the time and an id that works one time. So a copy of a
-// request does nothing, and a changed one does nothing.
+// path, the body, the time and an id that works one time. So a
+// changed request does nothing. A copy does nothing too, with one exception for
+// a push: docs/relay.md has it.
 //
 // The address of a machine is a hash of its public key. So the relay knows the
 // owner of an address with no list, and nobody can take the address of another

@@ -2,18 +2,18 @@
 
 The relay sends the alerts of people who have the iPhone app from the App Store and no push key of Apple. That app takes a push only from the key of its publisher. So the publisher runs one relay, and the key stays there.
 
-It is one Cloudflare Worker with one object for each machine, in `relay/`. It does alerts only. A machine needs no account.
+It is one Cloudflare Worker with one object for each machine, in `relay/`. It carries alerts only: threads never pass through it. A machine needs no account.
 
 ## What it does
 
 A runner makes three signed requests: its list of push tokens, one push, and "remove this machine". `shared/relay/contract.ts` has the shapes, and `shared/relay/signed-request.ts` has the signature.
 
 - The address of a machine is a hash of its public key. So nobody can take the address of another machine, and the relay keeps no key.
-- A request works one time, and for 5m. A copy of it does nothing.
+- A request works one time, and for 5m. [What a push writes](#what-a-push-writes) has the one exception.
 - The hosts of Apple and the app are constants in the code. A runner says only `sandbox` or `production`.
 - The relay does not read a push, and does not keep it. It writes no log.
 
-For each machine it keeps the push tokens, the counts of the day and the ids of the last requests. All of it goes when the person turns the relay off, or after 90 days with no runner.
+For each machine it keeps the push tokens, the counts of the day and the time of its last list. All of it goes when the person turns the relay off, or after 90 days with no runner.
 
 ## Limits
 
@@ -21,7 +21,7 @@ The values are in `relay/src/machine.ts` and `relay/wrangler.jsonc`. They are fi
 
 | Limit | Value |
 | --- | --- |
-| Pushes of a machine | 60 a minute, 2,000 a day |
+| Pushes of a machine | 60 a minute, about 2,000 a day |
 | Push tokens of a machine | 16 |
 | Tokens that come or go | 500 a day |
 | Tokens that Apple never knew | 3 a day, then no push until the next day |
@@ -29,6 +29,17 @@ The values are in `relay/src/machine.ts` and `relay/wrangler.jsonc`. They are fi
 | New machines from one network | About 5 a minute |
 
 A day ends at 00:00 UTC. Cloudflare counts the last two in each of its locations, so they are not exact.
+
+## What a push writes
+
+A stored row costs more than a request. So most pushes write nothing.
+
+- **The count of the day** goes to the storage for one push in 50, by chance, and that push counts for 50. The limit of 2,000 is then exact to about 300. Nothing of it waits in memory, so no count gets lost.
+- **The count of the minute and the ids of the pushes** are in memory only. Cloudflare takes an object with no work out of memory after some seconds, and at a deploy.
+
+After that, a machine can send its 60 pushes again before the minute ends. The limit of the day still holds. And a copy of a push works again, until its signature is 5m old. The copy goes to the same phone with the same text, and it counts for the limits. Only a person who reads the traffic inside TLS can make one.
+
+A list of tokens and a "remove" always write. They hold the time of the runner, and the relay takes only a newer one. So a copy of them never works.
 
 ## The first deploy
 
@@ -53,6 +64,7 @@ Each one works at once, with no deploy of code.
 | What | How |
 | --- | --- |
 | Take no new machine | `echo off \| bunx wrangler secret put NEW_MACHINES` |
+| Another daily limit | `echo 500 \| bunx wrangler secret put PUSHES_A_DAY`. Without the secret it is 2,000 |
 | Block machines | Put the addresses in a file, one on each line. Then `bunx wrangler secret put BLOCKED < blocked.txt`. The file is the whole list, and at most 5 KB |
 | Block a network | A rule of the Cloudflare firewall for the address of the relay |
 | Stop all alerts | `bunx wrangler secret delete APPLE_KEY` |
