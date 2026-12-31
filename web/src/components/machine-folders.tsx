@@ -14,7 +14,6 @@ import {
   useMachineFolders,
   useRemoveMachineFolder,
   useTrustMachineFolder,
-  useTrustRuns,
   type MachineFolder,
 } from "@/api/machine-folders"
 import { HOME, useOtherMachines } from "@/api/other-machines"
@@ -332,8 +331,7 @@ function FolderDialog({
   onOpenChange: (open: boolean) => void
   content: React.ComponentProps<typeof DialogContent> & { "data-slot": string }
 }) {
-  const trust = useTrustMachineFolder(form.machine, form.name)
-  const runs = useTrustRuns(form.machine)
+  const { trust, runs } = useTrustMachineFolder(form.machine, form.name)
   return (
     <Dialog
       open={open}
@@ -370,7 +368,7 @@ function FolderForm({
   onDone,
   onTrusted,
 }: Omit<FolderFormProps, "machine"> & {
-  trust: ReturnType<typeof useTrustMachineFolder>
+  trust: ReturnType<typeof useTrustMachineFolder>["trust"]
   runs: () => boolean
 }) {
   const [text, setText] = React.useState(start)
