@@ -12,6 +12,7 @@ import {
   expect,
   test,
   type ElectronApplication,
+  type Locator,
   type Page,
 } from "@playwright/test"
 
@@ -74,6 +75,19 @@ async function pick(title: string, item: string): Promise<void> {
   const menu = page.getByRole("menu", { name: label })
   await menu.getByRole("menuitem", { name: item }).click()
   await expect(menu).toBeHidden()
+}
+
+/**
+ * Waits until the menu is at rest. The hidden window draws about one frame
+ * each second, so its opening animation can stay on the first frame, 17px
+ * above the last place of an item, and Playwright takes that as stable. After
+ * a press there the menu moves away from under the pointer, and the end of the
+ * hover shuts the submenu that the press opened.
+ */
+async function atRest(menu: Locator): Promise<void> {
+  await menu.evaluate(async (popup) => {
+    await Promise.all(popup.getAnimations().map((run) => run.finished))
+  })
 }
 
 test.beforeAll(async () => {
@@ -145,7 +159,9 @@ test("each menu item shows the key of the key list, and a click does its action"
 test("Snooze sends one thread.snooze, and the thread leaves the Needs you count", async () => {
   const count = page.locator('[data-slot="needs-you-row"]')
   await expect(count).toContainText("1")
-  await page.getByRole("button", { name: "Actions for Thread waits" }).click()
+  const label = "Actions for Thread waits"
+  await page.getByRole("button", { name: label }).click()
+  await atRest(page.getByRole("menu", { name: label }))
   await page.locator('[data-command="snooze-until"]').click()
   await page.locator('[data-command="snooze-tomorrow"]').click()
   await expect(count).not.toContainText("1")
