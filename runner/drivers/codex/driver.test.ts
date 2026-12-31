@@ -1765,7 +1765,7 @@ test.each([
   {
     name: "a message that quotes a value at its line",
     message:
-      'failed to read configuration layers: /home/user/.codex/config.toml:3:1: invalid type: string "a secret"',
+      "failed to read configuration layers: /home/user/.codex/config.toml:3:1: invalid type: integer `99999999999999999999` as i128, expected any valid TOML value",
     shown:
       "Codex could not read your config, /home/user/.codex/config.toml. Line 3, column 1.",
   },
@@ -1797,13 +1797,17 @@ test.each([
     shown:
       "Codex could not read this folder's config, /home/user/app/.codex/config.toml. Line 1, column 5: string values must be quoted, expected literal string.",
   },
-  {
-    name: "a value that looks like a place",
-    message:
-      "/home/user/app/.codex/config.toml:1:16: unknown variant `/a secret:3:4: b`, expected one of `read-only`, `workspace-write`",
+  // Each one is the message of the real Codex, in short.
+  ...[
+    "unknown variant `/a secret:3:4: b`, expected one of `read-only`",
+    'invalid type: string "a,secret", expected a boolean',
+    "unknown variant `a\nsecret`, expected one of `read-only`",
+  ].map((reason) => ({
+    name: `a value of a wrong kind, ${JSON.stringify(reason)}`,
+    message: `/home/user/app/.codex/config.toml:1:16: ${reason}`,
     shown:
       "Codex could not read this folder's config, /home/user/app/.codex/config.toml. Line 1, column 16.",
-  },
+  })),
 ])(
   "a Codex thread does not say that its folder config failed: $name",
   async (fault) => {

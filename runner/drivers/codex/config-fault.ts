@@ -1,19 +1,21 @@
 // Why Codex could not read a config file, as a text for the thread. The
 // message of Codex can quote a value of the file, and a value can be a secret.
-// So each text here holds only parts that Codex does not take from a value.
+// So a text here holds the reason of Codex only when it is a fixed text of its
+// TOML parser. For each other fault it names the file, the line and the key.
 // Measured on Codex CLI 0.172.0.
 import { CODEX_EXITED, CodexEnded, CodexFailed } from "./rpc"
 
 const LAYERS = "^failed to read configuration layers: "
 /**
- * The file, the line, the column and the reason. The first position counts: a
- * value in the reason can hold a text that looks like a second one.
+ * The file, the line and the column. The first position counts: a value in the
+ * reason after it can hold a text that looks like a second one.
  */
-const PLACE = String.raw`(/.+?):(\d+):(\d+): (.+)$`
+const PLACE = String.raw`(/.+?):(\d+):(\d+): `
 /** A file that is not TOML. */
-const SYNTAX = new RegExp(`${LAYERS}${PLACE}`)
+const SYNTAX = new RegExp(`${LAYERS}${PLACE}(.+)$`)
 /** The two forms of a fault in the file of a folder, as a thread opens. */
 const LOAD = "^failed to load configuration: "
+/** A value of a wrong kind. The reason quotes it. */
 const LOAD_VALUE = new RegExp(`${LOAD}${PLACE}`)
 /** Codex prints the line of the file too, and marks the place with `^`. */
 const LOAD_SYNTAX = new RegExp(
@@ -29,15 +31,48 @@ const CLOSED = new RegExp(
  * `env`, is a text of the owner, which can be a secret too.
  */
 const KEY = /\nin `([^`\n.]+(?:\.[^`\n.]+)?)[^`\n]*`\n?$/
-/** More than one character in quotes, which can be a value. */
-const QUOTES = /[`"'][^`"',]{2,}/
+/**
+ * The faults of the TOML parser of Codex, without the part ", expected ...",
+ * which is fixed text too. Its other faults can quote the file: it gives a
+ * number that is too large with its digits, as "invalid type: integer `...`".
+ */
+const parserFaults = new Set([
+  "duplicate key",
+  "extra comma in array",
+  "extra comma in inline table",
+  "invalid basic string",
+  "invalid boolean",
+  "invalid comment character",
+  "invalid date",
+  "invalid date-time",
+  "invalid exponent",
+  "invalid float",
+  "invalid hexadecimal number",
+  "invalid integer number",
+  "invalid literal string",
+  "invalid multi-line basic string",
+  "invalid multi-line literal string",
+  "invalid unquoted key",
+  "key with no value",
+  "missing comma between array elements",
+  "missing comma between key-value pairs",
+  "missing escaped value",
+  "string values must be quoted",
+  "too few unicode value digits",
+  "unclosed array",
+  "unclosed array table",
+  "unclosed inline table",
+  "unclosed table",
+  "unexpected key or value",
+])
 
 const faultOf = (whose: "your" | "this folder's", path: string, why = "") =>
   new Error(`Codex could not read ${whose} config, ${path}.${why}`)
 
-/** The place of a fault, with the reason when it can hold no value. */
+/** The place of a fault, with the reason when it is one of the parser. */
 function placeOf(line = "", column = "", reason = "") {
-  const why = reason === "" || QUOTES.test(reason) ? "" : `: ${reason}`
+  const [fault = ""] = reason.split(", expected ")
+  const why = parserFaults.has(fault) ? `: ${reason}` : ""
   return ` Line ${line}, column ${column}${why}.`
 }
 
@@ -49,6 +84,7 @@ function placeOf(line = "", column = "", reason = "") {
  */
 export function openFault(error: unknown): unknown {
   if (!(error instanceof CodexFailed)) return error
+  // A fault of a value has no reason here.
   const [, path, line, column, reason] =
     LOAD_SYNTAX.exec(error.detail) ?? LOAD_VALUE.exec(error.detail) ?? []
   return path === undefined
