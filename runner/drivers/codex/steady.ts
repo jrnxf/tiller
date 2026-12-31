@@ -6,7 +6,7 @@ import { realpathSync } from "node:fs"
 import { lstat, readdir, realpath } from "node:fs/promises"
 import { isAbsolute, join, resolve } from "node:path"
 
-import { git, hooksPath } from "../../github/git"
+import { git, HOOK_LIST, hooksPath } from "../../github/git"
 import { findRepository, submodulePaths } from "../../repositories/git-config"
 import { covers } from "../../repositories/path"
 
@@ -33,6 +33,8 @@ export async function holdsGrant(folder: string): Promise<boolean> {
     const modules = submodulePaths(folder, found.gitDir)
     if (modules === null || modules.length > 0) return false
     if (!(await holdsNoKey(folder, SUBMODULE_KEYS))) return false
+    // Git 2.54 runs a hook of the config beside those of the hooks folder.
+    if (!(await holdsNoKey(folder, HOOK_LIST))) return false
     const named = await hooksPath(folder)
     if (!named.read) return false
     if (named.path !== null && !isAbsolute(named.path)) return false

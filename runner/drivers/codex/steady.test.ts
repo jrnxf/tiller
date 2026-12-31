@@ -77,6 +77,13 @@ test.each<[string, (own: string) => string]>([
     },
   ],
   [
+    "a folder with a hook in the git config",
+    (own) => {
+      git(own, "config", "hook.lint.command", "./check.sh")
+      return own
+    },
+  ],
+  [
     "a hook in the git folder",
     (own) => {
       writeFileSync(join(own, ".git/hooks/pre-push"), "#!/bin/sh\n./check\n")
