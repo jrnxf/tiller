@@ -36,5 +36,5 @@ The runner also takes `away`, `back`, `devices`, `forget` and `quit`. Use `--nam
 - No code outside `phone/` imports from it. Lint checks this.
 - `phone/` has its own React, because React Native takes one exact version.
 - Hermes has no `crypto`, `MessageChannel` or `toSorted`. `src/polyfills.ts` adds what the shared code needs.
-- Send each request to a machine through `src/machines/`. Lint refuses the global `fetch`.
+- Send each request to a machine through `src/machines/`. Lint refuses the global `fetch`, and `expo/fetch` in any other file.
 - Take colors, sizes and motion from `src/ui/theme.ts`. Give each command an id in `src/commands.ts`.
