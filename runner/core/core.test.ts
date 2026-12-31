@@ -3079,6 +3079,42 @@ describe("the failed state", () => {
     await stateIs(h, "idle")
   })
 
+  // Bug: "Deny and stop" on a card of Codex ended the turn with an error and no
+  // `run.cancel`, so the list said "Failed" for a stop of the owner. The agent
+  // can also give its answer before it reads the stop.
+  test.each([
+    ["an error", failedResult],
+    ["a success", done],
+  ])(
+    "a stop by the answer of a card, with %s, reads as a failure",
+    async (_name, result) => {
+      const h = harness()
+      h.make = ({ sink }) => {
+        const answered: DriverSink = {
+          ...sink,
+          ended: (turn, outcome) =>
+            sink.ended(turn, { ...outcome, stoppedByAnswer: true }),
+        }
+        const made = makeFakeDriver({
+          sink: answered,
+          script: (r) => h.script(r),
+        })
+        h.drivers.push(made)
+        return made
+      }
+      h.script = endsWith(result)
+      const runner = await h.start()
+      await runner.command(create(h, "a"))
+      const end = await entryOf(h, (entry) => entry.event.type === "result")
+      expect(end.event).toMatchObject({ status: "error" })
+      await stateIs(h, "idle")
+      expect(runner.threads()[0]?.lastResult).toMatchObject({
+        cancelled: true,
+        cause: "stop",
+      })
+    },
+  )
+
   test("a cut turn that waits stays idle", async () => {
     const h = harness()
     h.resumeCutTurn = false

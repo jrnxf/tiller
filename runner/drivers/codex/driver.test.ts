@@ -1204,6 +1204,38 @@ test("a stop ends the wrong sub-agent that waits for the owner", async () => {
   expect(result.terminalReason).toBe("aborted_streaming")
 })
 
+// Bug: "Deny and stop" on the card of a sub-agent does not say that the owner
+// stopped the turn, so the list says "Failed". The main agent has ended here,
+// so Codex reports no interrupt. An interrupt that comes from Codex itself, with
+// no answer of the owner, stays an error.
+test("the end of a stop on a card names no owner", async () => {
+  const record = heldCards()
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        ...answer("t1", "Done."),
+        agentAsks(51, "one", "touch /later"),
+      ]),
+      agentName("/root/one"),
+      decided(51, "cancel"),
+      startTurn("t2", [turnStarted("t2"), turnCompleted("t2", "interrupted")]),
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Give it to an agent."))
+  await record.ended("turn-1")
+  const later = await record.card("touch /later")
+  later.answer({ option: "cancel" })
+  const stopped = await record.ended(later.turn)
+  expect(stopped.stoppedByAnswer).toBe(true)
+
+  await driver.start("turn-2", draft("d2", "Go on."))
+  const cut = await record.ended("turn-2")
+  expect(cut.stoppedByAnswer).toBeUndefined()
+  expect(cut.result.errors).toEqual(["Codex interrupted the turn."])
+})
+
 // Bug: a sub-agent runs on after "stopped" and starts its next command, as
 // Codex interrupts only the turn of its parent. One that starts in the moment
 // of the stop must end too. A sub-agent of an earlier turn stays.
@@ -1673,6 +1705,7 @@ test("a Codex command that the owner denies still runs", async () => {
 
   // "Deny and stop" stops the turn, as a stop does.
   expect(outcome.result.terminalReason).toBe("aborted_streaming")
+  expect(outcome.stoppedByAnswer).toBe(true)
   expect(receivedBy(dir).map((line) => line["result"])).toContainEqual({
     decision: "decline",
   })
