@@ -23,6 +23,7 @@ import {
 } from "../drivers/fake"
 import { makeTokenRegistry } from "../mcp/registry"
 import { startToolServer, type ToolServer } from "../mcp/server"
+import { StartRefused } from "../queue/types"
 import { markableTempdir } from "../repositories/markable-temp"
 import { openStore, STORE_FILE } from "../store/store"
 import { threadTools } from "./index"
@@ -291,6 +292,17 @@ function fromThreads(entries: readonly Entry[] | null): Entry[] {
       entry.event.type === "user.message" &&
       (entry.event as { from?: { kind?: string } }).from?.kind === "thread",
   )
+}
+
+/** The texts of the notices of a child that its parent has. */
+function noticesOf(s: Setup, parent: string, child: string): string[] {
+  return [
+    ...fromThreads(s.runner.log(parent)).map((entry) => entry.event),
+    ...(s.runner.state(parent)?.queued ?? []),
+  ].flatMap((one) => {
+    const { from, text } = one as { from?: { thread?: string }; text?: string }
+    return from?.thread === child ? [text ?? ""] : []
+  })
 }
 
 /** The texts that the driver of a thread got to start a turn. */
@@ -1081,6 +1093,221 @@ describe("a wait for a thread with a queued message", () => {
     await waitFor(() => tries.get(second) === 1, "the start of the held child")
     ends(second, 1)
     expect((await taken).value).toMatchObject({ timedOut: false })
+  })
+
+  // Bug: "Send now" in a child cut its turn, and the message then started no
+  // turn. The parent got no notice of the cut turn, so it waited for ever.
+  test("a Send now that starts no turn leaves the parent with no notice", async () => {
+    const s = setup()
+    const parent = await ownerThread(s, "default")
+    const texts = (child: string) => noticesOf(s, parent, child)
+    const notices = (child: string) => texts(child).length
+    const sendNow = async (child: string) => {
+      const sent = await s.runner.command({
+        id: crypto.randomUUID(),
+        thread: child,
+        type: "message.send",
+        draft: { id: crypto.randomUUID(), text: "Now." },
+        how: "interrupt",
+      })
+      expect(sent.state).toBe("accepted")
+      // The host takes the result of the cut turn after the command.
+      await waitFor(
+        () =>
+          (s.runner.log(child) ?? []).some(
+            ({ event }) => event.type === "result",
+          ),
+        "the end of the cut turn",
+      )
+    }
+    const refuseStart = (child: string, error = new Error("It is gone.")) => {
+      const driver = s.drivers.get(child)
+      if (driver === undefined) throw new Error("No driver")
+      const start = driver.start.bind(driver)
+      driver.start = () => Promise.reject(error)
+      return () => (driver.start = start)
+    }
+
+    // The agent program is gone. The turn that starts later has its own.
+    const gone = await startChild(s, parent)
+    const restore = refuseStart(gone)
+    await sendNow(gone)
+    await waitFor(() => notices(gone) === 1, "the notice of the cut turn")
+    restore()
+    s.runner.changeSettings({ paused: true })
+    s.runner.changeSettings({ paused: false })
+    await waitFor(() => s.runner.caller(gone) !== null, "the message starts")
+    expect(notices(gone)).toBe(1)
+    await endTurn(s, gone)
+    await waitFor(() => notices(gone) === 2, "the notice of the next turn")
+
+    // The message starts, so the end of its turn sends the only notice.
+    const goes = await startChild(s, parent)
+    await sendNow(goes)
+    expect(notices(goes)).toBe(0)
+    await endTurn(s, goes)
+    await waitFor(() => notices(goes) === 1, "the notice of the child")
+
+    // The pause holds the message. It can still start, until the owner
+    // removes it, or until its start fails. A folder that lost its trust
+    // empties the queue.
+    const removed = await startChild(s, parent)
+    const fails = await startChild(s, parent)
+    const untrusted = await startChild(s, parent)
+    const starts = await startChild(s, parent)
+    const deleted = await startChild(s, parent)
+    refuseStart(fails)
+    refuseStart(
+      untrusted,
+      new StartRefused(
+        { code: "no_trust", message: "No." },
+        { ...stoppedResult, subtype: "no_trust" },
+      ),
+    )
+    s.runner.changeSettings({ paused: true })
+    for (const child of [removed, fails, untrusted, starts, deleted]) {
+      await sendNow(child)
+      expect(notices(child)).toBe(0)
+    }
+    await s.runner.command({
+      id: crypto.randomUUID(),
+      thread: removed,
+      type: "queue.remove",
+      queued: s.runner.state(removed)?.queued[0]?.id ?? "",
+    })
+    await waitFor(() => notices(removed) === 1, "the notice after the remove")
+    // The delete takes the log too, and the notice still names the stop.
+    await s.runner.command({
+      id: crypto.randomUUID(),
+      thread: deleted,
+      type: "thread.delete",
+    })
+    await waitFor(() => notices(deleted) === 1, "the notice after the delete")
+    expect(texts(deleted)[0]).toContain("was stopped: ")
+    s.runner.changeSettings({ paused: false })
+    for (const child of [fails, untrusted]) {
+      await waitFor(() => notices(child) === 1, "the notice after the start")
+    }
+    // The refused message has the one notice, not the turn that it cut.
+    expect(texts(fails)[0]).toContain("was stopped: ")
+    expect(texts(untrusted)[0]).toContain("(no_trust)")
+    await waitFor(() => s.runner.caller(starts) !== null, "the held message")
+    expect(notices(starts)).toBe(0)
+    await endTurn(s, starts)
+    await waitFor(() => notices(starts) === 1, "the notice of the held child")
+    for (const child of [goes, removed, fails, untrusted])
+      expect(notices(child)).toBe(1)
+  })
+
+  // Bug: the runner died between a cut and the result of the cut turn. The
+  // start wrote that result, and no notice went for it, so a child that then
+  // started no turn left its parent waiting for ever.
+  test("a crash right after a stop of a child leaves the parent with no notice", async () => {
+    const clock = { t: 1_767_225_600_000 }
+    const a = setup({ clock })
+    const parent = await ownerThread(a, "default")
+    const send = (s: Setup, command: Record<string, unknown>) =>
+      s.runner.command({ id: crypto.randomUUID(), ...command } as Command)
+    // The agent of each child never gives the result of its cut turn.
+    const cut = async (child: string, now: boolean) => {
+      const driver = a.drivers.get(child)
+      if (driver === undefined) throw new Error("No driver")
+      driver.stop = () => Promise.resolve()
+      const draft = { id: crypto.randomUUID(), text: "Now." }
+      const sent = await send(a, {
+        thread: child,
+        ...(now
+          ? { type: "message.send", draft, how: "interrupt" }
+          : { type: "turn.cancel", turn: a.runner.caller(child)?.turn }),
+      })
+      expect(sent.state).toBe("accepted")
+    }
+    const goes = await startChild(a, parent)
+    const stopped = await startChild(a, parent)
+    const removed = await startChild(a, parent)
+    const fails = await startChild(a, parent)
+    const children = [goes, stopped, removed, fails]
+    await cut(goes, true)
+    await cut(stopped, false)
+    a.runner.changeSettings({ paused: true })
+    await cut(removed, true)
+    await cut(fails, true)
+    const counts = (s: Setup) =>
+      children.map((child) => noticesOf(s, parent, child).length)
+    expect(counts(a)).toEqual([0, 0, 0, 0])
+
+    const b = setup({ folder: killCopy(a.folder), clock, resume: false })
+    await b.runner.recovered
+    // The held messages can still start.
+    expect(counts(b)).toEqual([0, 1, 0, 0])
+    const queued = b.runner.state(removed)?.queued[0]?.id
+    await send(b, { thread: removed, type: "queue.remove", queued })
+    await waitFor(() => counts(b)[2] === 1, "the notice after the remove")
+    const driver = b.drivers.get(fails)
+    if (driver === undefined) throw new Error("No driver")
+    driver.start = () => Promise.reject(new Error("It is gone."))
+    b.runner.changeSettings({ paused: false })
+    await waitFor(() => counts(b)[3] === 1, "the notice after the start")
+    for (const child of [stopped, removed, fails]) {
+      expect(noticesOf(b, parent, child)[0]).toContain("was stopped: ")
+    }
+
+    // A second crash: each notice has its receipt, so none goes again.
+    const c = setup({ folder: killCopy(b.folder), clock, resume: false })
+    await c.runner.recovered
+    await c.runner.ready
+    expect(counts(c)).toEqual([0, 1, 1, 1])
+  })
+
+  // Bug: a child took a message ("accepted"), its folder lost the trust, and
+  // the message was refused when its turn came. The parent heard of it only
+  // after the next start of the runner.
+  test("a held message that the trust check refuses leaves the parent with no notice", async () => {
+    const clock = { t: 1_767_225_600_000 }
+    const a = setup({ clock })
+    const parent = await ownerThread(a, "default")
+    const distrust = (child: string) => {
+      const driver = a.drivers.get(child)
+      if (driver === undefined) throw new Error("No driver")
+      const result = { ...stoppedResult, subtype: "folder_untrusted" }
+      const refusal = { code: "folder_untrusted", message: "No." }
+      driver.start = () => Promise.reject(new StartRefused(refusal, result))
+    }
+    const sendTo = async (child: string) => {
+      const sent = await call(a, parent, "send", {
+        thread: child,
+        text: "Also.",
+      })
+      expect(sent.value).toMatchObject({ state: "accepted" })
+    }
+    const refused = expect.stringContaining("(folder_untrusted)")
+    const finished = expect.stringContaining(" finished: ")
+
+    // The queue of a child that runs: its own end comes first.
+    const busy = await startChild(a, parent)
+    await sendTo(busy)
+    distrust(busy)
+    await endTurn(a, busy)
+    await waitFor(() => noticesOf(a, parent, busy).length === 2, "both notices")
+    expect(noticesOf(a, parent, busy)).toEqual([finished, refused])
+
+    // An idle child: the pause holds the messages, and one notice covers them.
+    const idle = await startChild(a, parent)
+    await endTurn(a, idle)
+    await waitFor(() => noticesOf(a, parent, idle).length === 1, "its end")
+    a.runner.changeSettings({ paused: true })
+    await sendTo(idle)
+    await sendTo(idle)
+    distrust(idle)
+    a.runner.changeSettings({ paused: false })
+    await waitFor(() => noticesOf(a, parent, idle).length === 2, "the refusal")
+    expect(noticesOf(a, parent, idle)).toEqual([finished, refused])
+
+    const b = setup({ folder: killCopy(a.folder), clock, resume: false })
+    await b.runner.recovered
+    for (const child of [busy, idle]) {
+      expect(noticesOf(b, parent, child)).toHaveLength(2)
+    }
   })
 
   // Bug: a failed step opens the thread again with a new host, which lost

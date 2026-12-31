@@ -546,6 +546,46 @@ test("a tab with no locks said that it took back a message that ran", async () =
   for (const one of [late, page]) one.close()
 })
 
+// With no locks, a tab can still see the edit beside the database after another
+// tab moved it and sent the message. A row that an older page saved has no
+// `sends`, so the count was NaN, and Take back said yes for a message that ran.
+test.each([
+  { saver: "this", kept: '"sends":0,' },
+  { saver: "an older", kept: "" },
+])("a tab took back a message that ran: $saver page saved it", async (row) => {
+  const mac = machineOf(`moved-${row.kept.length}`)
+  const shared = memoryStorage()
+  mac.on = false
+  {
+    // The database takes no write, so the message goes beside it.
+    using _ = breakDatabase("write")
+    const saver = openOutbox({ ...mac, storage: shared, locks: null })
+    await saver.send(message("ship it", "one"), mac.id)
+    saver.close()
+  }
+  const key = "tiller.outbox.beside.v1"
+  const edits = shared.get(key) ?? ""
+  expect(edits).toContain('"sends":0,')
+  const old = edits.replace('"sends":0,', row.kept)
+  shared.set(key, old)
+
+  mac.on = true
+  // Its answer gets lost, so the row stays, with one start.
+  mac.lost = 1
+  const page = openOutbox({ ...mac, storage: shared, locks: null })
+  page.wake()
+  await until(() => mac.turns.length === 1 && mac.lost === 0)
+  const late = openOutbox({
+    ...mac,
+    storage: { ...shared, get: () => old },
+    locks: null,
+  })
+  await late.ready
+  const { rows } = late.snapshot()
+  expect(await late.takeBack(idOf(rows, "ship it"))).toBe(false)
+  for (const one of [late, page]) one.close()
+})
+
 test("the app said that a message was safe, and no storage had it", async () => {
   const mac = machineOf("nowhere")
   const storage = {
@@ -608,5 +648,40 @@ test("a retry that is refused again deleted my message", async () => {
   }
   const [kept] = page.snapshot().rows
   expect(kept?.body).toMatchObject({ command: { message: { text: "fix it" } } })
+  page.close()
+})
+
+// The machine was closed (503), and the disk refused the next write. The app
+// then said that my message was on its way, and I could not take it back.
+test("I could not take back a message that a closed machine did not take", async () => {
+  const mac = machineOf("closed")
+  const page = openOutbox({
+    ...mac,
+    storage: memoryStorage(),
+    fetch: (input, init) =>
+      input.endsWith("/v1/info")
+        ? mac.fetch(input, init)
+        : Promise.resolve(new Response(null, { status: 503 })),
+  })
+  await page.ready
+  {
+    // The start of the send is in the database, and each write after it fails.
+    const { transaction } = IDBDatabase.prototype
+    let writes = 0
+    IDBDatabase.prototype.transaction = function (names, mode, options) {
+      if (mode === "readwrite" && ++writes > 2) {
+        throw new DOMException("No.", "QuotaExceededError")
+      }
+      return transaction.call(this, names, mode, options)
+    }
+    using _ = {
+      [Symbol.dispose]: () => (IDBDatabase.prototype.transaction = transaction),
+    }
+    await page.send(message("not yet", "one"), mac.id)
+    expect(writes).toBeGreaterThan(2)
+    const id = idOf(page.snapshot().rows, "not yet")
+    expect(await page.takeBack(id)).toBe(true)
+  }
+  expect(page.snapshot().rows).toEqual([])
   page.close()
 })

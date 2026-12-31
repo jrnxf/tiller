@@ -324,10 +324,13 @@ async function apply(
 /**
  * The newer one of a row of the database and an edit of it. With no locks,
  * another page can move the edit and send the row, and the edit still shows
- * here for a moment. So a row that waits never loses a send.
+ * here for a moment. So a row that waits never loses a send. It compares
+ * `sends`, because a send that the machine did not take lowers `starts`.
  */
 const newer = (row: OutboxRow | undefined, edit: OutboxRow | null) =>
-  row !== undefined && edit?.state === "waiting" && row.starts > edit.starts
+  row !== undefined &&
+  edit?.state === "waiting" &&
+  (row.sends ?? row.starts) > (edit.sends ?? edit.starts)
     ? row
     : edit
 
