@@ -253,7 +253,9 @@ export function permissionWish(params: unknown): Wish | null {
               : "Allow gives them to this sub-agent only, until its turn ends.") +
               outlives,
           ],
-          fields: [...whyField(reason), ...fields],
+          // The reason comes last: Codex writes it, and a long one would push what
+          // an allow gives out of view.
+          fields: [...fields, ...whyField(reason)],
           options: options.map(({ label }) => [label]),
         }),
         options,

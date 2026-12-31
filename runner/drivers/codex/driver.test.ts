@@ -1120,13 +1120,13 @@ test("the owner cannot give Codex more permissions", async () => {
   await driver.start("turn-1", draft("d1", "Build it."))
   const card = await record.card("wants more permissions")
   expect(card.ask.fields).toEqual([
-    { label: "Why", value: "The build needs its cache." },
+    { label: "Network", value: "Any site or server" },
     {
       label: "Read and write",
       value: `${link} (leads to ${join(place, "missing/cache")})`,
     },
     { label: "Read", value: "/srv/data" },
-    { label: "Network", value: "Any site or server" },
+    { label: "Why", value: "The build needs its cache." },
   ])
   card.answer("approve")
   await record.ended("turn-1")

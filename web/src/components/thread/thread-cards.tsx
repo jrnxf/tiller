@@ -836,12 +836,13 @@ function CardShell({
             ref={rowRef}
             data-slot="approval-actions"
             // The buttons stay at the end of the card while its text scrolls,
-            // with room for their ring under them. A fade above them shows
-            // that more text is under them. It is half as high on a short
+            // with room for their ring under them. A fade and a line above
+            // them show that more text is under them. The line shows it also
+            // where the text has empty lines. It is half as high on a short
             // screen, where the command can end right above the row. On a
             // touch screen two rows of
             // buttons stand 20px apart, so their touch areas do not overlap.
-            className="sticky bottom-0 -mb-1 flex flex-wrap items-center gap-1.5 bg-card pt-1 pb-1 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-linear-to-t before:from-card before:opacity-0 group-data-overflow-y-end/approval:before:opacity-100 pointer-coarse:gap-y-5 pointer-coarse:pb-2.5 pointer-coarse:last:-mb-2.5 [@media(max-height:30rem)]:before:h-2"
+            className="sticky bottom-0 -mb-1 flex flex-wrap items-center gap-1.5 bg-card pt-1 pb-1 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:border-b before:border-border before:bg-linear-to-t before:from-card before:opacity-0 group-data-overflow-y-end/approval:before:opacity-100 pointer-coarse:gap-y-5 pointer-coarse:pb-2.5 pointer-coarse:last:-mb-2.5 [@media(max-height:30rem)]:before:h-2"
           >
             {actions}
           </div>

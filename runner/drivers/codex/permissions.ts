@@ -120,11 +120,12 @@ export function permissionFields(permissions: unknown): Field[] | null {
     return value.length === 0 ? [] : [{ label, value }]
   }
   const fields = [
-    ...row(WRITES, write),
-    ...row("Read", read),
+    // First, as a long list of paths would push it out of view.
     ...(network?.enabled === true
       ? [{ label: "Network", value: ["Any site or server"] }]
       : []),
+    ...row(WRITES, write),
+    ...row("Read", read),
   ]
   return JSON.stringify(fields).length > TEXT_MAX ? null : fields
 }
