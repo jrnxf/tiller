@@ -111,6 +111,11 @@ test.each<[string, boolean, (own: string) => string | void]>([
       git(own, "config", "core.hooksPath", "link/../hooks")
     },
   ],
+  [
+    "a config that pushes the submodules too",
+    true,
+    (own) => git(own, "config", "push.recurseSubmodules", "on-demand"),
+  ],
   ["no repository", true, () => root],
 ])("a push runs a hook with %s", async (_, runs, folderOf) => {
   writeFileSync(globalConfig, "")

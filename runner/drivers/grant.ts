@@ -161,14 +161,18 @@ export function grantName(command: string): string | null {
 
 /**
  * Where a command that a grant can name pushes: `here` for a push in the
- * folder of the call, `unknown` for one with an option before `push` that can
- * name another repository or other hooks (`git -C ../b push`), else null.
+ * folder of the call, `unknown` for one that can push another repository or
+ * run other hooks (`git -C ../b push`, `git push --recurse-submodules=…`),
+ * else null.
  */
 export function pushPlace(command: string): "here" | "unknown" | null {
   const words = namedWords(mergedPush(command) ?? command) ?? []
   const [program = "", verb = "", ...rest] = words.map((word) => word.text)
   if (!/(?:^|\/)git$/i.test(program)) return null
-  if (verb === "push") return "here"
+  // Git takes a short form of an option, such as `--recurse`.
+  if (verb === "push") {
+    return rest.some((word) => word.startsWith("--recu")) ? "unknown" : "here"
+  }
   return verb.startsWith("-") && rest.includes("push") ? "unknown" : null
 }
 

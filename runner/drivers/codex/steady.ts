@@ -8,7 +8,7 @@ import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 
 import { git, HOOK_LIST } from "../../github/git"
-import { hooksFolder } from "../../github/hooks"
+import { hooksFolder, SUBMODULE_KEYS } from "../../github/hooks"
 import {
   findRepository,
   localPath,
@@ -82,14 +82,6 @@ export async function holdsGrant(
     return false
   }
 }
-
-/** The config keys that take git into a submodule outside the index. */
-const SUBMODULE_KEYS = [
-  "config",
-  "--name-only",
-  "--get-regexp",
-  String.raw`^(submodule\..*|push\.recursesubmodules)$`,
-]
 
 /**
  * True when the config, the global one too, holds no key that `list` finds.

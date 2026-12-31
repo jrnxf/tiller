@@ -24,6 +24,18 @@ export async function hooksFolder(
   return isAbsolute(named.path) ? named.path : top + sep + named.path
 }
 
+/**
+ * Finds the config keys that take git into a submodule. A push with
+ * `push.recurseSubmodules` or `submodule.recurse` also pushes the submodules,
+ * and each one runs its own hooks.
+ */
+export const SUBMODULE_KEYS = [
+  "config",
+  "--name-only",
+  "--get-regexp",
+  String.raw`^(submodule\..*|push\.recursesubmodules)$`,
+]
+
 /** The hooks that a push runs on the side that pushes. */
 const PUSH_HOOKS = ["pre-push", "reference-transaction"]
 
@@ -39,15 +51,17 @@ const PUSH_HOOK_LIST = [
 /**
  * True when `git push` in `folder` runs a hook, or when git does not say. As
  * for git, a hook is a file with the exact name that the user can execute, so
- * a sample is none. A hook of the config counts when it is turned off too.
+ * a sample is none. A hook of the config counts when it is turned off too, and
+ * so does each key of a submodule, whatever its value.
  */
 export async function runsPushHook(folder: string): Promise<boolean> {
-  const [found, listed] = await Promise.all([
+  const [found, ...listed] = await Promise.all([
     gitFolders(folder),
     git(folder, PUSH_HOOK_LIST).catch(() => null),
+    git(folder, SUBMODULE_KEYS).catch(() => null),
   ])
   // The code 1 says that no key matches.
-  if (found === null || listed?.code !== 1) return true
+  if (found === null || listed.some((list) => list?.code !== 1)) return true
   const hooks = await hooksFolder(found.top, found.common)
   if (hooks === null) return true
   // No `join`, as in `hooksFolder`.
