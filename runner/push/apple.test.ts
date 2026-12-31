@@ -502,7 +502,8 @@ test("an answer about the old token leaves the new one", async () => {
 // Bug: Apple is slow, I restart the runner, and the threads that waited their
 // turn never tell me that they need me.
 test("a restart keeps the alerts that did not start", async () => {
-  const h = await setup()
+  // With no wait, a try that the stop still plans runs before its end.
+  const h = await setup(undefined, [0])
   const gate = Promise.withResolvers<void>()
   cleanups.push(() => gate.resolve())
   h.apple.gate = gate.promise
