@@ -37,8 +37,14 @@ const approval = {
   input: { command: "git push" },
 }
 
-/** A phone with these runners. Each one has one thread, with the same id. */
-function phone(runners: readonly string[], more: Partial<ThreadSummary> = {}) {
+/** A phone with these runners. Each one has these threads, with the same ids. */
+function phone(
+  runners: readonly string[],
+  more: Partial<ThreadSummary> = {},
+  ids: readonly string[] = [THREAD],
+) {
+  const threads = (runner: string) =>
+    ids.map((id) => thread(runner, { ...more, id }))
   const sent: string[] = []
   const send: Fetch = async (input, init) => {
     const { host, pathname } = new URL(input)
@@ -57,13 +63,18 @@ function phone(runners: readonly string[], more: Partial<ThreadSummary> = {}) {
       })
     }
     if (pathname === "/v1/threads") {
-      return Response.json({ threads: [thread(runner, more)], next: null })
+      return Response.json({ threads: threads(runner), next: null })
     }
-    const [type, data] =
+    const entries =
       pathname === "/v1/threads/events"
-        ? ["thread", { summary: thread(runner, more) }]
-        : ["approval", approval]
-    const entry = `event: ${type}\nid: 4\ndata: ${JSON.stringify(data)}\n\n`
+        ? threads(runner).map((summary) => ["thread", { summary }])
+        : [["approval", approval]]
+    const entry = entries
+      .map(
+        ([type, data]) =>
+          `event: ${type}\nid: 4\ndata: ${JSON.stringify(data)}\n\n`,
+      )
+      .join("")
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(
@@ -137,4 +148,17 @@ test("a card keeps its request while the app is in the background", async () => 
   await until(threads, () => card() !== undefined)
   threads.pause()
   expect(card()?.id).toBe("approval-1")
+})
+
+// The bug: a machine gives two card streams at a time, so the third thread
+// that waited showed "Waits" with no Approve until the owner scrolled.
+test("each thread that waits gets its card", async () => {
+  const ids = [1, 2, 3, 4, 5].map((n) => THREAD.replace(/1$/, String(n)))
+  const { threads } = phone(["studio"], { state: "waiting" }, ids)
+  threads.follow()
+  await until(
+    threads,
+    () => threads.snapshot()[0]?.threads.openCards.size === ids.length,
+  )
+  threads.pause()
 })

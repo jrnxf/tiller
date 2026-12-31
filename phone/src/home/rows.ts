@@ -246,16 +246,21 @@ export function homeItems({
     (sum, { length }) => sum + length,
     0,
   )
-  if (count === 0) {
-    const isWaiting = machines.some(({ key, isOff }) => {
-      const source = shown.find((list) => list.key === key)?.source
-      return (
-        !isOff &&
-        source?.loaded !== true &&
-        source?.connection !== "retrying" &&
-        source?.connection !== "refused"
-      )
-    })
+  const isStarting = shown.some(
+    ({ key, isReady }) => !isReady && machineOf.get(key)?.isOff === false,
+  )
+  if (count === 0 || isStarting) {
+    const isWaiting =
+      isStarting ||
+      machines.some(({ key, isOff }) => {
+        const source = shown.find((list) => list.key === key)?.source
+        return (
+          !isOff &&
+          source?.loaded !== true &&
+          source?.connection !== "retrying" &&
+          source?.connection !== "refused"
+        )
+      })
     all.push(
       isWaiting
         ? { kind: "skeleton", key: "skeleton" }

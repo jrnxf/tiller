@@ -89,17 +89,18 @@ const PLACED_MS = 80
  * When rows leave, or a thread below goes to the top, the list keeps the first
  * row in its place and can stay past its own end. This takes it back.
  */
-function useEnd() {
+function useEnd(isWaiting: boolean) {
   const { top, bottom } = useSafeAreaInsets()
   const list = useRef<LegendListRef>(null)
   const last = useRef<NativeScrollEvent>(null)
   // Without it, a change of the rows takes the last ones under the field.
   useLayoutEffect(() => {
+    if (isWaiting) return
     list.current?.reportContentInset({
       top: top + TITLE,
       bottom: bottom + SEARCH,
     })
-  }, [bottom, top])
+  }, [bottom, isWaiting, top])
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
 
@@ -133,7 +134,8 @@ export function Home() {
   const latest = useHomeItems(query, settledShown)
   const { items, stage } = useStageOf(latest, query.trim())
   const { top } = useSafeAreaInsets()
-  const { list, moved, scrolled } = useEnd()
+  const isWaiting = items.some(({ kind }) => kind === "skeleton")
+  const { list, moved, scrolled } = useEnd(isWaiting)
   const shown = useRef(items)
   useEffect(() => {
     if (shown.current === items) return
@@ -234,6 +236,8 @@ export function Home() {
         }}
       />
       <AnimatedLegendList
+        // A list that starts with its rows places each one before it shows.
+        key={isWaiting ? "skeleton" : "threads"}
         ref={list}
         data={items}
         renderItem={renderItem}
