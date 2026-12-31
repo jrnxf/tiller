@@ -197,6 +197,8 @@ export function LiveSubagents({
 // them, and the line under the answer and each end line take 30px.
 const ROW = 50
 const LINE = 30
+/** The room of one subagent that got one new message. */
+const MOST_ROOM = 38
 
 /**
  * Room under the live rows for what takes the place of the rows as the turn
@@ -204,7 +206,8 @@ const LINE = 30
  * background. One subagent needs 8px more than its two rows, and one that
  * got a new message has two end lines. With no room, the text above jumped
  * up by that much in the last frame. It opens with the rows, so it adds no
- * move of its own. Most turns with two or more need none.
+ * move of its own. Most turns with two or more need none. More messages add
+ * no more room: a gap that grows looks worse than a small move at the end.
  *
  * It closes with the time and the curve of a row that opens, and stays at 0px
  * after that. A room that left in one frame made the page shorter before the
@@ -220,7 +223,7 @@ export function EndRoom({
   if (subagents.length === 0) return null
   const lines = subagents.reduce((sum, { endLines }) => sum + endLines, 0)
   const rows = subagents.length * ROW + 2
-  const room = Math.max(0, LINE * (lines + 1) - rows)
+  const room = Math.min(Math.max(0, LINE * (lines + 1) - rows), MOST_ROOM)
   return (
     <div
       aria-hidden
