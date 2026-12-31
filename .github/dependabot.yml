@@ -18,6 +18,16 @@ updates:
     directory: /
     patterns: ["*"]
     multi-ecosystem-group: dependencies
+    # The phone app takes these versions from its Expo SDK. They move together,
+    # by hand, with a new SDK. React is not here, because the web app has it
+    # too: scripts/expo-versions.test.ts fails when the React of phone/ moves.
+    ignore:
+      - dependency-name: "expo"
+      - dependency-name: "expo-*"
+      - dependency-name: "react-native"
+      - dependency-name: "react-native-*"
+      - dependency-name: "@react-native-menu/*"
+      - dependency-name: "@bacons/apple-targets"
     cooldown:
       default-days: 7
   - package-ecosystem: github-actions
