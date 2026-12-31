@@ -5,6 +5,7 @@ import { join } from "node:path"
 
 import { makeTokenRegistry } from "../../mcp/registry"
 import { AskRefused, type DriverSink } from "../../queue/types"
+import { unwritableCall } from "../../thread/cut"
 import { servedTools } from "../../tools/tool"
 import {
   driverContract,
@@ -507,63 +508,122 @@ test("an ACP tool call whose input comes in a later update shows no path", async
   ])
 })
 
-// Bug: an ACP tool output that changes, and does not only grow, loses its
-// first line on the client and shows a cut mark while the call runs.
-test("a changed ACP tool output sends no cut, so the client keeps its first line", async () => {
+// Bug: OpenCode starts a command with only its folder, so its row said "Run
+// bash". It calls a command that failed "completed", so its row said "exit 0".
+test("a failed OpenCode command shows its command and its exit code", async () => {
   const record = recordingSink()
-  const run = (status: string, text?: string) =>
+  const write = (status: string, more: object) =>
     update({
       sessionUpdate: status === "pending" ? "tool_call" : "tool_call_update",
       toolCallId: "call-3",
+      kind: "execute",
       status,
-      ...(status === "pending"
-        ? {
-            title: "bun test",
-            kind: "execute",
-            rawInput: { command: "bun test" },
-          }
-        : {}),
-      ...(text === undefined
-        ? {}
-        : { content: [{ type: "content", content: { type: "text", text } }] }),
+      ...more,
     })
   const { driver } = make(
     [
       ...boot(),
       prompt([
-        run("pending"),
-        run("in_progress", "line 1\nline 2"),
-        run("in_progress", "line 1\nline 3"),
-        run("completed"),
+        write("pending", { title: "bash", rawInput: { cwd: "/home/user" } }),
+        write("in_progress", {
+          title: "bun test",
+          rawInput: { command: "bun test", cwd: "/home/user" },
+        }),
+        write("completed", {
+          content: [
+            { type: "content", content: { type: "text", text: "1 fail\n" } },
+          ],
+          rawOutput: { output: "1 fail\n", metadata: { exit: 3 } },
+        }),
+        update({
+          sessionUpdate: "tool_call",
+          toolCallId: "call-4",
+          title: "false",
+          kind: "execute",
+          status: "pending",
+          rawInput: { command: "false" },
+        }),
+        update({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call-4",
+          status: "completed",
+          content: [{ type: "content", content: { type: "text", text: "" } }],
+          rawOutput: { output: "", metadata: { exit: 1 } },
+        }),
+        say("Done."),
       ]),
     ],
     record.sink,
   )
   await driver.start("turn-1", draft("d1", "Run the tests."))
   await record.ended("turn-1")
-
-  // A live output without `cut` adds to what the client has. A `cut` says
-  // that the start of the output is gone, so the client drops the first
-  // line and shows a cut mark (`chat/protocol/stream.ts`).
-  const live = record.calls.flatMap((call) =>
-    call.kind === "live" && call.delta.type === "tool.output"
-      ? [call.delta]
-      : [],
-  )
-  expect(live).toEqual([
-    {
-      type: "tool.output",
-      step: expect.any(Number),
-      toolUseId: "call-3",
-      text: "line 1\nline 2",
-      stored: false,
-    },
+  const events = record.eventsOf("turn-1")
+  expect(events.filter((one) => one.type === "tool.input")).toMatchObject([
+    { input: { command: "bun test" } },
+    { input: { command: "false" } },
   ])
-  // The result holds the whole content as it changed.
-  const result = record
-    .eventsOf("turn-1")
-    .find((one) => one.type === "tool.result")
-  expect(result).toMatchObject({ output: "line 1\nline 3" })
+  expect(events.filter((one) => one.type === "tool.result")).toMatchObject([
+    { isError: true, output: "1 fail\nExit code 3" },
+    // This one printed nothing: its JSON is no output.
+    { isError: true, output: "\nExit code 1" },
+  ])
+})
+
+// Bug: the live output of an OpenCode command stands still after 30,000
+// characters, as OpenCode then sends only the end of it with a mark in front.
+// A content that only changed, as a progress bar does, must show no cut.
+test("an ACP output that changes goes on live, and only a moving end is a cut", async () => {
+  const lines = (from: number, to: number) =>
+    Array.from({ length: to - from }, (_, at) => `line ${from + at}\n`).join("")
+  const tail = (text: string) => `...\n\n${text.slice(-30_000)}`
+  const live = async (...contents: string[]) => {
+    const record = recordingSink()
+    const run = (status: string, text?: string) =>
+      update({
+        sessionUpdate: status === "pending" ? "tool_call" : "tool_call_update",
+        toolCallId: "call-3",
+        status,
+        ...(status === "pending"
+          ? {
+              title: "bun test",
+              kind: "execute",
+              rawInput: { command: "bun test" },
+            }
+          : {}),
+        ...(text === undefined
+          ? {}
+          : {
+              content: [{ type: "content", content: { type: "text", text } }],
+            }),
+      })
+    const { driver } = make(
+      [
+        ...boot(),
+        prompt([
+          run("pending"),
+          ...contents.map((text) => run("in_progress", text)),
+          // No result for the call: what waits goes out at the end.
+        ]),
+      ],
+      record.sink,
+    )
+    await driver.start("turn-1", draft("d1", "Run the tests."))
+    await record.ended("turn-1")
+    return record.calls.flatMap((call) =>
+      call.kind === "live" && call.delta.type === "tool.output"
+        ? [call.delta]
+        : [],
+    )
+  }
+
+  const moved = (await live(tail(lines(0, 9000)), tail(lines(0, 9500)))).at(-1)
+  expect(moved).toMatchObject({ cut: true })
+  expect(moved?.text).toMatch(/^line \d+\n/)
+  expect(moved?.text.endsWith("line 9499\n")).toBe(true)
+
+  const bar = (await live("get\n50%", "get\n99%")).at(-1)
+  expect(bar).toMatchObject({ text: "get\n99%", replace: true })
+  expect(bar?.cut).toBeUndefined()
 })
 
 // Bug: an ACP tool prints the start of the thread token, then changes its
@@ -711,6 +771,124 @@ test("a refused ACP ask makes a permanent rule and tells the owner nothing", asy
       : [],
   )
   expect(lines).toContain(why)
+})
+
+// Bug: the card of an ACP call shows no field at all, and a part of the call
+// that the SDK drops goes away with no sign. The request names only the call,
+// so its facts come from the update before it.
+test("the owner approves an ACP call and does not see what it does", async () => {
+  const record = recordingSink()
+  const { driver } = make(
+    [
+      ...boot(),
+      heldPrompt([
+        update({
+          sessionUpdate: "tool_call",
+          toolCallId: "call-1",
+          title: "Edit note.txt",
+          kind: "edit",
+          status: "pending",
+          rawInput: { mode: "force" },
+          content: [
+            { type: "diff", path: "/home/user/note.txt", newText: "two" },
+            { type: "patch", text: "a form of a later protocol" },
+          ],
+        }),
+        {
+          ...permission,
+          params: {
+            ...permission.params,
+            toolCall: { toolCallId: "call-1", rawInput: {} },
+          },
+        },
+      ]),
+      {
+        ...permissionReply({ outcome: "selected", optionId: "allow" }),
+        answer: [
+          { method: "session/prompt", result: { stopReason: "end_turn" } },
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Edit the note."))
+  await record.ended("turn-1")
+
+  const card = record.calls.find((call) => call.kind === "approval")
+  expect(card).toMatchObject({
+    request: {
+      toolName: "Edit",
+      question: "Edit note.txt",
+      fields: [
+        {
+          label: "Not shown",
+          value: "1 part of the call that this app cannot read",
+        },
+        { label: "mode", value: "force", raw: true },
+        { label: "File", value: "/home/user/note.txt" },
+        { label: "Write", value: "two" },
+      ],
+    },
+  })
+})
+
+// Bug: a very deep input makes the runner throw before the card, so the agent
+// gets an error in place of a deny, and the owner sees no reason. A deep
+// output throws too, and its step never ends.
+test("a deep input or output of an ACP call breaks the turn", async () => {
+  const record = recordingSink()
+  const { driver } = make(
+    [
+      ...boot(),
+      heldPrompt([
+        update({
+          sessionUpdate: "tool_call",
+          toolCallId: "call-1",
+          title: "Read note.txt",
+          kind: "read",
+          status: "pending",
+          rawInput: "deep:60000",
+        }),
+        permission,
+      ]),
+      {
+        ...permissionReply({ outcome: "selected", optionId: "reject" }),
+        answer: [
+          {
+            method: "session/prompt",
+            send: [
+              update({
+                sessionUpdate: "tool_call_update",
+                toolCallId: "call-1",
+                status: "failed",
+                rawOutput: "deep:60000",
+              }),
+              say("Skipped."),
+            ],
+            result: { stopReason: "end_turn" },
+          },
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await record.ended("turn-1")
+
+  expect(record.calls.some((call) => call.kind === "approval")).toBe(false)
+  const events = record.calls.flatMap((call) =>
+    call.kind === "event" ? [call.event] : [],
+  )
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: "tool.result",
+      output: unwritableCall("Read"),
+    }),
+  )
+  // The step of the call ends as the agent said.
+  expect(events).toContainEqual(
+    expect.objectContaining({ type: "step.end", step: 1, status: "error" }),
+  )
 })
 
 // Bug risk: the scrub exists but the failure line of an agent that exits

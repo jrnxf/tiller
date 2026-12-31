@@ -2,17 +2,26 @@
 // owner sees what an Approve allows. Claude Code sends the input of the tool
 // and a short description. The description is the agent's own words, so the
 // input itself always shows.
-import { EXIT_PLAN_TOOL, quotedName } from "@jrnxf/tiller/chat/protocol"
+import { EXIT_PLAN_TOOL } from "@jrnxf/tiller/chat/protocol"
 
-import { tooDeep } from "../../thread/cut"
-import { flat, line, lines, partsOf, shownCall, textOf } from "../shown"
+import {
+  changeFields,
+  flat,
+  isText,
+  line,
+  nameOf,
+  partsOf,
+  rawField,
+  shownCall,
+  textOf,
+  valueOf,
+} from "../shown"
 
 import type { JsonObject, TextPart } from "@jrnxf/tiller/chat/protocol"
 
-import type { ShownTexts } from "../shown"
+import type { Field } from "../shown"
 
 type Input = Record<string, unknown>
-type Field = ShownTexts["fields"][number]
 
 /** How the card shows the input of a tool that it knows. */
 type View = {
@@ -91,56 +100,12 @@ const views = new Map<string, View>([
   ],
 ])
 
-function isText(value: unknown): value is string {
-  return typeof value === "string"
-}
-
-/** A key that the card has no word for: it shows as it is, as code. */
-function rawField(key: string, value: unknown, mark = ""): Field {
-  const name = key === "" ? '""' : quotedName(key)
-  return { label: `${name}${mark}`, value: valueOf(value), raw: true }
-}
-
-/**
- * The most levels of a value that shows with indentation. Below them, the
- * spaces grow with the square of the depth: 70 KB of JSON takes gigabytes.
- */
-const INDENTED_LEVELS = 16
-
-/** A value of the input. An empty text shows as `""`, not as nothing. */
-function valueOf(value: unknown): TextPart[] {
-  if (value === "") return ['""']
-  if (isText(value)) return partsOf(value, true)
-  const indent = tooDeep(value, INDENTED_LEVELS) ? 0 : 2
-  return partsOf(JSON.stringify(value, null, indent) ?? String(value), true)
-}
-
-/** A path, a URL or a list of hosts: a line break in one shows as a chip. */
-function nameOf(value: unknown): TextPart[] {
-  if (isText(value) && value !== "") return partsOf(value)
-  if (Array.isArray(value) && value.length > 0 && value.every(isText)) {
-    return lines(value.map((one) => partsOf(one)))
-  }
-  return valueOf(value)
-}
-
 /** The two texts of an edit, or null when it does not have them. */
 function editFields(edit: unknown, mark = ""): Field[] | null {
   if (edit === null || typeof edit !== "object") return null
   const { old_string: before, new_string: after } = edit as Input
   if (!isText(before) || !isText(after)) return null
-  if (before !== "" && after === "") {
-    return [{ label: `Delete${mark}`, value: valueOf(before) }]
-  }
-  return [
-    ...(before === ""
-      ? []
-      : [{ label: `Replace${mark}`, value: valueOf(before) }]),
-    {
-      label: `${before === "" ? "Write" : "With"}${mark}`,
-      value: valueOf(after),
-    },
-  ]
+  return changeFields(before, after, mark)
 }
 
 /** The edits of a MultiEdit, or null when one does not have its texts. */

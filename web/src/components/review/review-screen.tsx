@@ -349,6 +349,7 @@ export function ReviewScreen({
     scroller,
     order: pages,
     moved,
+    at,
     noted: openNote,
     filtered: !phone && words.trim() !== "",
     layout: `${layout} ${wrap} ${paneWidth}`,

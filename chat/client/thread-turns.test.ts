@@ -1479,6 +1479,9 @@ describe("the stop time", () => {
       live: false,
     })
     expect(turn?.steps.map((step) => step.ms)).toEqual([20 * s])
+    // The runner drops each event of the driver after the stop, so the end
+    // of the step never comes. The step said "running" for good.
+    expect(turn?.steps.map(({ step }) => step.status)).toEqual(["stopped"])
   })
 })
 

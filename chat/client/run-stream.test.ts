@@ -318,6 +318,24 @@ describe("reduceRunView stored events", () => {
     expect(full.steps[0]?.liveCut).toBe(false)
     const over = reduceRunView(full, output("y\n"))
     expect(over.steps[0]?.liveCut).toBe(true)
+    // The cap falls in the middle of the first line, so it is left out.
+    expect(over.steps[0]?.liveOutput?.startsWith("x".repeat(99))).toBe(true)
+    // Bug: a progress bar adds one line for each state while it runs, or
+    // shows a cut mark though nothing is gone.
+    const bar: RunStreamFrame = {
+      event: "tool.output",
+      data: {
+        type: "tool.output",
+        step: 1,
+        toolUseId: "toolu_1",
+        text: "ok 1\n50%",
+        replace: true,
+      },
+    }
+    expect(reduceRunView(live, bar).steps[0]).toMatchObject({
+      liveOutput: "ok 1\n50%",
+      liveCut: false,
+    })
     // A client that connects later learns the cut from the snapshot.
     const late = play([...start, output(line.repeat(300), true, true)])
     expect(late.steps[0]?.liveCut).toBe(true)

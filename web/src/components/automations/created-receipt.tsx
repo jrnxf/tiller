@@ -106,8 +106,8 @@ export function CreatedReceipt({
         : paused
           ? "No run starts while it is paused."
           : reminder
-            ? "A push. No model runs."
-            : "You get a push when a run waits on you.")
+            ? "An alert. No model runs."
+            : "You get an alert when a run waits on you.")
   const press = (what: PageAct) => ({
     disabled:
       away ||

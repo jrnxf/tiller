@@ -41,7 +41,7 @@ The spec is a success when all of these are true:
 | An approval may carry `options`, each `{id, label, kind}`. The kind is `allow_once`, `allow_always`, `reject_once` or `reject_always` | `chat/protocol/events.ts` (`ApprovalEvent`) |
 | `rate_limit.sample` holds `window` (a free string or null), `utilization` from 0 to 1, `resetsAt` in unix seconds, and `status` | `chat/protocol/events.ts`, `chat/protocol/schema.ts` line 298 |
 | The mapper writes one `rate_limit.sample` for each window of the Claude stream | `chat/server/mapper.ts` (`onRateLimit`) |
-| `tool.output` is a live delta for the output of a tool. "No runner sends it now" | `chat/protocol/events.ts` |
+| `tool.output` is a live delta for the output of a tool. `runner/drivers/live-output.ts` limits its rate and size, and takes the terminal codes and the secrets out | `chat/protocol/events.ts` |
 | Protocol rule 7: an added event type or an added optional field keeps the version. A reader skips a type it does not know | Thread protocol spec section 4 |
 | A change that breaks rule 7 takes the next version. `GET /v1/info` gives the lowest and the highest version of a source. An app sends `Protocol-Version` on each request, and a source that does not speak it answers "update the app" or "update the server". How long a source keeps an old version belongs to the spec of the phone app | Thread protocol spec section 5.10, `chat/protocol/version.ts` (`PROTOCOL_VERSION = 1`) |
 | The app shows "Update the app to read this runner." or "Update the runner." when the versions do not meet, and keeps its last data, read only | Desktop shell spec section 5.5 (the Version row), `chat/client/threads/wire.ts` |
@@ -240,7 +240,7 @@ The map of Codex:
 | `item/agentMessage/delta` | `text.delta` live, then the text of a model step at `item/completed` |
 | `item/reasoning/summaryTextDelta` | `thinking.delta` live, then a thinking step at `item/completed` |
 | `item/reasoning/textDelta` | Skipped. The summary is the text that Codex shows the user |
-| `commandExecution` | A tool step named `Bash` with the command as input. `item/commandExecution/outputDelta` goes out as `tool.output` live. `item/completed` gives `tool.result` with the output and the exit code |
+| `commandExecution` | A tool step named `Bash` with the command as input. `item/commandExecution/outputDelta` goes out as `tool.output` live. Codex 0.172.0 sends 10,000 of them for a command at most: the last one goes out with `last`, and the page says that the live output ends there. `item/completed` gives `tool.result` with the output and the exit code |
 | `fileChange` | A tool step named `Edit` (one path) or `MultiEdit` (more), with the list of `{path, kind, diff}` as input. `item/completed` gives `tool.result` |
 | `mcpToolCall`, `dynamicToolCall` | A tool step with the server and tool name, its input and its result |
 | `webSearch` | A tool step named `WebSearch` with the query |
@@ -257,7 +257,7 @@ The map of ACP:
 | `agent_message_chunk` | `text.delta` live, then the text of a model step when the next kind of update comes |
 | `agent_thought_chunk` | `thinking.delta` live, then a thinking step |
 | `tool_call` | `step.start` of a tool step. The ACP `kind` (`read`, `edit`, `execute`, `search`, `fetch`, `think` and more) and the title give the name and the input |
-| `tool_call_update` | `tool.output` live for new content. `tool.result` at status `completed` or `failed` |
+| `tool_call_update` | `tool.output` live for new content. A content that changed replaces the text before it. `tool.result` at status `completed` or `failed` |
 | `plan` | The `plan` event (section 5.9) |
 | `current_mode_update`, `config_option_update` | `thread.update` of the mode or the model, when it differs from the setting |
 | `available_commands_update` | The commands of the agent for the slash menu (thread protocol section 5.3). Not an event |

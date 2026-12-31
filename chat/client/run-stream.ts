@@ -90,6 +90,8 @@ export type StreamStep = {
   liveOutput: string | null
   /** True once the live output went over the cap: its start is gone. */
   liveCut: boolean
+  /** True when the agent sends no more live output, though the call runs. */
+  liveLast?: boolean
   /** The time limit of the call in seconds. Null when its tool states none. */
   limitSec: number | null
   isError: boolean
@@ -972,15 +974,18 @@ function applyToolOutput(view: RunView, frame: ApiToolOutput): RunView {
   // A snapshot is the output so far, for a client that connects during the
   // call. It replaces what the step has. So does a delta after a skip of the
   // runner: the output between the two is gone.
-  const replaces = frame.snapshot === true || frame.cut === true
+  const replaces =
+    frame.snapshot === true || frame.cut === true || frame.replace === true
   const text = replaces ? frame.text : (step.liveOutput ?? "") + frame.text
-  const cut =
-    frame.cut === true ||
-    (!replaces && step.liveCut) ||
-    text.length > LIVE_OUTPUT_CHARS
+  const over = text.length > LIVE_OUTPUT_CHARS
+  const cut = frame.cut === true || (!replaces && step.liveCut) || over
   return patchStep(view, index, {
-    liveOutput: text.slice(-LIVE_OUTPUT_CHARS),
+    // The cap can fall in the middle of a line. That line is left out.
+    liveOutput: over
+      ? text.slice(-LIVE_OUTPUT_CHARS).replace(/^[^\n]*\n(?=[^])/, "")
+      : text,
     liveCut: cut,
+    liveLast: frame.last === true,
   })
 }
 

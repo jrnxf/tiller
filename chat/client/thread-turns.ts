@@ -600,6 +600,27 @@ function stepEnd(step: StreamStep): number | null {
   return step.resultAt
 }
 
+/**
+ * The steps of a turn that ended, where an open step is a stopped one. The
+ * runner drops each event of the driver after a stop, so the end of the step
+ * never comes, and its command would say "running" for good. Its time ends
+ * at `end`.
+ */
+function stopOpenSteps(steps: RunView["steps"], end: number): RunView["steps"] {
+  if (steps.every((s) => s.status !== "running")) return steps
+  return steps.map((s) =>
+    s.status === "running"
+      ? {
+          ...s,
+          status: "stopped" as const,
+          durationMs:
+            s.durationMs ??
+            (s.startedAt === null ? null : Math.max(0, end - s.startedAt)),
+        }
+      : s,
+  )
+}
+
 type StepLabel = Pick<ThreadStep, "verb" | "argument" | "child"> & {
   folder: string | null
 }
@@ -1581,10 +1602,27 @@ export function threadTurns(
     const running = working && id !== NO_TURN && !isEnded(entries)
     const waiting = running && waitsForOwner(entries, updates, questions)
     const waits = [...(view?.waits ?? []), ...approvalWaits(entries)]
-    const { main, subagentOf } = placeSteps(view?.steps ?? emptyRun)
     // A stop ends the work at its `run.cancel`. The `result` comes later:
     // after the driver ends, and after the next message for "Send now".
     const stopAt = entries.find((e) => e.event.type === "run.cancel")?.at
+    // A stopped turn leaves its call open: its time ends with the stop.
+    // An entry with no turn that `byTurn` put here (a `pr.link`, a
+    // `restart.failed` or a `reminder`) does not end the time of the turn.
+    const end = running
+      ? now
+      : (stopAt ??
+        entries.findLast(
+          (e) =>
+            e.at !== null &&
+            e.turn !== null &&
+            // It can come after the end of its turn.
+            (e.event.type as string) !== "automation.link",
+        )?.at ??
+        now)
+    const ran = view?.steps ?? emptyRun
+    const { main, subagentOf } = placeSteps(
+      running ? ran : stopOpenSteps(ran, end),
+    )
     const endedAt = running
       ? null
       : (stopAt ??
@@ -1694,20 +1732,6 @@ export function threadTurns(
         !(s.kind === "text" && s.text.trim() === "") &&
         !(s.kind !== "tool" && s.text.trim() === "" && s.status !== "running"),
     )
-    // A stopped turn leaves its call open: its time ends with the stop.
-    // An entry with no turn that `byTurn` put here (a `pr.link`, a
-    // `restart.failed` or a `reminder`) does not end the time of the turn.
-    const end = running
-      ? now
-      : (stopAt ??
-        entries.findLast(
-          (e) =>
-            e.at !== null &&
-            e.turn !== null &&
-            // It can come after the end of its turn.
-            (e.event.type as string) !== "automation.link",
-        )?.at ??
-        now)
     const steps = shown.map((s) => threadStep(s, folder, waits, end))
     // The end of the turn, by the fold that the runner sets `failed` with,
     // at the time now.

@@ -38,6 +38,7 @@ import { findRepository } from "../../repositories/git-config"
 import { covers, realFolder } from "../../repositories/path"
 import { servedKey, servedTools } from "../../tools/tool"
 import { endProcessGroup } from "../claude/process"
+import { liveOutputSink } from "../live-output"
 import {
   approvalAsk,
   decisionOf,
@@ -577,9 +578,12 @@ export function makeCodexDriver(
   // Codex can echo its config, and the config holds the token, so each
   // value and each log line of the driver drops it first.
   const redact = tokenRedactor(config.threadTools)
-  const sink = redactedSink(config.sink, config.threadTools)
   const now = config.now ?? Date.now
   const timers = config.timers ?? realTimers
+  const sink = liveOutputSink(
+    redactedSink(config.sink, config.threadTools),
+    timers,
+  )
   const idleMs = config.idleMs ?? defaultIdleMs
   const stopGraceMs = config.stopGraceMs ?? defaultStopGraceMs
   const startupMs = config.startupMs ?? defaultStartupMs

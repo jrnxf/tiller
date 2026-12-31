@@ -6,6 +6,7 @@
 import {
   cdFolder,
   commandOf,
+  plainText,
   stripCd,
   toolArgument,
   type Json,
@@ -42,7 +43,7 @@ export type TerminalEnd =
 export type TerminalCut =
   /** A live output over the cap of the page: its start is gone. */
   | { at: "start" }
-  /** No output came with the end of the command, so none shows. */
+  /** No output came with the end of the command, so no one knows it. */
   | { at: "all" }
   /**
    * A result over the cap of the model: its middle is gone. `log` is the
@@ -64,6 +65,8 @@ export type TerminalView = {
   /** The part after the cut of a result. */
   tail: string | null
   cut: TerminalCut | null
+  /** True when the output stands still, though the command runs. */
+  stands?: boolean
   /** The output as the model got it, for the copy button. */
   text: string
 }
@@ -141,24 +144,34 @@ function resultParts(text: string): { end: TerminalEnd; output: string } {
 // An output ends with a line end. The block needs no empty last line.
 const withoutLineEnd = (text: string) => text.replace(/\n$/, "")
 
+// How a call with no result ended. A dropped call says nothing: Codex can end
+// its turn while the command goes on.
+const liveEnds: Partial<Record<StreamStep["status"], "running" | "stopped">> = {
+  running: "running",
+  stopped: "stopped",
+}
+
 /** The terminal block of a tool step: live while it runs, then its result. */
 export function terminalView(step: StreamStep): TerminalView {
   const command = stripCd(commandOf(step.input))
   if (step.output === null) {
-    const live = step.liveOutput ?? ""
-    const capped = step.liveCut
-    // The cap can fall in the middle of a line. That line is left out.
-    const text = capped ? live.slice(live.indexOf("\n") + 1) : live
+    const text = step.liveOutput ?? ""
+    // The thread keeps no live output. A command that ended with no result, as
+    // in a turn that failed, can have printed some: it does not say "(no
+    // output)" after a reload. One that never started printed nothing.
+    const lost =
+      text === "" && step.status !== "running" && step.callStartedAt !== null
     return {
       command,
-      end: { kind: step.status === "running" ? "running" : "stopped" },
+      end: { kind: liveEnds[step.status] ?? "unknown" },
       head: withoutLineEnd(text),
       tail: null,
-      cut: capped ? { at: "start" } : null,
+      cut: lost ? { at: "all" } : step.liveCut ? { at: "start" } : null,
+      stands: step.status === "running" && step.liveLast === true,
       text,
     }
   }
-  const { end, output } = resultParts(step.output)
+  const { end, output } = resultParts(plainText(step.output))
   const cut = cutLine.exec(output)
   if (cut === null) {
     return {

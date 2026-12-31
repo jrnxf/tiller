@@ -90,6 +90,8 @@ export function createOpenNotes() {
       if (moved !== undefined) return moved.caret
       return came ? null : [words.length, words.length]
     },
+    /** The note came to its file by itself, with a rename. */
+    came: () => moved !== undefined,
     /** The words, as they are now. A key press tells no reader. */
     words: () => words,
     say: (next: string) => {
