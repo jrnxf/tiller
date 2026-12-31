@@ -3,6 +3,8 @@
 // They stand while the turn runs, a done one too, so no row jumps up. Only
 // Claude Code tells the steps of a subagent: Codex drops them, and OpenCode
 // sends none. No React and no DOM, so `bun test` covers it.
+import { z } from "zod"
+
 import {
   backgroundAgentsEventSchema,
   taskEndedEventSchema,
@@ -102,9 +104,43 @@ function messageOf(step: StreamStep): Span["message"] {
   return { step: step.step, text: firstLine(text) }
 }
 
-/** What Claude Code puts before the words of an error, with its status. */
+/**
+ * What Claude Code puts before the words of an error, with its status. A
+ * colon or a status must follow "API Error", as an error can begin with it.
+ */
 const ERROR_PREFIX =
-  /^\s*(?:Agent terminated early due to an API error:\s*)?(?:API Error:?\s*(\d{3}\b)?[\s:]*)?/i
+  /^\s*(?:Agent terminated early due to an API error:\s*)?(?:API Error(?:\s*:\s*(\d{3}\b)?|\s+(\d{3})(?=[\s:]|$))[\s:]*)?/i
+
+/** The JSON of an API error. */
+const apiErrorSchema = z.looseObject({
+  error: z.looseObject({
+    type: z.string().catch(""),
+    message: z.string().catch(""),
+  }),
+})
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+/** The words of an error that can be the JSON of the API, whole or cut. */
+function errorWords(text: string): string {
+  const { data } = apiErrorSchema.safeParse(parseJson(text))
+  if (data !== undefined) {
+    return data.error.message.trim() || data.error.type.trim()
+  }
+  const message =
+    /^\s*\{.*?"message"\s*:\s*"((?:[^"\\]|\\u[\da-f]{4}|\\[^u])+)/is.exec(
+      text,
+    )?.[1]
+  if (message === undefined) return text
+  const decoded = parseJson(`"${message}"`)
+  return typeof decoded === "string" ? decoded : message
+}
 
 /**
  * Why a subagent failed, on one line. Claude Code sends "Agent terminated
@@ -114,11 +150,9 @@ const ERROR_PREFIX =
 function reasonOf(text: string | null | undefined): string {
   const all = text ?? ""
   const prefix = ERROR_PREFIX.exec(all)
-  const rest = all.slice(prefix?.[0].length ?? 0)
-  const json = /^\{.*?"message"\s*:\s*"((?:[^"\\]|\\.)+)/s.exec(rest)?.[1]
-  const words = firstLine(json?.replace(/\\(.)/g, "$1") ?? rest)
+  const words = firstLine(errorWords(all.slice(prefix?.[0].length ?? 0)))
   if (words !== "" || firstLine(all) === "") return words
-  const status = prefix?.[1]
+  const status = prefix?.[1] ?? prefix?.[2]
   return status === undefined ? "API error" : `API error ${status}`
 }
 

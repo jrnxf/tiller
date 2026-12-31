@@ -2283,12 +2283,19 @@ describe("the subagents of a turn", () => {
   // error, so the reason was cut off on a phone.
   test("the reason of a failed subagent has no prefix, and is never empty", () => {
     const early = "Agent terminated early due to an API error: "
-    const json =
-      '{"type":"error","error":{"type":"x","message":"Bad \\"id\\""}}'
+    const json = (message: string) =>
+      `{"type":"error","error":{"type":"overloaded_error"${message}}}`
+    const bad = json(String.raw`,"message":"Bad \"id\":\tcaf\u00e9\nMore"`)
     const cases = [
       [`${early}API Error: 400 due to tool use.`, "· due to tool use."],
       [`${early}No such model`, "· No such model"],
-      [`API Error: 400 ${json}`, '· Bad "id"'],
+      [`API Error: 400 ${bad}`, '· Bad "id":\tcafé'],
+      // The output of a tool can be cut.
+      [`API Error: 400 ${bad.slice(0, -5)}`, '· Bad "id":\tcafé'],
+      [`API Error: 529 ${json(',"message":""')}`, "· overloaded_error"],
+      [`API Error: 529 ${json("")}`, "· overloaded_error"],
+      ["API error 529: too busy", "· too busy"],
+      ["API error handling is broken", "· API error handling is broken"],
       [`${early}API Error: 529`, "· API error 529"],
       [early, "· API error"],
       ["400 files are too many", "· 400 files are too many"],
