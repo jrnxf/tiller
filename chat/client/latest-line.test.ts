@@ -237,6 +237,37 @@ test("the answer of a card hides a question that still waits", () => {
   expect(line(asked, question, answered)).toBe("Asks to run git push")
 })
 
+// Bug: the agent made two calls at once. The first one waited on its card, and
+// the row named the second one, "Read git log", so nobody saw what waits.
+test("a second call hides the card that waits", () => {
+  const ask: Entry = {
+    seq: 1,
+    at: 1_000,
+    turn: "turn-1",
+    event: {
+      type: "approval",
+      id: "a",
+      toolName: "Bash",
+      toolUseId: "t1",
+      input: { command: "git push" },
+    },
+  }
+  const [other] = call("Bash", { command: "git log" })
+  if (other === undefined) throw new Error("No call.")
+  const answer: Entry = {
+    seq: 3,
+    at: 3_000,
+    turn: "turn-1",
+    event: { type: "approval.update", id: "a", state: "approved", note: null },
+  }
+  const line = (...entries: Entry[]) =>
+    latestLineOf(summaryFactsOf(entries).latestEvent)
+  expect(line(ask, other)).toBe("Asks to run git push")
+  expect(line(ask, other, answer)).toBe("Run git push")
+  // The turn goes on, and so does the row.
+  expect(line(ask, other, answer, other)).toBe("Read git log")
+})
+
 // Bug: the runner put the whole first line on the summary, so one message
 // made each summary of the list larger than its batch.
 test("a long first line makes the summary larger than its batch", () => {
