@@ -358,6 +358,8 @@ export function cutEvent<T extends { type: string }>(
  */
 export const MAX_DEPTH = 1000
 
+const nests = (value: unknown) => value !== null && typeof value === "object"
+
 /**
  * Whether the value nests objects and arrays more than `max` levels deep.
  * It walks with its own stack and stops at the first level over, so a
@@ -365,12 +367,16 @@ export const MAX_DEPTH = 1000
  * too deep too.
  */
 export function tooDeep(value: unknown, max = MAX_DEPTH): boolean {
-  const stack: { value: unknown; level: number }[] = [{ value, level: 1 }]
+  // Only what nests goes on the stack: a list of 500,000 numbers took 180ms.
+  const stack = nests(value) ? [{ value, level: 1 }] : []
   for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
-    if (next.value === null || typeof next.value !== "object") continue
     if (next.level > max) return true
-    for (const child of Object.values(next.value)) {
-      stack.push({ value: child, level: next.level + 1 })
+    const level = next.level + 1
+    const { value: parent } = next
+    for (const child of Array.isArray(parent)
+      ? parent
+      : Object.values(parent as object)) {
+      if (nests(child)) stack.push({ value: child, level })
     }
   }
   return false

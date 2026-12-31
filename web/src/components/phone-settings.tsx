@@ -31,6 +31,7 @@ import {
   lastUsedWords,
 } from "@/components/access/device-rows"
 import { PairingSheet } from "@/components/access/pairing-sheet"
+import { PairedFoldersRow } from "@/components/paired-folders-row"
 import {
   SettingRow,
   SettingRowSkeleton,
@@ -463,6 +464,7 @@ function PhoneSkeleton() {
       <SettingsGroup label="Paired devices" aria-hidden>
         <DeviceRowsSkeleton name={PHONE_ROWS} />
         <SettingRowSkeleton />
+        <SettingRowSkeleton />
       </SettingsGroup>
     </>
   )
@@ -694,6 +696,7 @@ function PhoneGroups({ door }: { door: Door }) {
             Pair a phone
           </Button>
         </SettingRow>
+        <PairedFoldersRow />
       </SettingsGroup>
       <AddressDialog
         asking={asking}

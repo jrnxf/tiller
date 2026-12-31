@@ -1,6 +1,6 @@
 # The detail pass
 
-Status: part 1 built, and the small faults of the list, the header and the shared parts built (2026-12-30, PR 1259). The rest waits for the drawer answer and for the speed of large diffs. See "What is left".
+Status: part 1 built. Of part 2, the small faults of the list, the header and the shared parts are built (PR 1259), points 1 to 5, 7 and 18 (PR 1263), and the open note of a file that leaves the review (PR 1264). A rename with an open note, also with an edit in the same step (point 20), now keeps the line. Points 6, 19 and 21 to 25 stay. The rest waits for the drawer answer. See "What is left".
 
 Wave 5. Spec: [the review screen](../spec.md), sections 3.10, 3.11 and 7. Depends on: issues 05 to 09.
 
@@ -49,30 +49,63 @@ Each fix that is not part of the review screen goes in a commit of its own.
 - The full view of an image keeps room for the longest title up to half of the view.
 - The destructive item of a menu has a solid fill while focused: 4.55 or more in each theme.
 - The destructive button has a thin border in the dark themes. Its fill alone had 1.07 to 1.16 against the footer of a dialog. The border has 1.83 against the footer in Ink and in Charcoal, and 1.78 in Smoke.
-- A rename by the agent keeps the open field of a note, with its focus, its caret and each letter. The last rows stay under the field until the diff of the new path comes. This is also so for a slow diff, a diff that fails, a pair that splits, a second rename, and the field of a phone. When the noted file leaves the list, for example after a commit, the field still parks.
-- The rename tables of all threads hold at most 64 MB, or one table when it alone is larger, and the last thread of a work tree takes its tables with it as it closes. The search for equal lines goes on in the next read, so a long list gets its pairs after some reads.
+- A rename by the agent keeps the open field of a note, with its focus, its caret and each letter. The last rows stay under the field until the diff of the new path comes. This is also so for a slow diff, a diff that fails, a pair that splits, a second rename, and the field of a phone. The caret also stays when a pair splits.
+- A noted file can leave the list while the owner writes, after a commit or a revert. Its last rows and the field then stay, and the box of the note says "This file has no change now. You can add the note." The line takes the place of the copy of the code, also for a blank line of code, so the field does not move. The file goes when the note is added or cancelled. It is in no count, and it cannot be marked as viewed. The same is so for a file that becomes a binary one, and for an agent that makes a branch. Before, the field closed and the next letters pressed keys of the review: up to 130 of 143 letters, and the page of a new thread opened. After a rename and a commit, the next edit or the next rename keeps the note on the new path, and the list has the file once. A new file at the first path does not take the note: the note stays on the renamed file while that file is in the list. The view holds the line of the note through each step, with two exceptions: the page can end too early for it (point 6), and a note can lose its line (the next point). Without that, a second rename after the commit moved it by 5,585px at 1440px and by 1,686px at 390px.
+- A note can lose its line before its file leaves. The box then says only why the rows are old, and the note goes on the lines as the owner picked them, with their first copy.
+- The lines in the rename tables of all threads hold at most 64 MB, or one table when it alone is larger. Over that, the oldest tables lose their lines and keep their pairs. The last thread of a work tree takes its tables with it as it closes. The search for equal lines goes on in the next read, so a long list gets its pairs after some reads.
 - An edit with 95 renamed files in the list costs about 8ms more than a read with no edit for files of 200 lines, and about 15ms more for files of 2,000 lines.
 - Not a fault: the hover color of `ICON_BUTTON` after a tap. Tailwind puts each `hover:` class in `@media (hover: hover)`, and the background stayed clear after a tap.
+
+## Built in part 2: lines and notes stay in place
+
+The points keep their numbers. Each value is the distance that the line moved, in Chromium and in WebKit on Linux, on a production build.
+
+| Point | Before | After | Cause |
+| --- | --- | --- | --- |
+| 1. An edit of a file that was just marked with `v` | 153.5px | 0.5px | At the start of the page the view held no line. The edit opened the first file again above the line. |
+| 2. The note sheet of a phone pulls the view | 2,114px | 0.5px | Each new diff put the picked rows above the sheet again, also when the owner read another part. |
+| 3. A pair forms round an open note | 5,907px | 0px | The view held the line at the top, and the note went to another file with its line. |
+| 3. An edit between the top of the view and an open note | 78 to 780px | 0.5px | The same. The line of the note is the one that the owner looks at, so the view holds it. |
+| 4. A rename in a file of equal blocks (WebKit only) | 975px | 0px | The box of the old file left the page, and WebKit moved the page for it a second time. |
+| 5. A note on the `}` of a block that moves | The note lost its line, or went to the `}` of another block | It stays on its `}` | The lines were compared in order only. Now a line has its place when its whole block is there one time, or when the lines round it say which line it is. |
+| 7. Right-to-left text, and bidi control characters | Another order on screen, and no mark | The order of the code, and a mark | The line was one run of text. |
+| 18. Many lines change above, with wrap on (Chromium, 1440px, 10,000 lines) | Unified 273 and 312px, split 546 and 624px | 0px | Chromium laid out the next rows above only after the view was put back, and their wrapped lines made them higher. The code that lays out these rows also measured the room above from two moments, so it stopped too early. |
+| "Add note" after an edit above the field | 675px unified, 987px split | 0px | The focus went back to the row of the last press by its number, and the edit had moved that row out of the view. Now it goes to the line of the note. |
+| A second rename with an open note | 947px unified, 1,727px split | 0px | The view knew only the renames of the newest list, and the diff of the new path was not read yet. |
+| A rename with an open note, with long lines that wrap above it | 1,492px at 390px, 2,898px split, 1,521px unified with wrap on | 0.5px | Two causes. The view looked for the old rows in the answers of the runner, and the new path had none yet: the rows on the page were the last ones under the field. The new box also held the line in a block of plain text at first, and its place there was a guess that knew no wrapped line. Now the view reads the rows that the page draws, and corrects the place when the field is in the new box, before the frame shows. |
+| 20. A rename and an edit in one step, with an open note | 234px unified, 1,492px at 390px, 2,898px split | 0.5px | The first of the two causes above. |
+| A rename, a commit and an edit at the top, with an open note | 22 to 2,730px | 0.5px | The same. |
+| The field of a note on a blank line, when its file leaves the list (1440px) | 24px | 0px | A blank line had no row for its copy, so the sentence added one. |
+| The note sheet of a phone at a rename | Slid in again, 235px | It stands | The new box opened a new sheet with its motion. |
+| No line near the view stays | Plain rows for 1 or 2 frames | None | The part of the diff in view was found from the lines that stay, and there were none. |
+
+Point 1 was 137px in the first check, and point 4 was 198px. Their exact files are not known, so the cases above were made again.
+
+An open note in view wins over the line at the top: 20 new lines between the two move the top line by 390px.
+
+A note whose place is not certain says that its lines are not in the diff, because a note on a wrong line gives no sign. A random test made 81,000 edits, most of them in code of blocks that are nearly alike. `main` is the state before this work:
+
+| Diff | Wrong line, `main` | Wrong line, now | Lost line, `main` | Lost line, now |
+| --- | --- | --- | --- | --- |
+| A whole new file (44,000 edits) | 13,545 | 0 | 4,251 | 2,772 |
+| Parts of a file (36,941 edits) | 13,216 | 439 | 1,971 | 4,537 |
+
+The cost is a line such as `}` that is lost when the agent edits the block of the note and other blocks are nearly the same. `main` kept it there. With blocks of different code, no such line was lost in a whole file. In a diff that shows parts of a file, the first line of the block can be out of the diff, so some lines still go to another copy.
+
+The search for the line of an open note costs nothing that shows in the median. In a diff of 10,000 lines at 4x CPU slowdown, the longest stop for an edit at the top was 372ms on `main` and 364ms now, and for an edit near the note 274ms and 271ms (12 edits each). The worst stop near the note was 292ms on `main` and 356ms now.
 
 ## What is left
 
 For the scroll and anchor code:
 
-1. Point 8: an edit of a file that was just marked with `v` moves the line under the eye by 137px.
-2. Point 9: at 390px, the open sheet of a note pulls the view when a pair forms in another file.
-3. The view follows an open note only when its file is at the top edge (`use-review-scroll.ts`). A pair that forms moved the view by 7,400px, and a pair that splits by 8,500px. Fix: when the line of the note is in view, hold that line.
-4. A rename with an open note moved the view by 198px in a file of near-equal blocks (`diff-move.ts`).
-5. A note on a line `}` stays on its old line number when its block moves (`diff-anchor.ts`, `movedRows`), and a note can follow a wrong equal line when two functions swap. Fix: compare the lines round it.
-6. The last short file at the end of the page moves by 78px on an edit at its first line.
+6. A new line at the top of the last, short file moves the line by 78px, in the first edit only. The last file takes the height of the view, so new lines in it make the page no longer. A room under the file that grows with each edit was tried and taken out: six deletions at the end of a long file added 3,510px, and a filter could then show a view with no code. One absolute height still left up to 3,616px empty, and in a last file of 30 lines the line moved by 61px all the same. It stays as it is.
+19. With wrap on, a change of the count of digits of the line numbers moves a line that is not at the top. In WebKit at 390px it moves by 58.5px when a file goes from 10,000 to 9,500 rows, and when it grows from 90 to 10,000 rows. The line at the top keeps its place. The column of the numbers gets wider or narrower (the text goes from 322 to 329px, or from 334 to 322px), so each long row between the two lines can wrap at another word: 3 rows of 19.5px. It stays as it is. A column with a fixed width takes room from the code on each phone, and the change is rare.
 
-For the drawing of a diff:
-
-7. Right-to-left text in a line of code changes the order of the tokens on screen: `"שלום" // تعليق`. Fix: isolate each token (`unicode-bidi`), and show a mark for a bidi control character.
-
-For the scroll and anchor code, found in issue 11. Both faults are older than it, and their causes are not measured:
-
-18. With wrap on, the line under the eye moves when many lines above it change in a diff of 10,000 lines. In Chromium at 1440px, 500 lines that go away move it by 312px in the unified view, and one check saw 624px in the split view. 450 new lines above and below also move it by 312px in the unified view.
-19. In WebKit at 390px, unified with no wrap, the line under the eye moves by 58.5px when 500 lines above it go away, and when a file grows from 90 to 10,000 rows.
+21. A return to the tab during a rename moves the view (639px at 1440px, 951px at 390px), and a second rename then closes the field. It was so before this work. An idea: hold the view and the field until the two paths are a pair.
+22. When the agent copies a block to a place below it and changes the first one, a note goes to the wrong copy. It was so before this work.
+23. The words of a comment keep their order, also across a quote. A right-to-left sentence with a quote in a line with no mark of a comment, for example in a Python docstring, still splits at the quote. The review does not know the language of a file, so `//` in Python also starts a comment here.
+24. In `url(//x.co/שלום) } /* אב "גד" הו */` the `//` counts as the start of a comment (`code-text.tsx`, `STRING_OR_COMMENT`), so parts of the line change places. An idea, not tested: start no comment at a `//` right after a `(`.
+25. On a phone, a rename moves the line of a reader who writes no note: 5,548px at 390px, in a file of 200 lines with long lines. It was so before this work. A guess at the cause: with no open note, the page keeps no rows until the diff of the new path comes. An idea: keep the last rows of the open file, as for a note.
 
 After the drawer answer: look again at the frame, its motion, its focus, and which part takes a letter key while the drawer is collapsed.
 

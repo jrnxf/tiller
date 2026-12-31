@@ -31,6 +31,13 @@ export type FakeCodexStep = ({ method: string } | { reply: unknown }) & {
    */
   outsider?: boolean
   /**
+   * `start`: before the answer, run a command as Codex does, in a group of
+   * its own. It has a child in another session. Both live 60s, and
+   * `command.pids` holds their ids. `end`: kill the group of the command, as
+   * Codex does for `thread/backgroundTerminals/terminate`.
+   */
+  command?: "start" | "end"
+  /**
    * Before the answer, calls this tool of the `thread` server of the
    * `config` of the request, as Codex does (`tool-calls.jsonl`).
    */
@@ -72,6 +79,21 @@ export function receivedBy(folder: string): Record<string, unknown>[] {
     .filter(Boolean)
     .map((line) => JSON.parse(line) as Record<string, unknown>)
 }
+
+/** The process of the `command` of the folder, then its child. */
+export function commandPidsOf(folder: string): number[] {
+  return JSON.parse(
+    readFileSync(join(folder, "command.pids"), "utf8"),
+  ) as number[]
+}
+
+/** The command of a `command` step: it writes the ids, then it waits. */
+const commandSource = `
+const child = Bun.spawn(["sleep", "60"], { detached: true, stdio: ["ignore", "ignore", "ignore"] })
+await Bun.write(process.argv[1], JSON.stringify([process.pid, child.pid]))
+console.log("runs")
+await Bun.sleep(60_000)
+`
 
 /** The `TMPDIR` of each process that the fake Codex of the folder ran. */
 export function tempsOf(folder: string): (string | null)[] {
@@ -188,6 +210,17 @@ if (import.meta.main) {
     }
     if (step.grandchild) {
       Bun.spawn(["sleep", "30"], { stdio: ["ignore", "inherit", "ignore"] })
+    }
+    if (step.command === "start") {
+      const path = join(folder, "command.pids")
+      const shell = Bun.spawn([process.execPath, "-e", commandSource, path], {
+        detached: true,
+        stdio: ["ignore", "pipe", "ignore"],
+      })
+      await shell.stdout.getReader().read()
+    }
+    if (step.command === "end") {
+      process.kill(-(commandPidsOf(folder)[0] ?? 0), "SIGKILL")
     }
     if (step.outsider) {
       // `detached`: a session of its own, so the kill of the group misses it.

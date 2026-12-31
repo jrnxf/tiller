@@ -7,7 +7,8 @@
 // - `file-box.tsx` and `file-states.tsx`: a file, and what stands for a diff.
 // - `use-review-reads.ts` and `read-queue.ts`: the diffs, and their order.
 // - `use-renames.ts`: the two rows of a renamed file as one.
-// - `use-noted-file.ts`: the file of the open field, through a rename.
+// - `use-noted-file.ts`: the file of the open field stays while the owner
+//   writes, through a rename, a commit and a revert.
 // - `use-live-reads.ts`: what makes the diffs read again.
 // - `use-updated.ts`: how long the "Updated" mark of a file stays.
 // - `use-review-scroll.ts`: the file at the top, and the place that stays.
@@ -185,9 +186,58 @@ export function ReviewScreen({
     () => maybeRenamed({ files: kept, more: listedMore }),
     [kept, listedMore],
   )
-  const all = React.useMemo(
+
+  // --- The open field ---------------------------------------------------------
+  // `held` has the words of a new note above the files: each file can go.
+  const held = openNotesOf(threadId)
+  const note = React.useSyncExternalStore(held.subscribe, held.read)
+  // The agent can make a branch while the owner types, and the review then
+  // goes to the other view by itself. The boxes stay, and the field with them.
+  const thread = `${machine} ${threadId}`
+  const [boxes, setBoxes] = React.useState({ scope, thread, era: 0 })
+  let { era } = boxes
+  if (boxes.scope !== scope) {
+    const stays =
+      note !== null && !note.parked && !panel.reading && boxes.thread === thread
+    if (!stays) era += 1
+    setBoxes({ scope, thread, era })
+  }
+  const {
+    noted,
+    notedAt,
+    left: lingers,
+    notedRead,
+    notedRows,
+    notedOver,
+  } = useNotedFile({
+    era,
+    note,
+    files: paired.files,
+    at,
+    reads,
+  })
+
+  /** The reads as the page draws them: also the last rows under the field. */
+  const drawn = React.useMemo(
+    () =>
+      noted === null || notedRead === reads.get(noted.path)
+        ? reads
+        : new Map(reads).set(noted.path, notedRead),
+    [noted, notedRead, reads],
+  )
+
+  /** The files of the list. */
+  const listing = React.useMemo(
     () => reviewOrder(reviewTree(paired.files)),
     [paired.files],
+  )
+  /** The files on the page: also the one that stays for the open field. */
+  const all = React.useMemo(
+    () =>
+      lingers && noted
+        ? reviewOrder(reviewTree([...paired.files, noted]))
+        : listing,
+    [lingers, noted, paired.files, listing],
   )
   const empty = !panel.reading && all.length === 0
 
@@ -199,9 +249,17 @@ export function ReviewScreen({
   // before the address has it.
   const [led, setLed] = React.useState<{ file: string; path: string }>()
   if (led !== undefined && led.file !== file) setLed(undefined)
+  const goesTo = at(
+    led !== undefined && led.file === file ? led.path : (file ?? ""),
+  )
   const page =
     phone && file !== undefined
-      ? at(led?.file === file ? led.path : file)
+      ? lingers &&
+        note !== null &&
+        notedAt !== null &&
+        (goesTo === at(note.on.file) || goesTo === at(note.file))
+        ? notedAt
+        : goesTo
       : null
   const onList = phone && page === null
   const alone = React.useMemo(
@@ -235,7 +293,7 @@ export function ReviewScreen({
     scope,
     threadId,
     view,
-    files: all,
+    files: listing,
     list: panel.reading || failure !== null ? null : panel.list,
     reads,
     onLost: (paths) => {
@@ -253,11 +311,11 @@ export function ReviewScreen({
       else toast.add({ id: lost, title, description, timeout: 8_000 })
     },
   })
-  const folds = useFolds(scope, all, reads, viewed)
+  const folds = useFolds(`${thread} ${era}`, listing, reads, viewed)
   const { offers } = folds
   // A press on a file of the phone asks for its diff, so nothing folds there.
   const isOpen = (one: ReviewFile) =>
-    phone ? one.path === page : folds.isOpen(one)
+    phone ? one.path === page : (lingers && one === noted) || folds.isOpen(one)
   const shut = new Set(
     all.filter((one) => !isOpen(one)).map(({ path }) => path),
   )
@@ -285,7 +343,6 @@ export function ReviewScreen({
   const pages = phone ? alone : order
 
   // --- The scroll -------------------------------------------------------------
-  const held = openNotesOf(threadId)
   const openNote = React.useCallback(() => {
     const note = held.read()
     return note === null || note.parked ? null : note
@@ -301,7 +358,9 @@ export function ReviewScreen({
     scroller,
     order: pages,
     moved,
+    at,
     noted: openNote,
+    notedIn: note === null || note.parked ? null : note.file,
     filtered: !phone && words.trim() !== "",
     layout: `${layout} ${wrap} ${paneWidth}`,
     sticks: !phone,
@@ -397,11 +456,17 @@ export function ReviewScreen({
     viewed: boolean
     press: Press
   } | null>(null)
-  const foldFile = (path: string, open: boolean, press: Press) =>
+  const foldFile = (path: string, open: boolean, press: Press) => {
+    // It is on the page only for the field.
+    if (lingers && path === notedAt) {
+      held.park()
+      return
+    }
     holdPlace(scroller, boxOf(path), () => {
       setPressed({ path, viewed: viewed.has(path), press })
       folds.fold(path, open)
     })
+  }
   // On a phone the sheet of a note has the place of the toast.
   const onSheet = React.useCallback(() => {
     if (!phone) return
@@ -545,16 +610,7 @@ export function ReviewScreen({
   }
   React.useEffect(() => composer?.onShow(showNote))
 
-  // --- The open field ---------------------------------------------------------
-  // `held` has the words of a new note above the files: each file can go.
-  const note = React.useSyncExternalStore(held.subscribe, held.read)
-  const { noted, notedRead, notedRows } = useNotedFile({
-    scope,
-    note,
-    files: all,
-    at,
-    reads,
-  })
+  // --- The place of the open field --------------------------------------------
   /** The filter and "Hide viewed" leave its file on the page. */
   const notedShows = Boolean(
     noted && (phone ? noted.path === page : order.includes(noted)),
@@ -562,7 +618,7 @@ export function ReviewScreen({
   /** Opens the field at its lines again. False before its box is here. */
   const bringBack = () => {
     if (note === null || !notedRows) return false
-    const path = at(note.file)
+    const path = notedAt ?? note.file
     if (!jump(path)) return false
     // The box opens in one step: a slide of the last press would move the
     // lines while the scroll measures them.
@@ -575,9 +631,8 @@ export function ReviewScreen({
   // The file of the lines is a renamed one now: the field goes with it. When
   // the rename ends, the field goes back to the file that has the lines.
   React.useLayoutEffect(() => {
-    if (note === null) return
-    const path = at(note.on.file)
-    if (path === note.file) return
+    if (note === null || notedAt === null || notedAt === note.file) return
+    const path = notedAt
     held.move(path)
     // The owner did not fold it, so a file that starts folded opens.
     if (!note.parked && noted && !folds.isOpen(noted)) folds.fold(path, true)
@@ -585,14 +640,14 @@ export function ReviewScreen({
     if (!note.parked && noted && file !== undefined && page === note.file)
       // oxlint-disable-next-line react/set-state-in-effect -- the screen follows the field in one frame, so the field keeps the keys
       setLed({ file, path })
-  }, [note, noted, folds, at, held, page, file])
+  }, [note, noted, notedAt, folds, held, page, file])
   // The list that the field was placed in: a new one, or the review that
   // opens again, brings it back, unless the owner asked for another file.
-  const placedIn = React.useRef<string | null>(null)
+  const placedIn = React.useRef<number | null>(null)
   React.useLayoutEffect(() => {
     if (panel.reading || scroller === null) return
-    const isNew = placedIn.current !== scope
-    placedIn.current = scope
+    const isNew = placedIn.current !== era
+    placedIn.current = era
     if (note === null) return
     // "Continue" opened the file on a phone, and its rows are here now.
     if (coming.current !== null && page === at(coming.current)) {
@@ -604,16 +659,16 @@ export function ReviewScreen({
       return
     }
     if (isNew) {
-      const other = file !== undefined && at(file) !== at(note.file)
+      const other = file !== undefined && at(file) !== notedAt
       if (held.words().trim() === "") held.set(null)
       else if (other || !bringBack()) held.park()
       return
     }
     if (note.parked) return
     // The field moved with this draw. The next draw knows its place.
-    if (at(note.on.file) !== note.file) return
+    if (notedAt !== note.file) return
     // The screen goes to its file now, or an effect of this draw moved it.
-    if (page !== null && coming.current === at(note.on.file)) return
+    if (page !== null && coming.current === notedAt) return
     if (!notedRows || !notedShows || (noted && !isOpen(noted))) held.park()
   })
 
@@ -651,10 +706,12 @@ export function ReviewScreen({
     const next = neighbour(by)
     if (next !== null) goTo(next)
   }
+  /** The rows that show are those of the file now, and they are all here. */
+  const canMark = (path: string) =>
+    !(notedOver !== null && path === notedAt) &&
+    takesMark(path, reads.get(path))
   const markable =
-    page !== null &&
-    alone.length > 0 &&
-    (viewed.has(page) || takesMark(page, reads.get(page)))
+    page !== null && alone.length > 0 && (viewed.has(page) || canMark(page))
   /** The keys of a phone with a keyboard: it has no rail and no fold. */
   const runPhone = (key: string): boolean => {
     if (isKey(key, "review-next-file")) step(1)
@@ -691,8 +748,7 @@ export function ReviewScreen({
     } else if (isKey(key, "review-viewed")) {
       if (file === undefined) return true
       const on = !viewed.has(file.path)
-      if (!on || takesMark(file.path, reads.get(file.path)))
-        markFile(file.path, on, null)
+      if (!on || canMark(file.path)) markFile(file.path, on, null)
     } else if (isKey(key, "review-fold")) {
       if (file !== undefined) foldFile(file.path, !isOpen(file), null)
     } else return false
@@ -757,11 +813,11 @@ export function ReviewScreen({
             onMove({ changes: next })
           },
         }
-  const sum = panel.reading || empty ? null : sumOf(panel, paired)
-  const count = all.length + paired.more
+  const sum =
+    panel.reading || listing.length === 0 ? null : sumOf(panel, paired)
+  const count = listing.length + paired.more
   const waits = panel.reading && failure === null
-  const seen =
-    panel.reading || empty ? null : { viewed: viewed.size, files: count }
+  const seen = sum === null ? null : { viewed: viewed.size, files: count }
   const filterRow = (
     <RailFilter
       field={field}
@@ -818,6 +874,15 @@ export function ReviewScreen({
   React.useEffect(() => {
     if (goneFile && document.activeElement === document.body) toDiffs()
   }, [goneFile, toDiffs])
+  // The note is added or dropped, and its file or its old rows go with the
+  // field.
+  const goesAfter = lingers || notedOver !== null
+  React.useEffect(() => {
+    if (!goesAfter) return
+    return () => {
+      if (document.activeElement === document.body) toDiffs()
+    }
+  }, [goesAfter, toDiffs])
 
   return (
     <div
@@ -859,7 +924,7 @@ export function ReviewScreen({
           place={
             panel.reading
               ? null
-              : goneFile
+              : !listing.some(({ path }) => path === page)
                 ? ""
                 : `${all.findIndex(({ path }) => path === page) + 1} of ${count}`
           }
@@ -873,7 +938,7 @@ export function ReviewScreen({
       <Announce
         scope={scope}
         files={kept}
-        count={panel.reading ? null : all.length}
+        count={panel.reading ? null : listing.length}
       />
       <span role="status" className="sr-only">
         {said}
@@ -939,14 +1004,16 @@ export function ReviewScreen({
               ) : !phone && noFiles !== null ? (
                 noFiles
               ) : (
-                <KeepLine all={all} order={pages} reads={reads} hold={hold}>
+                <KeepLine all={all} order={pages} reads={drawn} hold={hold}>
                   {pages.map((one, index) => (
                     <FileBox
-                      key={`${view} ${one.path}`}
+                      key={`${era} ${one.path}`}
                       file={one}
                       alone={phone}
                       bothPaths={hasRoom(one, paneWidth)}
-                      read={one === noted ? notedRead : reads.get(one.path)}
+                      read={drawn.get(one.path)}
+                      over={one === noted ? notedOver : null}
+                      unlisted={lingers && one === noted && paired.more > 0}
                       open={isOpen(one)}
                       offers={!phone && offers(one)}
                       updated={updated.has(one.path)}
@@ -977,8 +1044,11 @@ export function ReviewScreen({
                       onSheet={onSheet}
                     />
                   ))}
-                  {!phone && (
-                    <End left={all.length - viewed.size} more={paired.more} />
+                  {!phone && listing.length > 0 && (
+                    <End
+                      left={listing.length - viewed.size}
+                      more={paired.more}
+                    />
                   )}
                 </KeepLine>
               )}
@@ -1054,7 +1124,7 @@ export function ReviewScreen({
                 ? () => {
                     // The button goes. The field takes the focus when it can.
                     toDiffs()
-                    const path = at(note.file)
+                    const path = notedAt ?? note.file
                     if (phone) {
                       if (page !== path) goTo(path)
                       if (page !== path || !bringBack()) coming.current = path

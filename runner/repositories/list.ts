@@ -4,13 +4,14 @@
 // keeps a mark for each folder that the owner trusted, and the thread host
 // refuses `thread.create` in a folder with no mark.
 //
-// Only the socket changes a mark (rule 9): this module has no caller in the
+// Only the socket takes a mark back, and only the socket and the door set one,
+// the door while the owner lets it (rule 9): this module has no caller in the
 // command path that sets one. Each path is compared at its real path, so a
 // `..`, a link or a case change of the name cannot reach a folder outside a
 // mark.
 import { formatRepository } from "@jrnxf/tiller/chat/protocol"
-import { existsSync, statSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { accessSync, constants, existsSync, statSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
 
 import { claudeDefault } from "../drivers/claude/default-model"
 import { originOf } from "../github/git"
@@ -24,7 +25,9 @@ import {
   failureText,
   ownPath,
   realFolder,
+  realHome,
 } from "./path"
+import { isPrivate } from "./private-folders"
 import { threadFolders, writerOf } from "./thread-folders"
 
 import type {
@@ -43,6 +46,41 @@ export class FolderMissing extends Error {
   constructor(folder: string) {
     super(`${folder} is not a folder on the machine that runs the agents.`)
     this.name = "FolderMissing"
+  }
+}
+
+/**
+ * Why the add of a paired device stops. `missing`: not a folder that the
+ * runner can open. `link`: the path leads to another folder, or the disk
+ * spells it another way. `private`: `isPrivate`. `check`: any other part of
+ * the trust rule. `stopped`: it may not add now. No path goes with one, as the
+ * device must not learn a name that it did not send.
+ */
+export type DeviceRefusal = {
+  refused:
+    | "missing"
+    | "link"
+    | "home"
+    | "temp"
+    | "private"
+    | "check"
+    | "stopped"
+}
+
+/** The path with the home folder in place of a `~` at its start. */
+function fromHome(folder: string): string {
+  return folder === "~" || folder.startsWith("~/")
+    ? join(realHome(), folder.slice(1))
+    : folder
+}
+
+/** The runner may read the names in the folder and go into it. */
+function canRead(folder: string): boolean {
+  try {
+    accessSync(folder, constants.R_OK | constants.X_OK)
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -211,11 +249,23 @@ export type Repositories = {
   list(): Repository[]
   /**
    * Adds a folder that exists, at its real path, with the repository of
-   * its `origin` remote. The same folder again changes only the mark. It
+   * its `origin` remote. A `~` at the start is the home folder. The same
+   * folder again changes only the mark. It
    * throws `FolderMissing` for a path that is not a folder, and
    * `FolderTooWide` for a folder that cannot hold a mark.
    */
   add(folder: string, trust: boolean): Promise<Repository>
+  /**
+   * Adds a folder with a mark for a paired device (rule 9), under the rule of
+   * `add` and two more: the path names the folder itself, and the folder is
+   * not private. `data` is the data folder of the runner. `may` answers right
+   * before the write, with no wait between them: the owner can turn the switch
+   * off, or remove the device, while git reads the folder.
+   */
+  addForDevice(
+    folder: string,
+    rule: { data: string; may: () => boolean },
+  ): Promise<{ row: Repository } | DeviceRefusal>
   /**
    * Sets or takes back the mark of a row. Null for an unknown id. A new
    * mark throws as `add` does.
@@ -341,12 +391,36 @@ export function makeRepositories(
     list: () => store.repositories().map(view),
 
     async add(folder, trust) {
-      const real = realFolder(folder)
+      const real = realFolder(fromHome(folder))
       if (real === null) throw new FolderMissing(folder)
       const failure = canHoldMark(real, { underHome: false })
       if (failure !== null) throw new FolderTooWide(folder, failure)
       const repository = await repositoryOf(real)
       return view(store.putRepository({ folder: real, repository, trust }))
+    },
+
+    async addForDevice(folder, { data, may }) {
+      const named = fromHome(folder)
+      const real = realFolder(named)
+      if (real === null || !canRead(real)) return { refused: "missing" }
+      // The owner read the path, not the folder that a link leads to.
+      if (real !== resolve(named)) return { refused: "link" }
+      const home = realHome()
+      if (covers(real, home)) return { refused: "home" }
+      if (isPrivate(real, home, realFolder(data) ?? data)) {
+        return { refused: "private" }
+      }
+      const failure = canHoldMark(real, { underHome: false })
+      if (failure !== null) {
+        return { refused: failure.reason === "temp" ? "temp" : "check" }
+      }
+      const repository = await repositoryOf(real)
+      if (!may()) return { refused: "stopped" }
+      return {
+        row: view(
+          store.putRepository({ folder: real, repository, trust: true }),
+        ),
+      }
     },
 
     trust(id, trust) {

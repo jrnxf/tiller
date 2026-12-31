@@ -1,19 +1,27 @@
 // The folders of each machine that the owner added over SSH, in the
 // Repositories section (no-server issue 23): the list, "Add", "Trust" and
 // "Remove". The folder dialog of this Mac cannot show the disk of another
-// machine, so the owner types the path. A page at a door shows none of this:
-// only the socket of a machine trusts a folder (runner rule 9).
+// machine, so the owner types the path. A page at a door has the same form for
+// the machine that serves it, and only to add: the runner takes the folder while
+// the owner lets paired devices add one (runner rule 9).
 import { Field } from "@base-ui/react/field"
 import { repositoryLabel } from "@jrnxf/tiller/chat/client"
+import { InfoIcon } from "lucide-react"
 import * as React from "react"
 
 import {
+  useAddsAtDoor,
   useMachineFolders,
   useRemoveMachineFolder,
   useTrustMachineFolder,
   type MachineFolder,
 } from "@/api/machine-folders"
-import { useOtherMachines } from "@/api/other-machines"
+import { HOME, useOtherMachines } from "@/api/other-machines"
+import { useOwnMachine } from "@/api/own-machine"
+import {
+  PAIRED_FOLDERS,
+  PairedFoldersRow,
+} from "@/components/paired-folders-row"
 import { useRunnerView, viewLine } from "@/components/runner-state"
 import {
   SettingRow,
@@ -44,6 +52,8 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { shell } from "@/lib/shell"
 import { cn } from "@/lib/utils"
+
+import type { Repository } from "@jrnxf/tiller/chat/protocol"
 
 /** The machine of a group: the key of its source, and its name. */
 type Machine = { machine: string; name: string }
@@ -135,25 +145,28 @@ function MachineFolderGroup({
               Add…
             </Button>
           </SettingRow>
+          <PairedFoldersRow machine={machine} name={name} />
         </>
       )}
-      <Dialog
+      <FolderDialog
         open={trusting.open}
         onOpenChange={(open) => setTrusting((last) => ({ ...last, open }))}
-      >
-        <DialogContent data-slot="machine-folder-dialog">
-          <FolderForm
-            machine={machine}
-            name={name}
-            on={on}
-            off={off}
-            folders={data ?? []}
-            start={trusting.start}
-            onNote={setNote}
-            onDone={() => setTrusting((last) => ({ ...last, open: false }))}
-          />
-        </DialogContent>
-      </Dialog>
+        content={{ "data-slot": "machine-folder-dialog" }}
+        machine={machine}
+        name={name}
+        on={on}
+        off={off}
+        title={`Trust a folder on ${name}?`}
+        start={trusting.start}
+        onTrusted={({ folder }, path) => {
+          // No new row shows the path that the owner typed: it is a link to
+          // another folder, or the list had the folder.
+          const row = data?.find((one) => one.folder === folder)
+          const shows = row === undefined || trusting.start !== ""
+          if (folder === path && shows) return
+          setNote(`${row?.covered ? "Already trusted" : "Trusted"}: ${folder}`)
+        }}
+      />
       <AlertDialog
         open={removing.open}
         onOpenChange={(open) => setRemoving((last) => ({ ...last, open }))}
@@ -292,29 +305,76 @@ function RemoveForm({
   )
 }
 
+type FolderFormProps = FormProps & {
+  title: string
+  /** What the folder is for, before the warning. */
+  lead?: string
+  /** The path in the field when the dialog opens. */
+  start?: string
+  /** The machine trusts the folder now. `path`: what the owner typed. */
+  onTrusted: (row: Repository, path: string) => void
+}
+
+/**
+ * The form in its dialog. While the add runs, nothing closes it: the machine
+ * can trust the folder after a close, and no text would say so. The add has a
+ * time limit, so a silent machine gives the form back.
+ */
+function FolderDialog({
+  open,
+  onOpenChange,
+  content,
+  ...form
+}: Omit<FolderFormProps, "onDone"> & {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  content: React.ComponentProps<typeof DialogContent> & { "data-slot": string }
+}) {
+  const trust = useTrustMachineFolder(form.machine, form.name)
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (next || !trust.isPending) onOpenChange(next)
+      }}
+      onOpenChangeComplete={(now) => {
+        // The form keeps its reason while it fades out.
+        if (!now) trust.reset()
+      }}
+    >
+      <DialogContent {...content}>
+        <FolderForm
+          {...form}
+          trust={trust}
+          onDone={() => onOpenChange(false)}
+        />
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 /** The path and the trust in one step, so a wrong path stays to correct. */
 function FolderForm({
-  machine,
   name,
   on,
   off,
-  folders,
-  start,
-  onNote,
+  title,
+  lead,
+  start = "",
+  trust,
   onDone,
-}: FormProps & {
-  /** The list of the machine now. */
-  folders: readonly MachineFolder[]
-  /** The path in the field when the dialog opens. */
-  start: string
-  onNote: (note: string) => void
+  onTrusted,
+}: Omit<FolderFormProps, "machine"> & {
+  trust: ReturnType<typeof useTrustMachineFolder>
 }) {
-  const trust = useTrustMachineFolder(machine, name)
   const [text, setText] = React.useState(start)
   const path = text.trim()
-  // The runner takes only a full path. It does not know the shell's `~`.
-  const relative = path !== "" && !path.startsWith("/")
-  const ready = on && path !== "" && !relative && !trust.isPending
+  // The runner takes a full path, or one from the home folder of its user.
+  const relative = !/^(?:$|\/|~(?:$|\/))/.test(path)
+  // For the first seconds with no answer there is no line about it (`off`), so
+  // the send goes out and its failure says it.
+  const ready =
+    (on || off === null) && path !== "" && !relative && !trust.isPending
   return (
     <form
       className="grid gap-4"
@@ -322,20 +382,19 @@ function FolderForm({
         event.preventDefault()
         if (!ready) return
         trust.mutate(path, {
-          onSuccess: ({ folder }) => {
+          onSuccess: (row) => {
+            onTrusted(row, path)
             onDone()
-            // No new row shows the path that the owner typed: it is a link to
-            // another folder, or the list had the folder.
-            const row = folders.find((one) => one.folder === folder)
-            if (folder === path && (row === undefined || start !== "")) return
-            onNote(`${row?.covered ? "Already trusted" : "Trusted"}: ${folder}`)
           },
         })
       }}
     >
       <DialogHeader>
-        <DialogTitle>Trust a folder on {name}?</DialogTitle>
-        <DialogDescription>{TRUST_WARNING}</DialogDescription>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription>
+          {lead !== undefined && `${lead} `}
+          {TRUST_WARNING}
+        </DialogDescription>
       </DialogHeader>
       <Field.Root invalid={relative} className="flex flex-col gap-1.5">
         <Field.Label className="text-ui leading-4 font-medium">
@@ -348,7 +407,7 @@ function FolderForm({
           autoComplete="off"
           autoCapitalize="off"
           spellCheck={false}
-          placeholder="/home/user/app"
+          placeholder="~/dev/app"
           readOnly={trust.isPending}
           onChange={(event) => {
             trust.reset()
@@ -357,12 +416,18 @@ function FolderForm({
         />
         <Field.Description className="text-xs leading-4 text-muted-foreground">
           The full path on {name}. It starts with{" "}
-          <code className="font-mono">/</code>.
+          <code className="font-mono">/</code> or{" "}
+          <code className="font-mono">~/</code>.
         </Field.Description>
       </Field.Root>
       <FormNote error={trust.error} off={off} />
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onDone}>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={trust.isPending}
+          onClick={onDone}
+        >
           Cancel
         </Button>
         <Button type="submit" disabled={!ready}>
@@ -371,5 +436,68 @@ function FolderForm({
         </Button>
       </DialogFooter>
     </form>
+  )
+}
+
+/** Where a browser says to add a folder while the switch is off. */
+export const ADD_ON_MAC = "Add a repository in tiller on the Mac"
+
+/** Why, with the name of the switch. */
+export const ADD_ON_MAC_WHY = `“${PAIRED_FOLDERS}” is off.`
+
+/** The same as one line, for a page with no menu. Null while it is not off. */
+export function AddOnMacLine({ className }: { className?: string }) {
+  if (useAddsAtDoor(HOME) !== false) return null
+  return (
+    <p
+      data-slot="add-folder-off"
+      className={cn("flex gap-1.5 text-muted-foreground", className)}
+    >
+      <InfoIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+      <span className="min-w-0">
+        {ADD_ON_MAC}. {ADD_ON_MAC_WHY}
+      </span>
+    </p>
+  )
+}
+
+/**
+ * "Add a repository" of a browser: a folder of the machine that serves the
+ * page. It stays open when the switch goes off, with the reason in the form.
+ */
+export function AddAtDoorDialog({
+  open,
+  onOpenChange,
+  onAdded,
+  finalFocus,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** `path`: what the owner typed. */
+  onAdded: (row: Repository, path: string) => void
+  /** Gets the focus when the form closes. */
+  finalFocus?: React.ComponentProps<typeof DialogContent>["finalFocus"]
+}) {
+  const view = useRunnerView(HOME)
+  const { inline: name } = useOwnMachine(HOME)
+  return (
+    <FolderDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      content={{
+        "data-slot": "add-folder-dialog",
+        // At the top of a phone: the keyboard covers the lower half.
+        className:
+          "max-sm:top-[calc(1rem+env(safe-area-inset-top))] max-sm:translate-y-0 sm:max-w-100",
+        finalFocus,
+      }}
+      machine={HOME}
+      name={name}
+      on={view.state === "ok"}
+      off={viewLine(view, HOME, name)}
+      title="Add a repository"
+      lead={`A folder on ${name}. New threads can start in it.`}
+      onTrusted={onAdded}
+    />
   )
 }

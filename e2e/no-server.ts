@@ -574,8 +574,13 @@ async function run(runner: DoorRunner, browser: string) {
       body: "Wants to run Bash",
       opens: `/threads/${asks}`,
     })
-    await page.getByRole("button", { name: "Approve" }).click()
-    await expect(state).toHaveText("Done")
+    // The card takes a click once it stood for half a second.
+    await expect(async () => {
+      await page
+        .getByRole("button", { name: "Approve" })
+        .click({ timeout: 1000 })
+      await expect(state).toHaveText("Done", { timeout: 1000 })
+    }).toPass()
     check("the answer at the door ended the turn", true)
     await untilSeen(runner, asks)
 

@@ -68,11 +68,11 @@ function callMain(call: () => Promise<unknown>, failed: string): void {
 }
 
 /**
- * The settings of the runner of the app, with a toast when the runner does
- * not save a change.
+ * The settings of a runner, with a toast when it does not save a change. No
+ * `machine`: the runner of the app.
  */
-export function useSavedRunnerSettings() {
-  const settings = useRunnerSettings()
+export function useSavedRunnerSettings(machine?: string) {
+  const settings = useRunnerSettings(machine)
   const { change } = settings
   const save = React.useCallback(
     (patch: Parameters<typeof change>[0]) => {
