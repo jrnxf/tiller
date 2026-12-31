@@ -538,6 +538,15 @@ test.each([
   expect(ends.map((one) => one.params)).toEqual(
     can ? [{ threadId: thread, processId: "8" }] : [],
   )
+  // The command of the earlier turn ends with Codex, and the thread says so.
+  const lost = record
+    .eventsOf("turn-2")
+    .filter(
+      (event) =>
+        event.type === "tool.result" &&
+        event.output.includes("What an earlier turn left running"),
+    )
+  expect(lost).toHaveLength(can ? 0 : 1)
   await driver.start("turn-3", draft("d3", "Go on."))
   expect((await record.ended("turn-3")).result.text).toBe("Back.")
 })
