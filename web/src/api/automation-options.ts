@@ -16,6 +16,7 @@ import {
   type RepositoryItem,
 } from "@jrnxf/tiller/chat/client"
 import { defaultModeOf, rankedModesOf } from "@jrnxf/tiller/chat/protocol"
+import { atHome } from "@shared/thread/new-thread-places"
 
 import type {
   ProviderInfo,
@@ -97,15 +98,6 @@ export type PlaceOption = RepositoryItem & {
   /** False: the runner refuses a run in a folder with no trust. */
   trusted: boolean
 }
-
-/** The threads of a runner, each at the checkout that outlives its worktree. */
-export const atHome = (threads: readonly ThreadSummary[]): ThreadSummary[] =>
-  threads.map((thread) => {
-    const main = thread.place.worktree?.main
-    return main === undefined
-      ? thread
-      : { ...thread, place: { ...thread.place, folder: main } }
-  })
 
 /** `rows`: the list of the runner of this Mac, or null for another one. */
 export function placeOptions(

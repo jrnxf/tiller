@@ -2,6 +2,7 @@
 // shell, at the door of a runner and in a dev build, the runner of the page
 // answers for itself. A machine that is off gets the folders and the models of
 // the threads that it ran, as on the form of an automation.
+import { atHome } from "@shared/thread/new-thread-places"
 import {
   queryOptions,
   useQuery,
@@ -12,11 +13,7 @@ import * as React from "react"
 
 import { atDoor } from "../lib/shell"
 import { whileChecking } from "./acp-agents"
-import {
-  atHome,
-  guessedProviders,
-  type RunnerOption,
-} from "./automation-options"
+import { guessedProviders, type RunnerOption } from "./automation-options"
 import { planLimitsAt } from "./limits"
 import { HOME, otherMachines, useOtherMachines } from "./other-machines"
 import { ownMachine } from "./own-machine"
