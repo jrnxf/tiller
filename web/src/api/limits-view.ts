@@ -390,7 +390,7 @@ export function quotaOfLimits(
 }
 
 export type LimitLine = {
-  /** "Codex: 5h limit 92% used. Resets in 42m." */
+  /** "Codex: 5h limit reached. Resets in 42m." */
   text: string
   /** The limit stops the turns now. */
   reached: boolean
@@ -398,10 +398,10 @@ export type LimitLine = {
 
 /**
  * The line of the composer: only when a window of the provider of the thread
- * is close (`allowed_warning`) or reached (`rejected`), as the thread screens
- * spec 6.3 item 4 asks. A reached window comes first, then the window with
- * the highest use. A window of another provider never shows here: it does
- * not stop this thread.
+ * is reached (`rejected`), because then the turns stop. The owner asked for
+ * no line at a close window (`allowed_warning`): Usage and the sidebar meter
+ * show the use. A window of another provider never shows here: it does not
+ * stop this thread.
  */
 export function limitLine(
   limits: readonly PlanLimits[],
@@ -410,26 +410,14 @@ export function limitLine(
 ): LimitLine | null {
   const entry = limits.find((limit) => limit.provider === provider)
   if (entry === undefined) return null
-  const close = current(entry.windows, nowMs)
-    .filter((window) => window.status !== "allowed")
-    .toSorted(
-      (a, b) =>
-        Number(b.status === "rejected") - Number(a.status === "rejected") ||
-        b.utilization - a.utilization,
-    )
-  const window = close[0]
+  const window = current(entry.windows, nowMs).find(
+    (each) => each.status === "rejected",
+  )
   if (window === undefined) return null
-  const reached = window.status === "rejected"
   const name = providerLabelOf(provider)
-  const what = reached
-    ? "reached"
-    : usedWords(
-        Math.round(window.utilization * 100),
-        readingAge(entry, window, nowMs),
-      )
   const reset = resetWords(window.resetsAt * 1000, nowMs)
   return {
-    text: `${name}: ${windowWords(window)} limit ${what}. ${reset}.`,
-    reached,
+    text: `${name}: ${windowWords(window)} limit reached. ${reset}.`,
+    reached: true,
   }
 }
