@@ -105,6 +105,8 @@ export type Play = {
   }[]
   /** The tasks that an interrupt while it stands still takes to stop it. */
   stopTasks?: number
+  /** The answer of Claude Code to a question for the output of a task. */
+  taskOutput?: (task: string) => Promise<unknown>
   /** The answer of Claude Code to a stop of one task. At once with none. */
   stopTask?: (task: string) => Promise<void>
   /**
@@ -428,6 +430,9 @@ export function fakeQuery(plays: Play[]) {
         call.stoppedTasks.push(task)
         await play.stopTask?.(task)
       },
+      ...(play.taskOutput === undefined
+        ? {}
+        : { getTaskOutput: play.taskOutput }),
       setModel: async (model?: string) => {
         await play.onChange?.({ model })
         call.changes.push({ model })
