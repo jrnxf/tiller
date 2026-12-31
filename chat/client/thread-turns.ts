@@ -73,6 +73,7 @@ import {
   type CalledTool,
   type CallKind,
 } from "./outline"
+import { restOf, type TurnRest } from "./owner-label"
 import { limitHolds, limitWindowName } from "./owner-label"
 import { closedQuestionOf, type AnsweredQuestion } from "./question-card"
 import { noticeFromOf, type NoticeFrom } from "./sender"
@@ -2323,6 +2324,8 @@ export type ThreadStatus =
   | { kind: "done" }
   /** The owner stopped the last turn. */
   | { kind: "stopped" }
+  /** A restart of the runner cut the last turn, and it waits for the owner. */
+  | { kind: "cut" }
   | { kind: "failed" }
 
 /** The tool of a question to the owner. */
@@ -2341,12 +2344,12 @@ function cardStatus(card: OpenCard): ThreadStatus {
  * time, because the summary names no turn. `openCard` is the card that the
  * list knows for the thread. Null for a thread that waits on a card that the
  * list does not know: the word is "Approval" or "Question", but not which.
- * `stopped`: the owner stopped the last turn (`wasStopped`).
+ * `rest`: how the last turn left the thread (`restOf`).
  */
 export function summaryStatus(
   state: SessionState,
   openCard: OpenCard | null,
-  stopped: boolean,
+  rest: TurnRest,
 ): ThreadStatus | null {
   if (openCard !== null) return cardStatus(openCard)
   switch (state) {
@@ -2357,7 +2360,7 @@ export function summaryStatus(
     case "failed":
       return { kind: "failed" }
     case "idle":
-      return { kind: stopped ? "stopped" : "done" }
+      return { kind: rest }
     case "ended":
       return { kind: "done" }
   }
@@ -2367,7 +2370,7 @@ export function summaryStatus(
  * The state pill: "Approval" or "Question" while a card waits, "Waiting"
  * while the session state is `waiting` with no open card in the log (as the
  * thin row says "Waiting"), "Working" while it is `running`, else "Done",
- * "Stopped" or "Failed". The live state decides, not the entries: the state
+ * "Stopped", "Cut" or "Failed". The live state decides, not the entries: the state
  * can say
  * `running` before the entry of the turn comes, or after its `result`.
  * With no state yet, a turn with no end gives "Working".
@@ -2402,6 +2405,8 @@ export function threadStatus(
   if (last?.failed != null || (last?.cut?.action === "retry" && !limited)) {
     return { kind: "failed" }
   }
-  const stopped = last?.lines.some((line) => line.kind === "stopped") === true
-  return { kind: stopped && state !== "ended" ? "stopped" : "done" }
+  if (state === "ended") return { kind: "done" }
+  // The lines of the turn say it, by the words of `restOf`.
+  const cancelled = last?.lines.some((line) => line.kind === "stopped") === true
+  return { kind: restOf({ subtype: last?.cut?.subtype ?? "", cancelled }) }
 }

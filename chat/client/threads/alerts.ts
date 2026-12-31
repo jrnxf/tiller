@@ -5,7 +5,7 @@
 // from one snapshot to the next. The window decides whether each one alerts
 // (it knows the focus and the open thread), and the Dock badge reads
 // `needsYouOf`. Pure: no DOM, no Electron, no clock.
-import { ownerOf } from "../owner-label"
+import { ownerOf, REST_WORDS, restOf } from "../owner-label"
 import { ownerInputOf, seenSeqOf } from "./needs-you"
 import { titleOf } from "./search"
 
@@ -18,7 +18,7 @@ export type ThreadAlert = {
   kind: "needs-you" | "turn-end"
   thread: string
   title: string
-  /** The one line under the title: "Wants to push to main", "Failed", "Done". */
+  /** The one line under the title: "Wants to push to main", "Failed", "Done", "Stopped". */
   line: string
 }
 
@@ -158,7 +158,10 @@ export function makeAlertWatch(): (
           kind: "turn-end",
           thread: summary.id,
           title,
-          line: now.state === "failed" ? "Failed" : "Done",
+          line:
+            now.state === "failed"
+              ? "Failed"
+              : REST_WORDS[restOf(summary.lastResult)],
         })
       }
     }

@@ -12,7 +12,8 @@ import {
   type JsonObject,
 } from "../protocol"
 import { latestLineOf } from "./latest-line"
-import { callVerb } from "./thread-turns"
+import { initialThreadLog, type ThreadLog } from "./thread-log"
+import { callVerb, threadStatus, threadTurns } from "./thread-turns"
 import { bandLabelOf, latestEventOf } from "./threads/band"
 import { gapSummary } from "./threads/summaries.fixtures"
 import { toolNameOf } from "./tool-verbs"
@@ -371,6 +372,28 @@ test("a turn that the owner stopped reads as failed or as done", () => {
     "You stopped this turn.",
   ])
   expect(shown("failed", end)).toEqual(["Failed", "Failed"])
+})
+
+// Bug: a restart of the runner cut a turn while its card waited, and the list
+// and the header of the thread said "Done", in the list with a green check.
+test("a turn that a restart cut while a card waited reads as done", () => {
+  const cut: Entry = {
+    seq: 1,
+    at: 1_000,
+    turn: "turn-1",
+    event: {
+      type: "result",
+      status: "error",
+      subtype: "runner_restart_approval",
+      terminalReason: "runner_restart",
+    },
+  }
+  const { lastResult } = summaryFactsOf([cut])
+  const row = gapSummary({ state: "idle", lastResult })
+  expect(bandLabelOf(row, 3_000).word).toBe("Cut")
+  const log = { ...initialThreadLog(), entries: [cut] as ThreadLog["entries"] }
+  const turns = threadTurns({ log, now: 3_000 })
+  expect(threadStatus(log, turns)).toEqual({ kind: "cut" })
 })
 
 // Bug: the owner sent a message with Send now while a turn worked or waited on

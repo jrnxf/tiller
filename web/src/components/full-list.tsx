@@ -29,6 +29,7 @@ import {
   FileIcon,
   GitMergeIcon,
   GitPullRequestIcon,
+  RotateCcwIcon,
   ShieldIcon,
 } from "lucide-react"
 import * as React from "react"
@@ -350,6 +351,13 @@ function leadLook(band: Band, openCard: OpenCard | null) {
       if (band.label.word === "Stopped") {
         return {
           icon: <CircleStopIcon className="text-muted-foreground" />,
+          tone: "text-foreground",
+        }
+      }
+      // The mark of a cut turn on the Board.
+      if (band.label.word === "Cut") {
+        return {
+          icon: <RotateCcwIcon className="text-muted-foreground" />,
           tone: "text-foreground",
         }
       }

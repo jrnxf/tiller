@@ -1,9 +1,15 @@
-import { wasStopped, type ThreadRow } from "@jrnxf/tiller/chat/client"
+import { restOf, type ThreadRow } from "@jrnxf/tiller/chat/client"
 // The live state mark of a child thread (tools for threads spec 5.6 and
 // 5.7), from the summary of the child. The child rows of the panel, the
 // child card and the wait line of a turn share it, so one state looks the
 // same in each place.
-import { CheckIcon, CircleStopIcon, CircleXIcon, MinusIcon } from "lucide-react"
+import {
+  CheckIcon,
+  CircleStopIcon,
+  CircleXIcon,
+  MinusIcon,
+  RotateCcwIcon,
+} from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
@@ -21,17 +27,17 @@ function Ring({ className }: { className?: string }) {
 }
 
 /** The state of a child as its marks and words say it. */
-export type ChildState = ThreadRow["state"] | "stopped"
+export type ChildState = ThreadRow["state"] | "stopped" | "cut"
 
-/** The owner stopped its last turn: it rests, and it is no success. */
+/** A turn that the owner stopped or that a restart cut is no success. */
 export function childStateOf(child: ThreadRow): ChildState {
-  return child.state === "idle" && wasStopped(child.lastResult)
-    ? "stopped"
-    : child.state
+  if (child.state !== "idle") return child.state
+  const rest = restOf(child.lastResult)
+  return rest === "done" ? "idle" : rest
 }
 
 /**
- * The mark of a child: live, waits on the owner, failed, stopped or done. A child
+ * The mark of a child: live, waits on the owner, failed, stopped, cut or done. A child
  * that the list does not hold yet (`null`) gets the live ring: its start
  * call just made it.
  */
@@ -47,6 +53,11 @@ export function ChildMark({ state }: { state: ChildState | null }) {
       <CircleStopIcon aria-hidden className="size-3.5 text-muted-foreground" />
     )
   }
+  if (state === "cut") {
+    return (
+      <RotateCcwIcon aria-hidden className="size-3.5 text-muted-foreground" />
+    )
+  }
   // An ended thread is not a success: a neutral mark, not the green check.
   if (state === "ended") {
     return <MinusIcon aria-hidden className="size-3.5 text-muted-foreground" />
@@ -60,6 +71,7 @@ export const childStateWords: Record<ChildState, string> = {
   waiting: "waits on you",
   failed: "failed",
   stopped: "stopped",
+  cut: "cut by a restart",
   idle: "done",
   ended: "ended",
 }
