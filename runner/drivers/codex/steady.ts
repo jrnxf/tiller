@@ -5,7 +5,7 @@
 import { lstatSync } from "node:fs"
 import { lstat, readdir, realpath } from "node:fs/promises"
 import { homedir } from "node:os"
-import { isAbsolute, join, resolve, sep } from "node:path"
+import { dirname, isAbsolute, join, resolve, sep } from "node:path"
 
 import { git, HOOK_LIST, hooksPath } from "../../github/git"
 import {
@@ -70,6 +70,7 @@ export async function holdsGrant(
     const modules = submodulePaths(folder, found.gitDir)
     if (modules === null || modules.length > 0) return false
     if (!(await holdsNoKey(folder, SUBMODULE_KEYS))) return false
+    if (!(await holdsConfig(folder, env))) return false
     if (!(await holdsNoInnerRemote(folder, GIT.test(command)))) return false
     // Git 2.54 runs a hook of the config beside those of the hooks folder.
     if (!(await holdsNoKey(folder, HOOK_LIST))) return false
@@ -151,11 +152,75 @@ async function holdsNoInnerRemote(
   })
 }
 
+/** Every entry of the git config that a command sees, after its file. */
+const WHOLE_CONFIG = [
+  "config",
+  "--includes",
+  "--show-origin",
+  "--null",
+  "--list",
+]
+
+/**
+ * The config keys that say nothing about a program or a file for a push.
+ * `holdsNoInnerRemote` reads the addresses. The first two name the checkout.
+ */
+const QUIET_KEYS =
+  /^(?:safe\.directory$|maintenance\.repo$|(?:alias|branch|url)\.|remote\..*\.(?:url|pushurl|fetch|push)$)/
+
+/** The config keys that name a program that a fetch or a push can run. */
+const PROGRAM_KEYS =
+  /(?:command|helper|askpass|gitproxy|program|pack|fsmonitor)$/
+
+/**
+ * True when no file of the git config is in the work tree, and no value names
+ * a path there. The config of the owner can come from the thread folder, as in
+ * a repository of dotfiles, and the agent then picks the program of a push.
+ */
+async function holdsConfig(
+  folder: string,
+  env: NodeJS.ProcessEnv,
+): Promise<boolean> {
+  const home = env["HOME"] || homedir()
+  const list = await textOf(folder, WHOLE_CONFIG, env)
+  if (list.code !== 0) return false
+  const parts = list.text.split("\0")
+  for (let index = 0; index + 1 < parts.length; index += 2) {
+    const origin = parts[index] ?? ""
+    const entry = parts[index + 1] ?? ""
+    const file = origin.startsWith("file:") ? origin.slice(5) : null
+    if (file !== null && inWorkTree(folder, file)) return false
+    const end = entry.indexOf("\n")
+    if (end === -1) continue
+    const key = entry.slice(0, end)
+    const value = entry.slice(end + 1)
+    if (QUIET_KEYS.test(key)) continue
+    if (PROGRAM_KEYS.test(key) && runsInside(folder, home, value)) return false
+    if (value.includes(folder + sep)) return false
+    // A plain word is no path here: `main` can be a branch and a folder.
+    const paths = [value, ...value.split(WORDS)].filter((w) => w.includes("/"))
+    if (paths.some((w) => /^[/~]/.test(w) && leadsInside(folder, home, w))) {
+      return false
+    }
+    // Git skips a file that is not there yet, so the list does not show it.
+    const included = /^include(?:if\..*)?\.path$/.test(key)
+    if (included && file !== null && !/^[/~]/.test(value)) {
+      if (inWorkTree(folder, `${dirname(file)}/${value}`)) return false
+    }
+  }
+  return true
+}
+
 /** The whole output of one git call: a checkout can have many branches. */
-async function textOf(folder: string, args: readonly string[]) {
+async function textOf(
+  folder: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv = {},
+) {
   const decoder = new TextDecoder("utf-8", { fatal: true })
   let text = ""
   const { code } = await git(folder, args, {
+    env,
     onStdout: (chunk) => {
       text += decoder.decode(chunk, { stream: true })
     },
@@ -188,7 +253,6 @@ const EXPANDS = /\$\{?(?:OLD)?PWD|\$\(|`/
 /** The files in the home folder that a login shell, `git` or `ssh` reads. */
 const HOME_FILES = [
   ".gitconfig",
-  join(".config", "git", "config"),
   ".profile",
   ".bash_profile",
   ".bash_login",
@@ -218,12 +282,14 @@ function holdsEnvironment(folder: string, env: NodeJS.ProcessEnv): boolean {
     const list = PATH_LIST.test(name) && !HARMLESS_LIST.has(name)
     const none = value === "" && name !== "PATH"
     if (list && !none && !listed.every((one) => isAbsolute(one))) return false
-    if (PROGRAM.test(name) && opensLoosely(value)) return false
+    if (PROGRAM.test(name) && runsInside(folder, home, value)) return false
     const words = value.split(WORDS)
     for (const word of new Set([...listed, ...words])) {
       if (word !== "" && leadsInside(folder, home, word)) return false
     }
   }
+  const configs = env["XDG_CONFIG_HOME"] || join(home, ".config")
+  if (inWorkTree(folder, join(configs, "git", "config"))) return false
   return [home, env["ZDOTDIR"] || home].every((from) =>
     HOME_FILES.every((name) => !inWorkTree(folder, join(from, name))),
   )
@@ -233,16 +299,35 @@ function holdsEnvironment(folder: string, env: NodeJS.ProcessEnv): boolean {
 const WORDS = /[\s:;,="'|&()<>!]+/
 
 /**
- * True when the text that names a program holds a `$`, or a relative path. A
- * shell can turn the first into any path, and the agent can make a file at
- * the second.
+ * True when the text that names a program leads to a path that the agent can
+ * write: in the work tree, a relative path, since the agent can make a file
+ * there, or a path with a variable that can lead there. `$HOME` is known. A
+ * variable alone, such as `$1`, gets its value from another word or from the
+ * environment, and each of them has its own check.
  */
-function opensLoosely(value: string): boolean {
-  const words = value.split(WORDS)
-  return (
-    value.includes("$") ||
-    words.some((w) => w.includes("/") && !isAbsolute(w) && !w.startsWith("~/"))
-  )
+function runsInside(folder: string, home: string, value: string): boolean {
+  const text = value.replace(/\$HOME\b|\$\{HOME\}/g, () => home)
+  if (text.includes("`") || text.includes(folder + sep)) return true
+  // Each command or expression in the text becomes a plain `$`.
+  const flat = text
+    .replace(/\$\([^()]*\)/g, () => "$")
+    .replace(/\$\{[^{}]*\}/g, () => "$")
+  if (/\$[({]/.test(flat)) return true
+  const pathsOf = (from: string) =>
+    from
+      .split(WORDS)
+      .filter((word) => word.includes("/"))
+      .map((word) => (word.startsWith("~/") ? home + word.slice(1) : word))
+  const inside = (path: string) => isAbsolute(path) && inWorkTree(folder, path)
+  if (pathsOf(text).some(inside)) return true
+  return pathsOf(flat).some((path) => {
+    if (!isAbsolute(path) || inside(path)) return true
+    const [known = "", ...open] = path.split("$")
+    const from = known.slice(0, known.lastIndexOf(sep) + 1)
+    return (
+      open.length > 0 && follow(from).ways.some((one) => covers(one, folder))
+    )
+  })
 }
 
 /**
