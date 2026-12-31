@@ -130,7 +130,15 @@ export type Trust =
       /** Each shell setting of the repository, each one approved. */
       settings?: Ask[]
     }
-  | { kind: "untrusted"; failed?: Failure }
+  | {
+      kind: "untrusted"
+      failed?: Failure
+      /**
+       * No mark covers the folder, and none can: it can hold keys
+       * (`isPrivate`). The path is the one that the caller gave.
+       */
+      private?: string
+    }
   | {
       kind: "exposed"
       folder: string
@@ -654,11 +662,12 @@ export function makeRepositories(
         ? own
         : store.worktrees().find((row) => covers(row.folder, path))
     if (worktree !== undefined) return worktreeTrust(worktree, real, approved)
-    return markTrust(real, approved)
+    return markTrust(folder, approved)
   }
 
   /** The trust rule of a folder that is in no worktree of the runner. */
-  function markTrust(real: string | null, approved: Approvals): Trust {
+  function markTrust(folder: string, approved: Approvals): Trust {
+    const real = realFolder(folder)
     if (real === null) return { kind: "missing" }
     // Each folder from the thread's folder up to the mark, and each one
     // above the mark, must be the owner's alone, now: another user could
@@ -702,9 +711,10 @@ export function makeRepositories(
     }
     if (exposed !== null) return { kind: "exposed", folder: real, ...exposed }
     if (asks !== null) return { kind: "commands", folder: real, settings: asks }
-    return failed === null
-      ? { kind: "untrusted" }
-      : { kind: "untrusted", failed: failed.cause }
+    if (failed !== null) return { kind: "untrusted", failed: failed.cause }
+    return refusesKeys(real)
+      ? { kind: "untrusted", private: folder }
+      : { kind: "untrusted" }
   }
 
   /**
@@ -717,8 +727,7 @@ export function makeRepositories(
     real: string | null,
     approved: Approvals,
   ): Trust {
-    const mainReal = realFolder(row.main)
-    const main = markTrust(mainReal, approved)
+    const main = markTrust(row.main, approved)
     if (main.kind !== "trusted" || real === null) return main
     const others = threadFolders(store).filter((folder) => folder !== real)
     const owned = ownPath(

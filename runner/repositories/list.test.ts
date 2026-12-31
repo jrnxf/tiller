@@ -549,7 +549,8 @@ describe("the trust mark", () => {
     }
     // The old mark holds until the owner takes it back, and then for good.
     expect(await list(h)).toMatchObject([{ folder: old, trusted: true }])
-    expect(h.core.repositories.trusted(old).kind).toBe("trusted")
+    const first = create(h.core, old)
+    expect((await h.core.command(first)).state).toBe("accepted")
     const row = `/v1/repositories/${id}`
     expect(await answer("PATCH", row, { trust: false })).toEqual([
       200,
@@ -559,6 +560,13 @@ describe("the trust mark", () => {
       400,
       "folder_private",
     ])
+    // The thread does not ask for a trust that the runner refuses.
+    expect(await h.core.command(send(first.thread, "Go on."))).toMatchObject({
+      reason: {
+        code: REFUSAL.folderCheckFailed,
+        message: `${old} can hold keys or the data of an app, so tiller does not add it. Choose the folder of a project.`,
+      },
+    })
   })
 
   test("a turn runs on in a folder whose mark the owner takes back", async () => {
