@@ -935,6 +935,30 @@ describe("the thread host", () => {
     expect(fake.bounds).toEqual([5_000])
   })
 
+  // Bug: I delete the last thread that works, and the Lock Screen says
+  // "1 working" for 5m more. The last word of the delete came before the
+  // thread left the list.
+  test("a watcher hears of a delete when the thread is out of the list", async () => {
+    const h = harness()
+    h.script = holdTurn
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    await driver(h).held()
+    await settle(h)
+    let seen = runner.threads().length
+    expect(seen).toBe(1)
+    runner.watch(() => {
+      seen = runner.threads().length
+    })
+
+    await runner.command({
+      id: crypto.randomUUID(),
+      thread: h.thread,
+      type: "thread.delete",
+    })
+    expect(seen).toBe(0)
+  })
+
   // Bug: a dev server that the agent started in the background lives on
   // after the turn (runner issue 15), and it outlived the delete of its
   // thread.

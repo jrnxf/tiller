@@ -946,6 +946,8 @@ export function startRunner(options: RunnerOptions): Runner {
       snoozes.delete(thread)
       wakeAtReset(thread, null)
       list.set(thread, null)
+      // The word of `discard` came while the list still had the thread.
+      notify(thread)
       return
     }
     syncTurn(host)
