@@ -6,10 +6,10 @@ Spec: [edit and branch](../spec.md), section 6. Needs: [the runner](01-runner.md
 
 ## First, in the runner
 
-These points come from the second check of [issue 01](01-runner.md).
+These points come from the second check of [issue 01](01-runner.md). They are built.
 
-1. Count the git commands of the thread itself, so its own push stops its archive.
-2. Let the stop of the runner wait for a branch in work, with a time limit.
+1. The git commands of the thread itself count, so its own push stops its archive.
+2. The stop of the runner waits up to 20s for a branch in work.
 3. When a child waits for an approval, the refusal of an archive says "Answer it or stop it".
 4. When a commit waited for the removal of the folder, its refusal says that the folder is gone.
 

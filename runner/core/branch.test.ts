@@ -292,6 +292,23 @@ test("a second press, or a retry after a restart, makes a second branch", async 
   expect(it.core.threads()).toHaveLength(2)
 })
 
+test("a restart during a branch leaves a copied session with no thread", async () => {
+  const it = setUp()
+  await it.start()
+  const first = await it.thread(["one", "two"])
+  const gate = Promise.withResolvers<DriverData>()
+  it.fork = () => gate.promise
+  const press = it.core.command(it.branch(first, "two")).catch(() => null)
+  while (it.forks.length === 0) await Bun.sleep(1)
+  const stop = it.core.stop()
+  setTimeout(() => gate.resolve({ sessionId: "s-late" }), 50)
+  await stop
+  expect(it.dropped).toEqual([{ sessionId: "s-late" }])
+  await press
+  await it.start()
+  expect(it.core.threads()).toHaveLength(1)
+})
+
 test("a branch that the agent cannot make leaves a half thread", async () => {
   const it = setUp()
   await it.start()
