@@ -3,7 +3,10 @@
 import { Stack, useFocusEffect, useRouter } from "expo-router"
 import { useCallback, useRef } from "react"
 import { ScrollView, StyleSheet, TextInput, View } from "react-native"
-import { KeyboardStickyView } from "react-native-keyboard-controller"
+import {
+  KeyboardStickyView,
+  useKeyboardState,
+} from "react-native-keyboard-controller"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 
 import { PlaceCard } from "../new-thread/place-card"
@@ -22,14 +25,20 @@ import {
 } from "../thread/composer-parts"
 import { PickMenu } from "../thread/pick-menu"
 import { ErrorLine } from "../ui/error-line"
+import { useSheet } from "../ui/sheet"
 import { font, Text } from "../ui/text"
 import { color, space } from "../ui/theme"
 
 import type { FieldRef } from "../thread/composer"
 
+/** The rows can scroll out from under the composer. */
+const COMPOSER_ROOM = 120
+
 /** The sheet, with the pages that it has. */
 export function NewThreadSheet() {
+  const router = useRouter()
   const view = useNewThread()
+  useSheet(() => router.dismissTo("/"))
   return (
     <NewThreadContext value={view}>
       <Stack
@@ -50,6 +59,8 @@ export function NewThread() {
   const router = useRouter()
   const { line } = useNewThreadView()
   const field = useRef<FieldRef>(null)
+  // The inset of the system also scrolls, although the field is not in here.
+  const keyboard = useKeyboardState(({ height }) => height)
   // Also on the way back from the projects.
   useFocusEffect(
     useCallback(() => {
@@ -59,7 +70,9 @@ export function NewThread() {
     }, []),
   )
   return (
-    <View style={styles.screen}>
+    // A sheet sizes a scroll view that is its own child, and then puts it in
+    // the wrong place. So this box stays a real view.
+    <View collapsable={false} style={styles.screen}>
       <Stack.Screen
         options={{
           title: "New thread",
@@ -76,9 +89,12 @@ export function NewThread() {
       />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        automaticallyAdjustKeyboardInsets
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.place}
+        // The menus of the rows are native, so "handled" does not see them.
+        keyboardShouldPersistTaps="always"
+        contentContainerStyle={[
+          styles.place,
+          { paddingBottom: COMPOSER_ROOM + keyboard },
+        ]}
       >
         <PlaceCard onProject={() => router.push("/new-thread/project")} />
         {line === null ? null : (
@@ -185,7 +201,7 @@ function Composer({ field }: { field: React.RefObject<FieldRef | null> }) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
-  place: { paddingHorizontal: space.screen, paddingTop: 6, paddingBottom: 140 },
+  place: { paddingHorizontal: space.screen, paddingTop: 6 },
   line: { marginTop: 12, marginHorizontal: 2 },
   dock: {
     position: "absolute",

@@ -27,7 +27,8 @@ export function NewThreadProject() {
     router.back()
   }
   return (
-    <>
+    // Not the scroll view itself: see `NewThread`.
+    <View collapsable={false} style={styles.screen}>
       <Stack.Screen
         options={{
           title: "Project",
@@ -44,7 +45,6 @@ export function NewThreadProject() {
         automaticallyAdjustKeyboardInsets
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
-        style={styles.screen}
         contentContainerStyle={styles.list}
       >
         {shown.length === 0 ? null : (
@@ -83,7 +83,7 @@ export function NewThreadProject() {
           </Text>
         ) : null}
       </ScrollView>
-    </>
+    </View>
   )
 }
 
