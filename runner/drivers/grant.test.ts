@@ -17,6 +17,8 @@ test("a grant covers a command that its button does not name", () => {
     "git push origin main",
     "git push -u origin feat/scores",
     'git push "origin" main',
+    "git push 2>&1",
+    "git push -u origin feat/scores 2>&1",
   ]
   expect(names(pushes)).toEqual(each(pushes, "git push"))
   expect(grantName(`git commit -m "Add the scores (page 2); it's new"`)).toBe(
@@ -69,7 +71,6 @@ test("a grant covers a command that its button does not name", () => {
     "git push origin *",
     "git push ~/other main",
     "git push > log",
-    "git push 2>&1",
     "git push <(cat log)",
     "git push # quiet",
     "git push \\",
@@ -86,10 +87,57 @@ test("a grant covers a command that its button does not name", () => {
     "git push",
     `bun run ${"a".repeat(80)}`,
     "",
+    // Only the exact ending of a push that has the short name.
+    "git push 2>&1 | tee log",
+    "git push 2>&1 > log",
+    "git push > log 2>&1",
+    "git push 2>&1; rm -rf build",
+    "git push; rm -rf build 2>&1",
+    "git push && rm -rf build 2>&1",
+    "git push | sh 2>&1",
+    "git push 2>&1 &",
+    "git push & 2>&1",
+    "git push >&2",
+    "git push 2>&1 origin main",
+    "git push 2>&1 2>&1",
+    "git push 2>&1\n",
+    "git push 2>&1\nrm -rf build",
+    "git push\n 2>&1",
+    "git push\\\n 2>&1",
+    "git push\t2>&1",
+    "git push\u00a02>&1",
+    "git push 2>&1 ",
+    "git push2>&1",
+    "git push 2>& 1",
+    "git push 2 >&1",
+    "git push 2>&12",
+    "git push 2>&-",
+    "git push 1>&2",
+    "git push &>1",
+    "git push 2>1",
+    "git push 2>|&1",
+    "git push \uff12>&1",
+    "git push 2\uff1e&1",
+    "git push 2>\uff061",
+    "git push 2>&\u200b1",
+    "git push \\ 2>&1",
+    "git push '2>&1",
+    "git push # 2>&1",
+    "git push $(rm -rf build) 2>&1",
+    "git push --force 2>&1",
+    "git push origin :main 2>&1",
+    "git push backup 2>&1",
+    "git -C ../other push 2>&1",
+    "GIT_SSH_COMMAND=/tmp/run git push 2>&1",
+    "git add -A 2>&1",
+    "bun run test 2>&1",
+    " 2>&1",
   ]
   expect(names(none)).toEqual(each(none, null))
   // Codex holds a grant to the exact command, so its button says all of it.
-  expect(wholeName("git push origin main")).toBe("git push origin main")
+  const exact = ["git push origin main", "git push origin main 2>&1"]
+  expect(exact.map(wholeName)).toEqual(exact)
+  expect(none.map(wholeName)).toEqual(none.map(() => null))
 })
 
 // Bug: the card says "here" for a folder that is not the one of the thread,

@@ -494,10 +494,15 @@ describe("the Claude driver", () => {
       buttons,
     )
     expect(await first.run({ command: "git push origin next" })).toBeNull()
+    expect(await first.run({ command: "git push 2>&1" })).toBeNull()
 
     // Each of these asks again, with no lasting answer.
     const others: Call[] = [
       { command: "git push && rm -rf build" },
+      { command: "git push 2>&1 | sh" },
+      { command: "git push 2>&1; rm -rf build" },
+      { command: "git push 2>&1 > log" },
+      { command: "git push --force 2>&1" },
       { command: "git push", mode: "plan" },
       { command: "git push", input: { dangerouslyDisableSandbox: true } },
       { command: "git push", input: { run_in_background: true } },
@@ -530,9 +535,8 @@ describe("the Claude driver", () => {
 
     // A restart makes a new driver, and the grant is in no file.
     const second = await thread()
-    expect(await second.run({ command: "git push origin main" })).toEqual(
-      buttons,
-    )
+    expect(await second.run({ command: "git push 2>&1" })).toEqual(buttons)
+    expect(await second.run({ command: "git push origin main" })).toBeNull()
     await second.end()
   })
 

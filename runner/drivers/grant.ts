@@ -2,6 +2,7 @@
 // A grant is a security boundary, so the text of the button and the calls
 // that it lets through come from the one function below. It reads a command
 // only when each shell reads it the same way: one program with plain words.
+// The one addition is a push that ends in ` 2>&1`, which agents write often.
 // When in doubt it gives no name, and the owner gets the question again.
 import { realpathSync } from "node:fs"
 import { isAbsolute, resolve } from "node:path"
@@ -110,31 +111,52 @@ function namedWords(command: string): Word[] | null {
   return /^[\w./-]+$/.test(program) && !NOT_NAMED.has(program) ? words : null
 }
 
+/** The short name that covers a plain command, such as `git push`, or null. */
+function shortName(command: string): string | null {
+  const [program, verb, ...rest] = namedWords(command) ?? []
+  if (program === undefined || verb === undefined) return null
+  const name = `${program.text} ${verb.text}`
+  const covers = Object.hasOwn(named, name) ? named[name] : undefined
+  return covers?.(rest.map((word) => word.text)) ? name : null
+}
+
+// It sends the errors of a program to its output: it writes no file and
+// starts nothing.
+const MERGED = " 2>&1"
+
+/**
+ * The push before an ending of exactly ` 2>&1`, or null for each other
+ * command. What is left goes through the same reader as a push with no
+ * ending, so a second redirect or a separator before it gives null.
+ */
+function mergedPush(command: string): string | null {
+  if (!command.endsWith(MERGED)) return null
+  const push = command.slice(0, -MERGED.length)
+  return shortName(push) === "git push" ? push : null
+}
+
 /**
  * The whole command as the name of a grant that allows this command and no
  * other, or null when a button cannot name it.
  */
 export function wholeName(command: string): string | null {
-  const words = namedWords(command)
+  const push = mergedPush(command)
+  const words = namedWords(push ?? command)
   // Quotes can hold a whole script (`sh -c '…'`), so a button names none.
   if (words === null || !words.every((word) => word.bare)) return null
-  const whole = words.map((word) => word.text).join(" ")
+  const whole =
+    words.map((word) => word.text).join(" ") + (push === null ? "" : MERGED)
   return whole.length <= NAME_MAX ? whole : null
 }
 
 /**
  * What a lasting grant of this command names, or null when no button can
  * name it: `git push` for a push with common arguments, else the command
- * itself, whole. Two commands with one name are one grant.
+ * itself, whole. Two commands with one name are one grant, so `git push` and
+ * `git push 2>&1` cover each other.
  */
 export function grantName(command: string): string | null {
-  const [program, verb, ...rest] = namedWords(command) ?? []
-  if (program !== undefined && verb !== undefined) {
-    const name = `${program.text} ${verb.text}`
-    const covers = Object.hasOwn(named, name) ? named[name] : undefined
-    if (covers?.(rest.map((word) => word.text))) return name
-  }
-  return wholeName(command)
+  return shortName(mergedPush(command) ?? command) ?? wholeName(command)
 }
 
 /** The button of a grant. It ends with the thread, or before it. */
