@@ -1,6 +1,6 @@
 # The detail pass
 
-Status: part 1 built. Of part 2, the small faults of the list, the header and the shared parts are built (PR 1259), and points 1 to 5, 7 and 18 (PR 1263). Points 6 and 19 stay. The rest waits for the drawer answer. See "What is left".
+Status: part 1 built. Of part 2, the small faults of the list, the header and the shared parts are built (PR 1259), and points 1 to 5, 7 and 18 (PR 1263). Points 6 and 19 to 23 stay. The rest waits for the drawer answer. See "What is left".
 
 Wave 5. Spec: [the review screen](../spec.md), sections 3.10, 3.11 and 7. Depends on: issues 05 to 09.
 
@@ -93,6 +93,11 @@ For the scroll and anchor code:
 
 6. A new line at the top of the last, short file moves the line by 78px, in the first edit only. The last file takes the height of the view, so new lines in it make the page no longer. A room under the file that grows with each edit was tried and taken out: six deletions at the end of a long file added 3,510px, and a filter could then show a view with no code. One absolute height still left up to 3,616px empty, and in a last file of 30 lines the line moved by 61px all the same. It stays as it is.
 19. With wrap on, a change of the count of digits of the line numbers moves a line that is not at the top. In WebKit at 390px it moves by 58.5px when a file goes from 10,000 to 9,500 rows, and when it grows from 90 to 10,000 rows. The line at the top keeps its place. The column of the numbers gets wider or narrower (the text goes from 322 to 329px, or from 334 to 322px), so each long row between the two lines can wrap at another word: 3 rows of 19.5px. It stays as it is. A column with a fixed width takes room from the code on each phone, and the change is rare.
+
+20. A rename and an edit in one step move the line of an open note by the height of the lines that are added above it: 195 to 295px at 1440px, and 630px one time in WebKit. Before this work it was 1,076 to 3,027px. A guess at the cause: `before.reads` has no rows for the new path, because the last rows stand under the field (`use-review-scroll.ts`, `writtenLine`). An idea: measure from the rows on the page.
+21. A return to the tab during a rename moves the view (639px at 1440px, 951px at 390px), and a second rename then closes the field. It was so before this work. An idea: hold the view and the field until the two paths are a pair.
+22. When the agent copies a block to a place below it and changes the first one, a note goes to the wrong copy. It was so before this work.
+23. The words of a comment keep their order, also across a quote. A right-to-left sentence with a quote in a line with no mark of a comment, for example in a Python docstring, still splits at the quote. The review does not know the language of a file, so `//` in Python also starts a comment here.
 
 After the drawer answer: look again at the frame, its motion, its focus, and which part takes a letter key while the drawer is collapsed.
 
