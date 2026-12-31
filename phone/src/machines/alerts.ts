@@ -95,6 +95,8 @@ export function createAlerts({
   }
 
   async function tell(machine: OpenMachine, body: string) {
+    // With no answer, nobody knows whether the machine took it.
+    told.delete(machine)
     const response = await machine.fetch(`${machine.url}/v1/push`, {
       method: body === "" ? "DELETE" : "PUT",
       headers: { "content-type": "application/json" },
