@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 
 import { recordingSink } from "./contract"
+import { stoppedResult } from "./fake"
 import { liveOutputSink } from "./live-output"
 
 import type { ToolOutputEvent } from "@jrnxf/tiller/chat/protocol"
@@ -12,6 +13,7 @@ const password = "swordfish-91-swordfish"
 
 afterEach(() => {
   delete process.env["LIVE_TEST_TOKEN"]
+  delete process.env["LIVE_TEST_KEY"]
 })
 
 /** A call on a clock that the test moves, and what a page shows of it. */
@@ -37,6 +39,11 @@ function start(token = secret) {
   return {
     sink,
     deltas,
+    /** The errors of the turn that ended. */
+    ended: () =>
+      record.calls.flatMap((call) =>
+        call.kind === "ended" ? call.outcome.result.errors : [],
+      ),
     print(text: string, more: Partial<ToolOutputEvent> = {}) {
       sink.live("t1", {
         type: "tool.output",
@@ -182,6 +189,19 @@ test("no part of a secret shows in the live output", () => {
         call.print("next\n")
       },
     ],
+    whole(
+      "with a saved cursor and a one-byte color in it",
+      "maple77-birch-oak",
+      "maple\u001b777\u001b8-bi\u009b31mrch\u001b=-oak\u001b>",
+    ),
+    [
+      "with a device string in it, in two parts",
+      (call) => {
+        call.print(`${secret.slice(0, 12)}\u001bP1$r0`)
+        call.pass(1000)
+        call.print(`m\u001b\\${secret.slice(12)}\nnext\n`)
+      },
+    ],
     [
       "in a URL that starts in a long terminal title",
       (call) => {
@@ -190,6 +210,11 @@ test("no part of a secret shows in the live output", () => {
         call.print(`//me:${password}@example.com/a\nnext\n`)
       },
     ],
+    whole(
+      "of two lines, with a progress line over the first one",
+      "maple77-birch\noak-willow-91",
+      "maple77-birch\r50%\noak-willow-91",
+    ),
     [
       "in a URL",
       (call) => {
@@ -217,6 +242,149 @@ test("no part of a secret shows in the live output", () => {
   }
 })
 
+/** The final output that the store gets for what a command printed. */
+function stored(output: string, token = secret, other = "") {
+  process.env["LIVE_TEST_TOKEN"] = token
+  process.env["LIVE_TEST_KEY"] = other
+  const record = recordingSink()
+  const timers = { set: () => null, clear() {} }
+  const call = { step: 1, toolUseId: "c1", isError: false } as const
+  liveOutputSink(record.sink, timers).event("t1", {
+    type: "tool.result",
+    ...call,
+    output,
+  })
+  const [first] = record.calls
+  if (first?.kind !== "event" || first.event.type !== "tool.result") {
+    throw new Error("The sink gave no result.")
+  }
+  return first.event.output
+}
+
+// Bug: the live output hid a key of the environment, and the end of the
+// command then put the key in the thread and in the store.
+test("no secret shows in the final output", () => {
+  const rows: [string, string, string, string?, string?][] = [
+    [
+      "as it is",
+      `KEY=${secret}\n\u001b[1mPORT\u001b[m=4\n`,
+      "KEY=[redacted]\n\u001b[1mPORT\u001b[m=4\n",
+    ],
+    [
+      "in a URL",
+      `https://me:${password}@example.com/a`,
+      "https://me:[redacted]@example.com/a",
+    ],
+    [
+      "that starts with another secret, with a color in it",
+      "\u001b[31mdemo-id-4471\u001b[m.q8Zr2LmWx7TvPk\nend",
+      "\u001b[31m[redacted]\nend",
+      "demo-id-4471.q8Zr2LmWx7TvPk",
+      "demo-id-4471",
+    ],
+    [
+      "that overlaps another secret, with a color in it",
+      "a-birch-4471\u001b[m-oak-9182 b",
+      "[redacted] b",
+      "birch-4471-oak-9182",
+      "a-birch-4471",
+    ],
+    [
+      "with colors in it",
+      "KEY=hunter2/\u001b[31mhunter2\u001b(B\u001b[m-hunter2\nend",
+      "KEY=[redacted]\nend",
+    ],
+    [
+      "with a saved cursor, a device string and a one-byte color in it",
+      "hun\u001b7ter2/\u001bP1$r0m\u001b\\hunter2\u001bc-hun\u009b31mter2\nend",
+      "[redacted]\nend",
+    ],
+    [
+      "with a title in it, in JSON",
+      String.raw`{"o":"hunter2/\u001b]0;t\u001b\\hunter2-hunter2"}`,
+      '{"o":"[redacted]"}',
+    ],
+    [
+      "with a one-byte color in it, in JSON",
+      String.raw`{"o":"hunter2/\u009b31mhunter2-hunter2"}`,
+      '{"o":"[redacted]"}',
+    ],
+    [
+      "with colors, under a progress line",
+      "hunter2/\u001b[31mhunter2-hunter2\r50%\nend",
+      "[redacted]\r50%\nend",
+    ],
+    [
+      "of two lines, with a progress line over the first one",
+      "maple77-birch\r50%\noak-willow-91\nend",
+      "[redacted]\r50%\n[redacted]\nend",
+      "maple77-birch\noak-willow-91",
+    ],
+    [
+      "with colors, in JSON",
+      String.raw`{"o":"hunter2/\u001b[31mhunter2-hunter2"}`,
+      '{"o":"[redacted]"}',
+    ],
+    [
+      "with a quote and a line end, in JSON",
+      String.raw`{"o":"maple\"77\r\nbirch"}`,
+      '{"o":"[redacted]"}',
+      'maple"77\r\nbirch',
+    ],
+    [
+      "that loses its start at a cut of OpenCode",
+      `...\n\n${secret.slice(4)}\nend`,
+      "...\n\n[redacted]\nend",
+    ],
+    [
+      "at both sides of a cut of Claude Code",
+      `a ${secret.slice(0, 9)}\n[… 9 KB omitted …]\n${secret.slice(9)} b`,
+      "a [redacted]\n[… 9 KB omitted …]\n[redacted] b",
+    ],
+    [
+      "at both sides of a cut in a failed command of Claude Code, and at its end",
+      `a ${secret.slice(0, 9)}\n\n... [42 characters truncated] ...\n\n${secret.slice(9)} b ${secret.slice(0, 9)}`,
+      "a [redacted]\n\n... [42 characters truncated] ...\n\n[redacted] b [redacted]",
+    ],
+    [
+      "that loses its start in a command of Claude Code that runs too long",
+      `[… earlier output omitted; full output: /tmp/b1.output]\n${secret.slice(9)} b`,
+      "[… earlier output omitted; full output: /tmp/b1.output]\n[redacted] b",
+    ],
+    [
+      "at both sides of a cut of Codex",
+      `a ${secret.slice(0, 9)}…42 chars truncated…${secret.slice(9)} b`,
+      "a [redacted]…42 chars truncated…[redacted] b",
+    ],
+    [
+      "at both sides of a cut that Codex stores",
+      `a ${secret.slice(0, 9)}\n... command output truncated for persistence ...\n${secret.slice(9)} b`,
+      "a [redacted]\n... command output truncated for persistence ...\n[redacted] b",
+    ],
+    [
+      "at both sides of a cut in a tool of OpenCode",
+      `a ${secret.slice(0, 9)}\n\n... output truncated; full content saved to /tmp/t.1 ...\n\n${secret.slice(9)} b`,
+      "a [redacted]\n\n... output truncated; full content saved to /tmp/t.1 ...\n\n[redacted] b",
+    ],
+    [
+      "that loses its start in a tool of OpenCode",
+      `...42 bytes truncated...\n\nThe tool call succeeded but the output was truncated. Full output saved to: /tmp/t\nUse Grep.\n\n${secret.slice(9)} b`,
+      "...42 bytes truncated...\n\nThe tool call succeeded but the output was truncated. Full output saved to: /tmp/t\nUse Grep.\n\n[redacted] b",
+    ],
+  ]
+  for (const [name, output, clean, token, other] of rows) {
+    expect(stored(output, token, other), name).toBe(clean)
+  }
+})
+
+// Bug: Codex repeats a key in the error that ends its turn, and the thread
+// shows that error.
+test("the error of a turn holds no secret", () => {
+  const { sink, ended } = start()
+  sink.ended("t1", { result: { ...stoppedResult, errors: [`bad ${secret}`] } })
+  expect(ended()).toEqual(["bad [redacted]"])
+})
+
 // Bug: a long run of the one character of a secret stopped the runner for more
 // than half a second at each update.
 test("a long run of one secret character takes no time", () => {
@@ -227,6 +395,16 @@ test("a long run of one secret character takes no time", () => {
     call.pass(10_000)
   }
   expect(performance.now() - from).toBeLessThan(1000)
+})
+
+// Bug: an output with many cut marks stopped the runner for seconds, when a
+// secret repeats one character.
+test("many cuts in an output take no time", () => {
+  const lines = `${"a".repeat(20)}\n[… 9 KB omitted …]\n`.repeat(12_000)
+  const from = performance.now()
+  const output = stored(lines, "a".repeat(4096))
+  expect(performance.now() - from).toBeLessThan(500)
+  expect(output).not.toContain("aaaaaa")
 })
 
 // Bug: a progress bar shows each of its states in one long line, and colors

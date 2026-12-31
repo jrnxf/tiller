@@ -290,6 +290,25 @@ driverContract("the Claude driver", (scenario, sink, context) => {
 const textOf = (message: SDKUserMessage | undefined) => message?.message.content
 
 describe("the Claude driver", () => {
+  // Bug: a command prints a key of the environment, and the thread keeps it.
+  test("the output of a tool holds no secret of the environment", async () => {
+    process.env["CLAUDE_TEST_TOKEN"] = "eggs, milk, bread"
+    try {
+      const record = recordingSink()
+      const { driver } = make([{ messages: toolCall }], record.sink)
+      await driver.start("turn-1", { id: "d1", text: "Read the note." })
+      await record.ended("turn-1")
+      const outputs = record.calls.flatMap((call) =>
+        call.kind === "event" && call.event.type === "tool.result"
+          ? [call.event.output]
+          : [],
+      )
+      expect(outputs).toEqual(["Note groceries: [redacted]."])
+    } finally {
+      delete process.env["CLAUDE_TEST_TOKEN"]
+    }
+  })
+
   // Bug: a steer during a tool call waits for the next turn, so the model
   // ends the turn without it.
   // The recording steer-tool: Claude Code reads the steer back after the

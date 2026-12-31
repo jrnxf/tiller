@@ -43,3 +43,13 @@ test("a long progress bar keeps its last state", () => {
   const read = readTaskOutput(file("t6", `${bar.join("")}\n`), "t6")
   expect(read).toEqual({ output: "4000/4000\n", outputCut: true })
 })
+
+// Bug: a long key of more lines lost its first lines at the cut of the file,
+// so no filter knew the rest of it.
+test("an output that starts inside a key hides the rest of the key", () => {
+  const key = `BEGIN\n${"maple77birch\n".repeat(20)}oakwillow END`
+  const text = `${"x\n".repeat(200)}${key}\n`
+  const long = text + "y".repeat(TASK_OUTPUT_MAX - 100)
+  const read = readTaskOutput(file("t7", long), "t7", { DEPLOY_KEY: key })
+  expect(read?.output).toStartWith("[redacted]\nyyy")
+})
