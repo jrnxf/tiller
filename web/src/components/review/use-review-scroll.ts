@@ -8,8 +8,8 @@
 // - After that, the line at the top of the view stays. When the files
 //   change, `hold` finds the line in the new rows (`keep-line.tsx`). When a
 //   box only takes another height, the browser keeps it (scroll anchoring).
-// - Another layout, another wrap or another width keeps the place in the
-//   file.
+// - Another layout, another wrap or another width keeps that line too, at
+//   the same place in the view.
 import * as React from "react"
 
 import { type FileRead, fileContent, nearestFile } from "@/api/review"
@@ -25,11 +25,22 @@ import type { Shown } from "./keep-line"
 /** A box is at a part of a px, and the scroll is not. */
 const SAME_PX = 2
 
+/**
+ * How long a scroll after a new shape counts as one of the browser: WebKit
+ * corrects the page in the next frames, and it can take another line. A frame
+ * of a large diff can be longer than the time, so the frames count too.
+ */
+const SETTLES_MS = 100
+const SETTLES_FRAMES = 2
+
 /** The place in a file: how far down, as a part of it and in px. */
 type Place = { path: string; part: number; px: number }
 
 /** The place before the filter. `held`: a jump held the file at the top. */
 type Home = { path: string; px: number; held: boolean }
+
+/** A line, or a file with no line that shows, and its place in the view. */
+type Spot = { path: string; line: number | null; top: number }
 
 /** A jump is instant (spec 3.10). */
 export function moveTo(scroller: HTMLElement, top: number): void {
@@ -63,6 +74,8 @@ export type ReviewScroll = {
    * line at the top back after, or null when nothing has to stay.
    */
   hold: (before: Shown, after: Shown) => (() => void) | null
+  /** The same for another shape of the rows: the layout, wrap or width. */
+  holdShape: (shown: Shown) => (() => void) | null
   /** The box of a file, or null when it leaves. */
   place: (path: string, box: HTMLElement | null) => void
   /** The box of a file, or null for a file that does not show. */
@@ -75,7 +88,6 @@ export function useReviewScroll({
   at: pathNow,
   noted,
   filtered,
-  layout,
   sticks,
   landed,
   current,
@@ -90,8 +102,6 @@ export function useReviewScroll({
   noted: () => OpenNote | null
   /** The rail has a filter. */
   filtered: boolean
-  /** Changes when the rows take another shape: the layout, wrap, width. */
-  layout: string
   /** The header of a file stays at the top of the view. */
   sticks: boolean
   /** A jump ended. */
@@ -117,6 +127,46 @@ export function useReviewScroll({
   /** Where the filter took the owner from, until they go somewhere. */
   const home = React.useRef<Home | null>(null)
   const files = React.useRef(order)
+  /** The line that stays through new shapes, until the owner scrolls. */
+  const spot = React.useRef<Spot | null>(null)
+  /** The last new shape: its time, the width of the view, the frames since. */
+  const shaped = React.useRef({ time: 0, width: 0, frames: 0, next: 0 })
+  const settle = React.useCallback(() => {
+    if (scroller === null) return
+    cancelAnimationFrame(shaped.current.next)
+    const now = { time: performance.now(), width: scroller.clientWidth }
+    shaped.current = { ...now, frames: 0, next: 0 }
+    const count = () => {
+      shaped.current.frames += 1
+      if (shaped.current.frames < SETTLES_FRAMES)
+        shaped.current.next = requestAnimationFrame(count)
+    }
+    shaped.current.next = requestAnimationFrame(count)
+  }, [scroller])
+  /**
+   * The rows still take their new shape. A drag of the edge gives them a new
+   * width before React hears of it, so this reads the width of the view.
+   */
+  const settles = React.useCallback(() => {
+    if (scroller?.clientWidth !== shaped.current.width) settle()
+    const { time, frames } = shaped.current
+    return frames < SETTLES_FRAMES || performance.now() - time < SETTLES_MS
+  }, [scroller, settle])
+
+  /**
+   * How far the held line is from its place. Null with none, or when its
+   * file is gone.
+   */
+  const spotOff = React.useCallback(() => {
+    const box = boxes.current.get(spot.current?.path ?? "")
+    if (scroller === null || spot.current === null || box === undefined)
+      return null
+    const { line, top } = spot.current
+    const now =
+      (line === null ? null : lineTop(box, line)) ??
+      box.getBoundingClientRect().top
+    return now - scroller.getBoundingClientRect().top - top
+  }, [scroller])
 
   /** Reads the file at the top of the view, and the place in it. */
   const look = React.useCallback(
@@ -191,6 +241,7 @@ export function useReviewScroll({
       const box = boxes.current.get(path)
       if (scroller === null || box === undefined) return false
       pin.current = path
+      spot.current = null
       home.current = null
       setCurrent(path)
       moveTo(scroller, box.offsetTop)
@@ -226,14 +277,30 @@ export function useReviewScroll({
         pin.current = null
         home.current = null
       }
+      // The scroll of a hold leaves the line where it was.
+      const far = spotOff()
+      if (far === null) spot.current = null
+      else if (Math.abs(far) > SAME_PX) {
+        if (settles()) moveTo(scroller, scroller.scrollTop + far)
+        else spot.current = null
+      }
       look()
     }
     const anchors = CSS.supports("overflow-anchor", "auto")
     // Runs after a layout and before its paint, so no frame shows the move.
     const sizes = new ResizeObserver(() => {
+      settles()
       const pinned = boxes.current.get(pin.current ?? "")
+      // The chunks far above a held line take their new height in a later
+      // frame, and WebKit does not correct the page for all of them.
+      const far = spotOff()
       if (pinned !== undefined) moveTo(scroller, pinned.offsetTop)
-      else if (!anchors && at.current !== null) {
+      else if (far !== null) {
+        if (Math.abs(far) >= 1) {
+          settle()
+          moveTo(scroller, scroller.scrollTop + far)
+        }
+      } else if (!anchors && at.current !== null) {
         const box = boxes.current.get(at.current.path)
         if (box !== undefined) moveTo(scroller, box.offsetTop + at.current.px)
       }
@@ -245,25 +312,82 @@ export function useReviewScroll({
       sizes.disconnect()
       scroller.removeEventListener("scroll", onScroll)
     }
-  }, [scroller, look])
+  }, [scroller, look, spotOff, settle, settles])
 
-  // The rows have another shape now, and `at` still holds the place of
-  // before.
-  const shape = React.useRef(layout)
-  React.useLayoutEffect(() => {
-    if (shape.current === layout) return
-    shape.current = layout
-    const was = at.current
-    if (scroller === null || was === null) return
-    const box = boxes.current.get(pin.current ?? was.path)
-    if (box === undefined) return
-    moveTo(
-      scroller,
-      box.offsetTop +
-        (pin.current === null ? Math.round(was.part * box.offsetHeight) : 0),
-    )
-    look()
-  }, [layout, scroller, look])
+  /**
+   * Puts the line back that was at the top before the first of a series of
+   * new shapes. The same line answers each of them until the owner scrolls,
+   * so the way there and back ends at the same place.
+   */
+  const holdShape = React.useCallback(
+    (shown: Shown) => {
+      if (scroller === null) return null
+      const base = scroller.getBoundingClientRect().top
+      /** The line of the open note in the view, or else the one at the top. */
+      function lineNow(): Spot | null {
+        if (scroller === null || scroller.scrollTop <= 0) return null
+        const { order, reads } = shown
+        const note = noted()
+        const own = boxes.current.get(note?.file ?? "")
+        if (note !== null && own !== undefined) {
+          const range = [
+            Math.min(note.a, note.b),
+            Math.max(note.a, note.b),
+          ] as const
+          const lines = linesOf(shown, note.file, reads.get(note.file))
+          const line = movedRows(note.lines, range, lines)?.[1]
+          const top = line === undefined ? null : lineTop(own, line)
+          if (
+            line !== undefined &&
+            top !== null &&
+            top >= base &&
+            top < base + scroller.clientHeight
+          )
+            return { path: note.file, line, top: top - base }
+        }
+        for (const { path } of order) {
+          const box = boxes.current.get(path)
+          const rect = box?.getBoundingClientRect()
+          if (
+            box === undefined ||
+            rect === undefined ||
+            rect.bottom <= base + 1
+          )
+            continue
+          const head = box.firstElementChild?.getBoundingClientRect().height
+          const edge = base + (sticks ? (head ?? 0) : 0)
+          if (rect.bottom <= edge + 1) continue
+          const line = lineBelow(box, edge)
+          const top = line === null ? null : lineTop(box, line)
+          return top === null
+            ? { path, line: null, top: rect.top - base }
+            : { path, line, top: top - base }
+        }
+        return null
+      }
+      const pinned = pin.current
+      if (pinned === null) spot.current ??= lineNow()
+      const held = spot.current
+      const path = pinned ?? held?.path
+      if (path === undefined) return null
+      return () => {
+        const box = boxes.current.get(path)
+        if (box === undefined) return
+        if (pinned !== null) moveTo(scroller, box.offsetTop)
+        else if (held !== null) {
+          settle()
+          if (held.line !== null)
+            layOutNear(box, held.line, scroller.clientHeight)
+          const top =
+            (held.line === null ? null : lineTop(box, held.line)) ??
+            box.getBoundingClientRect().top
+          moveTo(scroller, scroller.scrollTop + top - base - held.top)
+        }
+        look()
+      }
+    },
+    [scroller, look, noted, settle, sticks],
+  )
 
   /**
    * The part of a px that the last `hold` could not scroll. A scroll goes by
@@ -273,6 +397,11 @@ export function useReviewScroll({
   const hold = React.useCallback(
     (before: Shown, after: Shown) => {
       if (scroller === null) return null
+      // New files can come in the middle of a drag of the edge. The rows have
+      // their new width then, and the held line is not back yet.
+      const off = spotOff()
+      if (off !== null && settles()) moveTo(scroller, scroller.scrollTop + off)
+      spot.current = null
       // The owner filters or marks: the effect on `order` finds the place.
       if (
         before.order !== after.order &&
@@ -440,7 +569,7 @@ export function useReviewScroll({
         }
       }
     },
-    [scroller, look, sticks, pathNow, noted],
+    [scroller, look, spotOff, settles, sticks, pathNow, noted],
   )
 
   const place = React.useCallback((path: string, box: HTMLElement | null) => {
@@ -453,7 +582,7 @@ export function useReviewScroll({
     [],
   )
 
-  return { current: shown, jump, toStart, hold, place, boxOf }
+  return { current: shown, jump, toStart, hold, holdShape, place, boxOf }
 }
 
 /** The scrollers with no anchor, each with the frame that ends it. */

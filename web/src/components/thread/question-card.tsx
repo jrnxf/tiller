@@ -26,6 +26,7 @@ import * as React from "react"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Spinner } from "@/components/ui/spinner"
+import { keysGoTo } from "@/lib/review-drawer"
 import { isTextTarget, openLayer } from "@/lib/shortcut"
 import { cn } from "@/lib/utils"
 
@@ -444,6 +445,7 @@ export function QuestionCardView({
     // The review covers the thread: the card is out of sight, and a key of
     // the review must not answer or skip the question.
     if (cardRef.current?.closest("[inert]")) return
+    if (keysGoTo() === "review") return
     const target = event.target
     const own = target === inputRef.current
     if (!own && isTextTarget(target)) return

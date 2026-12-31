@@ -22,6 +22,7 @@ import { useThreadView } from "@/components/thread/thread-context"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { keyAria, keyLabel, keyRow, matchesKey } from "@/lib/keys"
+import { keysGoTo, useDrawer } from "@/lib/review-drawer"
 import { openLayer } from "@/lib/shortcut"
 import { cn } from "@/lib/utils"
 
@@ -76,6 +77,25 @@ export function ReviewFoot({ children }: { children: React.ReactNode }) {
   )
 }
 
+/**
+ * The key of the review that sends the notes and the message, with a dock or
+ * with the composer in the chat beside it.
+ */
+export function useSendKey(dock: ComposerDock | null) {
+  React.useEffect(() => {
+    if (dock === null) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing) return
+      if (!matchesKey(event, "review-send") || keysGoTo() === "chat") return
+      if (document.querySelector(openLayer) !== null) return
+      event.preventDefault()
+      dock.submit()
+    }
+    document.addEventListener("keydown", onKey)
+    return () => document.removeEventListener("keydown", onKey)
+  }, [dock])
+}
+
 export function ReviewDock(props: ReviewDockProps) {
   const dock = useComposerDock()
   const ref = React.useRef<HTMLDivElement>(null)
@@ -116,9 +136,14 @@ function Dock({
   const state = useComposerState(dock)
   const field = useThreadActions()?.field
   const slot = React.useRef<HTMLDivElement>(null)
+  // The chat keeps its composer until it is out of view: the row needs only
+  // its state.
+  const moving = useDrawer((drawer) => drawer.moving)
+  const waits = moving && !open
   React.useLayoutEffect(
-    () => (slot.current === null ? undefined : dock.lend(slot.current)),
-    [dock],
+    () =>
+      waits || slot.current === null ? undefined : dock.lend(slot.current),
+    [dock, waits],
   )
 
   // A part that goes takes the focus with it. The files get it.
@@ -210,18 +235,6 @@ function Dock({
       }),
     [dock, onOpen, box, rest, keepFocus, say, showTrouble],
   )
-  React.useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || event.isComposing) return
-      if (!matchesKey(event, "review-send")) return
-      if (document.querySelector(openLayer) !== null) return
-      event.preventDefault()
-      dock.submit()
-    }
-    document.addEventListener("keydown", onKey)
-    return () => document.removeEventListener("keydown", onKey)
-  }, [dock])
-
   // A message that did not go opens the dock. The focus stays where it is.
   const { trouble } = state
   const known = React.useRef(trouble)

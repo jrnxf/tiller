@@ -1,6 +1,6 @@
-# Spec: the full-screen review of a thread's changes
+# Spec: the review of a thread's changes
 
-Status: planned on 2026-12-30. Not built. The owner asked for this build on 2026-12-30, so each pick below is a pick of the planner or of the coordinator, under the owner's rule of that day (section 6).
+Status: built, issues 01 to 09, 11 and 12. [Issue 10](issues/10-detail-pass.md) lists what is left. Planned on 2026-12-30 as a full screen. Since 2026-12-31 the review of a wide window is a drawer beside the chat ([issue 12](issues/12-review-drawer.md)). The owner asked for this build on 2026-12-30, so each pick below is a pick of the planner or of the coordinator, under the owner's rule of that day (section 6).
 
 This spec is the "spec of its own" that the [thread screens spec](../thread-screens/spec.md) names in its sections 5.11, 6.1 item 6, 6.3 item 5 and 10. It reads the [notes spec](../notes/spec.md) (sections 5.4 and 10) for notes on lines.
 
@@ -73,18 +73,22 @@ The counts that the picks use:
 ### 3.1 The route and the entries
 
 - The review is a child route of the thread route: `/threads/$threadId/review`, with the search fields `changes` (`uncommitted` or `branch`) and `file` (a path of the list). It keeps `machine` from the thread route. The thread page stays mounted and draws the review in a slot, as it draws the family views, so the stream, the draft files and the outgoing messages stay. A route gives Back and Forward, a link that opens at a file, and the push stack of the phone, with no code of its own for them.
-- It takes the main area of the app: the conversation and the thread panel give way. The sidebar keeps its state.
+- **On a wide window it is a drawer at the right side of the app, beside the chat** ([issue 12](issues/12-review-drawer.md)). The thread panel gives it its place, and comes back when it closes. The sidebar keeps its state.
+- A button in the head of the drawer grows it over the whole app: the sidebar and the chat move out of view at the left. The same button takes it back. The address does not say which of the two shows, so a link and Forward open the drawer beside the chat.
+- The drawer is 720px wide at the start. It is never under 480px, and the chat keeps at least 400px. A drag of its edge changes the width, and the browser keeps it. A double click on the edge gives 720px back.
+- Where the chat and the drawer do not fit (the room beside the sidebar is under 880px), the review opens over the whole app and has no button to take it back.
+- On a phone it covers the screen (section 3.9).
 - **Entries:**
   1. A click on a file row of the Changes section opens the review at that file, in the view that the panel shows.
   2. A "Review" button in the head of the Changes section opens it at the first file. It shows when the list has a file. "Open PR" stays beside it.
-  3. The key `mod+shift+d` (id `review`), as "Toggle diff pane" of Claude Code desktop. The same key closes it.
+  3. The key `mod+shift+d` (id `review`), as "Toggle diff pane" of Claude Code desktop. The same key closes it. In an open review, a click on another file row goes to that file.
   4. The palette: "Review changes".
-- Escape or the back button closes the review. Focus returns to the file row or the button that opened it.
+- Escape, the close button or Back closes the review. Over the whole app, the first Escape takes the drawer back to its side, and the next one closes it. Escape in the chat does nothing to the drawer. Focus returns to the file row or the button that opened it.
 - A thread with no folder, or whose source reads no changes, has no entry.
 
 ### 3.2 The layout
 
-Three layouts went to hi-fi mocks before the screen was built ([issue 03](issues/03-mocks-and-pick.md)). **Layout 1 is the pick** (section 6.1, item 2). Section 3.2.1 holds the details that the mocks settled.
+Three layouts went to hi-fi mocks before the screen was built ([issue 03](issues/03-mocks-and-pick.md)). **Layout 1 is the pick** (section 6.1, item 2). Since issue 12 it stands in a drawer, so it is also beside the conversation, as layout 3 was. Section 3.2.1 holds the details that the mocks settled.
 
 1. **A rail and one scroll.** A file rail on the left. Each file of the view in one scroll on the right, each under a header that sticks. **The planner's pick**: 7 of 10 products use it (section 2.2), and the chunked rows of `diff-window.tsx` already carry a long scroll.
 2. **One file at a time.** The same rail. The right side holds one file, with previous and next in its header. Claude Code desktop reads this way. It draws the least, so it is the fallback if layout 1 cannot hold a frame under 50ms on a large diff.
@@ -92,10 +96,10 @@ Three layouts went to hi-fi mocks before the screen was built ([issue 03](issues
 
 The parts, in any layout:
 
-- **The header:** back, the title "Changes" with the thread title dimmed, the view switch (Uncommitted, Branch against `<base>`), the counts of the view, "n of m viewed", the layout toggle (unified or split, the app-wide choice of `diff-layout.ts`), the wrap toggle, a refresh button, and "Open PR" when the thread has a pull request.
-- **The rail:** a filter field, then the files as a tree by folder. A folder with one child folder joins it in one row (`web/src/components`). A file row shows its name, its marks (`new`, `deleted`), its counts and its viewed mark. The rail has a drag edge and keeps its width in the browser. Under 900px of main area it starts closed.
+- **The header:** the title "Changes", with the thread title dimmed when the review covers the app, the view switch (Uncommitted, Branch against `<base>`), the counts of the view, "n of m viewed", the layout toggle (unified or split, the app-wide choice of `diff-layout.ts`), the wrap toggle, a refresh button, and "Open PR" when the thread has a pull request. At the right end: expand or collapse, and close. A phone has a back button in place of these two.
+- **The rail:** a filter field, then the files as a tree by folder. A folder with one child folder joins it in one row (`web/src/components`). A file row shows its name, its marks (`new`, `deleted`), its counts and its viewed mark. The rail has a drag edge and keeps its width in the browser. Under 900px of review width it starts closed, so it is closed in a drawer of 720px.
 - **A file:** a header with the path (folder dimmed), the marks, the counts, "Viewed", "Open in editor" where the panel has it, and a fold control. Then the rows of `DiffRows`.
-- **The note dock:** at the bottom of the review, the draft of the thread: the note tray and the composer field, folded to one line ("3 notes · Send") until it has a note or focus. Cmd+Enter sends. A send keeps the review open.
+- **The note dock:** at the bottom of a review that covers the app or the phone, the draft of the thread: the note tray and the composer field, folded to one line ("3 notes · Send") until it has a note or focus. Cmd+Enter sends. A send keeps the review open. Beside the chat the review has no dock: the composer of the chat is in view and holds the notes, so no message has two fields.
 
 #### 3.2.1 What the mocks settled
 
@@ -105,7 +109,7 @@ Where this list and the text above differ, this list wins.
 2. **The rail has a button in the header.** The key alone would hide it from the pointer. The rail is 260px at the start. "Hide viewed" is an icon button beside the filter.
 3. **The files run edge to edge**, not as cards: more width for the code, and one clean line for a header that sticks.
 4. **The view switch** has the order of the thread panel: Branch, then Uncommitted. The base branch is in the tooltip.
-5. **The split view needs 700px of diff width.** Under it the rows show unified, and the choice of the owner stays. Lines wrap by default in the split view and do not in the unified view, until the owner presses the wrap toggle. At 924px each side holds 55 characters.
+5. **The split view needs 700px of diff width.** Under it the rows show unified, and the choice of the owner stays. Lines wrap by default in the split view and do not in the unified view, until the owner presses the wrap toggle. At 924px each side holds 55 characters. The rail, the split view and the wrap follow the width of the drawer, not of the window.
 6. **A narrow header** (under about 780px of review width) drops the counts first, then the viewed count. "Open PR" then becomes "PR".
 7. **A note in the split view** marks its own side only.
 8. **A note is linked to its lines** by a badge with a count on the first line of its range. A chip shortens the file name and always keeps the line range.
@@ -201,6 +205,7 @@ Each row gets a stable id in `web/src/lib/keys.ts`, in the form of the ids there
 | Id | Key | What it does |
 |---|---|---|
 | `review` | `mod+shift+d` | Open or close the review of the open thread |
+| `review-expand` | `mod+shift+e` | Grow the review over the whole app, or take it back to its side. It works from the message field too |
 | `review-next-file` | `j` | The next file. With a fold, the next file that is not folded away |
 | `review-previous-file` | `k` | The file before |
 | `review-viewed` | `v` | Mark the file at the top of the view as viewed, or take the mark off |
@@ -208,11 +213,12 @@ Each row gets a stable id in `web/src/lib/keys.ts`, in the form of the ids there
 | `review-rail` | `f` | Show or hide the rail, as `F` on Graphite |
 | `review-fold` | `x` | Fold or open the file at the top of the view |
 | `review-send` | `mod+enter` | Send the draft with its notes |
-| `escape` (exists) | Escape | Close a popover, then drop a range, then close the rail that lies over the files, then close the review. In the filter: empty it, and go back to the diffs |
+| `escape` (exists) | Escape | Close a popover, then drop a range, then close the rail that lies over the files, then take a review over the app back to its side, then close it. In the filter: empty it, and go back to the diffs |
 
+- **Beside the chat, a key goes to one part only:** the part that got the last press or the last focus. A letter in the review never goes to the message, and a letter in the chat never moves the review. The keys of an approval or of a question never act from the review.
 - The gutter keeps its own keys: one Tab stop for each file, the arrows inside it.
 - No source backs `j`, `k`, `v` or `x`: no product read gives a key for these. `j` and `k` are the keys of the full list of this app.
-- `v` goes to the next view of a thread. In the review it marks the file: the views of the thread are out of sight there.
+- `v` goes to the next view of a thread. In the review it marks the file.
 - A held key acts once, as in the full list.
 - The key list (`mod+/`) and the palette read the rows from the table.
 
@@ -233,7 +239,8 @@ The build follows the `emil-design-eng` skill. Its rules, as they land here:
 
 | Part | Motion | Why |
 |---|---|---|
-| Open and close of the review | None | A key opens it, and the owner opens it many times a day. A keyboard action never animates |
+| Open, expand, collapse and close of the drawer | `translate` of the drawer and of the app, 340ms, `cubic-bezier(0.32, 0.72, 0, 1)`, after a press of the pointer only. With a key, Back or a link: instant | The drawer comes from the side that it stands at, and its edge pushes the app out. Both take one distance on one curve. A keyboard action never animates. A CSS transition, so a press in the middle turns it back from where it is |
+| The files in a drawer that moves | None. They take their new width once, at the press | A width that animates lays out each row in each frame |
 | A jump to a file, from a key or the rail | An instant scroll | Tens of times in one review |
 | The rail, shown or hidden with the pointer | `transform` and `opacity`, 200ms, `--ease-out-strong`. Shown or hidden with a key: instant. The main column takes its new width in one step | It leaves and enters the screen. A CSS transition, so a second press turns it back mid-way |
 | A file that folds or opens | The height of the box by `grid-template-rows`, 200ms, `--ease-out-strong`, only for a box under 600px. A taller box snaps. With a key: instant | A long box that slides is slow and costs layout |
@@ -246,7 +253,7 @@ The build follows the `emil-design-eng` skill. Its rules, as they land here:
 
 - Only `transform` and `opacity` animate, except the fold above. No `transition: all`. No `ease-in`. Nothing enters from `scale(0)`.
 - A hover style sits behind `@media (hover: hover) and (pointer: fine)`.
-- With reduced motion: no movement and no scale. The `opacity` changes stay.
+- With reduced motion: no movement and no scale, so the drawer is at its place at once. The `opacity` changes stay.
 - The final pass ([issue 10](issues/10-detail-pass.md)) reviews each animation in real time and frame by frame, with the skills `review-animations`, `interrupt-ui`, `fix-layout-shift` and `break-ui`.
 
 ### 3.11 Accessibility
@@ -258,11 +265,12 @@ The build follows the `emil-design-eng` skill. Its rules, as they land here:
 - Add and remove are never told by colour alone: the rows keep their `+` and `−` marks.
 - Light and dark use the tokens of the diff rows. No new colour.
 - Each target on the phone is 44px or more.
+- Beside the chat, the review is a region with a name and not a dialog: Tab and a screen reader reach both. Over the app, the app is `inert`: no Tab, no press and no screen reader reaches the parts out of view.
 
 ### 3.12 Stable ids
 
 - The route has the id `review` in the command list of the palette.
-- The parts get `data-panel` and `data-slot` names in the form of the thread panel: `review`, `review-rail`, `review-file`, `review-dock`.
+- The parts get `data-panel` and `data-slot` names in the form of the thread panel: `review`, `review-rail`, `review-file`, `review-dock`, `review-drawer`, `review-drawer-edge`.
 - No code of another part reads a DOM selector of the review, and the review reads none of another part (decision 0017).
 
 ## 4. Tests
@@ -298,6 +306,7 @@ No browser test for a label, a layout, a width or a theme.
 | [09](issues/09-renamed-files.md) | Renamed files as one file | 01, 04 |
 | [10](issues/10-detail-pass.md) | The detail pass: motion, layout shift, interruption, hostile input, the desktop shell | 05 to 09 |
 | [11](issues/11-large-diff-speed.md) | The speed of a large diff: an edit while it is open, and its scroll | 07 |
+| [12](issues/12-review-drawer.md) | The drawer beside the chat, and the button that grows it over the app | 04 to 08 |
 
 | Wave | Issues | In parallel |
 |---|---|---|
@@ -306,6 +315,7 @@ No browser test for a label, a layout, a width or a theme.
 | 3 | 05, 06, 07 | Three workers, each in the files its issue names. They rebase on each other at merge |
 | 4 | 08, 09 | Two workers |
 | 5 | 10 | One worker, then a second review |
+| 6 | 12 | One worker |
 
 The machine is shared with another build, so a wave runs at most three workers.
 
@@ -317,7 +327,7 @@ The owner's rule of 2026-12-30: a reversible choice takes the recommended option
 
 | # | Pick | Options that lost | Reason |
 |---|---|---|---|
-| 1 | A route, not a dialog | The dialog of `diff-surface.tsx`, made larger. A second window | Back, Forward, a link to a file and the phone stack come with a route. The owner settled "a full screen" in round 11 |
+| 1 | A route, not a dialog. On a wide window the route shows a drawer beside the chat, which grows over the app | The dialog of `diff-surface.tsx`, made larger. A second window. A full screen only, as built first | Back, Forward, a link to a file and the phone stack come with a route. The owner settled "a full screen" in round 11, then tried a drawer and chose it on 2026-12-31. [Issue 12](issues/12-review-drawer.md) has its picks |
 | 2 | Layout 1, a rail and one scroll, on the desktop. Picked by the coordinator from the mocks of issue 03 on 2026-12-30 | Layout 2, one file at a time: no scroll from a function to its test, and a press for each file. Layout 3, beside the conversation: 564px for the diff with the rail open, too narrow for the split view | 7 of 10 products. In the mocks it keeps 924px (117 characters) for the diff at 1440px with the rail and the sidebar open |
 | 3 | One file for each request | One answer with each file | A bounded answer, and one bad file fails alone |
 | 4 | Two scopes: uncommitted and branch | "Last turn", each turn, commits | The list has these two views today. A turn view needs a snapshot for each turn, which the runner does not keep |
@@ -329,11 +339,11 @@ The owner's rule of 2026-12-30: a reversible choice takes the recommended option
 | 10 | `mod+shift+d` opens the review | No key | Claude Code desktop uses it for its diff pane |
 | 11 | A phone shows one file at a time | One scroll | No source. A thumb scroll over each file is long, and the phone already shows unified only |
 | 12 | A rename shows as two files until issue 09 | Block the screen on rename data | The list has no rename mark today |
-| 13 | The review covers the thread view, which stays mounted and inert | The thread view goes away, as for the family view. `display: none` | The draft files, the outgoing messages and the scroll place of the thread stay |
+| 13 | The thread view stays mounted under a review that covers it, and is inert then. Beside the drawer it is in use | The thread view goes away, as for the family view. `display: none` | The draft files, the outgoing messages and the scroll place of the thread stay |
 | 14 | The last file fills the view, with space below it | The list ends at its last line | Each file can then have its header at the top, also the last one. VS Code scrolls past the end too |
 | 15 | No lazy part and no Suspense boundary in the review. A waiting list and a waiting diff are states that draw the skeleton | `useSuspenseQuery` for each file | A diff waits for its turn in a queue of 4, so a file has a "not asked yet" state that a suspended read cannot show. The skeleton and the rows share one box |
 | 16 | No waiting line for the reads. A free place goes to the nearest file that has no diff, and a file that left the view stops its read | A queue in the order of the scroll | Files that the owner scrolls past do not hold up the one that they stopped at |
-| 17 | One composer. The dock borrows the box that it draws into | A second composer on the same draft. The composer of the thread, lifted over the review with CSS | The draft files and the waiting messages are state of the composer, so a second one would not show them. The thread under the review is inert, and that reaches each child |
+| 17 | One composer. The dock borrows the box that it draws into | A second composer on the same draft. The composer of the thread, lifted over the review with CSS. A dock in the drawer beside the chat, so two places for one message | The draft files and the waiting messages are state of the composer, so a second one would not show them. The thread under the review is inert, and that reaches each child |
 | 18 | A press on a line number opens the note field in the review | A press picks the line, and the + or a second press opens the field, as in a step diff | A letter typed after a bare pick reaches the shortcuts of the app. The notes are why the owner opens the review |
 | 19 | The browser skips the paint of each diff out of the view (`content-visibility`), and keeps the height that it laid out last. A changed diff is laid out once first | A virtual list with `@tanstack/react-virtual` | With it, 7 to 63 tasks are over 50ms in a scroll of 200 files at 4x CPU slowdown, from 364. A virtual list takes rows out of the page, so the browser cannot find a word in them |
 | 20 | The review looks up the line at the top before each change, and puts it back | The scroll anchor of the browser only | A diff that changes writes its new lines into the rows that are there. The browser keeps the row, and its text is another line |

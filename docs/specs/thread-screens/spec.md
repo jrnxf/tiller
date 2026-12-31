@@ -474,7 +474,7 @@ Round 11 notes that the review of changes should be a full screen. Round 12 give
 - It opens the pull request on GitHub, in a new tab. A thread with no pull request hides the button. A thread with more than one open pull request opens the pull request of the open card (section 5.7). The owner settled this in the owner's answers of 2026-12-20 (question 7.3, and the owner's note on the label).
 - When the full-screen review exists, a click on a file row opens the review at that file. Until then, a click on the row opens nothing.
 - In the shell, for a thread of this Mac, a file row has an "Open" button that shows on hover and on focus. It opens the file in the app used last of "Open" (section 5.2), with no line: the Changes list sends no line numbers. A deleted file has no button. [Claude Code desktop](https://code.claude.com/docs/en/desktop#open-files-in-other-apps) opens a file of its diff in an installed editor the same way. A link in a message that names a file of the thread (`web/a.ts:12`, `a.ts#L12`) opens that file at that line the same way. A row or a link that names a folder opens nothing. A row or a link that names a `.code-workspace` file opens nothing in an editor (Finder still shows it). An editor opens those as a workspace.
-- The full-screen review is later work, in a spec of its own: [the review screen](../review-screen/spec.md).
+- The review is in a spec of its own: [the review screen](../review-screen/spec.md).
 
 ### 5.12 The phone
 
@@ -669,7 +669,7 @@ The owner ended round 12 with Done on 2026-12-20. These picks hold:
 3. The owner label splits "Agent fixing" from "Needs you", with "Waiting for CI" and "Ready for you" beside them.
 4. The weekly quota goes in the quota bar of the Workspace row of the shell. The context use goes in the thread panel.
 5. Many pull requests: the thread panel lists them as "Pull requests (n)", the actionable one open and the merged ones folded. A row of the shell shows a count line and one chip for each pull request.
-6. The review of changes is a full screen. This spec places only its entry (round 11 note).
+6. The review of changes is a full screen. This spec places only its entry (round 11 note). Since 2026-12-31 it is a drawer beside the chat that grows over the app ([the review screen](../review-screen/spec.md), section 3.1).
 7. The phone header is one row. Question cards answer in place.
 8. The phone moves by a push stack with a back button. No tab bar. A bottom bar holds Workspace and compose.
 9. The phone home list is in this order: Needs you, then Working, then Recent.

@@ -9,6 +9,7 @@ import * as React from "react"
 
 import { useFieldEmpty } from "./thread-actions"
 import { matchesKey } from "@/lib/keys"
+import { keysGoTo } from "@/lib/review-drawer"
 import { isLinkTarget, isTextTarget, openLayer } from "@/lib/shortcut"
 
 /**
@@ -228,6 +229,8 @@ export function useApprovalKeys({
           ? "deny"
           : null
       if (key === null || event.defaultPrevented) return
+      // A press for the review beside the chat approves nothing.
+      if (keysGoTo() === "review") return
       now()
       const target = event.target instanceof Node ? event.target : null
       const does = pressDoes(

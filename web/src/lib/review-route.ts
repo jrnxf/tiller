@@ -7,6 +7,8 @@
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router"
 import * as React from "react"
 
+import { askDrawer, drawerNow, enterDrawer } from "@/lib/review-drawer"
+import { reviewFocus } from "@/lib/review-entry"
 import { openThreadId } from "@/lib/thread-views"
 
 import type { ChangesView } from "@jrnxf/tiller/chat/client"
@@ -57,25 +59,6 @@ export function useReviewRoute(threadId: string | undefined) {
     },
   })
   const review = React.useMemo(() => read(text), [text])
-  /** Opens the review over the thread. Back closes it. */
-  const open = React.useCallback(
-    (search: ReviewSearch = {}) => {
-      if (threadId === undefined) return
-      void navigate({
-        to: "/threads/$threadId/review",
-        params: { threadId },
-        search: ({ machine, view }) => ({
-          ...(machine === undefined ? {} : { machine }),
-          ...(view === undefined ? {} : { view }),
-          ...search,
-        }),
-        // The rest of the state stays: the thread under the review draws
-        // again from its start when its `openAt` changes.
-        state: (state) => ({ ...state, reviewBelow: true }),
-      })
-    },
-    [navigate, threadId],
-  )
   /** Changes the place in the review. It adds no step to Back. */
   const move = React.useCallback(
     (search: ReviewSearch) => {
@@ -93,6 +76,36 @@ export function useReviewRoute(threadId: string | undefined) {
       })
     },
     [navigate, threadId],
+  )
+  /**
+   * Opens the review of the thread. Back closes it. A review that is open
+   * beside the chat goes to the place, and adds no step to Back.
+   */
+  const open = React.useCallback(
+    (search: ReviewSearch = {}) => {
+      if (threadId === undefined) return
+      if (drawerNow().thread === threadId) {
+        askDrawer(search.file !== undefined && search.file === review?.file)
+        reviewFocus()?.focus({ preventScroll: true })
+        if (search.file !== undefined || search.changes !== undefined)
+          move(search)
+        return
+      }
+      enterDrawer()
+      void navigate({
+        to: "/threads/$threadId/review",
+        params: { threadId },
+        search: ({ machine, view }) => ({
+          ...(machine === undefined ? {} : { machine }),
+          ...(view === undefined ? {} : { view }),
+          ...search,
+        }),
+        // The rest of the state stays: the thread under the review draws
+        // again from its start when its `openAt` changes.
+        state: (state) => ({ ...state, reviewBelow: true }),
+      })
+    },
+    [navigate, threadId, move, review],
   )
   /** Opens a file over the list of the phone. Back goes to the list. */
   const enter = React.useCallback(

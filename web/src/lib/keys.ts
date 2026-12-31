@@ -182,6 +182,13 @@ export const keyTable = [
     action: "Open or close the review of the changes",
     places: ["thread", "review"],
   },
+  // A chord, not a letter: it works from the field of the chat too.
+  {
+    id: "review-expand",
+    chord: { key: "e", mod: true, shift: true },
+    action: "Expand or collapse the review of the changes",
+    places: ["thread", "review"],
+  },
   {
     id: "review-next-file",
     chord: { key: "j" },

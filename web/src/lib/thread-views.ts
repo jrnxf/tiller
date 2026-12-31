@@ -5,6 +5,7 @@ import { useNavigate, useRouterState } from "@tanstack/react-router"
 import * as React from "react"
 
 import { recall, remember } from "@/lib/remember"
+import { drawerNow } from "@/lib/review-drawer"
 
 /** The views, in the order of the switch and of the key `v`. */
 export const threadViews = [
@@ -47,6 +48,21 @@ export function useThreadView(threadId: string | undefined) {
   const show = React.useCallback(
     (next: ThreadViewId, { replace = false } = {}) => {
       if (threadId === undefined) return
+      // The review beside the thread stays. Its close then keeps the view, so
+      // the entry has no thread of its own below it.
+      if (drawerNow().thread === threadId) {
+        void navigate({
+          to: "/threads/$threadId/review",
+          params: { threadId },
+          search: ({ view: _, ...search }) => ({
+            ...search,
+            ...(next === "chat" ? {} : { view: next }),
+          }),
+          state: ({ reviewBelow: _, ...state }) => state,
+          replace: true,
+        })
+        return
+      }
       void navigate({
         to: "/threads/$threadId",
         params: { threadId },

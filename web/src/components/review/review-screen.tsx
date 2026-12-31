@@ -24,7 +24,7 @@ import { knownAnchor } from "@jrnxf/tiller/chat/protocol"
 import * as React from "react"
 import { flushSync } from "react-dom"
 
-import { ReviewDock, ReviewFoot } from "./dock"
+import { ReviewDock, ReviewFoot, useSendKey } from "./dock"
 import { FileBox } from "./file-box"
 import { ReviewHeader } from "./header"
 import { KeepLine } from "./keep-line"
@@ -67,6 +67,7 @@ import { useDiffLayout } from "@/components/notes/diff-layout"
 import { reviewPlaceOf } from "@/components/notes/note-list"
 import { openNotesOf } from "@/components/notes/open-note"
 import { useComposerDock } from "@/components/thread/composer-dock"
+import { useThreadActions } from "@/components/thread/thread-actions"
 import { useThreadView } from "@/components/thread/thread-context"
 import { Button } from "@/components/ui/button"
 import { toast } from "@/components/ui/toast"
@@ -74,6 +75,15 @@ import { WidthEdge } from "@/components/width-edge"
 import { useIsPhone } from "@/hooks/use-media-query"
 import { OpenPathContext } from "@/lib/editor"
 import { isKey } from "@/lib/keys"
+import {
+  drawerNow,
+  expandDrawer,
+  focusBeforeFull,
+  inDrawer,
+  isPointer,
+  keysGoTo,
+  useDrawer,
+} from "@/lib/review-drawer"
 import { setReviewFocus } from "@/lib/review-entry"
 import { shortcutKey } from "@/lib/shortcut"
 import { clampWidth, readWidth, type Side, writeWidth } from "@/lib/side-width"
@@ -151,7 +161,9 @@ export function ReviewScreen({
   onClose,
 }: ReviewScreenProps) {
   const root = React.useRef<HTMLDivElement>(null)
-  const [width, measure] = useWidth(root)
+  const wide = useDrawer((drawer) => drawer.wide)
+  const full = useDrawer((drawer) => drawer.full)
+  const [width, measure] = useWidth(root, wide)
   const [scroller, setScroller] = React.useState<HTMLElement | null>(null)
 
   // --- The list ---------------------------------------------------------------
@@ -370,6 +382,7 @@ export function ReviewScreen({
     jump,
     toStart,
     hold,
+    holdShape,
     place: placeBox,
     boxOf,
   } = useReviewScroll({
@@ -378,7 +391,6 @@ export function ReviewScreen({
     at,
     noted: openNote,
     filtered: !phone && words.trim() !== "",
-    layout: `${layout} ${wrap} ${paneWidth}`,
     sticks: !phone,
     landed: land,
     current: top,
@@ -399,6 +411,8 @@ export function ReviewScreen({
 
   // --- The place in the address -----------------------------------------------
   const asked = React.useRef<string | null>(null)
+  const asks = useDrawer((drawer) => drawer.asks)
+  const answered = React.useRef(asks)
   const goal = file === undefined ? undefined : at(file)
   const lists = all.some(({ path }) => path === goal)
   const shows = pages.some(({ path }) => path === goal)
@@ -406,6 +420,8 @@ export function ReviewScreen({
     // A page that opens again shows its kept list, then reads, then has the
     // new list. The reading takes the place away, so the next list answers.
     if (panel.reading || (phone && file === undefined)) asked.current = null
+    if (answered.current !== asks) asked.current = null
+    answered.current = asks
     if (file === undefined || panel.reading || scroller === null) return
     if (asked.current === `${view} ${file}`) return
     // The filter hides it, or just found it: its box comes later.
@@ -414,7 +430,7 @@ export function ReviewScreen({
     // not move the page under the owner.
     asked.current = `${view} ${file}`
     jump(at(file))
-  }, [file, view, jump, at, panel.reading, scroller, lists, shows, phone])
+  }, [file, view, jump, at, panel.reading, scroller, lists, shows, phone, asks])
   // The open file of the phone is a renamed one now. The address takes the
   // new path, so the screen stays on that file when the rename ends.
   React.useLayoutEffect(() => {
@@ -432,7 +448,7 @@ export function ReviewScreen({
   )
   // The rail over the files takes the focus with it when it closes, so the
   // diffs get it: the arrow keys scroll them at once.
-  const closeDrawer = React.useCallback(() => {
+  const closeRail = React.useCallback(() => {
     setRailPick(false)
     toDiffs()
   }, [toDiffs])
@@ -461,9 +477,9 @@ export function ReviewScreen({
   const go = React.useCallback(
     (path: string) => {
       goTo(path)
-      if (!beside && !phone) closeDrawer()
+      if (!beside && !phone) closeRail()
     },
-    [goTo, beside, phone, closeDrawer],
+    [goTo, beside, phone, closeRail],
   )
 
   // --- A fold and a mark ------------------------------------------------------
@@ -589,6 +605,18 @@ export function ReviewScreen({
   const composer = useComposerDock()
   const changes = useThreadView()?.log.state?.changes
   const [dockOpen, setDockOpen] = React.useState(false)
+  useSendKey(composer)
+  // Beside the chat, the composer of the chat has the notes and the message.
+  // The review has it while it covers the chat.
+  const docks = phone || full
+  const message = useThreadActions()?.field
+  const [wasFull, setWasFull] = React.useState(full)
+  if (wasFull !== full) {
+    setWasFull(full)
+    // An owner who writes goes on in the field, at its other place.
+    if (!phone)
+      setDockOpen(full && Boolean(composer?.host.contains(focusBeforeFull())))
+  }
   const onNoted = React.useCallback(
     (send: boolean) => {
       if (send) composer?.submit()
@@ -750,12 +778,12 @@ export function ReviewScreen({
     } else return false
     return true
   }
-  const drawer = railOpen && !beside
+  const railOver = railOpen && !beside
   /** Runs the command of a key. False for a key of another part. */
   const run = (key: string): boolean => {
     // The shell closes the review itself, after its own layers.
     if (isKey(key, "escape")) {
-      if (drawer) closeDrawer()
+      if (railOver) closeRail()
       else if (dockOpen) setDockOpen(false)
       else if (page !== null) onLeave()
       else return false
@@ -783,6 +811,8 @@ export function ReviewScreen({
     return true
   }
   const onKey = React.useEffectEvent((event: KeyboardEvent) => {
+    // The chat beside the review has them.
+    if (keysGoTo() === "chat") return
     const key = shortcutKey(event)
     if (key !== null && run(key)) event.preventDefault()
   })
@@ -819,6 +849,21 @@ export function ReviewScreen({
       setReviewFocus(null)
     }
   }, [rest, onList])
+  // The review covers the app, or gives it back. The composer takes the focus
+  // along to its other place. Another part of the app that had the focus is
+  // out of reach now, so the diffs get it.
+  const covered = React.useRef(full)
+  React.useLayoutEffect(() => {
+    if (covered.current === full) return
+    covered.current = full
+    if (phone) return
+    const from = focusBeforeFull()
+    if (composer?.host.contains(from))
+      // After each effect of this commit: a dock that mounts can move the
+      // composer once more, and a move drops the focus.
+      queueMicrotask(() => message?.current?.focus({ preventScroll: true }))
+    else if (full && !inDrawer(from)) toDiffs()
+  }, [full, phone, composer, message, toDiffs])
   const openPath = React.useContext(OpenPathContext)
   const onOpen = React.useMemo(
     () =>
@@ -866,7 +911,7 @@ export function ReviewScreen({
       }}
       onLeave={() => {
         setFilter("")
-        if (drawer) closeDrawer()
+        if (railOver) closeRail()
         else toDiffs()
       }}
       touch={phone}
@@ -926,7 +971,6 @@ export function ReviewScreen({
       {!phone ? (
         <ReviewHeader
           title={title}
-          onClose={onClose}
           rail={
             empty || unread ? null : { open: railOpen, onToggle: toggleRail }
           }
@@ -1032,7 +1076,14 @@ export function ReviewScreen({
               ) : !phone && noFiles !== null ? (
                 noFiles
               ) : (
-                <KeepLine all={all} order={pages} reads={drawn} hold={hold}>
+                <KeepLine
+                  all={all}
+                  order={pages}
+                  reads={drawn}
+                  hold={hold}
+                  shape={`${wide} ${layout} ${wrap} ${paneWidth}`}
+                  holdShape={holdShape}
+                >
                   {pages.map((one, index) => (
                     <FileBox
                       key={`${era} ${boxed.get(one.path)?.id ?? one.path}`}
@@ -1171,16 +1222,22 @@ export function ReviewScreen({
             }}
           />
         )}
-        <ReviewDock
-          threadId={threadId}
-          open={dockOpen}
-          onOpen={setDockOpen}
-          width={width}
-          phone={phone}
-          atEnd={!bar}
-          rest={rest}
-          onThread={onClose}
-        />
+        {docks && (
+          <ReviewDock
+            threadId={threadId}
+            open={dockOpen}
+            onOpen={setDockOpen}
+            width={width}
+            phone={phone}
+            atEnd={!bar}
+            rest={rest}
+            onThread={() => {
+              if (!phone && drawerNow().fits)
+                expandDrawer(false, isPointer(window.event))
+              else onClose()
+            }}
+          />
+        )}
         {bar && (
           <FileBar
             path={page}
@@ -1315,8 +1372,16 @@ function Announce({
 }
 
 /** The width of the review, before the first paint and at each change. */
-function useWidth(rootRef: React.RefObject<HTMLDivElement | null>) {
+function useWidth(
+  rootRef: React.RefObject<HTMLDivElement | null>,
+  /** Another value gives the box another width in the same step. */
+  wide: boolean,
+) {
   const [width, setWidth] = React.useState(0)
+  React.useLayoutEffect(() => {
+    setWidth(rootRef.current?.clientWidth ?? 0)
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- another layout measures again, before its paint
+  }, [rootRef, wide])
   const measure = React.useCallback(
     (box: HTMLDivElement | null) => {
       rootRef.current = box
