@@ -16,6 +16,7 @@ import type {
   SDKPartialAssistantMessage,
   SDKRateLimitEvent,
   SDKResultMessage,
+  SDKTaskStartedMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk"
 
@@ -220,9 +221,10 @@ export function createEventMapper(options: {
   const seen = new Set([...tools.keys(), ...savedBackground])
   // The messages of subagents that this mapper mapped, by uuid.
   const subagentMessages = new Set<string>()
-  // The calls with run_in_background. A background Agent call gives its
-  // result at the start, while its subagent still runs. Its subagent ends
-  // at the task_notification of the call.
+  // The background calls: the ones that ask for it (run_in_background), and
+  // each Agent call that Claude Code says it started in the background. A
+  // background Agent call gives its result at the start, while its subagent
+  // still runs. Its subagent ends at the task_notification of the call.
   const background = new Set<string>(savedBackground)
   // The background Agent calls whose subagent has not ended.
   const backgroundAgents = new Set<string>(savedBackground)
@@ -232,6 +234,10 @@ export function createEventMapper(options: {
   // not in it: its `claude` ended, so its subagent is gone until a frame
   // names it again.
   const liveAgents = new Set<string>()
+  // The Agent call of each subagent, by its task id. A message to a subagent
+  // that ended starts it again: its task then names the call of the message,
+  // but its steps still name the Agent call.
+  const agentCalls = new Map<string, string>()
   // The Agent call of each call of a subagent, open or ended, so a call of
   // a nested subagent finds the background Agent call above it.
   const parentOf = new Map<string, string>()
@@ -498,10 +504,29 @@ export function createEventMapper(options: {
     }
   }
 
+  // Claude Code can start a subagent in the background with no word of it in
+  // the call: the default of 2.1.353. Only the start of its task says so, and
+  // it comes before the result of the call.
+  function onTaskStarted(message: SDKTaskStartedMessage): void {
+    if (message.task_type !== "local_agent" || message.ambient === true) return
+    const toolUseId = agentCalls.get(message.task_id) ?? message.tool_use_id
+    if (toolUseId === undefined || !seen.has(toolUseId)) return
+    agentCalls.set(message.task_id, toolUseId)
+    if (message.is_backgrounded === true) moveToBackground(toolUseId)
+  }
+
+  function moveToBackground(toolUseId: string): void {
+    background.add(toolUseId)
+    addBackgroundAgent(toolUseId)
+  }
+
   // The end of a background task. For a background Agent call, its subagent
   // ended, so its open calls stop as at the end of a foreground Agent call.
   function onTaskNotification(message: SDKMessage): void {
-    const toolUseId = field(message, "tool_use_id")
+    const task = field(message, "task_id")
+    const toolUseId =
+      (typeof task === "string" ? agentCalls.get(task) : undefined) ??
+      field(message, "tool_use_id")
     if (typeof toolUseId !== "string") return
     const status = field(message, "status")
     endBackgroundAgent(
@@ -801,6 +826,13 @@ export function createEventMapper(options: {
             sessionId: message.session_id,
             resumed,
           })
+        } else if (message.subtype === "task_started") {
+          onTaskStarted(message)
+        } else if (message.subtype === "task_updated") {
+          // A subagent that held its call goes on in the background.
+          const toolUseId = agentCalls.get(message.task_id)
+          if (toolUseId !== undefined && message.patch.is_backgrounded === true)
+            moveToBackground(toolUseId)
         } else if (message.subtype === "task_notification") {
           onTaskNotification(message)
         } else if (message.subtype === "mirror_error") {
