@@ -9,7 +9,7 @@
 // send it, and the agent does not get the note.
 
 import { expect, test } from "@playwright/test"
-import { mkdir, rename, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { startDoorRunner, textStep, type DoorRunner } from "./support/door"
@@ -117,7 +117,7 @@ test("a note on a line of the review reaches the agent", async ({
 //
 // The bug: the agent renames a file while I write a note on it, or commits it.
 // The field goes away, and the rest of my words press keys: the review closes.
-test("a rename and a commit by the agent leave the note that I write alone", async ({
+test("a rename, a commit and an edit by the agent leave the note that I write alone", async ({
   page,
 }, testInfo) => {
   const folder = testInfo.outputPath("shop")
@@ -150,9 +150,19 @@ test("a rename and a commit by the agent leave the note that I write alone", asy
 
   // The file has no change now, so it leaves the list.
   await commitAll(folder)
-  await expect(review.getByText("This file has no change now.")).toBeVisible()
+  await expect(page.getByText("This file has no change now.")).toBeVisible()
   await page.keyboard.type(".")
   await expect(comment).toHaveValue("Add, do not subtract.")
+
+  // The file comes back under its new path, with no rename: once, and with
+  // the one field.
+  await appendFile(join(folder, "src/sum.ts"), "export const zero = 0\n")
+  await expect(page.getByText("This file has no change now.")).toBeHidden()
+  await expect(review.getByRole("region", { name: "src/sum.ts" })).toHaveCount(
+    1,
+  )
+  await page.keyboard.type(" Ok")
+  await expect(comment).toHaveValue("Add, do not subtract. Ok")
   await page.keyboard.press("Enter")
   await expect(review.getByText("1 note", { exact: true })).toBeVisible()
 })

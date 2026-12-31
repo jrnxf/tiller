@@ -24,6 +24,8 @@ type Kept = { era: number; file: ReviewFile; answer: FileDiff } | null
 
 export type NotedFile = {
   noted: ReviewFile | null
+  /** The path of that file. With no file, the last one. Null for no note. */
+  notedAt: string | null
   /** The file left the list, and stays on the page for the open field. */
   left: boolean
   /** The read to draw for the file. */
@@ -49,12 +51,20 @@ export function useNotedFile({
   at: (path: string) => string
   reads: FileReads
 }): NotedFile {
-  const path = note === null ? null : at(note.on.file)
-  const listed = files.find((file) => file.path === path) ?? null
-  const own = listed === null ? undefined : reads.get(listed.path)
   const open = note !== null && !note.parked
   const [held, setHeld] = React.useState<Kept>(null)
   let kept = held?.era === era ? held : null
+  // The path of the lines is the first one to look for: a rename can end. A
+  // commit ends the rename for good, and the file then has only its new path.
+  const paths =
+    note === null
+      ? []
+      : [at(note.on.file), at(note.file), note.file, open && kept?.file.path]
+  const listed =
+    paths
+      .map((path) => files.find((file) => file.path === path))
+      .find((file) => file !== undefined) ?? null
+  const own = listed === null ? undefined : reads.get(listed.path)
   const answer = open ? rowsAnswer(own) : null
   if (listed !== null && open) {
     const rows = answer ?? kept?.answer ?? null
@@ -82,6 +92,7 @@ export function useNotedFile({
     [file],
   )
   const noted = listed ?? stays
+  const notedAt = noted?.path ?? note?.file ?? null
   const rows = last?.answer ?? null
   const notedRead = React.useMemo(() => readUnderField(own, rows), [own, rows])
   const notedRows = React.useMemo(
@@ -93,5 +104,5 @@ export function useNotedFile({
     const now = fileContent(noted, left ? "gone" : own)
     return now.kind === "failed" || hasRows(now) ? null : now
   }, [noted, left, own, rows])
-  return { noted, left, notedRead, notedRows, notedOver }
+  return { noted, notedAt, left, notedRead, notedRows, notedOver }
 }

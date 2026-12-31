@@ -204,6 +204,7 @@ export function ReviewScreen({
   }
   const {
     noted,
+    notedAt,
     left: lingers,
     notedRead,
     notedRows,
@@ -215,9 +216,6 @@ export function ReviewScreen({
     at,
     reads,
   })
-  /** The path that the box of the noted lines has now. */
-  const notedAt =
-    note === null ? null : lingers && noted ? noted.path : at(note.on.file)
 
   /** The files of the list. */
   const listing = React.useMemo(
@@ -250,7 +248,7 @@ export function ReviewScreen({
       ? lingers &&
         note !== null &&
         notedAt !== null &&
-        goesTo === at(note.on.file)
+        (goesTo === at(note.on.file) || goesTo === at(note.file))
         ? notedAt
         : goesTo
       : null
@@ -609,7 +607,7 @@ export function ReviewScreen({
   /** Opens the field at its lines again. False before its box is here. */
   const bringBack = () => {
     if (note === null || !notedRows) return false
-    const path = at(note.file)
+    const path = notedAt ?? note.file
     if (!jump(path)) return false
     // The box opens in one step: a slide of the last press would move the
     // lines while the scroll measures them.
@@ -650,7 +648,7 @@ export function ReviewScreen({
       return
     }
     if (isNew) {
-      const other = file !== undefined && at(file) !== at(note.file)
+      const other = file !== undefined && at(file) !== notedAt
       if (held.words().trim() === "") held.set(null)
       else if (other || !bringBack()) held.park()
       return
@@ -697,10 +695,12 @@ export function ReviewScreen({
     const next = neighbour(by)
     if (next !== null) goTo(next)
   }
+  /** The rows that show are those of the file now, and they are all here. */
+  const canMark = (path: string) =>
+    !(notedOver !== null && path === notedAt) &&
+    takesMark(path, reads.get(path))
   const markable =
-    page !== null &&
-    alone.length > 0 &&
-    (viewed.has(page) || takesMark(page, reads.get(page)))
+    page !== null && alone.length > 0 && (viewed.has(page) || canMark(page))
   /** The keys of a phone with a keyboard: it has no rail and no fold. */
   const runPhone = (key: string): boolean => {
     if (isKey(key, "review-next-file")) step(1)
@@ -737,8 +737,7 @@ export function ReviewScreen({
     } else if (isKey(key, "review-viewed")) {
       if (file === undefined) return true
       const on = !viewed.has(file.path)
-      if (!on || takesMark(file.path, reads.get(file.path)))
-        markFile(file.path, on, null)
+      if (!on || canMark(file.path)) markFile(file.path, on, null)
     } else if (isKey(key, "review-fold")) {
       if (file !== undefined) foldFile(file.path, !isOpen(file), null)
     } else return false
@@ -1112,7 +1111,7 @@ export function ReviewScreen({
                 ? () => {
                     // The button goes. The field takes the focus when it can.
                     toDiffs()
-                    const path = at(note.file)
+                    const path = notedAt ?? note.file
                     if (phone) {
                       if (page !== path) goTo(path)
                       if (page !== path || !bringBack()) coming.current = path

@@ -59,6 +59,8 @@ export type DiffSheetProps = {
   fieldRef: React.RefObject<HTMLTextAreaElement | null>
   /** Why the note cannot be added now. */
   blocked: string | null
+  /** What the owner must know of the file now, in the place of the quote. */
+  over: string | null
   /** Drops the pick: the ✕, or a swipe down or Escape at the buttons. */
   onClear: () => void
   onAdd: (text: string) => void
@@ -201,7 +203,12 @@ function DiffSheetContent({
             {props.blocked}
           </p>
         )}
-        {pick.quote !== "" && (
+        {props.over !== null && (
+          <p role="status" data-slot="note-over" className="text-xs">
+            {props.over}
+          </p>
+        )}
+        {props.over === null && pick.quote !== "" && (
           <p className="truncate border-l-2 border-note-line pl-2 font-mono text-xs text-muted-foreground">
             {pick.quote}
           </p>

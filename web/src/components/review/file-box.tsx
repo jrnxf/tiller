@@ -7,7 +7,7 @@ import {
   CutNote,
   FileFailure,
   FileNote,
-  FileOver,
+  overWord,
   ShowDiff,
 } from "./file-states"
 import { Fading, FileFacts, HEAD, ICON_BUTTON, QUOTED_MEANS } from "./parts"
@@ -325,7 +325,6 @@ export const FileBox = React.memo(function FileBox({
                 {QUOTED_MEANS}
               </p>
             )}
-            {over !== null && <FileOver content={over} unlisted={unlisted} />}
             {offer ? (
               <ShowDiff
                 why={foldedWord(file)}
@@ -352,6 +351,7 @@ export const FileBox = React.memo(function FileBox({
                 place={place}
                 onNoted={onNoted}
                 held={held}
+                over={overWord(over, unlisted)}
                 // A folded file opens first: the fold holds its header.
                 target={open ? target : null}
                 onTarget={onTarget}
@@ -375,6 +375,7 @@ type FileNotes = {
   place: DiffPlace | null
   onNoted: (send: boolean) => void
   held: OpenNotes
+  over: string | null
   target: DiffAnchor | null
   onTarget: (row: HTMLElement | null) => void
   onSheet: () => void
@@ -476,6 +477,7 @@ function FileRows({
             place={notes.place}
             afterAdd={notes.onNoted}
             held={notes.held}
+            over={notes.over}
             target={notes.target}
             onTarget={notes.onTarget}
             onSheet={notes.onSheet}

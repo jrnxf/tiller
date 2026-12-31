@@ -76,6 +76,8 @@ export type DiffRowsProps = {
    * one of their own.
    */
   held?: OpenNotes
+  /** Why the rows under the open field are old ones, as a sentence. */
+  over?: string | null
   /** The lines to show. `onTarget` gets their first row, or null with none. */
   target?: DiffAnchor | null
   onTarget?: (row: HTMLElement | null) => void
@@ -295,6 +297,7 @@ function NotedRows({
   place,
   afterAdd,
   held,
+  over = null,
   windowed,
   oneNumber,
   scroller,
@@ -855,6 +858,7 @@ function NotedRows({
           caret={field.caret}
           fieldRef={comment}
           blocked={gone ? GONE : null}
+          over={over}
           onCompose={(composing, text) => {
             if (composing) {
               openOn(pickRef.current)
@@ -887,6 +891,7 @@ function NotedRows({
           text={field.words()}
           onText={field.say}
           blocked={gone ? GONE : null}
+          over={over}
           caret={() => field.caret(note === first)}
           positionMethod="fixed"
           // Under the header of the review, and over its dock. The box of a

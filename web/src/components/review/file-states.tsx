@@ -55,31 +55,25 @@ export function FileNote({
   )
 }
 
-/** Says that the rows under an open field are not those of the file now. */
-export function FileOver({
-  content,
-  unlisted,
-}: {
-  content: FileContent
+/**
+ * Says in the box of a note that the rows under it are not those of the file
+ * now. Null for the rows of now.
+ */
+export function overWord(
+  content: FileContent | null,
   /** The file can be past the end of the list. */
-  unlisted: boolean
-}) {
+  unlisted: boolean,
+): string | null {
   if (
+    content === null ||
     content.kind === "waiting" ||
     content.kind === "failed" ||
     content.kind === "text"
   )
     return null
-  return (
-    <p
-      role="status"
-      data-slot="review-over"
-      className={`${LINE} border-b py-2.5 text-pretty text-foreground`}
-    >
-      {unlisted ? "This file is not in the list now." : wordOf(content)} You can
-      still add your note.
-    </p>
-  )
+  const why = unlisted ? "This file is not in the list now." : wordOf(content)
+  // Short, so the most stay on one line, as the copy of the code does.
+  return `${why} You can add the note.`
 }
 
 /** The reason of a failed read, above the last good rows when it has some. */
