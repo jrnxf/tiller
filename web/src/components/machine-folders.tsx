@@ -404,7 +404,7 @@ function FolderForm({
 export const ADD_ON_MAC = "Add a repository in tiller on the Mac"
 
 /** Why, with the name of the switch. */
-export const ADD_ON_MAC_WHY = `“${PAIRED_FOLDERS}” is off there.`
+export const ADD_ON_MAC_WHY = `“${PAIRED_FOLDERS}” is off.`
 
 /** The same as one line, for a page with no menu. Null while it is not off. */
 export function AddOnMacLine({ className }: { className?: string }) {
