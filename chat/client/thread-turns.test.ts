@@ -1026,6 +1026,75 @@ describe("threadTurns", () => {
     }
   })
 
+  // Bug: the call of a sub-agent of Codex has no step in the thread, so its
+  // answer said only the name of the tool: "Approved: bash".
+  test("the answer to a sub-agent names no call", () => {
+    const text = (
+      toolName: string,
+      input: Record<string, unknown>,
+      state = "approved",
+    ) => {
+      const [turn] = threadTurns({
+        log: play([
+          { turn: "a", at: 0, body: message("Give it to an agent") },
+          { turn: "a", at: 0, body: runStart() },
+          {
+            turn: "a",
+            at: 1 * s,
+            body: {
+              type: "approval",
+              id: "approval-1",
+              step: null,
+              toolName,
+              toolUseId: "item-1",
+              input,
+              question: "Codex sub-agent check_tests wants to go on",
+              effect: "",
+              fields: [],
+              state: "pending",
+            },
+          },
+          {
+            turn: null,
+            at: 2 * s,
+            body: { type: "approval.update", id: "approval-1", state },
+          },
+        ]),
+        now: 3 * s,
+        clock,
+      })
+      return turn?.answers[0]?.row
+    }
+    const push = { command: "git push origin main", cwd: "/home/user/app" }
+    const cases: [string, Record<string, unknown>, string][] = [
+      ["Bash", push, "run git push origin main"],
+      ["Edit", { file_path: "/etc/hosts", changes: [] }, "edit /etc/hosts"],
+      [
+        "MultiEdit",
+        { changes: [{ path: "a.ts" }, { path: "b.ts" }] },
+        "edit a.ts and 1 more",
+      ],
+      ["mcp__mail__send", { to: "a@example.com" }, "Mail: send a@example.com"],
+      [
+        "request_permissions",
+        { network: { enabled: true } },
+        "more permissions",
+      ],
+      // The folder is no command.
+      [
+        "Bash",
+        { cwd: "/home/user/app", host: "example.com" },
+        "network access to example.com",
+      ],
+    ]
+    for (const [tool, input, words] of cases) {
+      expect(text(tool, input)).toMatchObject({ text: `Approved: ${words}` })
+    }
+    expect(text("Bash", push, "denied")).toMatchObject({
+      text: "Denied: run git push origin main",
+    })
+  })
+
   test("an approval opens the call that it answered", () => {
     const lines: Line[] = [
       { turn: "a", at: 0, body: message("Write the notes") },

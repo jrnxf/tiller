@@ -80,7 +80,7 @@ function answerLine(call: Call, state: string, asked: string | null): string {
   if (head === null) return callLine(call)
   if (call.tool === EXIT_PLAN_TOOL && state === "denied") return KEPT_PLANNING
   const { verb, words } = callWords(call)
-  return `${head}: ${asked === null ? askedCall(verb, words) : afterVerb(asked)}`
+  return `${head}: ${asked === null ? askedCall(call.tool, verb, words) : afterVerb(asked)}`
 }
 
 /** The line of a `result`, as the end of a turn reads in the thread. */

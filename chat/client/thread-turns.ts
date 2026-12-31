@@ -9,6 +9,8 @@ import {
   isSessionCommand,
   EXIT_PLAN_TOOL,
   askedWords,
+  askWords,
+  PERMISSIONS_TOOL,
   causeOf,
   copiedOf,
   descriptionOf,
@@ -613,12 +615,17 @@ function argumentOf(step: StreamStep, folder: string | null): string {
       ? "1 child thread"
       : `${child.threads.length} child threads`
   }
-  const changed = changedPaths(step.toolName, step.input)
+  return calledArgument(step, folder)
+}
+
+/** What a call acts on, with each path as the folder of the thread has it. */
+function calledArgument(call: CalledTool, folder: string | null): string {
+  const changed = changedPaths(call.toolName, call.input)
   if (changed.length > 0) {
     return pathWords(changed.map((path) => shortPath(path, folder)))
   }
-  const argument = callArgument(step)
-  const { paths } = classifyCall(step, folder)
+  const argument = callArgument(call)
+  const { paths } = classifyCall(call, folder)
   const path = paths[0]
   return path !== undefined && argument === path
     ? shortPath(path, folder)
@@ -950,16 +957,45 @@ function askedStep(
 ): string {
   const words = askedWords(event)
   if (words !== null) return afterVerb(words)
-  if (step === undefined) {
-    return afterVerb(toolVerb(event.toolName) ?? toolWords(event.toolName))
-  }
+  if (step === undefined) return askedInput(event, folder)
   const { verb, argument } = stepLabel(step, folder)
-  return askedCall(verb, argument)
+  return askedCall(event.toolName, verb, argument)
+}
+
+/**
+ * What the owner answered for a call with no step in the thread: the call of
+ * a sub-agent of Codex, whose card alone holds it.
+ */
+function askedInput(
+  { toolName, input: held }: ApprovalEvent,
+  folder: string | null,
+): string {
+  const input = held ?? null
+  // Codex asks for the network and for the input of a running command with no
+  // command in the call. Its folder is no command.
+  if (toolName === "Bash" && typeof input?.["command"] !== "string") {
+    const host = input?.["host"]
+    if (typeof host === "string") return `network access to ${host}`
+    return input?.["stdin"] === undefined
+      ? "run a command"
+      : "send input to a running command"
+  }
+  const call = { toolName, input }
+  return askedCall(
+    toolName,
+    callVerb(call, folder),
+    calledArgument(call, folder),
+  )
 }
 
 /** A call in the line of its answer: "delete rm -rf build". */
-export function askedCall(verb: string, argument: string): string {
-  return argument === "" ? verb : `${afterVerb(verb)} ${argument}`
+export function askedCall(
+  tool: string,
+  verb: string,
+  argument: string,
+): string {
+  if (tool === PERMISSIONS_TOOL) return askWords(tool).does
+  return argument === "" ? afterVerb(verb) : `${afterVerb(verb)} ${argument}`
 }
 
 /**
