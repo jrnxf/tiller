@@ -1690,6 +1690,47 @@ test.each([
   expect(result.errors).toEqual([expect.stringMatching(fault.shown)])
 })
 
+// Bug: a folder that only tiller trusts has a broken Codex config, and the
+// thread says "Codex thread/start failed (-32600)." The message of Codex holds
+// the line of the file or the value, which can be a secret.
+test.each([
+  {
+    name: "a file that is not TOML",
+    message:
+      "Error parsing project config file /home/user/app/.codex/config.toml: TOML parse error at line 1, column 5\n  |\n1 | x = a secret\n  |     ^^^^^^^^\nstring values must be quoted, expected literal string\n",
+    shown:
+      "Codex could not read this folder's config, /home/user/app/.codex/config.toml. Line 1, column 5: string values must be quoted, expected literal string.",
+  },
+  {
+    name: "a value that looks like a place",
+    message:
+      "/home/user/app/.codex/config.toml:1:16: unknown variant `/a secret:3:4: b`, expected one of `read-only`, `workspace-write`",
+    shown:
+      "Codex could not read this folder's config, /home/user/app/.codex/config.toml. Line 1, column 16.",
+  },
+])(
+  "a Codex thread does not say that its folder config failed: $name",
+  async (fault) => {
+    const record = recordingSink()
+    const { driver } = make(
+      [
+        ...boot().slice(0, -1),
+        {
+          method: "thread/start",
+          error: {
+            code: -32600,
+            message: `failed to load configuration: ${fault.message}`,
+          },
+        },
+      ],
+      record.sink,
+    )
+    await driver.start("turn-1", draft("d1", "Say hi."))
+    const { result } = await record.ended("turn-1")
+    expect(result.errors).toEqual([fault.shown])
+  },
+)
+
 // Bug: a Codex thread whose folder holds the data folder ran in the
 // workspace-write sandbox, so its agent could write the store of the runner
 // with no approval (runner issue 24). A link to such a folder counts by its

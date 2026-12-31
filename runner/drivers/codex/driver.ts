@@ -56,7 +56,7 @@ import {
   UNFIT_QUESTION_LINE,
 } from "./asks"
 import { endCommands, endLeftovers } from "./commands"
-import { configFault } from "./config-fault"
+import { configFault, openFault } from "./config-fault"
 import {
   codexServerName,
   makeCodexMap,
@@ -1594,14 +1594,13 @@ export function makeCodexDriver(
           ...trustConfig(config.cwd, untrusted),
         },
       }
-      const opened =
+      const opened = await (
         threadId === null
-          ? await rpc.read("thread/start", common, threadOpened)
-          : await rpc.read(
-              "thread/resume",
-              { threadId, ...common },
-              threadOpened,
-            )
+          ? rpc.read("thread/start", common, threadOpened)
+          : rpc.read("thread/resume", { threadId, ...common }, threadOpened)
+      ).catch((error: unknown) => {
+        throw openFault(error)
+      })
       started.threadId = opened.thread.id
       started.model = opened.model ?? model
       // `thread/start` takes no effort, so the first turn sends it.
