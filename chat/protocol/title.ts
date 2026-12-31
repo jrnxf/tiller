@@ -71,6 +71,23 @@ function plainLine(line: string): string {
     .trim()
 }
 
+/**
+ * The head of a line, with no mark of a code span that the cut leaves with no
+ * partner. A lone mark that the writer typed is in no span, so it stays.
+ */
+function withoutCutMark(line: string, head: string): string {
+  for (const span of line.matchAll(CODE_SPAN)) {
+    const end = span.index + span[0].length
+    if (span.index >= head.length) break
+    if (end <= head.length) continue
+    const marks = span[1]?.length ?? 0
+    // The cut can also fall between the marks of the end.
+    const text = head.slice(span.index + marks, end - marks)
+    return head.slice(0, span.index) + text
+  }
+  return head
+}
+
 /** The first line of a text with words, without markdown marks. */
 export function firstLine(text: string): string {
   const line =
@@ -82,7 +99,7 @@ export function firstLine(text: string): string {
   if (line.length <= TITLE_MAX || titleLength(line) <= TITLE_MAX) return line
   // A code point has at most two code units, so the head holds the cut.
   const head = Array.from(line.slice(0, TITLE_MAX * 2))
-  return `${head.slice(0, TITLE_MAX - 1).join("")}…`
+  return `${withoutCutMark(line, head.slice(0, TITLE_MAX - 1).join(""))}…`
 }
 
 /**
