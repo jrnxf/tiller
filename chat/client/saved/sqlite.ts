@@ -239,6 +239,7 @@ function outboxOf({ openOutbox, removeOutbox }: SqliteDeviceOptions): {
             // The change is on the disk. The next one empties the log.
           }
         }),
+      scrub: async () => use((db) => db.exec(EMPTY_LOG)),
       // The outbox of each other machine has the same connection.
       close: () => undefined,
     },

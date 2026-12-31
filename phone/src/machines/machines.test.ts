@@ -12,7 +12,7 @@ import {
   summary,
   testPhone,
 } from "./phone.fixtures"
-import { createMachines, type MachineRecord } from "./store"
+import { createMachines, NotDeleted, type MachineRecord } from "./store"
 
 import type { Fetch } from "@jrnxf/tiller/chat/client"
 
@@ -147,11 +147,7 @@ test("a 401 clears the copy and the outbox of that machine only", async () => {
   await studio.outbox.send(message("studio"), "studio").catch(() => undefined)
   await studio.fetch(`${STUDIO}/v1/threads`)
 
-  // No file has the words, not even in a part that SQLite does not use.
-  const holds = (text: string) =>
-    readdirSync(files.dir).some((file) =>
-      readFileSync(join(files.dir, file)).includes(text),
-    )
+  const holds = (text: string) => isOnDisk(files, text)
   expect(holds("Log of laptop")).toBe(true)
   await until(async () =>
     ["Log of studio", "Words for studio", "Facts of studio"].every(
@@ -177,6 +173,73 @@ test("a 401 clears the copy and the outbox of that machine only", async () => {
   }
   await until(async () => (await read(STUDIO)).join() === "0,false,")
   expect(await read(LAPTOP)).toEqual([1, true, "Facts of laptop"])
+})
+
+/** A file of the phone has the text, also in a part that SQLite does not use. */
+const isOnDisk = (files: ReturnType<typeof testPhone>, text: string) =>
+  readdirSync(files.dir).some((file) =>
+    readFileSync(join(files.dir, file)).includes(text),
+  )
+
+// The bug: the disk refuses the delete, the machine leaves the list, and its
+// words stay on the phone with nothing that clears them later.
+test("a removed machine stays in the list until its words are gone", async () => {
+  const files = testPhone()
+  const { machines } = phone(() => null, [record(STUDIO, "studio")], files)
+  const [studio] = machines.open()
+  if (studio === undefined) throw new Error("Not open.")
+  void studio.outbox.send(message("studio"), "studio")
+  await studio.outbox.ready
+  studio.facts.keep("Facts of studio")
+  {
+    using _ = files.fail("write")
+    expect(
+      await machines.drop("studio").catch((error) => error),
+    ).toBeInstanceOf(NotDeleted)
+  }
+  expect(machines.open()).toEqual([])
+  expect(machines.all().map(({ signedOut: out }) => out)).toEqual([true])
+
+  await machines.drop("studio")
+  expect(machines.all()).toEqual([])
+  expect(isOnDisk(files, "Words for studio")).toBe(false)
+  expect(isOnDisk(files, "Facts of studio")).toBe(false)
+}, 20_000)
+
+// The bug: the machine has a new address and its messages still move there. A
+// 401 then clears the new address only.
+test("a 401 clears the messages at the old address of that machine too", async () => {
+  const files = testPhone()
+  const before = createCopies(files.start()).open({
+    url: LAPTOP,
+    fetch: () => Promise.reject(new TypeError("Off.")),
+    onSignedOut: () => undefined,
+  })
+  void before.outbox.send(message("studio"), "studio")
+  await before.outbox.ready
+  before.outbox.close()
+  expect(isOnDisk(files, "Words for studio")).toBe(true)
+
+  // The disk refuses the move, so the messages are at the old address.
+  using _ = files.fail("write", 1)
+  const { machines } = phone(
+    signedOut,
+    [{ ...record(STUDIO, "studio"), from: [LAPTOP] }],
+    files,
+  )
+  await machines.open()[0]?.fetch(`${STUDIO}/v1/threads`)
+  await until(async () => !isOnDisk(files, "Words for studio"))
+})
+
+// The bug: the machine had no message, so nothing emptied the write-ahead log,
+// and the names of its projects stayed in it.
+test("a removed machine leaves the names of its projects in no file", async () => {
+  const files = testPhone()
+  const { machines } = phone(() => null, [record(STUDIO, "studio")], files)
+  machines.open()[0]?.facts.keep("Facts of studio")
+  expect(isOnDisk(files, "Facts of studio")).toBe(true)
+  await machines.drop("studio")
+  expect(isOnDisk(files, "Facts of studio")).toBe(false)
 })
 
 // The bug: a message for the older machine at an address goes to the new one.
