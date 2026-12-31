@@ -66,6 +66,7 @@ import {
   type UserMessageEvent,
   WORKTREE_FAILED,
   emptySummaryFold,
+  endsSilently,
   firstLine,
   isSessionCommand,
   foldQuiet,
@@ -699,7 +700,8 @@ type Facts = {
   /**
    * The count of turns that succeeded. A turn that failed, or that a stop or
    * a restart of the runner cut, has no work to name the thread by. Neither
-   * has a turn before the first message that is no session command.
+   * has a turn before the first message that is no session command, or a turn
+   * that opened only for the card of a sub-agent.
    */
   turnsDone: number
   archived: boolean
@@ -963,7 +965,13 @@ function observe(facts: Facts, entry: Entry, thread: string) {
       return
     case "result":
       endSteers(facts, turn)
-      if (event.status === "success" && facts.askedWork) facts.turnsDone += 1
+      if (
+        event.status === "success" &&
+        facts.askedWork &&
+        !endsSilently(facts.summary.quiet)
+      ) {
+        facts.turnsDone += 1
+      }
       if (
         facts.turnOptions?.turn === turn &&
         event.subtype !== RESTART_SUBTYPE.resume
@@ -3081,6 +3089,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       (await fitEvent(ended)) ?? { event: ended, holds: [] }
     staged.push(append(turn, fitted.event))
     const ownOnes = facts.turnOptions?.turn === turn
+    const { turnsDone } = facts
     // The agent process stays kept after its turn: a shell that it started
     // in the background belongs to the session, as in Claude Code (runner
     // spec 5.5), and the next turn runs in the same process (spec 5.13).
@@ -3108,7 +3117,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     readWorktreeChanges()
     options.onTurnEnded?.(turn, ended)
     tellRefused(step.entries)
-    if (ended.status !== "success" || facts.turnsDone !== 1) return
+    if (facts.turnsDone === turnsDone || facts.turnsDone !== 1) return
     titleOpen = true
     if (sessionTitle !== null) writeTitle(sessionTitle)
     if (!hasName(facts) && facts.written === null) options.onUntitled?.(turn)

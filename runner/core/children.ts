@@ -25,6 +25,7 @@ import type {
   Receipt,
   ResultEvent,
   RunCancelEvent,
+  RunStartEvent,
   ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
 
@@ -181,7 +182,10 @@ export function makeChildren(deps: ChildDeps): Children {
       ({ seq, turn, event }) =>
         seq > cancel.seq &&
         turn !== end.turn &&
-        (event.type === "user.message" || event.type === "run.start"),
+        (event.type === "user.message" ||
+          // The turn of a card of a sub-agent is not the turn of the message.
+          (event.type === "run.start" &&
+            (event as RunStartEvent).origin !== "approval")),
     )
     if (next) return true
     if (!deps.startsLater(thread)) return false

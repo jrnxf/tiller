@@ -20,7 +20,7 @@ import { generateVAPIDKeys } from "web-push"
 
 import { sendPush } from "../../shared/notify/web-push"
 import { startRunner } from "../core/core"
-import { makeFakeDriver, stoppedResult } from "../drivers/fake"
+import { makeFakeDriver, stoppedResult, type FakeDriver } from "../drivers/fake"
 import { startServer } from "../server/server"
 import { STORE_FILE } from "../store/store"
 import { UnknownProvider } from "../thread/host"
@@ -90,7 +90,7 @@ function freePort(): number {
 }
 
 /** One data folder. Each message to a thread asks to run a tool of its text. */
-async function setup() {
+async function setup(lookMs = 50) {
   const folder = mkdtempSync(join(tmpdir(), "runner-push-"))
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
   const port = freePort()
@@ -103,6 +103,7 @@ async function setup() {
   const answers = new Map<string, PushOutcome>()
   /** True: the next start of the runner finds no agent. */
   const agent = { gone: false }
+  const drivers = new Map<string, FakeDriver>()
   /** How far the clock of the push is ahead, in ms. */
   const clock = { ahead: 0 }
 
@@ -120,15 +121,15 @@ async function setup() {
   const open = async () => {
     const core = startRunner({
       folder,
-      makeDriver: ({ provider, sink }) => {
+      makeDriver: ({ thread, provider, sink }) => {
         if (agent.gone) throw new UnknownProvider(provider)
-        return makeFakeDriver({
+        const driver = makeFakeDriver({
           sink,
           script: ({ text }) => ({
             steps:
               text === "idle" || text.includes("fail")
                 ? []
-                : text === "hold"
+                : text === "hold" || text === "break"
                   ? [
                       {
                         kind: "event",
@@ -137,11 +138,13 @@ async function setup() {
                       { kind: "hold" },
                     ]
                   : [{ kind: "approval", request: ask(text) }],
-            result: text.includes("fail")
+            result: /fail|break/.test(text)
               ? { ...stoppedResult, status: "error", subtype: "broken" }
               : { ...stoppedResult, status: "success", subtype: "success" },
           }),
         })
+        drivers.set(thread, driver)
+        return driver
       },
       keepAwake: { setTurns() {}, stop() {} },
     })
@@ -150,7 +153,7 @@ async function setup() {
       core,
       name: "test mac",
       push: {
-        lookMs: 50,
+        lookMs,
         claimMs: 200,
         retryMs: [300, 300, 300, 300],
         send,
@@ -189,6 +192,7 @@ async function setup() {
     socket,
     answers,
     agent,
+    drivers,
     clock,
     core: () => live.core,
     /** `between` changes the store while no runner has it. */
@@ -802,6 +806,38 @@ test("an open window holds the alert back only while the owner reads it", async 
   await open("Left")
   await waitFor(() => h.sent.length > 0, "the push of the open thread")
   expect(h.sent).toEqual(["phone: Wants to run Left"])
+
+  // Bug: a turn fails, the card of its sub-agent comes in the hold, and the
+  // phone never hears of the failure.
+  const slow = await setup(1000)
+  await slow.phone("phone")
+  const failed = await slow.thread("break")
+  const state = () => slow.core().thread(failed)?.state
+  await waitFor(() => state() === "running", "the turn starts")
+  const follow = slow.core().follow(failed, null)
+  if (follow === null) throw new Error("No stream.")
+  cleanups.push(() => follow.close())
+  await slow.drivers.get(failed)?.held()
+  slow.drivers.get(failed)?.release()
+  await waitFor(() => state() === "failed", "the failure")
+  await slow.drivers.get(failed)?.task("approval")
+  await waitFor(() => state() === "waiting", "the card")
+  expect(slow.sent).toEqual([])
+  const { event } =
+    slow
+      .core()
+      .log(failed)
+      ?.findLast((entry) => entry.event.type === "approval") ?? {}
+  await slow.core().command({
+    id: crypto.randomUUID(),
+    thread: failed,
+    type: "approval.answer",
+    approval: String((event as { id?: string } | undefined)?.id),
+    answer: "approve",
+  })
+  await waitFor(() => slow.sent.length > 0, "the push of the failure")
+  await Bun.sleep(200)
+  expect(slow.sent).toEqual(["phone: Failed"])
 })
 
 // "A stolen phone makes the runner call my router."

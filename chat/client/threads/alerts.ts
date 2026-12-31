@@ -9,6 +9,7 @@ import { ownerOf } from "../owner-label"
 import { ownerInputOf, seenSeqOf } from "./needs-you"
 import { titleOf } from "./search"
 
+import type { ThreadRow } from "./gaps"
 import type { ListThread } from "./join"
 import type { ThreadListSnapshot } from "./store"
 
@@ -59,7 +60,27 @@ function needsYouLine(snapshot: ThreadListSnapshot, thread: ListThread) {
     : owner.text
 }
 
-type Seen = { state: string; needsYou: boolean; seq: number }
+type Seen = {
+  state: string
+  needsYou: boolean
+  seq: number
+  since: number | undefined
+  /** The turn of the last result at the last rest. Undefined: none seen. */
+  rested: string | null | undefined
+}
+
+/**
+ * Whether a thread rests again at an end from before its last turn. That turn
+ * opened only for the card of a sub-agent, so the end is no new one. An app
+ * that opened in such a turn saw no rest: the time of the end says so.
+ */
+function isOldEnd(before: Seen | undefined, { lastResult }: ThreadRow) {
+  if (before?.state !== "running" && before?.state !== "waiting") return false
+  if (lastResult == null || lastResult.turn === null) return false
+  return before.rested === undefined
+    ? before.since !== undefined && lastResult.at < before.since
+    : lastResult.turn === before.rested
+}
 
 /**
  * Gives the alert events of each new snapshot. Each change alerts once: a
@@ -69,7 +90,8 @@ type Seen = { state: string; needsYou: boolean; seq: number }
  * the start of the app do not alert. A thread that turns `failed` from
  * `idle` with no new entry (a runner update) does not alert either. A thread
  * that turns `failed` from `waiting` alerts "Failed" once, with or without a
- * new `seq`.
+ * new `seq`. An end that alerted before the card of a sub-agent does not
+ * alert again after it.
  */
 export function makeAlertWatch(): (
   snapshot: ThreadListSnapshot,
@@ -82,14 +104,18 @@ export function makeAlertWatch(): (
     const next = new Map<string, Seen>()
     for (const thread of snapshot.threads) {
       const { summary } = thread
+      const before = seen.get(summary.id)
+      const rests = summary.state === "idle" || summary.state === "failed"
       const now: Seen = {
         state: summary.state,
         needsYou: snapshot.needsYou.has(summary.id),
         seq: summary.seq,
+        since: summary.stateSince,
+        rested: rests ? (summary.lastResult?.turn ?? null) : before?.rested,
       }
       next.set(summary.id, now)
       if (!loaded.has(thread.source)) continue
-      const before = seen.get(summary.id)
+      if (rests && isOldEnd(before, summary)) continue
       const title = titleOf(summary)
       // `idle` to `failed` with the same `seq` is no new event: a runner
       // update reads its old log by the rule of `failed`. The thread joins
@@ -106,12 +132,9 @@ export function makeAlertWatch(): (
           line: needsYouLine(snapshot, thread),
         })
       } else if (
-        // A run of an automation with nothing to report tells nobody, nor
-        // does a turn that opened only for the card of a sub-agent.
+        // A run of an automation with nothing to report tells nobody.
         (before?.state === "running" &&
-          ((now.state === "idle" &&
-            summary.lastResult?.quiet !== true &&
-            summary.lastResult?.silent !== true) ||
+          ((now.state === "idle" && summary.lastResult?.quiet !== true) ||
             now.state === "failed")) ||
         // The thread waited for you, so it was in the set already: no new
         // "needs you". The failure is the news. It needs no new `seq`.

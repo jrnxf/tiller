@@ -94,7 +94,8 @@ test("a failed run that called quiet shows as quiet", () => {
 
 // Bug: a turn that opened for the card of a sub-agent gave "Done" while the
 // sub-agent still worked. The other way round, the owner never hears of their
-// own message in such a turn, of the work of the main agent, or of a failure.
+// own message in such a turn, of the work of the main agent, of a failure, or
+// of an ask that the runner declined with no card.
 test("a card turn ends with news only when more than the card was in it", () => {
   const opened: Row = ["t1", { type: "run.start", origin: "approval" }]
   const card: Row[] = [
@@ -108,7 +109,11 @@ test("a card turn ends with news only when more than the card was in it", () => 
   ]
   const cases: [name: string, rows: Row[], silent: boolean][] = [
     ["one card", [...card, done], true],
-    ["an ask that Codex took back before its card", [opened, done], true],
+    [
+      "only a line about a declined ask, with no card",
+      [opened, step("tool", runnerLineId("t1", "c1", 1)), done],
+      false,
+    ],
     [
       "a line of the runner",
       [...card, step("tool", runnerLineId("t1", "c1", 1)), done],

@@ -22,8 +22,8 @@ import {
 import {
   EMPTY_QUIET_FOLD,
   endsSilently,
+  quietTurn,
   foldQuiet,
-  quietReason,
   type QuietFold,
 } from "./quiet-run"
 import {
@@ -173,9 +173,11 @@ export type SummaryFold = {
   subagents: SubagentFold
   /** The run of a quiet automation (automations spec 5.7). */
   quiet: QuietFold
-  /** The latest event from before the last card turn (`QuietRun.card`). */
-  beforeCard: LatestEvent | null
+  /** The thread before the last card turn (`QuietRun.card`). */
+  beforeCard: BeforeCard | null
 }
+
+type BeforeCard = ReturnType<typeof beforeCard>
 
 export function emptySummaryFold(): SummaryFold {
   return {
@@ -847,9 +849,7 @@ function endFacts(
     return { lastResult: null, lastCardAnswer: null, limit: null }
   }
   const { cancelled, limit, answer } = end.fold
-  const last = fold.quiet.run?.turn === turn
-  const quiet = last && quietReason(fold.quiet) !== null
-  const silent = last && endsSilently(fold.quiet)
+  const quiet = turn !== null && quietTurn(fold.quiet) === turn
   return {
     lastResult: {
       turn,
@@ -862,7 +862,6 @@ function endFacts(
         ? { cause: end.more.cause }
         : {}),
       ...(quiet ? { quiet } : {}),
-      ...(silent ? { silent } : {}),
     },
     lastCardAnswer:
       answer === null
@@ -878,29 +877,27 @@ function endFacts(
   }
 }
 
+/** What the end of a card turn must leave as it was, from its start. */
+function beforeCard({ ends, facts, looseEnd, newest }: SummaryFold) {
+  return {
+    ends: { newest: ends.newest, lastEnded: ends.lastEnded },
+    latest: facts.latestEvent,
+    looseEnd,
+    newest,
+  }
+}
+
 /**
- * The latest event of a row, or null when the entry changes none. A turn that
- * opened only for the card of a sub-agent has no reply, so its silent end
- * gives the row the reply from before it back: "Done" would say that the work
- * ended. A failure or a stop from before it does not come back, because
- * `lastResult` no longer says who ended that turn.
+ * A turn that opened only for the card of a sub-agent ended silently: the
+ * thread is again as it was before that turn. So the last result, its card
+ * answer, its limit, the row and the state `failed` (`lastTurnFailed`) are
+ * those of the turn before it. Gives the latest event of the row.
  */
-function rowLatest(fold: SummaryFold, entry: Entry): LatestEvent | null {
-  const latest = latestAfter(fold, entry)
-  const { beforeCard, newest, quiet } = fold
-  if (
-    entry.event.type !== "result" ||
-    entry.turn !== quiet.run?.turn ||
-    !endsSilently(quiet) ||
-    beforeCard === null ||
-    beforeCard.kind === "result"
-  ) {
-    return latest
-  }
-  if (newest !== null && newest.turn === entry.turn) {
-    newest.latest = beforeCard
-  }
-  return beforeCard
+function dropCard(fold: SummaryFold, before: BeforeCard): LatestEvent | null {
+  Object.assign(fold.ends, before.ends)
+  fold.looseEnd = before.looseEnd
+  fold.newest = before.newest
+  return before.latest
 }
 
 /**
@@ -920,7 +917,7 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
   fold.quiet = foldQuiet(fold.quiet, entry)
   const { run } = fold.quiet
   if (run?.card === true && run.turn !== before?.turn) {
-    fold.beforeCard = fold.facts.latestEvent
+    fold.beforeCard = beforeCard(fold)
   }
   if (event.type === "approval") {
     const { id, toolName } = event as ApprovalEvent
@@ -947,7 +944,15 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
     fold.segment = { fold: EMPTY_TURN_FOLD, more: { resultAt: null } }
   }
   noteSpent(fold.spent, event)
-  const latest = rowLatest(fold, entry)
+  let latest = latestAfter(fold, entry)
+  if (
+    event.type === "result" &&
+    turn === run?.turn &&
+    fold.beforeCard !== null &&
+    endsSilently(fold.quiet)
+  ) {
+    latest = dropCard(fold, fold.beforeCard)
+  }
   const { usd, steps } = fold.spent
   const spent =
     usd === fold.facts.spent.usd && steps === fold.facts.spent.steps

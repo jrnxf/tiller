@@ -48,8 +48,11 @@ export type FakeStep =
   | { kind: "live"; delta: DeltaEvent }
   | { kind: "saved"; data: DriverData }
   | { kind: "process"; pid: number }
-  /** Asks the sink, and waits for the answer, the close or a stop. */
-  | { kind: "approval"; request: ApprovalAsk }
+  /**
+   * Asks the sink, and waits for the answer, the close or a stop. The agent
+   * takes the ask back at an abort of `withdrawn`.
+   */
+  | { kind: "approval"; request: ApprovalAsk; withdrawn?: AbortSignal }
   /**
    * Stands still until `release()` or a stop. With `until`, it also goes on
    * when that file exists, for a test outside the process of the runner.
@@ -203,7 +206,9 @@ export function makeFakeDriver(options: {
           break
         case "approval":
           await Promise.race([
-            sink.approval(turn.id, step.request).catch(() => undefined),
+            sink
+              .approval(turn.id, step.request, step.withdrawn)
+              .catch(() => undefined),
             new Promise<void>((resolve) => {
               turn.cancelAsk = resolve
             }),

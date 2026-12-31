@@ -1537,6 +1537,38 @@ describe("threadTurns", () => {
       { text: "No result.", retry: false, unapproved: false },
       null,
     ])
+
+    // Bug: the card of a sub-agent took Retry away from the turn that failed,
+    // and "Stopped" from the turn that the owner stopped.
+    const card: Line[] = [
+      { turn: "c", at: 2 * s, body: { type: "run.start", origin: "approval" } },
+      ...ask.map((line) => ({ ...line, turn: "c", at: 3 * s })),
+      { turn: "c", at: 4 * s, body: result("success") },
+    ]
+    const withCard = (end: Line[], name: "idle" | "failed") => {
+      const log = state(
+        play([{ turn: "a", at: 0, body: message("Fix it") }, ...end, ...card]),
+        name,
+      )
+      const turns = threadTurns({ log, now: 9 * s, clock })
+      return { turns, status: threadStatus(log, turns) }
+    }
+    const failure = withCard(
+      [{ turn: "a", at: 1 * s, body: failed({ errors: ["No result."] }) }],
+      "failed",
+    )
+    expect(failure.turns.map((t) => t.failed)).toEqual([
+      { text: "No result.", retry: true, unapproved: false },
+      null,
+    ])
+    const stop = withCard(
+      [
+        { turn: "a", at: 1 * s, body: { type: "run.cancel", from: "running" } },
+        { turn: "a", at: 1 * s, body: result("error") },
+      ],
+      "idle",
+    )
+    expect(stop.status).toMatchObject({ kind: "stopped" })
   })
 })
 

@@ -158,4 +158,15 @@ test("a turn of a child that Send now cut sends no notice", async () => {
   }
   expect(await recovered([], cut("send_now"), 2)).toHaveLength(0)
   expect(await recovered([], cut("stop"), 2)).toHaveLength(1)
+
+  // Bug: the turn of a card of a sub-agent passed for the turn of the message.
+  // The message could not start, and the parent never heard of the stop.
+  const card = ["run.start", "approval", "result"].map((type, index) => ({
+    seq: 3 + index,
+    at: 12 + index,
+    turn: "c2",
+    event: { type, origin: "approval", status: "success" },
+  })) as Entry[]
+  const log = [...cut("send_now").slice(0, 2), ...card]
+  expect(await recovered([], log, 5)).toHaveLength(1)
 })
