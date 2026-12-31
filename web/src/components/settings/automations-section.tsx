@@ -459,7 +459,7 @@ function MachineSettings({ machine }: { machine: AutomationMachine }) {
         <SettingRow
           data-setting="automation-push"
           title="Alert when a run waits on you"
-          description="An alert when it asks, then a push each day while it waits. Notifications turns push on for a device."
+          description="An alert when it asks, then a push each day while it waits. Notifications turns alerts and push on for a device."
         >
           <PlainValue>Always</PlainValue>
         </SettingRow>
