@@ -782,23 +782,25 @@ test("a refused ACP ask makes a permanent rule and tells the owner nothing", asy
 // so its facts come from the update before it.
 test("the owner approves an ACP call and does not see what it does", async () => {
   const record = recordingSink()
+  const edit = update({
+    sessionUpdate: "tool_call",
+    toolCallId: "call-1",
+    title: "Edit note.txt",
+    kind: "edit",
+    status: "pending",
+    rawInput: { mode: "force" },
+    content: [
+      { type: "diff", path: "/home/user/note.txt", newText: "two" },
+      { type: "patch", text: "a form of a later protocol" },
+    ],
+    locations: [{ path: "/home/user/note.txt" }, { uri: "file:///b" }],
+  })
   const { driver } = make(
     [
       ...boot(),
       heldPrompt([
-        update({
-          sessionUpdate: "tool_call",
-          toolCallId: "call-1",
-          title: "Edit note.txt",
-          kind: "edit",
-          status: "pending",
-          rawInput: { mode: "force" },
-          content: [
-            { type: "diff", path: "/home/user/note.txt", newText: "two" },
-            { type: "patch", text: "a form of a later protocol" },
-          ],
-          locations: [{ path: "/home/user/note.txt" }, { uri: "file:///b" }],
-        }),
+        // A key of the other message must not turn the count off.
+        { ...edit, params: { ...edit.params, toolCall: {} } },
         {
           ...permission,
           params: {

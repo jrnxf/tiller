@@ -183,15 +183,16 @@ const countKey = (list: keyof Lost) => `tiller/${list}`
  */
 export function countParts(message: unknown) {
   if (!isObject(message) || !isObject(message.params)) return
-  const { toolCall, update } = message.params
-  const call = isObject(toolCall) ? toolCall : update
-  if (!isObject(call)) return
-  for (const list of LISTS) {
-    const items = call[list]
-    if (items === undefined || items === null) continue
-    call._meta = {
-      ...(isObject(call._meta) ? call._meta : {}),
-      [countKey(list)]: Array.isArray(items) ? items.length : 1,
+  // The SDK reads one of the two, by the method. An agent can send both.
+  for (const call of [message.params.toolCall, message.params.update]) {
+    if (!isObject(call)) continue
+    for (const list of LISTS) {
+      const items = call[list]
+      if (items === undefined || items === null) continue
+      call._meta = {
+        ...(isObject(call._meta) ? call._meta : {}),
+        [countKey(list)]: Array.isArray(items) ? items.length : 1,
+      }
     }
   }
 }
