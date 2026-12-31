@@ -112,6 +112,7 @@ import {
 } from "./default-model"
 import { makeInput, readMessageOf, userContent, type Input } from "./input"
 import { denyLaterRun, readCheckoutDeny } from "./later-run"
+import { makeLiveLines, type LiveLines } from "./live-lines"
 import {
   endProcessGroup,
   killGroup,
@@ -244,6 +245,8 @@ export type ClaudeDriverOptions = {
   beforeQuery?: () => Promise<void>
   /** Milliseconds. The tests pass a fake clock. */
   now?: () => number
+  /** The timers of the live output. The tests pass their own. */
+  timers?: typeof realTimers
   /**
    * How long a stopped turn may take to end before the driver aborts the
    * query, which kills the process group.
@@ -397,6 +400,8 @@ type Live = {
   stops: Map<string, { description: string; out: number }>
   /** The command of each open Bash call, by the id of the call. */
   commands: Map<string, string>
+  /** Asks for the output of each command that holds its call open. */
+  lines: ReturnType<typeof makeLiveLines>
   /** What the stream told of each task that has not ended, by its id. */
   known: Map<string, KnownTask>
   /** The tasks whose stop the sink got and that the list still holds. */
@@ -921,15 +926,27 @@ async function interrupt(query: Query, cancelQueued: boolean) {
     : running.interrupt())
 }
 
+/**
+ * The last 8 KiB that a running command wrote. The SDK has the method, and its
+ * types leave it out. An SDK with no such method rejects here.
+ */
+export async function taskOutput(
+  query: Query | null,
+  task: string,
+): Promise<unknown> {
+  const running = query as unknown as {
+    getTaskOutput(task: string): Promise<unknown>
+  }
+  return await running.getTaskOutput(task)
+}
+
 export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   const { threadTools } = config
   // Scrub before the sink can persist SDK text, including tool inputs,
   // approval cards, errors and the live deltas. The query may outlive its
   // own registration.
-  const sink = liveOutputSink(
-    redactedSink(config.sink, threadTools),
-    realTimers,
-  )
+  const timers = config.timers ?? realTimers
+  const sink = liveOutputSink(redactedSink(config.sink, threadTools), timers)
 
   const query = config.query ?? sdkQuery
   const now = config.now ?? Date.now
@@ -1350,6 +1367,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     turn.end()
     const q = turn.live
     if (q.turn === turn) {
+      q.lines.endAll()
       q.turn = null
       rest(q)
     }
@@ -1434,6 +1452,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   // and run() ends what the group left (runner spec 5.5).
   function end(q: Live) {
     q.ending = true
+    q.lines.endAll()
     const own = q.notice || q.early !== null || q.orphan
     if (q.tasks.length > 0 || q.turn !== null || own) {
       q.input.close()
@@ -1685,6 +1704,26 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     })
   }
 
+  /** The live lines of a command go into the row of its own call. */
+  function showLines(q: Live, call: string, lines: LiveLines | null) {
+    const turn = q.turn
+    const step = turn?.steps.get(call)
+    // The turn of the call ended, or it waits for the queue.
+    if (turn === null || step === undefined) return
+    sink.live(turn.id, {
+      type: "tool.output",
+      step,
+      toolUseId: call,
+      text: lines?.text ?? "",
+      ...(lines === null
+        ? { last: true as const }
+        : lines.cut
+          ? { cut: true as const }
+          : { replace: true as const }),
+      stored: false,
+    })
+  }
+
   /** Keeps what the stream tells of the tasks before their notices. */
   function noteTasks(q: Live, message: SDKMessage) {
     if (message.type === "system" && message.subtype === "task_started") {
@@ -1697,6 +1736,17 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         output: before?.output ?? null,
         listed: before?.listed ?? null,
       })
+      // A command in the background gave its result already, so its row ended.
+      // A subagent that goes on after the turn has no open row.
+      if (
+        call !== null &&
+        message.task_type === "local_bash" &&
+        message.is_backgrounded !== true &&
+        q.turn?.stopped === false &&
+        q.turn.steps.has(call)
+      ) {
+        q.lines.start(call, task)
+      }
       return
     }
     if (message.type !== "assistant" && message.type !== "user") return
@@ -1711,6 +1761,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       } else if (block.type === "tool_result") {
         // The task of the call has its command now.
         q.commands.delete(block.tool_use_id)
+        q.lines.end(block.tool_use_id)
         const text = resultText(block.content)
         for (const [task, known] of q.known) {
           if (known.call !== block.tool_use_id) continue
@@ -2363,6 +2414,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
     }
     // The stream ended: the next query has no process to wait for.
     q.over = true
+    q.lines.endAll()
     q.failure = failure
     clearTimeout(q.hang)
     clearTimeout(q.ownTimer)
@@ -2606,6 +2658,11 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       stops: new Map(),
       commands: new Map(),
       known: new Map(),
+      lines: makeLiveLines(
+        (task) => taskOutput(q.query, task),
+        (call, lines) => showLines(q, call, lines),
+        timers,
+      ),
       stopped: new Set(),
       costBase: 0,
       turn: null,
@@ -2687,6 +2744,7 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         turn.stopped = true
         if (steerable === turn) steerable = null
         const q = turn.live
+        q.lines.endAll()
         const running = q.query
         if (running === null) {
           // No query yet: Claude Code never got the message.

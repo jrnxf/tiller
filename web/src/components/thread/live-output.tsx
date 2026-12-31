@@ -3,8 +3,8 @@
 // where it is when the command ends, now with the final output, until the
 // owner closes it or the turn ends. The fold of the turn holds the output
 // then: under the final reply it would stand out of the order of time. A
-// command whose agent sends no live output (Claude Code) has a plain row: it
-// never opens an empty block.
+// command with no live output has a plain row, as one of Claude Code in its
+// first 3s: it never opens an empty block.
 import {
   formatLiveDuration,
   type LiveRow,
