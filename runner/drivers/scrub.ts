@@ -262,6 +262,10 @@ export function scrubValues(text: string, secrets: readonly string[]): string {
   return hideSpans(clean, urlSpans(clean))
 }
 
+// The base64 lines of a key that `looksPlain` takes for a word or a path: only
+// capitals, or a slash at the start and a capital after it.
+const keyLine = /^(?:[A-Z]{12,}|(?=.*[A-Z])\/[A-Za-z\d+/]{11,}={0,2})$/
+
 /**
  * The secrets, and each one as an output can write it. The plain text has a
  * key with Windows line ends without its carriage returns, and a JSON text
@@ -277,7 +281,9 @@ export function secretForms(secrets: readonly string[]): string[] {
   const lines = secrets
     .filter((one) => one.includes("\n"))
     .flatMap((one) => one.split("\n").map((line) => line.trim()))
-    .filter((line) => !/\s/.test(line) && !looksPlain(line))
+    .filter(
+      (line) => keyLine.test(line) || (!/\s/.test(line) && !looksPlain(line)),
+    )
   const all = [
     ...secrets,
     ...[...plain, ...lines].filter((one) => one.length >= 8),

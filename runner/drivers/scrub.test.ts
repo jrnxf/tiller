@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 
-import { scrubSecrets, secretsOf } from "./scrub"
+import { hideSecrets, scrubSecrets, secretForms, secretsOf } from "./scrub"
 
 // Bug risk: the stderr tail of an agent goes into a failure line that the
 // owner can share, and the agent gets the keys of the runner.
@@ -80,5 +80,20 @@ test("only a value that can be a secret counts as one", () => {
   ]
   for (const [name, value, hidden] of own) {
     expect(secretsOf({}, { [name]: value }).includes(value), value).toBe(hidden)
+  }
+})
+
+// Bug: a line of a key that holds only capitals read as a common word, and one
+// that starts with a slash read as a path. Each stayed in view when a progress
+// line changed another line of the key.
+test("a line of a key that looks like a word or a path does not show", () => {
+  const first = "ab12CD34ef56GH78"
+  for (const line of ["QWMZKRTVPLXC", "/+RNt0gNopewG1"]) {
+    const key = `-----BEGIN KEY-----\n${first}\n${line}\n-----END KEY-----`
+    const output = `${key.replace(first, `${first}\r50% done`)}\nREADY`
+    const clean = hideSecrets(output, secretForms([key]))
+    expect(clean).not.toContain(line)
+    // The lines that name the key stay.
+    expect(clean).toContain("-----BEGIN KEY-----")
   }
 })
