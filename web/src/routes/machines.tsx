@@ -257,7 +257,7 @@ export function ThisMacCard() {
         }
         state={<StatePill on={on} label={on ? "Online" : "Offline"} />}
       />
-      {on && <MachineNumbersRow machine={HOME} />}
+      {on && <MachineNumbersRow machine={HOME} runs={live.length} />}
       {live.length === 0 ? (
         <NoRuns />
       ) : (
