@@ -1,6 +1,7 @@
 // The rows of the Repositories screen (desktop shell spec 5.13).
 import {
   placeLabel,
+  projectFolder,
   repositoryLabel,
   type ThreadGroup,
 } from "@jrnxf/tiller/chat/client"
@@ -24,7 +25,7 @@ export type RepositoryRow = {
 export type RunnerFolder = { folder: string; repository: string | null }
 
 /**
- * The rows of the Repositories screen: one for each folder in the places of
+ * The rows of the Repositories screen: one for each project in the places of
  * the summaries, then each folder of the runner's list that no summary
  * names. The groups keep the order of the list, and the others follow by name.
  * The screen and the count of its section both read these rows, so the two
@@ -50,7 +51,7 @@ export function repositoryRows(
   )
   const folders = new Set(
     groups.flatMap((group) =>
-      group.threads.map((thread) => thread.summary.place.folder),
+      group.threads.map((thread) => projectFolder(thread.summary.place)),
     ),
   )
   const added = listed
