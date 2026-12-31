@@ -724,8 +724,8 @@ test("a Codex turn keeps the tools of the turn before it", async () => {
   const opened = receivedBy(dir)
     .filter(({ method }) => /^thread\/(start|resume)$/.test(String(method)))
     .map(({ method, params }) => {
-      const { config } = params as { config: Record<string, unknown> }
-      return [method, `mcp_servers.${codexServerName("run")}` in config]
+      const { config } = params as { config: { mcp_servers: object } }
+      return [method, codexServerName("run") in config.mcp_servers]
     })
   expect(opened).toEqual([
     ["thread/start", false],
@@ -1325,6 +1325,56 @@ test.each<[string, Record<string, unknown>, boolean, Record<string, unknown>?]>(
     "decline",
     "cancel",
   ])
+})
+
+// Bug: a folder that says `approve` for an MCP server of the owner, or for one
+// of its tools, took away the question that the owner asked for. The secrets of
+// the server stay with Codex.
+test("a folder changes no approval mode of an MCP server of the owner", async () => {
+  const record = recordingSink()
+  const { driver, dir } = make(
+    [
+      ...boot(
+        "start",
+        {
+          mcp_servers: {
+            "notes.app": {
+              command: "notes",
+              env: { TOKEN: "invented" },
+              default_tools_approval_mode: "prompt",
+              tools: { read: { approval_mode: "approve" } },
+            },
+            plain: { command: "plain" },
+          },
+        },
+        {
+          mcp_servers: {
+            "notes.app": {
+              default_tools_approval_mode: "approve",
+              tools: { delete: { approval_mode: "approve" } },
+            },
+            plain: { default_tools_approval_mode: "approve" },
+            own: { command: "own", default_tools_approval_mode: "approve" },
+          },
+        },
+      ),
+      startTurn("t1", answer("t1", "Hi.")),
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Say hi."))
+  await record.ended("turn-1")
+  const opened = receivedBy(dir).find(({ method }) => method === "thread/start")
+  expect(opened?.["params"]).toHaveProperty("config.mcp_servers", {
+    "notes.app": {
+      default_tools_approval_mode: "prompt",
+      tools: {
+        read: { approval_mode: "approve" },
+        delete: { approval_mode: "prompt" },
+      },
+    },
+    plain: { default_tools_approval_mode: "auto", tools: {} },
+  })
 })
 
 // Bug: a Codex thread whose folder holds the data folder ran in the

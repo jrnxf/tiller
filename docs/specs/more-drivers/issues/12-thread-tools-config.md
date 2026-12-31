@@ -27,7 +27,7 @@ A Codex or an ACP thread gets the same tools as a Claude thread. T3 Code passes 
 
 ## Changes to the plan
 
-- Item 1: each server is one dotted `config` key, `mcp_servers.tiller_thread`, `mcp_servers.tiller_pr` and `mcp_servers.tiller_chat`, as a `-c` override of the Codex CLI. Each has `tool_timeout_sec` 3900 (the 65m of the Claude driver) and `default_tools_approval_mode: "approve"`, as `allowedTools` does for Claude. The tool server refuses a change in the narrowest mode itself. The real Codex check (CLI 0.167.1) listed the tools and called `list`.
+- Item 1: each server is one entry of the `mcp_servers` table in `config`: `tiller_thread`, `tiller_pr` and `tiller_chat`. Each has `tool_timeout_sec` 3900 (the 65m of the Claude driver) and `default_tools_approval_mode: "approve"`, as `allowedTools` does for Claude. The tool server refuses a change in the narrowest mode itself. The real Codex check (CLI 0.167.1) listed the tools and called `list`.
 - Item 2: the ACP driver passes HTTP servers when `initialize` says `mcpCapabilities.http`, else two stdio entries of the bridge. It does not use SSE. With no bridge command it logs one line and passes no server.
 - Item 3: the token comes from the driver factory of `runner/main.ts`, as for the Claude driver, so `runner/thread/host.ts` does not change. The ACP factory issues a token only for a thread of an ACP agent, so it never replaces the token of a thread of another provider.
 - Item 3: one sink wrapper in `runner/mcp/redact.ts` takes the token (and the redact of the registry) out of each event, saved data, log line and failure line of both drivers. The ACP stderr tail and its error texts go through it too. Codex starts its app-server with stderr ignored, so Codex has no stderr tail.

@@ -193,12 +193,13 @@ if (import.meta.main) {
     const step = steps[index]
     if (!step) process.exit(2)
     appendFileSync(usedPath, `${index}\n`)
-    const config = (
-      message as { params?: { config?: Record<string, unknown> } }
-    ).params?.config
-    const clash = step.ownerStdio?.find(
-      (name) => config?.[`mcp_servers.${name}`] !== undefined,
-    )
+    const servers =
+      (
+        message as {
+          params?: { config?: { mcp_servers?: Record<string, ServerConfig> } }
+        }
+      ).params?.config?.mcp_servers ?? {}
+    const clash = step.ownerStdio?.find((name) => servers[name] !== undefined)
     if (clash !== undefined) {
       const text = `failed to load configuration: url is not supported for stdio\nin \`mcp_servers.${clash}\`\n`
       print({ id, error: { code: -32600, message: text } }, folder)
@@ -206,9 +207,10 @@ if (import.meta.main) {
     }
     for (const one of step.send ?? []) print(one, folder)
     if (step.callTool !== undefined) {
-      const server = (Object.values(config ?? {}).find((entry) =>
-        String((entry as ServerConfig).url).endsWith("/thread"),
-      ) ?? {}) as ServerConfig
+      const server =
+        Object.values(servers).find((one) =>
+          String(one.url).endsWith("/thread"),
+        ) ?? {}
       await callTool(
         folder,
         {

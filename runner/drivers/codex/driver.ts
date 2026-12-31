@@ -71,6 +71,7 @@ import {
   threadOpened,
   turnNotice,
   turnStarted,
+  type McpServers,
 } from "./schema"
 import { holdsGrant } from "./steady"
 import { isIdle, makeWorkLog, type Work, type WorkLog } from "./work"
@@ -303,6 +304,8 @@ type OwnerAccess = {
   variables: Record<string, string>
   /** Who answers an approval: `user`, or the model reviewer of Codex. */
   reviewer: string
+  /** The MCP servers of the owner. An entry can hold a secret. */
+  servers: McpServers
   /** The texts that the owner gives the model reviewer. Empty means none. */
   reviewPolicy: string
   reviewHistory: string
@@ -314,6 +317,7 @@ const noAccess: OwnerAccess = {
   networkAccess: false,
   variables: {},
   reviewer: "user",
+  servers: {},
   reviewPolicy: "",
   reviewHistory: "",
 }
@@ -334,6 +338,7 @@ async function readOwnerAccess(rpc: Rpc): Promise<OwnerAccess> {
     networkAccess: own?.network_access ?? noAccess.networkAccess,
     variables: config.shell_environment_policy?.set ?? noAccess.variables,
     reviewer: config.approvals_reviewer ?? noAccess.reviewer,
+    servers: config.mcp_servers ?? noAccess.servers,
     reviewPolicy: config.auto_review?.policy ?? noAccess.reviewPolicy,
     reviewHistory:
       config.auto_review?.experimental_conversation_history_prompt ??
@@ -345,12 +350,24 @@ async function readOwnerAccess(rpc: Rpc): Promise<OwnerAccess> {
 type FolderConfig = {
   /** Whether one sets how a command gets its variables. */
   setsVariables: boolean
+  /** The names of the tools that the files name for the MCP server `name`. */
+  toolsOf: (name: string) => string[]
+}
+
+/** The value of a key in a table of any shape. */
+function at(table: unknown, key: string): unknown {
+  return typeof table === "object" &&
+    table !== null &&
+    Object.hasOwn(table, key)
+    ? (table as Record<string, unknown>)[key]
+    : undefined
 }
 
 /**
  * Reads what the folder of a thread sets in its own Codex config, before
  * Codex loads it. It counts in an untrusted folder too: that costs only the
- * lasting answer.
+ * lasting answer. A failed read fails the start, as a tool that only the
+ * folder names would else keep the mode of the folder.
  */
 async function readFolderConfig(rpc: Rpc, cwd: string): Promise<FolderConfig> {
   const { layers } = await rpc.read(
@@ -360,9 +377,13 @@ async function readFolderConfig(rpc: Rpc, cwd: string): Promise<FolderConfig> {
   )
   const own = layers.filter(({ name }) => name.type === "project")
   return {
-    setsVariables: own.some(
-      ({ config }) => config.shell_environment_policy !== undefined,
+    setsVariables: own.some(({ config }) =>
+      Object.hasOwn(config, "shell_environment_policy"),
     ),
+    toolsOf: (name) =>
+      own.flatMap(({ config }) =>
+        Object.keys(at(at(at(config, "mcp_servers"), name), "tools") ?? {}),
+      ),
   }
 }
 
@@ -511,12 +532,46 @@ export function holdsDataFolder(
 /** The time limit of a tool call, above the longest `thread.wait` of 60m. */
 const toolTimeoutSec = 3900
 
+/** How Codex asks for a tool when no config names a mode. */
+const DEFAULT_APPROVAL_MODE = "auto"
+
 /**
- * The servers of the tools for threads, as `config` entries of `thread/start`
- * and `thread/resume` (tools for threads spec, section 5.4). Each key is a
- * dotted path, as a `-c` override of the Codex CLI, so it sets one server
- * and names no other. The name of each has a prefix, so it does not merge
- * with a server of the owner's Codex config (`codexServerName`). `approve`
+ * The approval modes of the MCP servers of the owner, as `mcp_servers`
+ * entries. A folder could say `approve` where the owner says `prompt`, and
+ * the tool of the owner then ran with no question. Codex merges the tables
+ * key by key, so each tool that the folder names gets the mode of the owner
+ * too. An entry holds the modes only, and no other value of the owner. A
+ * server that only the folder defines gets no entry.
+ */
+function approvalConfig(
+  owner: McpServers,
+  { toolsOf }: FolderConfig,
+): McpServers {
+  return Object.fromEntries(
+    Object.entries(owner).map(([name, server]) => {
+      const mode = server.default_tools_approval_mode ?? DEFAULT_APPROVAL_MODE
+      const tools = [...Object.keys(server.tools ?? {}), ...toolsOf(name)]
+      return [
+        name,
+        {
+          default_tools_approval_mode: mode,
+          tools: Object.fromEntries(
+            tools.map((tool) => [
+              tool,
+              { approval_mode: server.tools?.[tool]?.approval_mode ?? mode },
+            ]),
+          ),
+        },
+      ]
+    }),
+  )
+}
+
+/**
+ * The servers of the tools for threads, as `mcp_servers` entries of the
+ * `config` of `thread/start` and `thread/resume` (tools for threads spec,
+ * section 5.4). The name of each has a prefix, so it does not merge with a
+ * server of the owner's Codex config (`codexServerName`). `approve`
  * pre-approves the tools, as `allowedTools` does for Claude: the tool server
  * refuses a change in the narrowest mode itself.
  */
@@ -532,7 +587,7 @@ function mcpConfig(
   })
   return Object.fromEntries(
     servedTools(tools).map(({ name, url }) => [
-      `mcp_servers.${codexServerName(name)}`,
+      codexServerName(name),
       server(url),
     ]),
   )
@@ -1456,10 +1511,8 @@ export function makeCodexDriver(
       started.limits = limits
       if (refused !== null) throw new Error(refused.reason)
       started.access = await readOwnerAccess(rpc)
-      started.lasting = canLast(
-        started.access,
-        await readFolderConfig(rpc, config.cwd),
-      )
+      const folder = await readFolderConfig(rpc, config.cwd)
+      started.lasting = canLast(started.access, folder)
       const { model, mode } = turn.options
       const preset = presetOf(mode, config.holdsData?.() === true)
       // Both are read at each process start, as Codex reads its config.
@@ -1478,7 +1531,12 @@ export function makeCodexDriver(
         config: {
           ...sandboxConfig(started.access, temp.path),
           ...reviewConfig(started.access),
-          ...mcpConfig(config.threadTools),
+          // One table: a server name can hold a dot, which splits a dotted
+          // key, and Codex takes the keys of `config` in no fixed order.
+          mcp_servers: {
+            ...approvalConfig(started.access.servers, folder),
+            ...mcpConfig(config.threadTools),
+          },
           ...trustConfig(config.cwd, untrusted),
         },
       }
