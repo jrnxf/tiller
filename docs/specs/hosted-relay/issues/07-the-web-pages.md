@@ -1,6 +1,6 @@
 # The web pages through the tunnel
 
-Status: accepted. It waits for the connection part (spec 11).
+Status: not planned. It belongs to the connection part, which is dropped for now.
 
 Wave 6. Spec: [the hosted relay](../spec.md).
 

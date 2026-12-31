@@ -1,6 +1,6 @@
 # The relay Worker
 
-Status: accepted. The alerts part is next. The connection part waits for Cloudflare (spec 11).
+Status: accepted. Alerts only: each line about sockets, tags, frames or the tunnel is dropped.
 
 Wave 2. Spec: [the hosted relay](../spec.md).
 

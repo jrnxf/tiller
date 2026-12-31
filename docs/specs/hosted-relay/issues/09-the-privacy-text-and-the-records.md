@@ -1,6 +1,6 @@
 # The privacy text and the records
 
-Status: accepted. It waits for the connection part (spec 11).
+Status: accepted. Alerts only.
 
 Wave 7. Spec: [the hosted relay](../spec.md).
 
@@ -27,4 +27,4 @@ A person turns the relay on only after they read what it sees.
 
 ## Dependencies
 
-All tasks before it.
+Tasks 2, 4 and 8.

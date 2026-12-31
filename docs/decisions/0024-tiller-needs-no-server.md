@@ -8,7 +8,7 @@ This record amends eight earlier ones:
 |---|---|
 | [0007](0007-the-runner-owns-its-threads.md) | The hub, its copy of the threads and its mailbox go. The phone talks to the runner. The rule of one writer for each thread stays |
 | [0009](0009-the-phone-app.md) | The phone app is still the installed web app. The saved copy and the outbox are new parts of it |
-| [0013](0013-product-scope.md), item 6 | The rule stays: no hosted relay (changed later by decision [0028](0028-a-hosted-relay-is-a-choice.md)), no account, no telemetry. The cost changes: a person needs no server, but an HTTPS front such as Tailscale |
+| [0013](0013-product-scope.md), item 6 | The rule stays: no hosted relay (changed later, for alerts only, by decision [0028](0028-a-hosted-relay-is-a-choice.md)), no account, no telemetry. The cost changes: a person needs no server, but an HTTPS front such as Tailscale |
 | [0014](0014-thread-system-plan.md) | Its hub copy goes with the hub. Its host runner (items 2 and 4) is not needed: a machine that is always on runs the normal runner |
 | [0020](0020-runners-on-other-machines.md) | An added machine with an active automation gets a service, so its clock survives a reboot. An added machine pairs with no hub: the Mac app reads it over SSH |
 | [0021](0021-automations.md), item 1 and its third consequence | The runner decides when, and the same runner does the work. An app with no server has automations |

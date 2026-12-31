@@ -1,13 +1,13 @@
 # 0028: a hosted relay is a choice
 
-Status: accepted by the owner on 2026-12-31, for the [hosted relay spec](../specs/hosted-relay/spec.md). The alerts part comes first. The connection part waits for a written answer from Cloudflare about its terms.
+Status: accepted by the owner on 2026-12-31, for the [hosted relay spec](../specs/hosted-relay/spec.md). It is accepted for alerts only. The connection part (rows 4 and 6 below, and one half of row 2) is dropped for now: threads go over Tailscale, a LAN or an own front.
 
 This record reverses one line and amends two records:
 
 | Decision | What changes |
 | --- | --- |
 | [0013](0013-product-scope.md), item 6 | "No hosted relay" goes. "No account" and "no telemetry" stay |
-| [0024](0024-tiller-needs-no-server.md), item 3 and its consequences | A relay is one more front, beside Tailscale. The door still listens on loopback only |
+| [0024](0024-tiller-needs-no-server.md), item 3 and its consequences | No change. The relay carries alerts only, so it is no front |
 | [0027](0027-the-phone-gets-a-native-app.md), item 2 | A runner sends its pushes through the relay, or with the owner's own key |
 
 ## Question
@@ -49,8 +49,8 @@ Limits of this data: each measured number is from one Mac with all parts local. 
 - The project runs a service. Today one person is on call for it, and it has no promise of service.
 - The relay and Cloudflare see the IP addresses, the times and the sizes. The privacy text says so before a person turns it on.
 - A stolen relay can send an alert with any text to a phone of the app. It cannot read or answer a thread.
-- With the relay down, a phone with the relay only reads its saved threads and gets no alert.
-- The phone app gets a Swift module for the tunnel, so its Swift part grows.
+- With the relay down, no alert comes. Threads open as before.
+- A person with no homelab needs Tailscale to open threads away from home.
 - Self-host stays complete: Tailscale, a LAN or an own front, and the owner's own Apple key for a person who builds the app.
 
 ## What is not verified

@@ -1,54 +1,47 @@
 # Spec: the hosted relay
 
-Status: accepted by the owner on 2026-12-31. The alerts part is built first. The connection part waits for a written answer from Cloudflare (section 11).
+Status: accepted by the owner on 2026-12-31, for alerts only. The connection part is dropped for now.
 Date: 2026-12-31.
 
-This spec would reverse item 6 of decision [0013](../../decisions/0013-product-scope.md) ("no hosted relay"). The proposal is decision [0028](../../decisions/0028-a-hosted-relay-is-a-choice.md), which is not accepted.
+This spec changes item 6 of decision [0013](../../decisions/0013-product-scope.md) ("no hosted relay"). The record is decision [0028](../../decisions/0028-a-hosted-relay-is-a-choice.md).
 
 ## The two-minute page
 
-**The goal.** A person with no server, no domain and no Tailscale opens tiller on a Mac, scans one QR code with the iPhone app, and it works from everywhere.
+**The goal.** A person with the app from the App Store gets alerts, the Live Activity and the widget with no Apple key of their own.
 
 **How it works.**
 
 ```
-iPhone app ──(outgoing socket)──▶ relay ◀──(outgoing socket)── runner on the Mac
-     └───────────── one encrypted tunnel, end to end ─────────────┘
-relay ──(the one Apple push key of the app)──▶ Apple ──▶ iPhone
+1. Alerts    runner on the Mac ──▶ relay ──(the Apple key of the app)──▶ Apple ──▶ iPhone
+2. Threads   runner on the Mac ◀──── Tailscale, a LAN or an own front ────▶ iPhone
 ```
 
-- No account. The QR code holds the address of the machine at the relay, the public key of the runner and a one-time secret.
-- The relay is a Cloudflare Worker with one Durable Object for each machine. It pairs two sockets and stores no thread data.
-- The runner and the phone encrypt each byte for each other. The relay sees addresses, times and sizes.
-- The relay holds the one Apple push key of the App Store app. So a person needs no Apple account.
-- It is off until the person turns it on. Tailscale, a LAN and an own front stay complete, and they never depend on the relay.
+- The relay is a Cloudflare Worker with one Durable Object for each machine. It needs no account.
+- It holds the one Apple push key of the App Store app. That key cannot go to users: a person who has it can send alerts to each phone with the app.
+- The text of an alert is encrypted for the phone. The relay sees addresses, times, sizes and the counts of the Live Activity.
+- It is off until the person turns it on. A person who builds the app keeps an own key.
+- With the relay down, no alert comes, and threads open as before.
 
-**What the test changed in the idea.**
+**What was dropped.** The first plan had a second part: the relay also carries the threads, so that a person needs only a QR code. The owner chose the simpler plan on 2026-12-31. The reasons:
 
-| The idea | The result |
-| --- | --- |
-| T3 Connect works this way | It does not. It has an account, a tunnel of Cloudflare for each machine and a database. Its relay outages are the most-reacted connection issues (section 2.2) |
-| The QR code holds a key | Yes: the public key of the runner and a one-time secret. A key that comes through the relay can be swapped (an open issue of Happy) |
-| The relay is one feature | It is two: alerts and connection. A person with Tailscale still needs the alerts part, because the App Store app has one push key |
-| The web app in a browser can use it | No. The relay would serve the code of the page, so it could read everything. The browser stays on Tailscale |
+| | Relay for all | Alerts only (chosen) |
+| --- | --- | --- |
+| Setup for a person | Scan a QR code | Tailscale on both devices, one switch, scan a QR code |
+| The relay is down | No alerts, no threads away from home | No alerts |
+| The terms of Cloudflare | They forbid "a virtual private network or other similar proxy services", and it is not clear if this counts (section 11) | No question |
+| The data of people | All threads pass through the account of the publisher, encrypted | Only alerts pass, encrypted |
 
-**The measured numbers** (one Mac, all parts local, section 6):
+The connection part can come back when people ask for it. Its design stays here as a record: sections 4, 5.2 to 5.7 and 6, and the tasks 3, 5, 6 and 7. The alerts part does not depend on it.
 
-| What | Number |
-| --- | --- |
-| The key exchange, each side | 0.1ms |
-| Encrypt and decrypt one frame of 64 KiB | 0.02ms |
-| A request through the tunnel, more than through the door alone | 1.3ms to 2.2ms |
-| A live event through the tunnel, later than direct | 0.4ms to 0.5ms (median) |
-| A 50 MiB file through the tunnel | 24 to 50 MB/s, each byte the same |
-| A plain request to the nearest Cloudflare place | 14ms |
-| Relay frames for one turn that the phone watches | 86 |
+**The price of alerts only, for the publisher**, a month, above the 5 USD of the paid plan. It is calculated from the prices of 2.3, with 1ms of CPU a push. The use is assumed: 120 pushes a day for each person, or 600 on a heavy day.
 
-**The price** (section 7): 0 USD or 5 USD a month for one person, about 5 USD for 100, and 35 to 182 USD for 10,000.
+| People | Normal | Heavy |
+| --- | --- | --- |
+| 1,000 | under 1 USD | about 5 USD |
+| 10,000 | about 13 USD | about 81 USD |
+| 100,000 | about 165 USD | about 842 USD |
 
-**Not proven.** Nothing ran on the Cloudflare network or on a phone. A deploy must measure the real delay, the wake of a sleeping object, Apple pushes from a Worker and the billed time (section 11).
-
-**My picks** (section 12): yes to the relay as a choice. Build the alerts part first. Free with limits. The browser stays out.
+This holds only if a push writes no row to storage. One row for each push adds up to 1,750 USD in the last line. Alerts are free, with a daily limit for each machine. Look at a payment near 1,000 people.
 
 ## 1. Objective
 
@@ -58,7 +51,6 @@ The goal: one QR code, no account, no other product.
 
 **Done when:**
 
-- A person turns on "tiller relay" in Settings of the Mac app, scans the code, and reads and answers threads on a mobile network.
 - An alert arrives with no Apple account of the person.
 - A copy of everything that the relay holds shows no thread text, no command, no file and no credential.
 - With the relay off or down, a route over Tailscale works as before.
@@ -158,6 +150,8 @@ The construction is HPKE ([RFC 9180](https://www.rfc-editor.org/rfc/rfc9180)), P
 8. **Each limit has a number**, and the relay answers a limit with a reason that the app shows.
 
 ## 4. The two parts
+
+Only the alerts part is built.
 
 | Part | What it does | Who needs it |
 | --- | --- | --- |
@@ -508,12 +502,12 @@ The web app in a browser. Android. A relay that stores messages for a machine th
 - An iPhone: the speed of CryptoKit there, and a page on a URL scheme of the app through the real tunnel (5.6). iOS 18, the lowest version of the app, was not tried either.
 - The one-shot request of 5.4.
 - The limits of 5.9: no number comes from real use.
-- The terms of Cloudflare for the connection part. The [Self-Serve Subscription Agreement](https://www.cloudflare.com/terms/), section 2.2.1 (j), forbids the use of the services "to provide a virtual private network or other similar proxy services". The version that starts on 15 January 2027 keeps the clause. It is not clear if a tunnel between the two devices of one person counts. The alerts part is not a proxy. So the connection part does not open to other people before Cloudflare answers in writing. If the answer is no, the connection part needs another host, and this spec has no price for one.
+- The terms of Cloudflare for the connection part. The [Self-Serve Subscription Agreement](https://www.cloudflare.com/terms/), section 2.2.1 (j), forbids the use of the services "to provide a virtual private network or other similar proxy services". The version that starts on 15 January 2027 keeps the clause. It is not clear if a tunnel between the two devices of one person counts. The alerts part is not a proxy. The connection part is dropped for now. If it comes back, it does not open to other people before Cloudflare answers in writing. If the answer is no, the connection part needs another host, and this spec has no price for one.
 - The rules of the App Store for the encryption answer and the privacy label.
 
 ## 12. The answers of the owner
 
-On 2026-12-31 the owner accepted the picks of questions 1, 2 and 4. For question 3 the owner noted that the account has the paid Workers plan already. The build takes the pick, free with limits, and a price can come later.
+On 2026-12-31 the owner accepted the picks of questions 1, 2 and 4. For question 3 the owner noted that the account has the paid Workers plan already. The build takes the pick, free with limits, and a price can come later. Later that day the owner chose alerts only, so the connection part in question 2 is dropped for now, and question 4 needs no more work.
 
 1. **Does tiller get a hosted relay, as a choice that is off by default?**
    My pick: yes. Without it each person of a public release needs an own Apple key and Tailscale. The relay holds no message, and a relay that holds none is the kind that did not fail in section 2.2. The cost is 5 USD a month up to about 100 people. It reverses item 6 of decision 0013, which names "a goal for many users" as its reason to change.
