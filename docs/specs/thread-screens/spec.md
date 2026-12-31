@@ -249,7 +249,7 @@ A card shows at the end of the conversation while its turn waits. It answers in 
 - An answered question leaves a card in its turn: a green tick, "You answered" (or "You answered 3 questions"), then each question with its answer. The answer of one pick also shows the description of the option after a corner arrow. A reply `{ skipped: true }` of one question shows "Skipped" in the muted color, with no tick. The card does not send one: it asks for an answer to each question, or a skip of all. An update in a state that this reader does not know closes the card with the line "The question closed."
 - A `question.update` in the state `cancelled` turns the card into the line "The turn ended before you answered.", as an approval does.
 
-The owner can also answer a card from the phone home list and from the rows of the shell. The same command answers it. The card in the thread follows the stream, so it changes on every device.
+The owner can also answer a question card from the phone home list and from the rows of the shell. The same command answers it. The card in the thread follows the stream, so it changes on every device.
 
 ### 5.5 The agent's plan
 
