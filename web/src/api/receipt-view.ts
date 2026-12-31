@@ -8,7 +8,6 @@ import {
   modeName,
   modelLabelOf,
   providerLabelOf,
-  repositoryLabel,
   shortAge,
   type AutomationReceipt,
 } from "@jrnxf/tiller/chat/client"
@@ -19,6 +18,7 @@ import {
   type Automation,
   type AutomationFields,
   type AutomationTrigger,
+  type ThreadPlace,
 } from "@jrnxf/tiller/chat/protocol"
 
 const MINUTE = 60_000
@@ -245,6 +245,7 @@ export type ReceiptNames = {
   thread: string | undefined
   /** The name of a runner, for the owner: "This Mac". */
   runner: (id: string) => string
+  place: (place: ThreadPlace | null) => string | null
 }
 
 export type Fact = {
@@ -343,7 +344,7 @@ const FACTS: readonly FactRow[] = [
   {
     key: "place",
     label: "Place",
-    read: ({ place }) => repositoryLabel(place ?? undefined) ?? "No repository",
+    read: ({ place }, names) => names.place(place) ?? "No repository",
   },
   { key: "model", label: "Model", read: modelWords },
   {

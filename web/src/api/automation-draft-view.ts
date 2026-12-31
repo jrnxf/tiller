@@ -130,11 +130,15 @@ function whoStarts(trigger: AutomationTrigger | undefined): DraftNote[] {
   )
 }
 
+/** The name of a place for the owner, or null for a place with no project. */
+export type PlaceName = (place: ThreadPlace | undefined) => string | null
+
 /** What the words of a guess were read as: the field itself, in words. */
 function reading(
   field: AutomationDraftField,
   fields: AutomationDraftFields,
   said: string | undefined,
+  placeName: PlaceName,
 ): string | null {
   switch (field) {
     case "kind":
@@ -150,7 +154,7 @@ function reading(
         ? null
         : triggerWords(fields.trigger, said)
     case "place":
-      return repositoryLabel(fields.place)
+      return placeName(fields.place)
     case "result":
       return fields.result === undefined ? null : RESULT_WORDS[fields.result]
     case "quiet":
@@ -245,11 +249,12 @@ function notesOf(
   draft: AutomationDraft,
   kind: "reminder" | "run",
   defaults: DraftDefaults,
+  placeName: PlaceName,
 ): DraftNote[] {
   const { fields } = draft
   const notes: DraftNote[] = []
   for (const { field, said } of draft.guesses) {
-    const read = reading(field, fields, said)
+    const read = reading(field, fields, said, placeName)
     if (read === null) continue
     notes.push({
       key: `guess-${field}`,
@@ -297,7 +302,7 @@ function notesOf(
   }
   // A run in no repository is allowed, and never in silence.
   if (kind === "run" && fields.place === undefined) {
-    const place = repositoryLabel(defaults.place)
+    const place = placeName(defaults.place)
     notes.push({
       key: "place",
       kind: "place",
@@ -315,7 +320,15 @@ function notesOf(
 export function previewOf(
   read: AutomationDraft,
   defaults: DraftDefaults,
-  { now, limits }: { now: Date; limits: AutomationLimits | null },
+  {
+    now,
+    limits,
+    placeName = repositoryLabel,
+  }: {
+    now: Date
+    limits: AutomationLimits | null
+    placeName?: PlaceName
+  },
 ): DraftPreview {
   const answer = withEventRepository(
     { state: "read", draft: read },
@@ -328,7 +341,7 @@ export function previewOf(
   const refusal =
     trigger === undefined ? null : refusalOf(kind, trigger, limits, now)
   const told = trigger === undefined ? null : describeTrigger(trigger, now)
-  const place = repositoryLabel(fields.place ?? defaults.place)
+  const place = placeName(fields.place ?? defaults.place)
   // An event names a repository itself, so the words say which one is which.
   const source = trigger?.kind === "event" ? trigger.filter.repository : null
   const where =
@@ -353,7 +366,7 @@ export function previewOf(
       trigger?.kind !== "time" || told === null
         ? []
         : told.next.map(({ at }) => ({ at, text: timeText(at, trigger) })),
-    notes: notesOf(draft, kind, defaults),
+    notes: notesOf(draft, kind, defaults, placeName),
     gap:
       trigger === undefined
         ? "trigger"

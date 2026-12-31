@@ -1,4 +1,9 @@
-import { titleOf } from "@jrnxf/tiller/chat/client"
+import {
+  folderNames,
+  namedPlace,
+  repositoryLabel,
+  titleOf,
+} from "@jrnxf/tiller/chat/client"
 import * as React from "react"
 
 import { appThreadList } from "@/api/thread-sources"
@@ -13,6 +18,7 @@ import type {
   ThreadList,
   ThreadListSnapshot,
 } from "@jrnxf/tiller/chat/client"
+import type { ThreadPlace } from "@jrnxf/tiller/chat/protocol"
 
 const ThreadListContext = React.createContext<{
   list: ThreadList
@@ -229,6 +235,33 @@ export function useThreadListValue<T extends string | number | boolean | null>(
   const { list } = useThreadListContext()
   const get = () => select(list.snapshot())
   return React.useSyncExternalStore(list.subscribe, get, get)
+}
+
+/**
+ * The name of a place that no row of the list holds, such as the one of an
+ * automation, by the rule of the list: "one/api" when two project folders have
+ * the name "api". Null for a place with no project. `also` holds the places of
+ * a picker: a folder that no thread works in can have the name of another one.
+ */
+export function usePlaceName(
+  also?: readonly ThreadPlace[],
+): (place: ThreadPlace | null | undefined) => string | null {
+  // One string, so only a change of a name draws the reader again.
+  const text = useThreadListValue((snapshot) =>
+    JSON.stringify([
+      ...(also === undefined
+        ? snapshot.folderNames
+        : folderNames([
+            ...snapshot.threads.map(({ summary }) => summary.place),
+            ...also,
+          ])),
+    ]),
+  )
+  return React.useMemo(() => {
+    const names = new Map(JSON.parse(text) as [string, string][])
+    return (place) =>
+      place == null ? null : repositoryLabel(namedPlace(place, names))
+  }, [text])
 }
 
 // A change to marks or open cards also makes a new snapshot. Share one map

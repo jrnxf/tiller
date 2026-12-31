@@ -1,5 +1,7 @@
 // The rows of the Repositories screen (desktop shell spec 5.13).
 import {
+  folderNames,
+  namedPlace,
   placeLabel,
   projectFolder,
   repositoryLabel,
@@ -37,11 +39,18 @@ export function repositoryRows(
   /** The ids of the open threads (`openThreadsOf`). */
   open: ReadonlySet<string>,
 ): RepositoryRow[] {
+  // A folder that no thread works in can have the name of another one too.
+  const names = folderNames([
+    ...groups.map(({ place }) => place),
+    ...listed.flatMap(({ folder, repository }) =>
+      repository?.trim() ? [] : [{ folder }],
+    ),
+  ])
   const rows: RepositoryRow[] = groups.map((group) => {
     const repository = group.place.repository?.trim() ?? ""
     return {
       key: group.key,
-      label: placeLabel(group.place),
+      label: placeLabel(namedPlace(group.place, names)),
       repository: repository.includes("/") ? repository : null,
       machine: group.threads[0]?.source ?? HOME,
       open: group.threads.filter(({ summary }) => open.has(summary.id)).length,
@@ -65,7 +74,7 @@ export function repositoryRows(
       const repository = name.includes("/") ? name : null
       return {
         key: name === "" ? one.folder : name,
-        label: repositoryLabel(place) ?? one.folder,
+        label: repositoryLabel(namedPlace(place, names)) ?? one.folder,
         repository,
         machine: HOME,
         open: 0,

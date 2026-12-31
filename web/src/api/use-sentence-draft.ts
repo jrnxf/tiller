@@ -12,6 +12,7 @@ import {
   previewOf,
   type DraftDefaults,
   type DraftPreview,
+  type PlaceName,
 } from "./automation-draft-view"
 import { sentenceReader } from "./automation-machines"
 import { answerOfSuggestion, withSuggestionOf } from "./automation-suggestions"
@@ -88,6 +89,7 @@ export type SentenceField = {
 export function useSentenceDraft({
   defaults,
   limits,
+  placeName,
   ...options
 }: {
   defaults: DraftDefaults
@@ -96,6 +98,8 @@ export function useSentenceDraft({
    * rule that breaks one is refused at the save and not before it.
    */
   limits: AutomationLimits | null
+  /** The name of a place in the list of the app (`usePlaceName`). */
+  placeName: PlaceName
 } & Omit<SentenceOptions, "bodyOf">): SentenceField {
   const minute = useClockValue((now) => Math.floor(now / MINUTE))
   const [draft] = React.useState(() => makeSentenceDraft())
@@ -121,6 +125,7 @@ export function useSentenceDraft({
         : previewOf(shown, defaults, {
             now: new Date(minute * MINUTE),
             limits,
+            placeName,
           }),
     setText: draft.setText,
     submit: draft.submit,

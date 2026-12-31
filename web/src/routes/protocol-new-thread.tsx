@@ -84,7 +84,7 @@ import { type ChooseFolder } from "@/api/new-thread-ports"
 import { HOME, isOther, otherMachines } from "@/api/other-machines"
 import { keepsCommands, outboxAt } from "@/api/outbox"
 import { MachineProvider, useMachineKey } from "@/app/machine"
-import { useThreadListSnapshot } from "@/app/thread-list"
+import { usePlaceName, useThreadListSnapshot } from "@/app/thread-list"
 import { Leaf } from "@/components/brand"
 import {
   ComposerShell,
@@ -1033,6 +1033,7 @@ function NewThreadPage({
   // the pick of the owner. A refetch that reorders the list does not move
   // it. A folder that the dialog gave shows before a thread has it.
   // A folder path of one machine means nothing at another one.
+  const placeName = usePlaceName(listed)
   const [picked, setPicked] = React.useState<RepositoryItem | null>(
     () =>
       (draft === null
@@ -1850,7 +1851,11 @@ function NewThreadPage({
   // trust dialog: a new folder and its trust start on the Mac.
   const first = listed[0]
   // The label of each chip under "Repository", also the one of the add.
-  const chipLabels = [NO_FOLDER, ...listed].map((one) => one.label)
+  // Two folders with one name show their parent folder, as in the list.
+  const named = [NO_FOLDER, ...listed].map((one) =>
+    one.none === true ? one : { ...one, label: placeName(one) ?? one.label },
+  )
+  const chipLabels = named.map((one) => one.label)
   if (addsAtDoor === true) chipLabels.push(CHOOSE_LABEL)
   const chipText = chipLabels.join("\n")
   // A runner that is down says nothing of the list, so the last shape stays.
@@ -2054,7 +2059,6 @@ function NewThreadPage({
   if (phone) {
     // The machine can still name folders that no thread ran in.
     const settled = facts.problem === null && !missing
-    const choices = [NO_FOLDER, ...listed]
     const phoneBranch = branchChip({ className: PHONE_BRANCH })
     return (
       <div data-screen="new-thread" className="flex h-full min-h-0 flex-col">
@@ -2123,14 +2127,14 @@ function NewThreadPage({
                   // The chip of the add wraps with the others, and is no radio.
                   className="contents"
                   onValueChange={(folder) => {
-                    const choice = choices.find((one) => one.folder === folder)
+                    const choice = named.find((one) => one.folder === folder)
                     if (choice === undefined) return
                     setWentBack(false)
                     setPicked(choice)
                     setPickedMode(null)
                   }}
                 >
-                  {choices.map((choice) => (
+                  {named.map((choice) => (
                     <Radio.Root
                       key={choice.folder}
                       value={choice.folder}

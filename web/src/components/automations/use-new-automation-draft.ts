@@ -11,6 +11,7 @@ import {
   useSentenceDraft,
   type SentenceField,
 } from "@/api/use-sentence-draft"
+import { usePlaceName } from "@/app/thread-list"
 import { toast } from "@/components/ui/toast"
 
 import type { Automation, AutomationMaker } from "@jrnxf/tiller/chat/protocol"
@@ -73,7 +74,9 @@ export function useNewAutomationDraft({
     }
   }, [])
 
+  const placeName = usePlaceName()
   const field = useSentenceDraft({
+    placeName,
     defaults: {
       runner: "",
       runnerName: "",
