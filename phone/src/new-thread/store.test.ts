@@ -74,3 +74,39 @@ test("One press of Send makes one thread, also after a double press, a lost answ
   await second.store.send(machine, "Studio", draft)
   expect(sent[2]?.thread).not.toBe(sent[0]?.thread)
 })
+
+test("A thread that may have started keeps its id through a lost pairing, and it takes no other message when it comes.", async () => {
+  const sent: ThreadCreate[] = []
+  let answer = (): Response => {
+    throw new TypeError("Network request failed")
+  }
+  const machine: OpenMachine = {
+    key: "runner:studio",
+    runner: "studio",
+    url: "https://studio.example.com",
+    fetch: async (_input, init) => {
+      sent.push(JSON.parse(String(init?.body)) as ThreadCreate)
+      return answer()
+    },
+  }
+  const storage = memoryStorage()
+  const drafts = draftStore(storage)
+  const store = createNewThread({ storage, drafts })
+  drafts.write(WORDS, { text: draft.text })
+
+  await store.send(machine, "Studio", draft)
+  answer = () =>
+    Response.json(
+      { code: "signin_required", message: "Pair again." },
+      { status: 401 },
+    )
+  await store.send(machine, "Studio", draft)
+  await store.send(machine, "Studio", draft)
+  expect(sent.map(({ id }) => id)).toEqual(sent.map(() => sent[0]?.id ?? ""))
+
+  // The owner writes the next message, and then the first thread is there.
+  drafts.write(WORDS, { text: "Fix the start light" })
+  expect(store.landed(machine.key, () => true)).toBeNull()
+  expect(drafts.read(WORDS).text).toBe("Fix the start light")
+  expect(store.state().kept).toBeNull()
+})

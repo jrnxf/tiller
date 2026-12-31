@@ -157,12 +157,15 @@ export function useCompose({
     )
 
   // The log is read again when the thread opens, so it holds each message that
-  // the machine took before. A long thread holds it above its first page.
+  // the machine took before. A long thread holds it above its first page. Until
+  // the log is here, the first message of a new thread is all that shows.
+  const [taken] = useState(() =>
+    outgoing.of(key).filter(({ state: at }) => at === "accepted"),
+  )
   useEffect(() => {
-    outgoing.change(key, (all) =>
-      all.filter(({ state: at }) => at !== "accepted"),
-    )
-  }, [key])
+    if (!log.live) return
+    outgoing.change(key, (all) => all.filter((one) => !taken.includes(one)))
+  }, [key, log.live, taken])
 
   const controls = composerControls(state)
   const isEmpty = text.trim() === ""

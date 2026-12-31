@@ -93,8 +93,10 @@ export function PlaceCard({ onProject }: { onProject: () => void }) {
 }
 
 function BranchRow({ view }: { view: NewThreadView }) {
-  const { branch, pick, isBusy, machine } = view
-  if (branch === undefined) {
+  const { pick, isBusy, isBranchFailed, machine } = view
+  // The two places stay when git gives no branch: a checkout needs none.
+  const branch = isBranchFailed ? null : view.branch
+  if (branch === undefined || (isBranchFailed && machine?.isOff === true)) {
     // A machine that is off does not say it. Then a bone would never end.
     return (
       <View style={cardRow}>
@@ -109,8 +111,8 @@ function BranchRow({ view }: { view: NewThreadView }) {
     )
   }
   const label = branchChipLabel(branch, pick)
-  const canPick = branch !== null
-  const hasWorktree = canPick && branch.noWorktree === undefined
+  const canPick = branch !== null || isBranchFailed
+  const hasWorktree = canPick && branch?.noWorktree === undefined
   const from = pick.worktree ? (pick.from?.ref ?? null) : null
   const groups: PickGroup[] = [
     {
@@ -133,7 +135,7 @@ function BranchRow({ view }: { view: NewThreadView }) {
         view.pickBranch(value === "worktree" ? NEW_WORKTREE : CHECKOUT),
     },
   ]
-  if (canPick && hasWorktree && branch.branches.length > 0) {
+  if (branch !== null && hasWorktree && branch.branches.length > 0) {
     const base = `refs/heads/${branch.base ?? ""}`
     groups.push({
       title: "Start from",
