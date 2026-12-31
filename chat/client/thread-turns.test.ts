@@ -1980,6 +1980,30 @@ describe("the task turns", () => {
     expect(turns.map((turn) => turn.marker)).toEqual([false, true])
   })
 
+  // Bug: the card of a sub-agent that still worked stood under the words
+  // "A background task ended."
+  test("a turn that a sub-agent opens for its approval says of no task that it ended", () => {
+    const log = play([
+      { turn: "a", at: 0, body: message("Check the tests") },
+      { turn: "a", at: 0, body: runStart() },
+      { turn: "a", at: 2 * s, body: result("success") },
+      { turn: "b", at: 6 * s, body: { ...runStart(true), origin: "task" } },
+      {
+        turn: "b",
+        at: 6 * s,
+        body: {
+          type: "approval",
+          id: "ap-1",
+          step: null,
+          toolName: "Bash",
+          state: "pending",
+        },
+      },
+    ])
+    const turns = threadTurns({ log, now: 7 * s, clock })
+    expect(turns.map((turn) => turn.marker)).toEqual([false, false])
+  })
+
   // Bug: the row said "A background task ended." for each task, and the
   // owner could not see which task it was, how it ended or what it wrote.
   test("each task that ended has a row that names it and opens its output", () => {

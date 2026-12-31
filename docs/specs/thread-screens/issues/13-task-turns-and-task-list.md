@@ -55,4 +55,4 @@ The line "A background task ended." did not say which task, and nothing opened. 
 - The icons are bare: a terminal for a finished task, a red X for a failed one, a small open square for a stopped one.
 - On hover, the text goes to the foreground color and no background shows. The time shows only on hover or focus. The chevron always shows.
 - Under a message, copy, reply and the time show on hover or focus, and always on touch, as in T3 Code. A message of the owner has no reply.
-- A turn of the agent with no row of its task, such as one in an older log, keeps the marker "A background task ended."
+- A turn of the agent with no row of its task, such as one in an older log, keeps the marker "A background task ended." A turn that a sub-agent of Codex opened for its approval has no marker: the sub-agent still works.

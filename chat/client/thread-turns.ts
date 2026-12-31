@@ -301,7 +301,7 @@ export type ThreadTurn = {
   /**
    * The turn shows "A background task ended." in place of a bubble: a task
    * started it, and its log is from before `task.ended`, whose row names
-   * the task.
+   * the task. A turn that a sub-agent opened for its approval has none.
    */
   marker: boolean
   /**
@@ -1580,14 +1580,22 @@ export function threadTurns(
   const shared =
     cache === undefined ? "" : sharedKey(log.entries[0], updates, questions)
   // A log from before `task.ended` names no task. A tail can hold the turn
-  // and not the row of its task, so its first turn shows no marker.
-  const markerOf = (entries: readonly ThreadEntry[], index: number) =>
-    !(tail && index === 0) &&
-    entries.some((e) => isTaskStart(e.event)) &&
-    !entries.some((e) => isUserMessage(e.event)) &&
-    !(grouped[index - 1]?.[1] ?? []).some(
-      (e) => (e.event.type as string) === "task.ended",
+  // and not the row of its task, so its first turn shows no marker. A turn
+  // that opens with an approval came from a sub-agent that still works, so no
+  // task ended there. Until the entry after the start is known, nothing shows.
+  const markerOf = (entries: readonly ThreadEntry[], index: number) => {
+    const start = entries.findIndex((e) => isTaskStart(e.event))
+    const first = start < 0 ? undefined : entries[start + 1]
+    return (
+      first !== undefined &&
+      first.event.type !== "approval" &&
+      !(tail && index === 0) &&
+      !entries.some((e) => isUserMessage(e.event)) &&
+      !(grouped[index - 1]?.[1] ?? []).some(
+        (e) => (e.event.type as string) === "task.ended",
+      )
     )
+  }
   const keyOf = (
     id: string,
     entries: readonly ThreadEntry[],
