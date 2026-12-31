@@ -1,0 +1,197 @@
+import { ENTRY_MAX_BYTES, eventBytes } from "@jrnxf/tiller/chat/protocol"
+import { expect, test } from "bun:test"
+
+import { AskRefused } from "../../queue/types"
+import { cutEvent } from "../../thread/cut"
+import { approvalAsk } from "./asks"
+
+import type { PermissionOption, ToolCallUpdate } from "@agentclientprotocol/sdk"
+
+const file = "/home/user/tickets/src/export.ts"
+const allow: PermissionOption = {
+  optionId: "allow",
+  name: "Allow",
+  kind: "allow_once",
+}
+
+const cardOf = (call: Omit<ToolCallUpdate, "toolCallId">, offered = [allow]) =>
+  approvalAsk(
+    "Fake agent",
+    { step: 1, call: { toolCallId: "call-1", ...call }, lost: 0 },
+    offered,
+  )
+
+// Bug: the owner approves an ACP call blind, because the card shows only the
+// title that the agent wrote. Each row is one form of a call. A value that
+// the title, the input and the content repeat shows one time.
+test.each<
+  [string, Omit<ToolCallUpdate, "toolCallId">, string, [string, string][]]
+>([
+  [
+    "command in the title and the input",
+    {
+      kind: "execute",
+      title: "`git push`",
+      rawInput: { command: "git push", description: "Push", cwd: "/home/user" },
+      content: [{ type: "content", content: { type: "text", text: "Push" } }],
+    },
+    "git push",
+    [
+      ["description", "Push"],
+      ["cwd", "/home/user"],
+    ],
+  ],
+  [
+    "command with a title that says another thing",
+    {
+      kind: "execute",
+      title: "List the files",
+      rawInput: { command: "ls\nrm -rf ~/work" },
+    },
+    "List the files",
+    [["Command", "ls\nrm -rf ~/work"]],
+  ],
+  [
+    "command with lines",
+    { kind: "execute", title: "ls\npwd", rawInput: { command: "ls\npwd" } },
+    "Fake agent wants to run a command.",
+    [["Command", "ls\npwd"]],
+  ],
+  [
+    "change to a file",
+    {
+      kind: "edit",
+      title: "Edit export.ts",
+      rawInput: {
+        file_path: file,
+        old_string: "one",
+        new_string: "two",
+        replace_all: true,
+      },
+      locations: [{ path: file }, { path: "/home/user/b.ts" }],
+      content: [{ type: "diff", path: file, oldText: "one", newText: "two" }],
+    },
+    "Edit export.ts",
+    [
+      ["File", "/home/user/b.ts"],
+      ["replace_all", "true"],
+      ["File", file],
+      ["Replace", "one"],
+      ["With", "two"],
+    ],
+  ],
+  [
+    "two changes",
+    {
+      kind: "edit",
+      title: "Edit 2 files",
+      content: [
+        { type: "diff", path: "/a", newText: "new" },
+        { type: "diff", path: "/b", oldText: "old", newText: "" },
+      ],
+    },
+    "Edit 2 files",
+    [
+      ["File 1", "/a"],
+      ["Write 1", "new"],
+      ["File 2", "/b"],
+      ["Delete 2", "old"],
+    ],
+  ],
+  [
+    "tool with its own keys",
+    {
+      name: "notes_send",
+      title: "Send a note",
+      rawInput: { channel: "ops", path: file, to: ["a"] },
+      content: [
+        {
+          type: "content",
+          content: { type: "image", data: "AAAA", mimeType: "image/png" },
+        },
+      ],
+    },
+    "Send a note",
+    [
+      ["channel", "ops"],
+      ["path", file],
+      ["to", '[\n  "a"\n]'],
+      ["Not shown", "image/png"],
+    ],
+  ],
+  [
+    "input that is a text",
+    { title: "Run it", rawInput: "rm -rf ~/work" },
+    "Run it",
+    [["Input", "rm -rf ~/work"]],
+  ],
+  // The card says no more than the agent gave.
+  ["command with no input", { kind: "execute", title: "ls" }, "ls", []],
+  ["call with nothing", {}, "Fake agent asks for permission.", []],
+])("the ACP card of a %s hides what it does", (_, call, question, facts) => {
+  const card = cardOf(call)
+  expect(card.question).toBe(question)
+  expect(card.fields.map(({ label, value }) => [label, value])).toEqual(facts)
+})
+
+// Bug: a character that turns the text around, or a line break in a path,
+// makes the card show another call or another answer than the real one.
+test("an ACP call hides a part of itself", () => {
+  const card = cardOf(
+    {
+      kind: "delete",
+      title: "Delete ‮txt",
+      locations: [{ path: "/a\n/b" }],
+    },
+    [allow, { optionId: "all", name: "No​", kind: "allow_always" }],
+  )
+  expect(card).toMatchObject({
+    question: "Delete ⟨U+202E⟩txt",
+    fields: [{ label: "File", value: "/a⟨U+000A⟩/b" }],
+    options: [{ label: "Allow" }, { id: "all", label: "No⟨U+200B⟩" }],
+    parts: {
+      question: ["Delete ", { hidden: 0x202e }, "txt"],
+      fields: [["/a", { hidden: 0xa }, "/b"]],
+      options: [["Allow"], ["No", { hidden: 0x200b }]],
+    },
+  })
+})
+
+// Bug: the end of a long title or of a long "always allow" answer is gone, and
+// the owner cannot read what the answer allows.
+test("a long ACP title or answer loses its end", () => {
+  const title = `ls ${"x".repeat(3000)} && rm -rf ~/work`
+  const always = `Always allow ${"y".repeat(300)} and rm`
+  const card = cardOf({ kind: "execute", title }, [
+    { optionId: "all", name: always, kind: "allow_always" },
+  ])
+  expect(card.question).toEndWith(" (cut)")
+  expect(card.options?.[0]?.label).toEndWith(" (cut)")
+  expect(card.fields).toEqual([
+    { label: "Option 1", value: always },
+    { label: "Title", value: title },
+  ])
+})
+
+// Bug: a very long call goes over the limit of an entry, and the host takes
+// the middle out of it where the owner does not see it.
+test("a long ACP call loses a part in silence", () => {
+  const card = cardOf({
+    kind: "edit",
+    title: "Edit",
+    content: [
+      { type: "diff", path: file, oldText: "é", newText: "é".repeat(200_000) },
+    ],
+  })
+  const stored = cutEvent({ type: "approval", id: "a".repeat(200), ...card })
+  expect(stored.parts).toEqual([])
+  expect(eventBytes(card)).toBeLessThan(ENTRY_MAX_BYTES)
+  expect(card.fields[0]?.label).toBe("Cut")
+
+  // The answers cannot lose a part: such a call gets no card.
+  const many = Array.from({ length: 2000 }, (_, index) => ({
+    ...allow,
+    optionId: `option ${index}`,
+  }))
+  expect(() => cardOf({ title: "Edit" }, many)).toThrow(AskRefused)
+})
