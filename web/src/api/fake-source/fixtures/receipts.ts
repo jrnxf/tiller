@@ -206,7 +206,7 @@ const reminder: FakeFixture = {
       at: 9,
       ask: "remind me to check the deploy every weekday at 9",
       tool: "mcp__automations__remind",
-      answer: "Done. At 9:00 AM each weekday you get a push and a line here.",
+      answer: "Done. At 9:00 AM each weekday you get an alert and a line here.",
       automation: REMINDER,
       event: { act: "made", after: fields("0 9 * * 1-5", deploy) },
     }),

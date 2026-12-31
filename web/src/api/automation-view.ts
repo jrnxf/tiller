@@ -271,7 +271,7 @@ export type HistoryRow = {
   passed: boolean
   /** "4 times", for a row that holds more than one due time. */
   times: string | null
-  /** What happened, in one line. Null for a push of a reminder. */
+  /** What happened, in one line. Null for an alert of a reminder. */
   detail: string | null
   /** What the owner can do about a failure. */
   todo: string | null
@@ -414,7 +414,7 @@ export function historyRow(
           "No run started.",
       }
     default:
-      // A push of a reminder is no run, and it takes no time.
+      // An alert of a reminder is no run, and it takes no time.
       return names.kind === "reminder" && outcome === "ran"
         ? { ...base, state: "Sent", tone: "plain", detail: run.detail }
         : {

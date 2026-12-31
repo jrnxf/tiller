@@ -60,7 +60,20 @@ Each frame after an edit was checked for the place of the line and for plain row
 - 95 to 155 rows, above the line and in the view. 60 to 240 rows. 90 to 10,000 rows. Six edits of 4 lines in a file of 90 rows.
 - In 10,000 lines: 450 lines above and 450 below, far from the line and 40 lines from it. 500 lines above it go away.
 
-No frame showed a plain row. The line moved 0.5px at most, but for two older faults that the version before this change also has (points 18 and 19 of [issue 10](./10-detail-pass.md)).
+No frame showed a plain row. The line moved 0.5px at most, but for two older faults that the version before this change also has. [Issue 10](./10-detail-pass.md) has them: point 18 is fixed there, and the cause of point 19 is known.
+
+The fixes of issue 10 keep the speed. The longest stop at 4x, 21 runs of each case, the median then the worst:
+
+| Case | This change | With the fixes of issue 10 |
+|---|---|---|
+| Edit at the top | 321 / 401ms | 328 / 692ms |
+| Edit in the view | 215 / 282ms | 215 / 274ms |
+| Edit at the end | 109 / 152ms | 114 / 145ms |
+| Scroll, 100px a frame | 63 / 146ms | 54 / 136ms |
+
+The 692ms is one run of the 21, and the next worst is 423ms. Its cause was not found.
+
+The last version of these fixes had 7 runs of each case: 343 / 378ms at the top (320 / 348ms for this change in the same series), 232 / 307ms in the view (206 / 229ms) and 112 / 170ms at the end (113 / 161ms). So an edit in the view can cost about 25ms more at 4x.
 
 In the speed runs, with 4 new lines, the line moved 1px at most. In one of 19 edits at the end, one frame had no row at the place of the line. It did not happen in 19 runs before this change, and its cause was not found.
 
@@ -83,15 +96,16 @@ The agent works while the owner reads. A page that stops for half a second at ea
 ## Acceptance check
 
 - Five runs or more of each case on a production build, before and after, are in this file.
-- The line under the eye moves 1px at most in each case above, but for the two older faults.
+- The line under the eye moves 1px at most in each case above, but for point 19 of issue 10.
 - `bun preflight` and `bun run test:desktop` pass.
 
 ## Tests
 
-Two, in `diff-window.test.ts`. No test measures time.
+Three, in `diff-window.test.ts`. No test measures time.
 
 - A chunk keeps its rows only when its text and its line numbers are the same.
 - Each line in the view draws at once when the diff grows: from a diff that was drawn whole, and from chunks with a change between their lines.
+- The rows that take the place of rewritten lines in the view draw at once.
 
 ## Files
 

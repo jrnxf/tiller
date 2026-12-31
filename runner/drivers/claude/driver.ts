@@ -649,6 +649,16 @@ function resultText(content: unknown): string {
 /** The plan mode of Claude Code. */
 const PLAN_MODE = "plan" satisfies PermissionMode
 
+/**
+ * A command that changes something asks the owner in plan mode, as in the
+ * mode `default`. By itself, Claude Code lets the classifier of its auto mode
+ * answer there: a `git push` ran with no card. The value holds for the whole
+ * process, so also after a change to plan, and for the subagents. It wins
+ * over `true` in the settings of the owner and of the folder (all measured on
+ * claude 2.1.353).
+ */
+const ASK_IN_PLAN = { useAutoModeDuringPlan: false }
+
 /** The narrower of two modes. A mode with no rank counts as the narrowest. */
 function narrowest(known: string | null, mode: string): string {
   if (known === null) return mode
@@ -2066,8 +2076,9 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
             // Claude Code refuses to start (`failIfUnavailable`).
             permissions: { deny, blockWritesOutsideWorkingDirectories: true },
             sandbox: FOLDERLESS_SANDBOX,
+            ...ASK_IN_PLAN,
           }
-        : { permissions: { deny } },
+        : { permissions: { deny }, ...ASK_IN_PLAN },
       // The settings of the owner, as Claude Code in the same folder loads
       // them. The default of the SDK, said out loud (runner spec 5.3). A
       // thread with no folder loads the user settings only (spec 5.11).
