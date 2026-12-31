@@ -2329,6 +2329,22 @@ describe("the subagents of a turn", () => {
       const turn = at([...one, ended, works(6 * s, [], "error")], 9 * s)
       expect(turn?.subagents[0]?.line.argument).toBe(argument)
     }
+    // A call that could not start one: its own output says why.
+    const refused = launched(1, s, s).map((line) => ({
+      ...line,
+      body: {
+        ...line.body,
+        ...(line.body.type === "tool.result" && {
+          output: "Agent type 'x' not found.",
+          isError: true,
+        }),
+      },
+    }))
+    const turn = at([...one.slice(0, -2), ...refused, works(s, [], "error")], s)
+    expect(turn?.subagents[0]?.line).toMatchObject({
+      kind: "failed",
+      argument: "· Agent type 'x' not found.",
+    })
   })
 
   // Bug: the reason went by the title, so the first of two subagents with

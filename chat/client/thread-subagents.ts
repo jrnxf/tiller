@@ -212,6 +212,11 @@ function startedTask(root: StreamStep, task: string): boolean {
   return task !== "" && (root.output ?? "").includes(task)
 }
 
+/** Whether the call itself failed, so it may have started no subagent. */
+function didFail(root: StreamStep): boolean {
+  return root.isError || root.status === "error"
+}
+
 /** When each subagent worked, and how it ended, from the log of the turn. */
 function workOf(
   roots: readonly StreamStep[],
@@ -279,13 +284,11 @@ function workOf(
       if (one === undefined) continue
       one.called = false
       if (!one.listed) {
-        const failed = one.root.isError || one.root.status === "error"
-        one.end = failed
+        one.end = didFail(one.root)
           ? "failed"
           : one.root.status === "stopped"
             ? "ended"
             : "done"
-        if (failed) one.reason = reasonOf(one.root.output)
       }
       note(one, time)
     } else if ((event.type as string) === "task.ended") {
@@ -318,6 +321,10 @@ function workOf(
   for (const one of found) {
     for (const [task, reason] of reasons) {
       if (startedTask(one.root, task)) one.reason = reason
+    }
+    // A call that could not start one has no task, also in the background.
+    if (one.reason === "" && didFail(one.root)) {
+      one.reason = reasonOf(one.root.output)
     }
   }
   return found
