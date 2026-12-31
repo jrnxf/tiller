@@ -83,11 +83,11 @@ const CHOOSE: MenuItem = { folder: "", label: "Choose a folder…", choose: true
 const CHOOSE_GROUP: MenuGroup = { value: "choose", items: [CHOOSE] }
 
 /**
- * The search matches the label and the folder. "No project" and "Choose a
- * folder" stay.
+ * The search matches the label and the folder of each row. "No project" and
+ * "Choose a folder" are no exception: Enter takes the first row, so a row
+ * that the owner did not type for must not stay above the match.
  */
-function matches(item: MenuItem, query: string): boolean {
-  if (item.choose === true || item.none === true) return true
+export function matches(item: MenuItem, query: string): boolean {
   const text = query.trim().toLowerCase()
   return (
     text === "" ||
@@ -190,7 +190,17 @@ export function RepositoryChip({
       items={groups}
       value={value}
       open={open}
-      onOpenChange={(next) => onOpenChange(next)}
+      onOpenChange={(next, details) => {
+        // Base UI closes the list on Enter with no match. Here Enter does
+        // nothing, so the owner can correct the search.
+        const { event, reason } = details
+        const missed =
+          reason === "none" &&
+          event instanceof KeyboardEvent &&
+          event.key === "Enter"
+        if (!next && missed) details.cancel()
+        else onOpenChange(next)
+      }}
       onValueChange={(item) => {
         if (item === null) return
         focus.picked()
