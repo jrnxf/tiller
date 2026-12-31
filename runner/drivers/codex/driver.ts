@@ -95,7 +95,7 @@ const defaultStartupMs = 60_000
 /** The longest time for the leftovers of a turn when Codex must end too. */
 const leftoverMs = 1_000
 const ENDED_EARLIER_LINE =
-  "Codex did not stop the turn, so the runner ended Codex. What an earlier turn left running in the background ended too."
+  "What an earlier turn left running in the background ended too."
 /** The time between two looks at the sub-agents that a stop interrupted. */
 const lookMs = 20
 
@@ -218,6 +218,8 @@ type Proc = {
   /** The last turn that used it. */
   owner: string
   gone: boolean
+  /** The thread says that the work of an earlier turn ended with it. */
+  toldEnd: boolean
   /** The processes of its commands that did not end with it (`kill`). */
   stuck: Promise<number[]>
   /** Resolves when the driver handled the exit. */
@@ -933,16 +935,21 @@ export function makeCodexDriver(
     await p.rpc.close()
   }
 
-  // Ends Codex because it did not stop the turn. All that it runs ends with
-  // it, so the owner reads that the work of an earlier turn ended too.
-  async function endCodex(p: Proc, turn: Turn | null) {
+  // All that Codex runs ends with it. So the owner reads once that the work of
+  // an earlier turn ended too, and `why` Codex ended.
+  function tellEnd(p: Proc, turn: Turn | null, why: string) {
     const own = turn?.codexTurn ?? null
     // A turn that Codex did not start yet has no work of its own.
     const mine = own === null ? undefined : p.work.of(own)
-    if (turn !== null && p.work.runs(mine)) {
-      notice(turn, "stop", ENDED_EARLIER_LINE)
-    }
-    await endLeft(p, own)
+    if (turn === null || p.toldEnd || !p.work.runs(mine)) return
+    p.toldEnd = true
+    notice(turn, "stop", `${why} ${ENDED_EARLIER_LINE}`)
+  }
+
+  // Ends Codex because it did not stop the turn.
+  async function endCodex(p: Proc, turn: Turn | null) {
+    tellEnd(p, turn, "Codex did not stop the turn, so the runner ended Codex.")
+    await endLeft(p, turn?.codexTurn ?? null)
     await kill(p)
   }
 
@@ -1466,6 +1473,7 @@ export function makeCodexDriver(
 
   async function exited(p: Proc) {
     p.gone = true
+    tellEnd(p, turnOn(p), "Codex exited.")
     if (proc === p) {
       proc = null
       cancelIdle()
@@ -1546,6 +1554,7 @@ export function makeCodexDriver(
       applied: { ...turn.options },
       owner: turn.id,
       gone: false,
+      toldEnd: false,
       stuck: Promise.resolve([]),
       handled: Promise.resolve(),
       temp,

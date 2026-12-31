@@ -602,6 +602,51 @@ test("a command outlives a Codex that dies during the stop", async () => {
   expect(running).toEqual([false, false])
 })
 
+// Bug: a command that an earlier turn left in the background ends as Codex
+// dies in a later turn, and the thread does not say so.
+test.each([
+  ["with no stop", false],
+  ["after a stop", true],
+])("the work of an earlier turn ends unseen: %s", async (_, stop) => {
+  const record = recordingSink()
+  let started: () => void = () => {}
+  const inTurn = new Promise<void>((resolve) => (started = resolve))
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        item("started", "t1", command("c0", "inProgress")),
+        turnCompleted("t1"),
+      ]),
+      { ...startTurn("t2", heldCommand("t2")), exit: !stop },
+      { method: "turn/interrupt", exit: true },
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (turn === "turn-2" && event.type === "tool.input") started()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Start the server."))
+  await record.ended("turn-1")
+  await driver.start("turn-2", draft("d2", "Run the check."))
+  if (stop) {
+    await inTurn
+    await driver.stop("turn-2")
+  }
+  await record.ended("turn-2")
+  expect(
+    record
+      .eventsOf("turn-2")
+      .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
+  ).toEqual([
+    "Codex exited. What an earlier turn left running in the background ended too.",
+  ])
+})
+
 // Bug: the runner declines a command of a sub-agent, and nothing in the thread
 // says so. A sub-agent can also ask after its turn ended: then the next turn
 // says it. A long command must not show the half of a secret at its cut.
