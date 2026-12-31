@@ -23,6 +23,7 @@
 // on|off|status` turns the door for the devices on or off (`access/cli.ts`).
 // `runner device list|remove` lists the paired devices, and removes one.
 // `runner home` and `runner machine` name the other machines of the owner.
+// `runner apple-key` gives it the push key of Apple for the phone app.
 import {
   approvalEventSchema,
   questionEventSchema,
@@ -810,9 +811,10 @@ if (process.argv[2] === "mcp-bridge") {
   process.argv[2] === "phone" ||
   process.argv[2] === "device" ||
   process.argv[2] === "home" ||
-  process.argv[2] === "machine"
+  process.argv[2] === "machine" ||
+  process.argv[2] === "apple-key"
 ) {
-  const { runDevice, runHome, runMachine, runPair, runPhone } =
+  const { runAppleKey, runDevice, runHome, runMachine, runPair, runPhone } =
     await import("./access/cli")
   const command = {
     pair: runPair,
@@ -820,6 +822,7 @@ if (process.argv[2] === "mcp-bridge") {
     device: runDevice,
     home: runHome,
     machine: runMachine,
+    "apple-key": runAppleKey,
   }[process.argv[2]]
   process.exit(
     await command(process.argv.slice(3), {
