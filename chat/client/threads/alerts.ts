@@ -106,9 +106,12 @@ export function makeAlertWatch(): (
           line: needsYouLine(snapshot, thread),
         })
       } else if (
-        // A run of an automation with nothing to report tells nobody.
+        // A run of an automation with nothing to report tells nobody, nor
+        // does a turn that opened only for the card of a sub-agent.
         (before?.state === "running" &&
-          ((now.state === "idle" && summary.lastResult?.quiet !== true) ||
+          ((now.state === "idle" &&
+            summary.lastResult?.quiet !== true &&
+            summary.lastResult?.silent !== true) ||
             now.state === "failed")) ||
         // The thread waited for you, so it was in the set already: no new
         // "needs you". The failure is the news. It needs no new `seq`.

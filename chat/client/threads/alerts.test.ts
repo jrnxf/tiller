@@ -5,7 +5,7 @@ import { NO_MARKS } from "./marks"
 
 import type { ThreadListSnapshot } from "./store"
 
-const snapshot = (state: string, quiet?: boolean) =>
+const snapshot = (state: string, end?: "quiet" | "silent") =>
   ({
     threads: [
       {
@@ -20,7 +20,7 @@ const snapshot = (state: string, quiet?: boolean) =>
             status: "success",
             subtype: "",
             at: 0,
-            quiet,
+            ...(end === undefined ? {} : { [end]: true }),
           },
         },
       },
@@ -32,14 +32,17 @@ const snapshot = (state: string, quiet?: boolean) =>
     now: 0,
   }) as unknown as ThreadListSnapshot
 
-test("a quiet run alerts the Mac with Done", () => {
-  for (const [quiet, alerts] of [
-    [true, 0],
+// Bug: a quiet run, and each card of a sub-agent of Codex, alerts the Mac with
+// "Done".
+test("an end that is no news alerts the Mac with Done", () => {
+  for (const [end, alerts] of [
+    ["quiet", 0],
+    ["silent", 0],
     [undefined, 1],
   ] as const) {
     const watch = makeAlertWatch()
     watch(snapshot("running"))
     watch(snapshot("running"))
-    expect(watch(snapshot("idle", quiet))).toHaveLength(alerts)
+    expect(watch(snapshot("idle", end))).toHaveLength(alerts)
   }
 })

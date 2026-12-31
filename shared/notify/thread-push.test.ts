@@ -497,6 +497,11 @@ test("the push texts of a runner thread", () => {
     ],
     // Bug: a watch that runs each hour and finds nothing buzzes the phone.
     ["a quiet run", ended({ lastResult: { ...good, quiet: true } }), null],
+    [
+      "the card of a sub-agent",
+      ended({ lastResult: { ...good, silent: true } }),
+      null,
+    ],
     // Bug: one task with five children buzzes the phone six times.
     ["a child thread", ended({ parent: crypto.randomUUID() }), null],
     // Bug: the subagent ends, the agent wakes a moment later, and the phone

@@ -309,6 +309,11 @@ export const lastResultSchema = z.looseObject({
    * (automations spec 5.7): no push and no alert tells of it.
    */
   quiet: z.boolean().optional(),
+  /**
+   * The turn opened only for the card of a sub-agent, which still works (more
+   * drivers spec 5.5): no push and no alert tells of its end.
+   */
+  silent: z.boolean().optional(),
 })
 export type LastResult = z.infer<typeof lastResultSchema>
 

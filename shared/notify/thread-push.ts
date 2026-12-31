@@ -158,6 +158,8 @@ export function threadEndOf(
     last.cancelled !== true &&
     // A run of an automation with nothing to report (automations spec 5.7).
     last.quiet !== true &&
+    // A turn that opened only for the card of a sub-agent, which still works.
+    last.silent !== true &&
     now - last.at <= PUSH_MAX_AGE_MS &&
     summary.state === "idle" &&
     summary.turn === undefined &&

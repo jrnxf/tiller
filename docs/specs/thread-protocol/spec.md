@@ -613,7 +613,7 @@ The owner picked a mark that the runner and the hub keep in step over the line (
 - A mark is not an entry (rule 1). It is not history, and a write needs no turn and no Mac that is awake.
 - An app writes the mark when the owner sees the end of a thread. Then the view is open, the window has focus and the last entry is in view. The Mac app also asks the shell whether the owner is at the Mac, and with nobody there it waits until they are back (desktop shell spec 5.1). It takes an answer of the last 2s, so a lock can count 2s late. A browser cannot ask. It writes at most once each 2s for each thread.
 - The runner can append a `user.message` of the owner (no `from`, or a `from` of a device). Then it raises the mark to the `seq` of that message. The owner wrote it, so it is not new.
-- The end of a quiet run raises the mark to the end of the log, when the mark covers all that came before the run (automations spec 5.7).
+- The end of a quiet run raises the mark to the end of the log, when the mark covers all that came before the run (automations spec 5.7). The end of a turn that opened only for the card of a sub-agent does the same (more drivers spec 5.5).
 - An app keeps the local mark of today as a fallback, and takes the larger of the local mark and `seenSeq`.
 - A mark that goes back ("Mark as unread") is out of scope (section 10). Codex and T3 Code allow it on one server. Two stores that only grow cannot.
 
@@ -626,7 +626,7 @@ The owner picked six flat fields that the source works out (section 6, the picks
 | `seenSeq` | A whole number from 0 | The seen mark (section 5.16). State of the reader, not a fact of the log (see below) |
 | `stateSince` | ms | When the state took its name now, on the clock of the runner |
 | `latestEvent` | `{ kind, ... }`, or null | The latest event of the thread, as a kind and its values. Each app words the line (see below) |
-| `lastResult` | `{ turn, status, subtype, at, cutAt?, cancelled?, cause?, quiet? }`, or null | The last `result`. `cutAt` is the time that the work of its turn ended, when a restart of the runner cut it: its `at` is then the time of the next start (thread screens spec 5.9). `quiet` is true when its turn ended a quiet run (automations spec 5.7). `cancelled` is true when its turn has a `run.cancel`, and `cause` is the cause of that cancel (section 5.19) |
+| `lastResult` | `{ turn, status, subtype, at, cutAt?, cancelled?, cause?, quiet?, silent? }`, or null | The last `result`. `cutAt` is the time that the work of its turn ended, when a restart of the runner cut it: its `at` is then the time of the next start (thread screens spec 5.9). `quiet` is true when its turn ended a quiet run (automations spec 5.7). `silent` is true when its turn opened only for the card of a sub-agent and ended well (more drivers spec 5.5). `cancelled` is true when its turn has a `run.cancel`, and `cause` is the cause of that cancel (section 5.19) |
 | `lastCardAnswer` | `{ answer, toolName }`, or null | The last answer of the owner to an approval in the turn of the last `result`. It holds `approve` or `deny`, and the tool of the card |
 | `limit` | `{ window, resetsAt }`, or null | The last `rate_limit.sample` with the status `rejected` in the turn of the last `result` |
 | `reason` | A string, optional | Why a `failed` thread cannot run: its provider is gone. No turn failed. A thread that failed in a turn or by a host stop leaves it out |

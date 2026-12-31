@@ -288,6 +288,7 @@ A sub-agent of Codex gets the same card for a command and for a file change, and
 
 - It has no session answer. Codex keeps such a grant only for the thread of that one sub-agent: the main agent and each other sub-agent ask again (measured on Codex CLI 0.172.0).
 - A sub-agent can outlive its turn. The turn stays open while its card waits. When no turn runs, the driver opens one for the card, as for a turn that the agent starts by itself (runner spec section 5.13), and that turn ends with the answer. Its `run.start` has `origin: "approval"`.
+- The end of such a turn is no news, as the sub-agent still works: no "Done" push, no alert, no unread mark, no new place in the list, and no notice to a parent thread (`lastResult.silent`, `chat/protocol/quiet-run.ts`). The end counts as usual when the owner wrote in the turn, when the main agent worked in it, or when it failed.
 - A stop answers `cancel` to a sub-agent of the turn, and to one whose card opened the turn. A sub-agent of an earlier turn gets `decline` and runs on. "Deny and stop" answers `cancel`, and stops the turn too.
 - Codex can take the request back, for example when the main agent interrupts the sub-agent. The card then closes.
 - A note goes to the sub-agent as a steer. Codex refuses a steer for a sub-agent of its newer models, and a line then says so.

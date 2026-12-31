@@ -21,6 +21,7 @@ import type {
   DeltaEvent,
   Draft,
   ResultEvent,
+  RunOrigin,
   SlashCommand,
   StoredEventBody,
   ThreadTask,
@@ -77,9 +78,9 @@ export type FakeDriver = Driver & {
   /**
    * Starts a turn by itself, as Claude Code does at the end of a task in
    * the background (runner spec 5.13). It gives the id of the turn, or
-   * null when the sink did not take it.
+   * null when the sink did not take it. `origin` says why it opened.
    */
-  task(): Promise<string | null>
+  task(origin?: RunOrigin): Promise<string | null>
   /** Reports the list of the live tasks to the sink. */
   reportTasks(list: readonly ThreadTask[]): void
   /** Reports the options that wait for a new process to the sink. */
@@ -323,9 +324,9 @@ export function makeFakeDriver(options: {
         hold.resolve(took)
       }
     },
-    async task() {
+    async task(origin = "task") {
       const id = crypto.randomUUID()
-      if (!(await sink.begin(id, undefined, "task"))) return null
+      if (!(await sink.begin(id, undefined, origin))) return null
       begin(id, "task", "")
       return id
     },

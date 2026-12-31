@@ -88,6 +88,21 @@ test("a clock that steps back before a start keeps the lost notice", async () =>
   expect(sent.map((one) => one.id)).toEqual([causeId(`notice:${child}:c1`)])
 })
 
+// Bug: a turn that opened for the card of a sub-agent told the parent that the
+// child finished, and hid the lost notice of the turn before it.
+test("the card of a sub-agent of a child sends the parent a notice", async () => {
+  const card = (seq: number, type: string) =>
+    ({ seq, at: 20, turn: "c2", event: { type, origin: "approval" } }) as Entry
+  const log = [
+    result(1, 10, "c1"),
+    card(2, "run.start"),
+    card(3, "approval"),
+    result(4, 30, "c2"),
+  ]
+  const sent = await recovered([], log, 4)
+  expect(sent.map((one) => one.id)).toEqual([causeId(`notice:${child}:c1`)])
+})
+
 // Bug: the start compared the time of a stored wait of the parent with the
 // time of the child result, so after a clock step back an older wait, which
 // gave an earlier turn, hid the lost notice of the last turn.

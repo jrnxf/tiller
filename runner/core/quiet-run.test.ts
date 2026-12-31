@@ -106,7 +106,15 @@ function setUp() {
     /** The owner starts the last message again. */
     retry: () =>
       turnOf({ id: crypto.randomUUID(), thread, type: "turn.retry" }),
+    /** A sub-agent needs the owner, and no turn runs. */
+    async card() {
+      const turn = await driver?.task("approval")
+      expect(turn).toBeString()
+      await driver?.held()
+    },
     summary: () => runner.thread(thread),
+    /** The owner sees the end of the thread. */
+    see: () => runner.markSeen(thread, runner.thread(thread)?.seq ?? 0),
     archive: (archived: boolean) =>
       runner.command({
         id: crypto.randomUUID(),
@@ -288,4 +296,24 @@ test("a message of the owner ends a snooze, and one of an automation does not", 
 
   await s.start(null)
   expect((await s.finish()).snooze).toBeUndefined()
+})
+
+// Bug: each card of a sub-agent of Codex that outlived its turn made the
+// thread unread and "Done", while the sub-agent still worked. It must not hide
+// the answer that the owner did not read yet.
+test("the turn of a card of a sub-agent is news at its end", async () => {
+  const s = setUp()
+  await s.start(null)
+  const first = await s.finish()
+  await s.card()
+  const missed = await s.finish()
+  expect(missed.lastResult?.silent).toBe(true)
+  expect(unread(missed)).toBe(true)
+  expect(missed.newsSeq).toBe(first.newsSeq)
+
+  await s.see()
+  await s.card()
+  const after = await s.finish()
+  expect(after.lastResult?.silent).toBe(true)
+  expect(unread(after)).toBe(false)
 })

@@ -9,6 +9,7 @@
 // or a cancel: a stop, a closed card and a lost answer never let a command
 // run.
 
+import { runnerLineId } from "@jrnxf/tiller/chat/protocol"
 import { randomUUID } from "node:crypto"
 import {
   closeSync,
@@ -1262,7 +1263,7 @@ export function makeCodexDriver(
     notices += 1
     emit(
       turn,
-      map.notice("Codex", `${turn.id}:${toolUseId}:runner:${notices}`, line),
+      map.notice("Codex", runnerLineId(turn.id, toolUseId, notices), line),
     )
   }
 

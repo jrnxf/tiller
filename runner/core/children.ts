@@ -8,7 +8,11 @@
 // notice row, never as the owner's words. Its command id comes from its cause
 // (`notice:<child>:<turn>`), so a second send gets the first receipt (rule 8).
 
-import { causeOf, childNoticeText } from "@jrnxf/tiller/chat/protocol"
+import {
+  causeOf,
+  childNoticeText,
+  silentTurns,
+} from "@jrnxf/tiller/chat/protocol"
 
 import { causeId } from "../tools/ids"
 import { NOTICE_ANSWER_CHARS, oneLine } from "../tools/limits"
@@ -193,6 +197,8 @@ export function makeChildren(deps: ChildDeps): Children {
     const parent = child?.parent
     if (child === undefined || parent === undefined) return
     if (!summaries.some((one) => one.id === parent)) return
+    // The turn opened only for the card of a sub-agent, which still works.
+    if (silentTurns(deps.log(thread) ?? []).has(end.turn)) return
     if (goesOn(thread, end)) return
     const waits = coversOf(parent, thread)
     for (const wait of waits) wait.ended.set(thread, end)
@@ -311,7 +317,10 @@ export function makeChildren(deps: ChildDeps): Children {
         // wrote the result, and that turn ended before it all the same.
         const cancelled = new Set<string | undefined>()
         let last: Entry | undefined
-        for (const entry of deps.log(child.id) ?? []) {
+        const log = deps.log(child.id) ?? []
+        const silent = silentTurns(log)
+        for (const entry of log) {
+          if (entry.turn !== undefined && silent.has(entry.turn)) continue
           const early = entry.seq <= before
           const { type } = entry.event
           if (type === "run.cancel" && early) cancelled.add(entry.turn)

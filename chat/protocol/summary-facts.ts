@@ -21,6 +21,7 @@ import {
 } from "./failed-turn"
 import {
   EMPTY_QUIET_FOLD,
+  endsSilently,
   foldQuiet,
   quietReason,
   type QuietFold,
@@ -843,8 +844,9 @@ function endFacts(
     return { lastResult: null, lastCardAnswer: null, limit: null }
   }
   const { cancelled, limit, answer } = end.fold
-  const quiet =
-    fold.quiet.run?.turn === turn && quietReason(fold.quiet) !== null
+  const last = fold.quiet.run?.turn === turn
+  const quiet = last && quietReason(fold.quiet) !== null
+  const silent = last && endsSilently(fold.quiet)
   return {
     lastResult: {
       turn,
@@ -857,6 +859,7 @@ function endFacts(
         ? { cause: end.more.cause }
         : {}),
       ...(quiet ? { quiet } : {}),
+      ...(silent ? { silent } : {}),
     },
     lastCardAnswer:
       answer === null
