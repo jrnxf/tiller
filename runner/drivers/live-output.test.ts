@@ -197,6 +197,11 @@ test("no part of a secret shows in the live output", () => {
         call.print(`//me:${password}@example.com/a\nnext\n`)
       },
     ],
+    whole(
+      "of two lines, with a progress line over the first one",
+      "maple77-birch\noak-willow-91",
+      "maple77-birch\r50%\noak-willow-91",
+    ),
     [
       "in a URL",
       (call) => {
@@ -280,6 +285,12 @@ test("no secret shows in the final output", () => {
       "with colors, under a progress line",
       "hunter2/\u001b[31mhunter2-hunter2\r50%\nend",
       "[redacted]\r50%\nend",
+    ],
+    [
+      "of two lines, with a progress line over the first one",
+      "maple77-birch\r50%\noak-willow-91\nend",
+      "[redacted]\r50%\n[redacted]\nend",
+      "maple77-birch\noak-willow-91",
     ],
     [
       "with colors, in JSON",

@@ -266,10 +266,21 @@ export function scrubValues(text: string, secrets: readonly string[]): string {
  * key with Windows line ends without its carriage returns, and a JSON text
  * has a quote, a backslash and a line break as an escape. The longest is
  * first.
+ *
+ * A progress line can write over one line of a key, so each line with no space
+ * in it counts too. The lines that say what the key is have a space, as
+ * `-----BEGIN PRIVATE KEY-----`, or look plain.
  */
 export function secretForms(secrets: readonly string[]): string[] {
-  const plain = secrets.map(plainText).filter((one) => one.length >= 8)
-  const all = [...secrets, ...plain]
+  const plain = secrets.map(plainText)
+  const lines = secrets
+    .filter((one) => one.includes("\n"))
+    .flatMap((one) => one.split("\n").map((line) => line.trim()))
+    .filter((line) => !/\s/.test(line) && !looksPlain(line))
+  const all = [
+    ...secrets,
+    ...[...plain, ...lines].filter((one) => one.length >= 8),
+  ]
   const json = all.map((one) => JSON.stringify(one).slice(1, -1))
   return [...new Set([...all, ...json])].toSorted((a, b) => b.length - a.length)
 }
