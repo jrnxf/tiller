@@ -56,6 +56,8 @@ export type DiffSheetProps = {
   onWords: (text: string) => void
   /** Where the field takes the focus as it opens. Null for no focus. */
   caret: () => readonly [number, number] | null
+  /** The note came here by itself, so the sheet stands and does not slide. */
+  came: () => boolean
   fieldRef: React.RefObject<HTMLTextAreaElement | null>
   /** Why the note cannot be added now. */
   blocked: string | null
@@ -144,6 +146,9 @@ function DiffSheetContent({
   // the focus back.
   const opener = React.useRef<HTMLButtonElement>(null)
   const { open, composing } = props
+  const [stands, setStands] = React.useState(props.came)
+  // The next pick slides in.
+  if (!open && stands) setStands(false)
   const composed = React.useRef(composing)
   React.useEffect(() => {
     if (composed.current && !composing && open)
@@ -173,6 +178,7 @@ function DiffSheetContent({
       data-slot="diff-sheet"
       // The sheet is a part of the page, not a dialog that takes it over.
       initialFocus={false}
+      stands={stands}
     >
       {/* While the sheet slides out, its buttons take no tap. */}
       <DrawerBody inert={!props.open}>
@@ -208,11 +214,12 @@ function DiffSheetContent({
             {props.over}
           </p>
         )}
-        {props.over === null && pick.quote !== "" && (
-          <p className="truncate border-l-2 border-note-line pl-2 font-mono text-xs text-muted-foreground">
-            {pick.quote}
-          </p>
-        )}
+        {props.over === null &&
+          (pick.quote !== "" || props.blocked === null) && (
+            <p className="min-h-lh truncate border-l-2 border-note-line pl-2 font-mono text-xs text-muted-foreground">
+              {pick.quote}
+            </p>
+          )}
         {props.composing ? (
           <form
             className="flex flex-col gap-2.5"

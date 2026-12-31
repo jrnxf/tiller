@@ -876,6 +876,7 @@ function NotedRows({
           words={field.words}
           onWords={field.say}
           caret={field.caret}
+          came={field.came}
           fieldRef={comment}
           blocked={gone ? GONE : null}
           over={over}
