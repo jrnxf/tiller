@@ -45,6 +45,10 @@ test("a lasting Codex grant holds in a linked worktree", async () => {
   const own = repository()
   const tree = join(root, "tree")
   git(own, "worktree", "add", "-q", tree, "-b", "feat")
+  // Git names the checkout itself as the remote of a branch from a local one.
+  git(own, "remote", "add", "origin", "../origin.git")
+  git(own, "config", "branch.main.remote", "origin")
+  git(own, "config", "branch.feat.remote", ".")
 
   expect(await holdsGrant(tree)).toBe(true)
 })
@@ -80,6 +84,14 @@ test.each<[string, (own: string) => string]>([
     "a folder with a hook in the git config",
     (own) => {
       git(own, "config", "hook.lint.command", "./check.sh")
+      return own
+    },
+  ],
+  [
+    "a folder with its remote inside",
+    (own) => {
+      git(own, "remote", "add", "origin", "https://example.com/own.git")
+      git(own, "config", "remote.origin.pushurl", `file://${own}/inner.git`)
       return own
     },
   ],

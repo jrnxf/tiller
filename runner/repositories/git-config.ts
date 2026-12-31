@@ -2044,7 +2044,10 @@ const REMOTE_KEY =
  * `file://` address with a `[` (a host that git reads another way) or a
  * `%00` (which git keeps as it is).
  */
-function localPath(address: string, home: string): string | null | false {
+export function localPath(
+  address: string,
+  home: string,
+): string | null | false {
   if (/^[a-z][a-z0-9+.-]*::/i.test(address)) return null
   const at = address.indexOf("://")
   if (at >= 0) {

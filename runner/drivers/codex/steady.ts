@@ -4,10 +4,15 @@
 // its sandbox, cannot change where a push goes or what git runs with it.
 import { realpathSync } from "node:fs"
 import { lstat, readdir, realpath } from "node:fs/promises"
+import { homedir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
 
 import { git, HOOK_LIST, hooksPath } from "../../github/git"
-import { findRepository, submodulePaths } from "../../repositories/git-config"
+import {
+  findRepository,
+  localPath,
+  submodulePaths,
+} from "../../repositories/git-config"
 import { covers } from "../../repositories/path"
 
 /**
@@ -24,6 +29,9 @@ import { covers } from "../../repositories/path"
  * programs of its config at a fetch, a push or a status of the checkout. So
  * the index must hold no submodule, and the config must turn none on: with
  * such a key, git also goes into a submodule that only a new commit has.
+ *
+ * A push to a local repository runs the hooks of that repository, so no
+ * remote may be a path that the agent can write.
  */
 export async function holdsGrant(folder: string): Promise<boolean> {
   try {
@@ -33,6 +41,7 @@ export async function holdsGrant(folder: string): Promise<boolean> {
     const modules = submodulePaths(folder, found.gitDir)
     if (modules === null || modules.length > 0) return false
     if (!(await holdsNoKey(folder, SUBMODULE_KEYS))) return false
+    if (!(await holdsNoInnerRemote(folder))) return false
     // Git 2.54 runs a hook of the config beside those of the hooks folder.
     if (!(await holdsNoKey(folder, HOOK_LIST))) return false
     const named = await hooksPath(folder)
@@ -59,6 +68,65 @@ const SUBMODULE_KEYS = [
  */
 async function holdsNoKey(folder: string, list: readonly string[]) {
   return (await git(folder, list)).code === 1
+}
+
+/** The config keys that name a remote, or give its address in place. */
+const TARGET_KEYS = [
+  "config",
+  "--null",
+  "--get-regexp",
+  String.raw`^(branch\..*\.(remote|pushremote)|remote\.pushdefault)$`,
+]
+
+/** One line of `git remote -v`: a name, a tab, an address and its use. */
+const REMOTE_LINE = /^([^\t]+)\t(.*) \((?:fetch|push)\)(?: \[.*\])?$/
+
+/**
+ * True when no remote of the checkout is a path that the agent can write.
+ * `git remote -v` gives each address as git uses it, with the `insteadOf` and
+ * `pushInsteadOf` of each config. A branch can name an address in place of a
+ * remote, and git takes a name that no remote has as a path too.
+ */
+async function holdsNoInnerRemote(folder: string): Promise<boolean> {
+  const names = new Set<string>()
+  const addresses: string[] = []
+  const list = await textOf(folder, ["remote", "-v"])
+  if (list.code !== 0) return false
+  for (const line of list.text.split("\n")) {
+    if (line === "") continue
+    const [, name, address] = REMOTE_LINE.exec(line) ?? []
+    if (name === undefined || address === undefined) return false
+    names.add(name)
+    addresses.push(address)
+  }
+  const targets = await textOf(folder, TARGET_KEYS)
+  if (targets.code !== 0 && targets.code !== 1) return false
+  for (const entry of targets.text.split("\0")) {
+    const target = entry.slice(entry.indexOf("\n") + 1)
+    if (target !== "" && !names.has(target)) addresses.push(target)
+  }
+  return addresses.every((address) => {
+    const path = localPath(address, homedir())
+    if (path === false) return false
+    // `.` is the checkout itself, whose hooks the rule reads.
+    return (
+      path === null ||
+      resolve(folder, path) === folder ||
+      !inWorkTree(folder, path)
+    )
+  })
+}
+
+/** The whole output of one git call: a checkout can have many branches. */
+async function textOf(folder: string, args: readonly string[]) {
+  const decoder = new TextDecoder("utf-8", { fatal: true })
+  let text = ""
+  const { code } = await git(folder, args, {
+    onStdout: (chunk) => {
+      text += decoder.decode(chunk, { stream: true })
+    },
+  })
+  return { code, text: text + decoder.decode() }
 }
 
 /** True when the agent can write the path: in the folder, not in its `.git`. */
