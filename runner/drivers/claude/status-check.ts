@@ -3,11 +3,10 @@
 // `auth status`. That second answer also names the account, the email and the
 // plan. Only `loggedIn` leaves this file: no other part of the output goes
 // into a result, a log line or an error.
-import { spawn } from "node:child_process"
 import { mkdir } from "node:fs/promises"
 
+import { outputOf } from "../../system/output"
 import { terminalCommand } from "../../system/tools"
-import { killGroup } from "./process"
 
 import type { AgentFacts } from "../../providers/recheck"
 
@@ -16,59 +15,6 @@ const STATUS_LIMIT_MS = 10_000
 
 /** `auth status` prints less than 1 KB. */
 const MAX_OUTPUT = 16_384
-
-/**
- * How long an ended command has for the rest of its output. A child outside its
- * group can hold the pipe open for as long as it lives.
- */
-const REST_MS = 200
-
-type Output = { text: string; code: number | null }
-
-/** The output of one command, "late" at the limit, or null: no start. */
-function outputOf(
-  program: string,
-  args: string[],
-  cwd: string,
-  limitMs: number,
-): Promise<Output | "late" | null> {
-  return new Promise((resolve) => {
-    const child = spawn(program, args, {
-      cwd,
-      env: process.env,
-      detached: true,
-      stdio: ["ignore", "pipe", "ignore"],
-    })
-    let text = ""
-    let rest: ReturnType<typeof setTimeout> | undefined
-    let killed = false
-    /** One time: after the exit, the system can give the id to another group. */
-    const kill = () => {
-      if (killed) return
-      killed = true
-      if (child.pid !== undefined && child.pid > 1) killGroup(child.pid)
-    }
-    const end = (result: Output | "late" | null) => {
-      clearTimeout(timer)
-      clearTimeout(rest)
-      kill()
-      child.stdout.destroy()
-      resolve(result)
-    }
-    const timer = setTimeout(() => end("late"), limitMs)
-    child.stdout.on("data", (data: Buffer) => {
-      if (text.length < MAX_OUTPUT) text += data.toString("utf8")
-    })
-    child.once("error", () => end(null))
-    // The kill ends the children that hold the pipe, so `close` comes at once.
-    child.once("exit", (code) => {
-      clearTimeout(timer)
-      kill()
-      rest = setTimeout(() => end({ text, code }), REST_MS)
-    })
-    child.once("close", (code) => end({ text, code }))
-  })
-}
 
 /** `loggedIn` of `claude auth status`, or undefined when it does not say. */
 function signedInOf(text: string): boolean | undefined {
@@ -123,9 +69,11 @@ export async function checkClaudeStatus(options: {
   }
   const until = Date.now() + limitMs
   const ask = (args: string[], ms: number) =>
-    outputOf(executable, args, cwd, ms).catch(() => null)
+    outputOf(executable, args, { cwd, limitMs: ms, max: MAX_OUTPUT }).catch(
+      () => null,
+    )
   const said = await ask(["--version"], limitMs)
-  if (said === "late") return late
+  if (said?.late) return late
   if (said === null || said.code !== 0) {
     return {
       problem: "Did not start.",
@@ -137,7 +85,7 @@ export async function checkClaudeStatus(options: {
   const facts = version === undefined ? {} : { version }
   const left = Math.max(1, until - Date.now())
   const auth = await ask(["auth", "status"], left)
-  if (auth === "late") return { ...facts, ...late }
+  if (auth?.late) return { ...facts, ...late }
   const signedIn = auth === null ? undefined : signedInOf(auth.text)
   if (signedIn === undefined) {
     // The row shows the version alone. With no version, it has nothing to show.
