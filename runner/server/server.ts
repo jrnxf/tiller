@@ -1205,6 +1205,8 @@ export function startServer(options: ServerOptions): RunnerServer {
     access: core.access,
     handle,
     push: (asked) => pushPath(push, asked),
+    // Off, the Live Activities end. On, one starts for the work that runs.
+    onSwitch: () => push.live.check(),
     web: options.web,
   })
   // Before the core has its threads and the clock its first news, so none of

@@ -311,6 +311,8 @@ async function setup(
     apple,
     added: await added.text(),
     addKey,
+    removeKey: () => socket("DELETE", "/v1/push/apple-key"),
+    door: (on: boolean) => socket("PATCH", "/v1/door", { on }),
     ask,
     boxKey,
     folder,
@@ -707,7 +709,9 @@ test("a clock that went back does not hold the end", async () => {
   await Bun.sleep(100)
   h.time.ahead = 0
   await waitFor(() => linesOf(h).at(-1)?.startsWith("end") === true, "the end")
-  const [start, end] = livePushes(h)
+  const pushes = livePushes(h)
+  const [start] = pushes
+  const end = pushes.at(-1)
   expect(end?.aps.timestamp).toBeGreaterThan(start?.aps.timestamp ?? Infinity)
 })
 
@@ -785,6 +789,69 @@ test("the end of one phone ends its activity, and no other one", async () => {
       .slice(before)
       .map(({ token }) => token),
   ).toEqual([kept])
+})
+
+// Bugs: my agent works in short turns, and each one lights the Lock Screen with
+// a new activity until Apple takes no more starts. Or it says "1 working" in the
+// pause.
+test("a pause between two turns keeps the activity, with counts of 0", async () => {
+  const h = await setup({ ...SOON, restMs: 60_000 })
+  await begin(h, h.phone)
+  await h.rest()
+  await waitFor(() => livePushes(h).length === 2, "the counts of 0")
+  await h.ask(WORK)
+  await waitFor(() => livePushes(h).length === 3, "the next turn")
+  expect(linesOf(h)).toEqual([
+    "start 0 need, 1 work, priority 10",
+    "update 0 need, 0 work, priority 5",
+    "update 0 need, 1 work, priority 5",
+  ])
+})
+
+// Bugs: I turn the access of the phones off while Apple has a bad moment, and
+// the counts stay on the Lock Screen for hours. Or I turn it on again, and
+// nothing shows for the thread that works.
+test("the door off ends the activity, and the door on starts one", async () => {
+  const h = await setup(SOON)
+  await begin(h, h.phone)
+  h.apple.reply = { status: 503, body: { reason: "ServiceUnavailable" } }
+  expect((await h.door(false)).status).toBe(200)
+  await waitFor(() => livePushes(h).length >= 3, "a second try")
+  h.apple.reply = { status: 200 }
+  await waitFor(() => h.core.live.of(h.phone.id)?.activity === null, "the end")
+  expect(new Set(linesOf(h).slice(1))).toEqual(
+    new Set(["end 0 need, 1 work, priority 10"]),
+  )
+  const before = livePushes(h).length
+  await h.ask(WORK)
+  await Bun.sleep(100)
+  expect(livePushes(h)).toHaveLength(before)
+
+  await h.door(true)
+  await waitFor(() => livePushes(h).length > before, "the new start")
+  expect(linesOf(h).at(-1)).toBe("start 0 need, 2 work, priority 10")
+})
+
+// Bugs: I remove the push key, and the counts stay on the Lock Screen, because
+// no key can end them. Or Apple is dead, and the button hangs.
+test("a removal of the key ends the activity first, and never hangs", async () => {
+  const h = await setup({ ...SOON, leaveMs: 1_000 })
+  await begin(h, h.phone)
+  await h.removeKey()
+  expect(linesOf(h).slice(1)).toEqual(["end 0 need, 1 work, priority 10"])
+  expect(await openOf(h.phone)).toBeNull()
+
+  // The thread still works, so a new key gives a new activity at once.
+  await h.addKey("FGHIJ67890")
+  await waitFor(() => livePushes(h).length === 3, "the new start")
+  const activity = livePushes(h).at(-1)?.aps.attributes?.activity ?? ""
+  await h.phone.push("PUT", { token: LIVE_TOKEN }, `/live/${activity}`)
+  const gate = Promise.withResolvers<void>()
+  cleanups.push(() => gate.resolve())
+  h.apple.gate = gate.promise
+  const removed = await Promise.race([h.removeKey(), Bun.sleep(8_000)])
+  expect(removed?.status).toBe(200)
+  expect((await h.keyState()).keyId).toBeNull()
 })
 
 // Bug: a thread works all night, and in the morning the Lock Screen shows the

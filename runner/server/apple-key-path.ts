@@ -47,7 +47,7 @@ export async function appleKeyPath(
       break
     }
     case "DELETE":
-      apple.remove()
+      await apple.remove()
       console.log("The push key of Apple is removed.")
       break
     default:

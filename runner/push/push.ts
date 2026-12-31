@@ -109,7 +109,10 @@ export type PushOptions = {
     | "watch"
     | "watched"
   >
-  /** True while the door is on. No push goes out for a door that is off. */
+  /**
+   * True while the door is on. For a door that is off, no push goes out but the
+   * end of a Live Activity.
+   */
   isOn: () => boolean
   /** The public origin of the door of this machine, or null with none. */
   origin: () => string | null
@@ -146,7 +149,10 @@ export type Push = {
   /** Its Live Activity ends too. */
   unsubscribe(device: string): void
   /** The Live Activity of the phone app. */
-  live: Pick<Live, "dropToken" | "setToken" | "subscribe" | "unsubscribe">
+  live: Pick<
+    Live,
+    "check" | "dropToken" | "setToken" | "subscribe" | "unsubscribe"
+  >
   /** False when the device has no subscription. */
   setThreadEnds(device: string, on: boolean): boolean
   /**
@@ -170,7 +176,8 @@ export type Push = {
     state(): AppleKeyState
     /** False when the text is no key of Apple. */
     put(key: AppleKeyPut): boolean
-    remove(): void
+    /** The Live Activities end first, for a short time at the most. */
+    remove(): Promise<void>
     /** Sends one alert to each phone. */
     test(): Promise<AppleKeyTest>
   }
@@ -242,7 +249,8 @@ export function startPush(options: PushOptions): Push {
   const live = startLive({
     core,
     sender: apple,
-    isReady: () => isOn() && appleKey.read() !== null,
+    hasKey: () => appleKey.read() !== null,
+    isOn,
     now,
     retryMs,
     times: options.liveTimes,
@@ -811,8 +819,13 @@ export function startPush(options: PushOptions): Push {
         return true
       },
       remove() {
-        appleKey.remove()
-        apple.reset()
+        const old = appleKey.read()
+        return live.endBefore(() => {
+          // The owner added another key in the meantime, and that one stays.
+          if (appleKey.read() !== old) return
+          appleKey.remove()
+          apple.reset()
+        })
       },
       async test() {
         const notice = {

@@ -220,6 +220,8 @@ export type DoorOptions = {
   handle: (request: Request) => Promise<Response>
   /** The answer of a push path, for the device that asks (runner/push). */
   push: (request: PushRequest) => Response
+  /** The owner turned the door on or off, and it is done. */
+  onSwitch?: () => void
   /** The folder of the web build, for a test. */
   web?: string
   /** Shorter bounds, for a test. */
@@ -933,6 +935,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     if (next.on && next.origin === null) {
       throw new DoorRefused("The door needs its public origin to be on.")
     }
+    const isSwitch = next.on !== settings.on
     writeSettings(file, next)
     // Another origin or home starts a new listener too, so no request that
     // passed the checks of the old one still acts, and its streams end.
@@ -947,6 +950,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
       await close()
       start()
     }
+    if (isSwitch) options.onSwitch?.()
   }
 
   async function setHome(home: string | null): Promise<void> {

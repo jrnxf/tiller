@@ -4,7 +4,9 @@ import {
 } from "@jrnxf/tiller/chat/client/threads/phone-counts"
 // The Live Activity of the phones (phone app spec 5.6): the counts of Home on
 // the Lock Screen. This file starts it when a thread works, updates it when a
-// count changes, and ends it when nothing works and nothing needs the owner.
+// count changes, and ends it when nothing works and nothing needs the owner for
+// some minutes. In that time the phone shows that both counts are 0. An early
+// end would make each next turn a new start, and Apple limits the starts.
 //
 // One check compares what each phone has with what is true now, and sends the
 // difference. So a push that failed, a restart of the runner and a token that
@@ -60,6 +62,8 @@ export type LiveTimes = {
   workMs: number
   /** How long both counts are 0 before the end. A next turn can follow. */
   restMs: number
+  /** The most time that a removal of the push key waits for the ends. */
+  leaveMs: number
   /** When the same counts go out again, so the phone knows that they are true. */
   repeatMs: number
 }
@@ -68,15 +72,18 @@ const TIMES: LiveTimes = {
   joinMs: 2_000,
   gapMs: 15_000,
   workMs: 10_000,
-  restMs: 30_000,
+  restMs: 5 * MINUTE,
+  leaveMs: 3_000,
   repeatMs: LIVE_STALE_MS / 3,
 }
 
 type LiveDeps = {
   core: Pick<Runner, "access" | "id" | "live" | "ready" | "threads" | "watch">
   sender: Pick<AppleSender, "send">
-  /** True while a push can go out: the door is on, and there is a key. */
-  isReady: () => boolean
+  /** True while there is a push key of Apple. */
+  hasKey: () => boolean
+  /** True while the door is on. Off, each activity ends and none starts. */
+  isOn: () => boolean
   now: () => number
   /** The waits after a push that did not go out. The last one repeats. */
   retryMs: readonly number[]
@@ -97,8 +104,13 @@ export type Live = {
   setToken(device: string, activity: string, token: string): void
   /** The activity left the phone: the owner took it away, say. */
   dropToken(device: string, activity: string): void
-  /** Checks each phone now. The key of Apple changed, say. */
+  /** Checks each phone now. The door or the key of Apple changed, say. */
   check(): void
+  /**
+   * Ends each activity, then runs the change that takes the key away. It waits
+   * a short time only, so a dead Apple does not hold the change.
+   */
+  endBefore(change: () => void): Promise<void>
   stop(): void
 }
 
@@ -128,11 +140,15 @@ const whereOf = ({ device, environment }: LiveRow) =>
   `device ${device}, Apple ${environment}`
 
 export function startLive(deps: LiveDeps): Live {
-  const { core, isReady, now, retryMs } = deps
+  const { core, hasKey, isOn, now, retryMs } = deps
   const times = { ...TIMES, ...deps.times }
 
   let stopping = false
   let isLoaded = false
+  /** How many changes wait for the ends. No activity starts in that time. */
+  let leaving = 0
+  /** Each one hears when no activity is left that a push can end. */
+  const waiting = new Set<() => void>()
   let timer: { at: number; stop: () => void } | null = null
   /** Since when a thread works, and since when nothing is to tell. */
   let worksSince: number | null = null
@@ -237,7 +253,7 @@ export function startLive(deps: LiveDeps): Live {
   function farewell(row: LiveRow): void {
     failures.delete(row.device)
     urgentAt.delete(row.device)
-    if (row.token === null || stopping || !isReady()) return
+    if (row.token === null || stopping || !hasKey()) return
     const { token } = row
     deps.track(
       push(row, { event: "end", token }, { needsYou: [], working: 0 }, 10),
@@ -360,7 +376,7 @@ export function startLive(deps: LiveDeps): Live {
     // Its end checks again.
     if (busy.has(device)) return null
     const works = worksSince === null ? null : worksSince + times.workMs
-    if (!isReady()) {
+    if (!hasKey()) {
       return isOpen(row) || works !== null ? at + times.repeatMs : null
     }
     const failure = failures.get(device)
@@ -369,16 +385,21 @@ export function startLive(deps: LiveDeps): Live {
       if (until > at) return until
     }
 
+    const isClosed = !isOn() || leaving > 0
     if (!isOpen(row)) {
-      if (works === null) return null
+      if (works === null || isClosed) return null
       if (works > at) return works
       start(row, counts)
       return null
     }
 
+    // Its token can still come: before the key goes, or when the door is on.
+    if (isClosed && row.token === null) return null
+
     const age = at - row.startedAt
     const restEnd = restsSince === null ? null : restsSince + times.restMs
     const isOver =
+      isClosed ||
       age >= LIFE_MS ||
       // The clock went back, so nobody knows when Apple ends it.
       age < -MINUTE ||
@@ -394,8 +415,7 @@ export function startLive(deps: LiveDeps): Live {
       return at
     }
     const next = Math.min(lifeEnd, restEnd ?? lifeEnd)
-    // The end follows, and says the same.
-    if (token === null || restEnd !== null) return next
+    if (token === null) return next
 
     const told = since(row.toldAt, at)
     if (isSame(row.told, counts)) {
@@ -414,7 +434,15 @@ export function startLive(deps: LiveDeps): Live {
     return null
   }
 
+  /** True while a push can end an activity. */
+  const canEnd = () =>
+    hasKey() &&
+    core.live.list().some((row) => isOpen(row) && row.token !== null)
+
   function checkAll(): void {
+    if (waiting.size > 0 && !canEnd()) {
+      for (const done of waiting) done()
+    }
     const list = rows()
     if (list.length === 0) {
       worksSince = null
@@ -490,6 +518,28 @@ export function startLive(deps: LiveDeps): Live {
     check() {
       failures.clear()
       plan(0)
+    },
+    async endBefore(change) {
+      leaving += 1
+      try {
+        failures.clear()
+        plan(0)
+        if (canEnd()) {
+          await new Promise<void>((resolve) => {
+            const done = () => {
+              clearTimeout(limit)
+              waiting.delete(done)
+              resolve()
+            }
+            const limit = setTimeout(done, times.leaveMs)
+            waiting.add(done)
+          })
+        }
+        change()
+      } finally {
+        leaving -= 1
+        plan(0)
+      }
     },
     stop() {
       stopping = true
