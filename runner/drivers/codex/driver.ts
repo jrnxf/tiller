@@ -1344,8 +1344,27 @@ export function makeCodexDriver(
     params: unknown,
     wish: Wish | null,
   ) {
-    // The read comes first: a stop or an end of the turn in that time counts
-    // below, before the owner sees a card.
+    const answer = wish?.answer ?? decisionAnswer
+    const withdrawn = new AbortController()
+    const ask: Ask = {
+      proc: p,
+      id,
+      cancel: answer("cancel"),
+      answered: false,
+      writes: wish?.writes === true,
+      withdrawn,
+    }
+    const lost = () => {
+      log(`runner: declined Codex ${method}, which names no turn that runs`)
+      respond(null, ask, answer("decline"))
+    }
+    const turnId = turnIdOf(params)
+    const turn = turnFor(p, turnId)
+    if (turn === null) return lost()
+    if (turn.stopped) return respond(null, ask, ask.cancel)
+    // Before the wait: Codex can take the request back in that time, and a stop
+    // or an end of the turn answers it.
+    turn.asks.set(id, ask)
     const command =
       method === "item/commandExecution/requestApproval"
         ? askedCommand(params)
@@ -1359,31 +1378,20 @@ export function makeCodexDriver(
       }))
         ? config.cwd
         : null
+    if (ask.answered) return
     const asked =
       wish === null
         ? approvalAsk(method, params, map.lookup, own)
         : wish.asked(map.lookup(wish.itemId).step, null)
-    const answer = wish?.answer ?? decisionAnswer
-    const turn = turnFor(p, asked?.turnId ?? turnIdOf(params))
-    const withdrawn = new AbortController()
-    const ask: Ask = {
-      proc: p,
-      id,
-      cancel: answer("cancel"),
-      answered: false,
-      writes: wish?.writes === true,
-      withdrawn,
+    // Codex can name the turn in that time, and it can be another one.
+    if (asked === null || turnFor(p, turnId) !== turn) {
+      turn.asks.delete(id)
+      return lost()
     }
-    if (turn === null || asked === null) {
-      log(`runner: declined Codex ${method}, which names no turn that runs`)
-      return respond(null, ask, answer("decline"))
-    }
-    if (turn.stopped) return respond(null, ask, ask.cancel)
     if ("declined" in asked) {
       notice(turn, String(id), asked.declined)
-      return respond(null, ask, answer("decline"))
+      return respond(turn, ask, answer("decline"))
     }
-    turn.asks.set(id, ask)
     let decision: Decision = "cancel"
     let note = ""
     try {

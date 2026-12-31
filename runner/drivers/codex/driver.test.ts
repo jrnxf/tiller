@@ -2000,16 +2000,8 @@ test.each<[string, Record<string, unknown>, boolean, string | null]>([
       }
       return Promise.resolve({ answer: "approve" })
     })
-    const cwd = folder()
-    for (const args of [
-      ["init", "-q"],
-      ["remote", "add", "origin", "https://example.com/r.git"],
-    ]) {
-      spawnSync("git", ["-C", cwd, ...args])
-    }
-    const ask = commandApproval("t1")
-    const command = "/bin/zsh -lc 'git push origin main'"
-    const push = { ...ask, params: { ...ask.params, command, cwd } }
+    const cwd = checkout()
+    const push = asksFor(cwd, 50, "git push origin main")
     const { driver } = make(
       [
         ...boot("start", owner),
@@ -2047,6 +2039,54 @@ test.each<[string, Record<string, unknown>, boolean, string | null]>([
     ])
   },
 )
+
+/** A checkout whose pushes can get a lasting answer. */
+function checkout() {
+  const cwd = folder()
+  for (const args of [
+    ["init", "-q"],
+    ["remote", "add", "origin", "https://example.com/r.git"],
+  ]) {
+    spawnSync("git", ["-C", cwd, ...args])
+  }
+  return cwd
+}
+const asksFor = (cwd: string, id: number, command: string) => {
+  const ask = commandApproval("t1", id)
+  const text = `/bin/zsh -lc '${command}'`
+  return { ...ask, params: { ...ask.params, command: text, cwd } }
+}
+
+// Bug: Codex took a request back while the runner still read the git config
+// for its lasting answer. The card then showed, and no answer had an effect.
+test("a request that Codex took back before its card shows a card", async () => {
+  const asked: string[] = []
+  const record = recordingSink((ask) => {
+    asked.push(String(ask.input["command"]))
+    return Promise.resolve({ answer: "approve" })
+  })
+  const cwd = checkout()
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        asksFor(cwd, 50, "git push origin main"),
+        note("serverRequest/resolved", { threadId: thread, requestId: 50 }),
+        asksFor(cwd, 51, "git push origin later"),
+      ]),
+      {
+        reply: { id: 51, result: { decision: "accept" } },
+        after: answer("t1", "Pushed.").slice(1),
+      },
+    ],
+    record.sink,
+    { cwd },
+  )
+  await driver.start("turn-1", draft("d1", "Push it."))
+  await record.ended("turn-1")
+  expect(asked).toEqual(["git push origin later"])
+})
 
 // Bug: a folder that says `approve` for an MCP server of the owner, or for one
 // of its tools, took away the question that the owner asked for. It could
