@@ -15,6 +15,7 @@ import {
   summaryStatus,
   threadStartOf,
   threadStatus,
+  wasStopped,
   threadTitle,
   answersRowAbove,
   threadTurns,
@@ -367,6 +368,8 @@ function StatePill({
       )
     case "done":
       return <Pill data-slot="thread-state">Done</Pill>
+    case "stopped":
+      return <Pill data-slot="thread-state">Stopped</Pill>
     case "failed":
       return <Pill data-slot="thread-state">Failed</Pill>
   }
@@ -423,6 +426,8 @@ function PhoneState({
       )
     case "done":
       return <span data-slot="thread-state">Done</span>
+    case "stopped":
+      return <span data-slot="thread-state">Stopped</span>
     case "failed":
       return <span data-slot="thread-state">Failed</span>
   }
@@ -732,6 +737,7 @@ function useSummaryHead(threadId: string | undefined): TopBarHead | null {
       summaryStatus(
         shownState(summary, snapshot.now),
         snapshot.openCards.get(threadId) ?? null,
+        wasStopped(summary.lastResult),
       ) ?? "unknown",
   }
 }

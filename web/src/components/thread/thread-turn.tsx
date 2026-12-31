@@ -481,8 +481,8 @@ function FoldSteps({
 
 /**
  * The steps of an ended turn with its texts between them, as they came. A
- * file that the agent showed and a message that the owner sent stand where
- * they came too. What comes after the answer stays under it.
+ * file that the agent showed, a message that the owner sent and the answer to
+ * a card stand where they came too. What comes after the answer stays under it.
  */
 function FoldInOrder({
   turn,
@@ -497,15 +497,23 @@ function FoldInOrder({
     one.after === null || one.after !== answerStep
   const shown = turn.shown.filter(inFold)
   const steers = turn.steers.filter(inFold)
+  const answers = turn.answers.filter(inFold)
   const clears = turn.clears.filter(inFold)
   const after = (step: number | null) => {
     const files = shown.filter((one) => one.afterStep === step)
     const sent = steers.filter((one) => one.afterStep === step)
+    const answered = answers.filter((one) => one.afterStep === step)
     const cleared = clears.filter((one) => one.afterStep === step)
-    return files.length + sent.length + cleared.length === 0 ? null : (
+    return files.length + sent.length + answered.length + cleared.length ===
+      0 ? null : (
       <div className="flex flex-col gap-2 py-1.5">
         {files.length > 0 && <ShownFiles shown={files} />}
-        <Between steers={sent} clears={cleared} editable={editable} />
+        <Between
+          steers={sent}
+          answers={answered}
+          clears={cleared}
+          editable={editable}
+        />
       </div>
     )
   }
@@ -513,7 +521,7 @@ function FoldInOrder({
   const places = new Set([
     ...steps.map(({ step }) => step.step),
     ...notes.map(({ step }) => step),
-    ...[...shown, ...steers, ...clears].flatMap(
+    ...[...shown, ...steers, ...answers, ...clears].flatMap(
       ({ afterStep }) => afterStep ?? [],
     ),
   ])
@@ -1241,13 +1249,18 @@ function ClearLine({ at }: { at: number | null }) {
   )
 }
 
-/** What came into the turn at one place: messages of the owner and clears. */
+/**
+ * What came into the turn at one place: messages of the owner, clears and
+ * what the answered cards left.
+ */
 function Between({
   steers,
+  answers,
   clears,
   editable,
 }: {
   steers: ThreadTurn["steers"]
+  answers: ThreadTurn["answers"]
   clears: ThreadTurn["clears"]
   /** The message with the pencil, or null. */
   editable: ThreadTurn["messages"][number] | null
@@ -1265,6 +1278,15 @@ function Between({
           waiting={steer.waiting}
         />
       ),
+    })),
+    ...answers.map(({ place, row }) => ({
+      place,
+      row:
+        row.kind === "question" ? (
+          <AnsweredQuestionCard key={place} card={row} />
+        ) : (
+          <SystemLine key={place} line={row} />
+        ),
     })),
     ...clears.map(({ place, at }) => ({
       place,
@@ -1310,6 +1332,7 @@ function After({
       {shown.length > 0 && <ShownFiles shown={shown} />}
       <Between
         steers={turn.steers.filter((one) => one.after === step)}
+        answers={turn.answers.filter((one) => one.after === step)}
         clears={turn.clears.filter((one) => one.after === step)}
         editable={editable}
       />
@@ -1348,10 +1371,12 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
   // A label that holds past the end of the turn keeps the turn live: the
   // fold says "Worked for" and the end lines show once it goes.
   const holding = live.mode === "live" && (!turn.running || turn.waiting)
-  // A message of the owner stands between the answer and the live row.
-  const steered =
+  // A message or a card answer stands between the answer and the live row.
+  const parted =
     turn.answerStep !== null &&
-    turn.steers.some((steer) => steer.after === turn.answerStep)
+    [...turn.steers, ...turn.answers].some(
+      ({ after }) => after === turn.answerStep,
+    )
   // A turn that ends with an end line has the line take the place of the
   // row in one frame. Else the row closes. A system line that showed while
   // the turn ran (a cancelled merge) is no end line: with it, the row left
@@ -1361,7 +1386,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
     turn.failed !== null ||
     turn.lineEnds ||
     // The line under the answer takes the place of the row then too.
-    (turn.answer !== null && !steered)
+    (turn.answer !== null && !parted)
   // The live row and the line under the answer have one place, 30px high,
   // so nothing moves when one takes the place of the other.
   const rowUp = live.mode === "live" || live.mode === "slot"
@@ -1431,14 +1456,6 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
       {turn.pullRequests.map((line) => (
         <PullRequestRow key={`${line.repository}#${line.number}`} line={line} />
       ))}
-      {/* The answer to a card: above the reply and the live step while the turn runs, below the fold once it ends. */}
-      {turn.answers.map((line, index) =>
-        line.kind === "question" ? (
-          <AnsweredQuestionCard key={index} card={line} />
-        ) : (
-          <SystemLine key={index} line={line} />
-        ),
-      )}
       {/* The texts before the answer stay in view, while the turn runs and
           after it ends. An open fold has them between the steps. */}
       {!inOrder && (
@@ -1466,7 +1483,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
             />
           </div>
           {/* The next text makes this one a note, which has no such line. */}
-          {!rowUp && !(steered && turn.running) && (
+          {!rowUp && !(parted && turn.running) && (
             <div className="pb-1">
               <MessageFoot
                 text={answerText(turn.answer)}

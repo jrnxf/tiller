@@ -230,7 +230,7 @@ function has({ summary }: ListThread, field: RowField): boolean {
     case "branch":
       return summary.place.branch !== undefined
     case "latest":
-      return latestLineOf(summary.latestEvent).trim() !== ""
+      return latestLineOf(summary).trim() !== ""
     case "machine":
     case "time":
     case "agent":
@@ -443,7 +443,7 @@ function FieldValue({
     case "latest":
       return (
         <span data-slot="row-latest" className="truncate">
-          {latestLineOf(summary.latestEvent)}
+          {latestLineOf(summary)}
         </span>
       )
     case "time":

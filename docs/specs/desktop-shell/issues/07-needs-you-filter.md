@@ -2,6 +2,8 @@
 
 Status: built in PR 488.
 
+Note: a row now shows an approval and opens the thread for the answer, so it has no Approve and Deny. It answers only a question. The empty view says "Nothing needs you", with the button "Show all threads" under it. The [spec](../spec.md) holds the rules of today.
+
 The filter reads the whole log to show a card. The runner has no `tail=` read yet.
 
 Wave 6. Spec: [the desktop shell](../spec.md), sections 5.10 and 5.23.

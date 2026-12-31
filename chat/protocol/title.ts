@@ -84,3 +84,19 @@ export function firstLine(text: string): string {
   const head = Array.from(line.slice(0, TITLE_MAX * 2))
   return `${head.slice(0, TITLE_MAX - 1).join("")}…`
 }
+
+/**
+ * The commands of an agent that only change or show its session. The list of
+ * an agent also holds commands that start work, so it does not tell.
+ */
+const SESSION_COMMAND =
+  /^\s*\/(?:clear|compact|config|context|cost|effort|fast|model|new|permissions|reset|status|usage)(?:[ \t].*)?\s*$/i
+
+/**
+ * The message is a command such as `/model haiku` or `/clear`: it says nothing
+ * about the work, so it names no thread (thread screens spec 5.2). A command
+ * of the owner, such as `/review the login form`, does.
+ */
+export function isSessionCommand(text: string): boolean {
+  return SESSION_COMMAND.test(text)
+}

@@ -6,6 +6,7 @@
 // stopped turn writes its end after the message of the next turn. No React
 // and no DOM, so `bun test` covers it.
 import {
+  isSessionCommand,
   EXIT_PLAN_TOOL,
   askedWords,
   causeOf,
@@ -273,8 +274,15 @@ export type ReminderLine = {
   shownAt: number | null
 }
 
-/** What a closed card leaves in its turn: a line, or an answered question. */
-export type ThreadAnswer = ThreadLine | AnsweredQuestion
+/** What a closed card leaves in its turn. */
+export type ThreadAnswer = {
+  /** The place of the answer in the log. */
+  place: number
+  row: ThreadLine | AnsweredQuestion
+  /** The last text and the last step before the answer, as for a steer. */
+  after: number | null
+  afterStep: number | null
+}
 
 export type ThreadTurn = {
   /** The turn id of the runner. */
@@ -397,7 +405,7 @@ export type ThreadTurn = {
    */
   receipts: AutomationReceipt[]
   /**
-   * The line of each answered card of the turn, in the order of the cards
+   * What each answered card of the turn left, at the place of its answer
    * (spec 5.4). An open card has none: it shows as a card.
    */
   answers: ThreadAnswer[]
@@ -761,6 +769,9 @@ function foldAt(fold: TurnFold, now: number): TurnFold {
     : { ...fold, limit: null }
 }
 
+/** The line of a turn that the owner stopped. A row of a list says it too. */
+export const STOPPED_TURN = "You stopped this turn."
+
 /**
  * "You stopped this turn." after a `run.cancel`. Its `cause` decides
  * (protocol spec 5.19): `stop` shows the line, and `send_now` shows none,
@@ -798,7 +809,7 @@ function stoppedLine(
       at: cancel.at,
     }
   }
-  return { kind: "stopped", text: "You stopped this turn.", at: cancel.at }
+  return { kind: "stopped", text: STOPPED_TURN, at: cancel.at }
 }
 
 /** The lines of a refusal of the model proxy and of a failed restart. */
@@ -840,6 +851,8 @@ function refusalLines(entries: readonly ThreadEntry[]): ThreadLine[] {
 
 /** The last answer of an approval: its state, and the option it chose. */
 type ApprovalAnswer = {
+  /** The place of the first answer: `not_used` can follow it. */
+  seq: number
   state: string
   option: string | null
   /** What the owner wrote with the answer. */
@@ -855,11 +868,12 @@ function approvalStates(
   all: readonly ThreadEntry[],
 ): Map<string, ApprovalAnswer> {
   const updates = new Map<string, ApprovalAnswer>()
-  for (const { event, at } of all) {
+  for (const { event, seq, at } of all) {
     if (!isApprovalUpdateEvent(event)) continue
     const option = field(event, "option")
     const note = field(event, "note")
     updates.set(event.id, {
+      seq: updates.get(event.id)?.seq ?? seq,
       state: event.state,
       option: typeof option === "string" ? option : null,
       note: typeof note === "string" && note.trim() !== "" ? note.trim() : null,
@@ -932,13 +946,15 @@ function answerLines(
   turn: readonly ThreadEntry[],
   updates: ReadonlyMap<string, ApprovalAnswer>,
   questions: ReadonlyMap<string, QuestionCard>,
+  /** The place of the first update of each question. */
+  questionEnds: ReadonlyMap<unknown, number>,
   /** The ids of the questions that an earlier turn showed. */
   shown: Set<string>,
   /** The call of this tool use id, or undefined for a call with no step. */
   callOf: (toolUseId: string) => StreamStep | undefined,
   folder: string | null,
-): ThreadAnswer[] {
-  return turn.flatMap(({ event, at }): ThreadAnswer[] => {
+): Pick<ThreadAnswer, "place" | "row">[] {
+  return turn.flatMap(({ event, seq, at }) => {
     if (event.type === "question") {
       const id = field(event, "id")
       const card = typeof id === "string" ? questions.get(id) : undefined
@@ -947,13 +963,15 @@ function answerLines(
       shown.add(card.event.id)
       const closed = closedQuestionOf(card)
       if (closed === null) return []
-      return [closed.kind === "question" ? closed : { ...closed, at }]
+      const row = closed.kind === "question" ? closed : { ...closed, at }
+      return [{ place: questionEnds.get(card.event.id) ?? seq, row }]
     }
     // The runner denied it with no card, so the row says all there is.
     if (event.type === "approval.refused") {
       const title = String(field(event, "title") ?? "")
       const reason = String(field(event, "reason") ?? "")
-      return [{ kind: "denied", text: `Denied: ${title} · ${reason}`, at }]
+      const text = `Denied: ${title} · ${reason}`
+      return [{ place: seq, row: { kind: "denied" as const, text, at } }]
     }
     if (!isApprovalEvent(event)) return []
     const answer = updates.get(event.id)
@@ -971,7 +989,7 @@ function answerLines(
     const line = (
       kind: ThreadLine["kind"],
       ...facts: (string | null)[]
-    ): ThreadLine[] => {
+    ): Pick<ThreadAnswer, "place" | "row">[] => {
       const foot = [
         answer.note === null ? null : `Your note: ${answer.note}`,
         ...facts,
@@ -987,10 +1005,13 @@ function answerLines(
             : null
       return [
         {
-          kind,
-          text: kept ? KEPT_PLANNING : `${head}${lasting}: ${asked}`,
-          at: answer.at,
-          ...(detail === null ? {} : { detail }),
+          place: answer.seq,
+          row: {
+            kind,
+            text: kept ? KEPT_PLANNING : `${head}${lasting}: ${asked}`,
+            at: answer.at,
+            ...(detail === null ? {} : { detail }),
+          },
         },
       ]
     }
@@ -1517,6 +1538,12 @@ export function threadTurns(
       card,
     ]),
   )
+  const questionEnds = new Map<unknown, number>()
+  for (const { event, seq } of log.entries) {
+    if ((event.type as string) !== "question.update") continue
+    const id = field(event, "id")
+    if (!questionEnds.has(id)) questionEnds.set(id, seq)
+  }
   const shownQuestions = new Set<string>()
   // The AskUserQuestion call of each question: its card shows it, so no
   // step row repeats it.
@@ -1796,15 +1823,6 @@ export function threadTurns(
       limit,
       stopped,
     ].filter((line): line is ThreadLine => line !== null)
-    const answers = answerLines(
-      entries,
-      updates,
-      questions,
-      shownQuestions,
-      // The call of a subagent is no step of `main`, so look in all steps.
-      (toolUseId) => view?.steps.find((s) => s.toolUseId === toolUseId),
-      folder,
-    )
     // The text of the failed line comes from the newest `result` that the
     // runner did not defer, the newest-result rule of the fold.
     const final = entries.findLast(
@@ -1833,6 +1851,20 @@ export function threadTurns(
             },
           )
     const texts = [...notes, ...(answerStep === null ? [] : [answerStep])]
+    const starts = stepStarts(entries)
+    const answers = answerLines(
+      entries,
+      updates,
+      questions,
+      questionEnds,
+      shownQuestions,
+      // The call of a subagent is no step of `main`, so look in all steps.
+      (toolUseId) => view?.steps.find((s) => s.toolUseId === toolUseId),
+      folder,
+    ).map((answer) => ({
+      ...answer,
+      ...placeAfter(starts, texts, answer.place),
+    }))
     const turn: ThreadTurn = {
       id,
       origin: entries.some((e) => isTaskStart(e.event)) ? "task" : null,
@@ -1840,7 +1872,7 @@ export function threadTurns(
       steers: steersOf(entries, { texts, running }),
       clears: entries.flatMap(({ event, seq, at }) =>
         (event.type as string) === "context.clear"
-          ? [{ place: seq, at, ...placeAfter(stepStarts(entries), texts, seq) }]
+          ? [{ place: seq, at, ...placeAfter(starts, texts, seq) }]
           : [],
       ),
       shown: (view?.shown ?? []).map((one) => shownOf(one, texts)),
@@ -2064,21 +2096,34 @@ export function threadTitle(
   }
   title ??= plainTitle(summary?.title)
   if (title !== null) return title
-  const first = entries.find((e) => isUserMessage(e.event))?.event
-  const line =
-    first !== undefined && isUserMessage(first) ? firstLine(first.text) : ""
-  return plainTitle(line)
+  const texts = entries.flatMap(({ event }) =>
+    isUserMessage(event) ? [event.text] : [],
+  )
+  const first = texts.find((text) => !isSessionCommand(text)) ?? texts[0]
+  return plainTitle(firstLine(first ?? ""))
+}
+
+/**
+ * The folder of the project of a place: the main checkout of a worktree, else
+ * the folder itself. A worktree is no project of its own.
+ */
+export function projectFolder(
+  place: ThreadPlace | undefined,
+): string | undefined {
+  return place?.worktree?.main ?? place?.folder
 }
 
 /**
  * The repository label of a place: its `repository`, else the last part of
- * its `folder` path. A thread that "Choose a folder" started has no
- * repository (spec 5.2 and 5.13). Null when the place names neither.
+ * the path of its project folder. A thread that "Choose a folder" started has
+ * no repository (spec 5.2 and 5.13). Null when the place names neither.
  */
 export function repositoryLabel(place: ThreadPlace | undefined): string | null {
   const repository = place?.repository?.trim()
   if (repository !== undefined && repository !== "") return repository
-  const parts = (place?.folder ?? "").split(/[\\/]/).filter((p) => p !== "")
+  const parts = (projectFolder(place) ?? "")
+    .split(/[\\/]/)
+    .filter((p) => p !== "")
   return parts.at(-1) ?? null
 }
 
@@ -2090,6 +2135,8 @@ export type ThreadStatus =
   /** The session waits for the owner, and the log holds no open card. */
   | { kind: "waiting" }
   | { kind: "done" }
+  /** The owner stopped the last turn. */
+  | { kind: "stopped" }
   | { kind: "failed" }
 
 /** The tool of a question to the owner. */
@@ -2108,10 +2155,12 @@ function cardStatus(card: OpenCard): ThreadStatus {
  * time, because the summary names no turn. `openCard` is the card that the
  * list knows for the thread. Null for a thread that waits on a card that the
  * list does not know: the word is "Approval" or "Question", but not which.
+ * `stopped`: the owner stopped the last turn (`wasStopped`).
  */
 export function summaryStatus(
   state: SessionState,
   openCard: OpenCard | null,
+  stopped: boolean,
 ): ThreadStatus | null {
   if (openCard !== null) return cardStatus(openCard)
   switch (state) {
@@ -2122,6 +2171,7 @@ export function summaryStatus(
     case "failed":
       return { kind: "failed" }
     case "idle":
+      return { kind: stopped ? "stopped" : "done" }
     case "ended":
       return { kind: "done" }
   }
@@ -2130,8 +2180,9 @@ export function summaryStatus(
 /**
  * The state pill: "Approval" or "Question" while a card waits, "Waiting"
  * while the session state is `waiting` with no open card in the log (as the
- * thin row says "Waiting"), "Working" while it is `running`, else "Done" or
- * "Failed". The live state decides, not the entries: the state can say
+ * thin row says "Waiting"), "Working" while it is `running`, else "Done",
+ * "Stopped" or "Failed". The live state decides, not the entries: the state
+ * can say
  * `running` before the entry of the turn comes, or after its `result`.
  * With no state yet, a turn with no end gives "Working".
  */
@@ -2161,5 +2212,6 @@ export function threadStatus(
   if (last?.failed != null || (last?.cut?.action === "retry" && !limited)) {
     return { kind: "failed" }
   }
-  return { kind: "done" }
+  const stopped = last?.lines.some((line) => line.kind === "stopped") === true
+  return { kind: stopped && state !== "ended" ? "stopped" : "done" }
 }
