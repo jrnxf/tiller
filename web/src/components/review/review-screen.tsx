@@ -217,6 +217,15 @@ export function ReviewScreen({
     reads,
   })
 
+  /** The reads as the page draws them: also the last rows under the field. */
+  const drawn = React.useMemo(
+    () =>
+      noted === null || notedRead === reads.get(noted.path)
+        ? reads
+        : new Map(reads).set(noted.path, notedRead),
+    [noted, notedRead, reads],
+  )
+
   /** The files of the list. */
   const listing = React.useMemo(
     () => reviewOrder(reviewTree(paired.files)),
@@ -351,6 +360,7 @@ export function ReviewScreen({
     moved,
     at,
     noted: openNote,
+    notedIn: note === null || note.parked ? null : note.file,
     filtered: !phone && words.trim() !== "",
     layout: `${layout} ${wrap} ${paneWidth}`,
     sticks: !phone,
@@ -994,14 +1004,14 @@ export function ReviewScreen({
               ) : !phone && noFiles !== null ? (
                 noFiles
               ) : (
-                <KeepLine all={all} order={pages} reads={reads} hold={hold}>
+                <KeepLine all={all} order={pages} reads={drawn} hold={hold}>
                   {pages.map((one, index) => (
                     <FileBox
                       key={`${era} ${one.path}`}
                       file={one}
                       alone={phone}
                       bothPaths={hasRoom(one, paneWidth)}
-                      read={one === noted ? notedRead : reads.get(one.path)}
+                      read={drawn.get(one.path)}
                       over={one === noted ? notedOver : null}
                       unlisted={lingers && one === noted && paired.more > 0}
                       open={isOpen(one)}
