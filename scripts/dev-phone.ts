@@ -2,7 +2,8 @@
 // with the threads and the scripted agent of `bun run dev` (./dev-samples.ts).
 // It prints a pairing link that the simulator can open (phone/README.md).
 //
-//   bun run dev:phone [--name Studio] [--alert-after 5]
+//   bun run dev:phone [--name Studio] [--alert-after 5] [--live]
+//     [--stale-after 30]
 //
 // Each line on stdin is a command, so a check can drive it through a pipe:
 //
@@ -31,6 +32,10 @@ const { values } = parseArgs({
     name: { type: "string", default: "Mac" },
     /** The seconds from an alert to its show, to close the app in between. */
     "alert-after": { type: "string", default: "5" },
+    /** Shows the Live Activity too, through a Debug build in front. */
+    live: { type: "boolean", default: false },
+    /** The seconds until its counts are stale. The runner says 15m. */
+    "stale-after": { type: "string" },
   },
 })
 
@@ -50,7 +55,17 @@ async function devices(runner: DoorRunner): Promise<Device[]> {
   return answer.devices
 }
 
-const apple = await startDevApple(Number(values["alert-after"]))
+const apple = await startDevApple(
+  Number(values["alert-after"]),
+  values.live
+    ? {
+        staleAfter:
+          values["stale-after"] === undefined
+            ? null
+            : Number(values["stale-after"]),
+      }
+    : null,
+)
 // The runner starts with the environment of this process.
 process.env.TILLER_RUNNER_APPLE_HOST = apple.host
 const runner = await startDoorRunner(script, { name: values.name })

@@ -41,6 +41,18 @@ An alert that comes while the app is not in front stays closed: "A thread needs 
 
 The start of the extension by iOS needs a real iPhone and a real push key.
 
+## The Live Activity and the widget
+
+The simulator takes no push of a Live Activity. With `bun run dev:phone --live`, the test runner sends each one as an alert, and a Debug build does what iOS does with it:
+
+1. Keep the app in front, and start a thread with the word `watch`. The runner starts an activity after 10s.
+2. Start a thread with the word `deploy`. The new counts come 5s after the push, so you can close the app first. `--alert-after 10` gives more time.
+3. To see old counts, use `--stale-after 30`. The runner says 15m.
+
+A short banner shows for each push. A Release build has none of this code. A push from Apple needs a real iPhone and a real push key.
+
+The widget works in the simulator with no such help. iOS reads its counts again about each 30m, and the app asks for it when it goes to the background.
+
 ## Test
 
 `bun preflight` at the root runs the types, the lint and the unit tests of this folder. It needs no Mac. No automated check starts the app itself.
@@ -61,6 +73,13 @@ swiftc -swift-version 5 -o ../.derived/page-check \
 ../.derived/page-check
 ```
 
+After a change in `modules/tiller-live/ios/Counts.swift`, in `modules/tiller-vault/ios/Door.swift` or in the words of the widget, run this check on a Mac, at the root. Swift reads the payloads of the runner, and asks a test runner for its counts:
+
+```sh
+bun run build
+bun scripts/check-live.ts
+```
+
 ## Rules
 
 - No code outside `phone/` imports from it. Lint checks this.
@@ -69,6 +88,9 @@ swiftc -swift-version 5 -o ../.derived/page-check \
 - Send each request to a machine through `src/machines/`. Lint refuses the global `fetch`, and `expo/fetch` in any other file.
 - `modules/tiller-network` gives the app a cache with no disk. Without it, an attachment stays on the phone after the owner removes its machine.
 - `targets/notify/` is the extension that opens an alert. Its `Vault.swift` and `AlertBox.swift` are links to the files in `modules/`, so the app and the extension run the same code. Edit the files in `modules/`.
+- `targets/widget/` is the widget and the Live Activity. Its `Vault.swift`, `Door.swift`, `Counts.swift` and fonts are links too. Its colors are a copy of `src/ui/tokens.ts` in `Tone.swift`, and a unit test compares them.
+- Swift sends each request to a machine through `modules/tiller-vault/ios/Door.swift`. It keeps the rules of `shared/machine/machine-fetch.ts`.
+- The runner starts, updates and ends a Live Activity. `modules/tiller-live` gives the runner the token of each one, and ends the ones that the runner does not hold. It is Swift, because Apple starts one while the app is closed.
 - Swift sends the answer of an alert (`modules/tiller-alerts`), because the JavaScript may not run then. `src/alerts/` only opens the thread and tells the cards.
 - The app reads its Apple environment from its own signature (`src/machines/phone-alerts.ts`). Never guess it: a token works in one environment only.
 - An agent wrote the text of a thread, so do not trust it. Open its links with `src/thread/links.ts` only. A web view that shows its content gets no network, no credential and no `onMessage`.

@@ -1,6 +1,7 @@
 // The machines of the app, with the Keychain and the network of the phone.
 import { modelName } from "expo-device"
 
+import live from "../../modules/tiller-live"
 import pages from "../../modules/tiller-page"
 import vault from "../../modules/tiller-vault"
 import { createAlerts } from "./alerts"
@@ -23,5 +24,6 @@ export const pairing = createPairing({
   phoneName: modelName ?? "iPhone",
 })
 
-export const alerts = createAlerts({ machines, phone: phoneAlerts })
+export const alerts = createAlerts({ machines, phone: phoneAlerts, live })
 onToken(alerts.check)
+live.addListener("onStartToken", alerts.check)

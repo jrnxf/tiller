@@ -11,7 +11,8 @@
       "bundleIdentifier": "co.jrnxf.tiller.phone",
       "deploymentTarget": "18.0",
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSSupportsLiveActivities": true
       },
       "entitlements": {
         "aps-environment": "development",

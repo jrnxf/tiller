@@ -4,6 +4,7 @@ import { AppState, useColorScheme } from "react-native"
 import { GestureHandlerRootView } from "react-native-gesture-handler"
 import { KeyboardProvider } from "react-native-keyboard-controller"
 
+import live from "../../modules/tiller-live"
 import { useAlertTap } from "../alerts"
 import { alerts, machines, threads } from "../machines"
 import { font } from "../ui/text"
@@ -16,12 +17,18 @@ export const unstable_settings = { anchor: "index" }
 function useFollow() {
   useEffect(() => {
     const look = (state?: string | null) => {
-      if (state === "background") return threads.pause()
+      if (state === "background") {
+        // What the owner did in the app shows on the Home Screen too.
+        live.reloadWidgets()
+        return threads.pause()
+      }
       if (state !== "active") return
       machines.wake()
       threads.follow()
       // The owner can change the permission in Settings.
       alerts.check()
+      // The end of an activity can get lost on its way.
+      void live.check().catch(() => undefined)
     }
     look(AppState.currentState)
     const listener = AppState.addEventListener("change", look)

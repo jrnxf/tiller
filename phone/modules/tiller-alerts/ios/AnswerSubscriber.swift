@@ -2,6 +2,7 @@ import ExpoModulesCore
 import ExpoNotifications
 import TillerVault
 import UserNotifications
+import WidgetKit
 
 /// Sends the answer of an alert from Swift. With the app closed, iOS starts it
 /// in the background for a short time, and the JavaScript may not run.
@@ -51,17 +52,19 @@ public class AnswerSubscriber: ExpoAppDelegateSubscriber, NotificationDelegate {
     let machine = Vault.machine(runner)
     // The ids come from the box again, and never from the open part of the
     // push. The owner approves only the text that is in that same box.
-    guard let machine, let credential = machine.credential,
+    guard let machine, let door = Door(machine),
       let box = AlertBox(of: alert.userInfo, key: machine.alertKey),
       let (thread, approval) = box.asks, box.body == alert.body
     else { return await sayNotArrived(alert) }
     let about: [String: Any] = ["runner": runner, "thread": thread, "approval": approval, "answer": choice]
     tell?(about.merging(["state": "sending"]) { $1 })
-    let answer = Answer(
-      origin: machine.url, runner: runner, credential: credential, thread: thread, approval: approval, choice: choice)
+    let answer = Answer(door: door, runner: runner, thread: thread, approval: approval, choice: choice)
     let isDone = await answer.send()
     tell?(about.merging(["state": isDone ? "sent" : "failed"]) { $1 })
-    if isDone { await clear(approval, of: runner, key: machine.alertKey) } else { await sayNotArrived(alert) }
+    guard isDone else { return await sayNotArrived(alert) }
+    await clear(approval, of: runner, key: machine.alertKey)
+    // One thread less needs the owner.
+    WidgetCenter.shared.reloadAllTimelines()
   }
 
   /// An alert can come twice, and the other one must not ask again.

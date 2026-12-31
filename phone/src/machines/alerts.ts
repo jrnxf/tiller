@@ -1,10 +1,13 @@
 // The alerts of each machine. A machine sends to Apple itself, so each one
 // needs the token of this phone, and the key that closes the text of an alert.
+// It starts a Live Activity through Apple too, with a token of its own.
 //
 // The app tells each machine again at each start, because Apple can give this
 // phone another token, and when a switch, the permission or the token changes.
 // A machine that is off hears it later.
 import { pushStateSchema } from "@jrnxf/tiller/chat/protocol"
+
+import { createTeller } from "./tell"
 
 import type { ApplePushSubscribe } from "@jrnxf/tiller/chat/protocol"
 
@@ -22,6 +25,17 @@ export type PhoneAlerts = {
   address(): Promise<
     Pick<ApplePushSubscribe, "token" | "environment" | "topic">
   >
+}
+
+/** The Live Activities of this phone (`modules/tiller-live`). */
+export type PhoneLive = {
+  /**
+   * The token that lets a machine start one. `isOn` is false when the owner
+   * turned Live Activities off in Settings.
+   */
+  start(): Promise<{ isOn: boolean; token: string | null }>
+  /** Ends each activity that its machine does not hold open. */
+  check(): Promise<void>
 }
 
 /** Why a machine with its switch on sends no alert. */
@@ -43,23 +57,21 @@ export type Alerts = {
   ask(): Promise<void>
 }
 
-const ANSWER_MS = 10_000
 const AGAIN_MS = 30_000
 
 export function createAlerts({
   machines,
   phone,
+  live,
   againMs = AGAIN_MS,
 }: {
   machines: Machines
   phone: PhoneAlerts
+  live: PhoneLive
   againMs?: number
 }): Alerts {
   let state: AlertsState = { permission: null, trouble: new Map() }
   const listeners = new Set<() => void>()
-  /** What each machine took in this run. A new pairing is another machine. */
-  const told = new WeakMap<OpenMachine, string>()
-  const busy = new WeakSet<OpenMachine>()
   let timer: ReturnType<typeof setTimeout> | undefined
 
   function set(next: Partial<AlertsState>) {
@@ -80,63 +92,74 @@ export function createAlerts({
     timer = setTimeout(check, againMs)
   }
 
-  /** The body for a machine, or "" for no alerts. */
-  async function wanted({ runner }: OpenMachine): Promise<string> {
-    const isOn = () =>
-      state.permission === "on" &&
-      machines.all().some((one) => one.runner === runner && one.alerts)
-    if (!isOn()) return ""
-    const address = await phone.address()
-    // The owner can turn the switch while Apple answers.
-    if (!isOn()) return ""
-    const key = machines.alertKey(runner)
-    if (key === null) throw new Error("The Keychain is closed.")
-    return JSON.stringify({ kind: "apple", ...address, key })
-  }
+  const isOn = ({ runner }: OpenMachine) =>
+    state.permission === "on" &&
+    machines.all().some((one) => one.runner === runner && one.alerts)
 
-  async function tell(machine: OpenMachine, body: string) {
-    const response = await machine.fetch(`${machine.url}/v1/push`, {
-      method: body === "" ? "DELETE" : "PUT",
-      headers: { "content-type": "application/json" },
-      ...(body === "" ? {} : { body }),
-      signal: AbortSignal.timeout(ANSWER_MS),
-    })
-    if (response.status >= 500) throw new Error(`${response.status}`)
-    told.set(machine, body)
-    const said = pushStateSchema.safeParse(
-      response.ok ? await response.json().catch(() => null) : null,
-    )
-    if (body === "") setTrouble(machine.runner, null)
-    else if (!said.success) setTrouble(machine.runner, "refused")
-    else {
-      setTrouble(
-        machine.runner,
-        said.data.apple?.ready === false ? "no-key" : null,
+  const push = createTeller({
+    machines,
+    path: "/v1/push",
+    async wanted(machine) {
+      if (!isOn(machine)) return ""
+      const address = await phone.address()
+      // The owner can turn the switch while Apple answers.
+      if (!isOn(machine)) return ""
+      const key = machines.alertKey(machine.runner)
+      if (key === null) throw new Error("The Keychain is closed.")
+      return JSON.stringify({ kind: "apple", ...address, key })
+    },
+    async heard({ runner }, body, answer) {
+      const said = pushStateSchema.safeParse(
+        answer.ok ? await answer.json().catch(() => null) : null,
       )
-    }
-  }
-
-  async function match(machine: OpenMachine) {
-    if (busy.has(machine)) return
-    busy.add(machine)
-    try {
-      // A switch can turn while the machine answers, so it looks again.
-      while (machines.open().includes(machine)) {
-        const body = await wanted(machine)
-        if (told.get(machine) === body) return
-        await tell(machine, body)
+      if (body === "") setTrouble(runner, null)
+      else if (!said.success) setTrouble(runner, "refused")
+      else {
+        setTrouble(runner, said.data.apple?.ready === false ? "no-key" : null)
       }
-    } catch {
-      again()
-    } finally {
-      busy.delete(machine)
-    }
-  }
+    },
+    failed: again,
+  })
+
+  // The switch of the alerts covers the Live Activity too.
+  const start = createTeller({
+    machines,
+    path: "/v1/push/live",
+    async wanted(machine) {
+      if (!isOn(machine)) return ""
+      const { isOn: isAllowed, token } = await live.start()
+      if (!isAllowed) return ""
+      // Apple gives it later, and then the app checks again.
+      if (token === null) return null
+      const address = await phone.address()
+      return isOn(machine) ? JSON.stringify({ ...address, token }) : ""
+    },
+    async heard(_machine, body) {
+      if (body === "") await live.check()
+    },
+    failed: again,
+  })
 
   /** Before the permission is here, nobody knows what a machine must hear. */
   function matchAll() {
     if (state.permission === null) return
-    for (const machine of machines.open()) void match(machine)
+    push.tell()
+    start.tell()
+  }
+
+  /** The machines that can hold an activity on this phone. */
+  const holders = () =>
+    machines.all().filter((one) => one.alerts && !one.signedOut)
+  let held = holders().map((one) => one.runner)
+
+  function changed() {
+    const now = holders().map((one) => one.runner)
+    // The machine can be off, so the phone ends the activity itself.
+    if (held.some((runner) => !now.includes(runner))) {
+      void live.check().catch(() => undefined)
+    }
+    held = now
+    matchAll()
   }
 
   async function read(from: () => Promise<Permission>) {
@@ -145,7 +168,7 @@ export function createAlerts({
     if (permission !== state.permission) set({ permission })
     // The owner can add the key of Apple on the machine at any time.
     for (const machine of machines.open()) {
-      if (state.trouble.has(machine.runner)) told.delete(machine)
+      if (state.trouble.has(machine.runner)) push.forget(machine)
     }
     matchAll()
   }
@@ -153,7 +176,7 @@ export function createAlerts({
   function check() {
     void read(phone.permission)
   }
-  machines.subscribe(matchAll)
+  machines.subscribe(changed)
 
   return {
     state: () => state,

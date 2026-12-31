@@ -3,8 +3,8 @@ import Security
 
 /// The machines of this phone in the Keychain: one item for each runner, with
 /// a JSON value that the app writes. This file is the only source of the
-/// format. The extension of the alerts compiles this same file, through a link
-/// in `targets/notify`. The module of the alerts imports it.
+/// format. The extensions compile this same file, through a link in
+/// `targets/notify` and `targets/widget`. The other modules import it.
 ///
 /// An item opens after the first unlock, because an answer to an alert comes
 /// from a locked phone. It stays on this device: no backup and no other
@@ -14,12 +14,17 @@ public enum Vault {
   /// The part of a machine that the Swift code reads. The whole record is in
   /// `src/machines/store.ts`.
   public struct Machine: Decodable {
+    /// The id of its runner.
+    public let runner: String
+    public let name: String
     /// Its origin, always https.
     public let url: String
     /// Nil: that machine does not know this phone any more.
     public let credential: String?
     /// The key of the box of an alert, in base64url. Nil: it sends no alert.
     public let alertKey: String?
+    /// The switch of its alerts, which also covers its Live Activity. Nil: on.
+    public let alerts: Bool?
   }
 
   static let service = "tiller.machine"
@@ -77,11 +82,21 @@ public enum Vault {
     return found as? Data
   }
 
-  /// Nil also while the Keychain is closed, before the first unlock.
-  public static func machine(_ runner: String) -> Machine? {
-    guard let value = try? read(runner) else { return nil }
-    return try? JSONDecoder().decode(Machine.self, from: value)
+  /// Each machine, in the order of its name. An item of another build is none.
+  /// It throws while the Keychain is closed.
+  public static func machines() throws -> [Machine] {
+    try all().compactMap { try? JSONDecoder().decode(Machine.self, from: $0) }
+      .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
   }
+
+  /// Nil: this phone has no such machine. It throws while the Keychain is
+  /// closed, before the first unlock.
+  public static func find(_ runner: String) throws -> Machine? {
+    try read(runner).map { try JSONDecoder().decode(Machine.self, from: $0) }
+  }
+
+  /// Nil also while the Keychain is closed.
+  public static func machine(_ runner: String) -> Machine? { try? find(runner) }
 
   static func remove(_ runner: String) throws {
     let status = SecItemDelete(query(runner) as CFDictionary)

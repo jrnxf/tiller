@@ -1,5 +1,6 @@
 import {
   applePushSubscribeSchema,
+  liveStartSchema,
   PROTOCOL_VERSION,
   REFUSAL,
 } from "@jrnxf/tiller/chat/protocol"
@@ -16,8 +17,15 @@ const tick = () => Bun.sleep(5)
 function phone() {
   const items = new Map<string, string>()
   const held = new Map<string, { token: string; key: string }>()
+  /** The token that starts a Live Activity, at each machine that has it. */
+  const live = new Map<string, string>()
   const off = new Set<string>()
-  const says = { permission: "on" as Permission, token: TOKEN }
+  const says = {
+    permission: "on" as Permission,
+    token: TOKEN,
+    start: null as string | null,
+    liveChecks: 0,
+  }
   const start = () => {
     const machines = createMachines({
       vault: {
@@ -31,7 +39,13 @@ function phone() {
         const runner = hostname.split(".")[0] ?? ""
         if (off.has(runner)) throw new TypeError("The network request failed.")
         if (pathname === "/v1/info") return Response.json({ id: runner })
-        if (init?.method === "DELETE") held.delete(runner)
+        if (pathname === "/v1/push/live") {
+          if (init?.method === "DELETE") live.delete(runner)
+          else {
+            const body: unknown = JSON.parse(String(init?.body))
+            live.set(runner, liveStartSchema.parse(body).token)
+          }
+        } else if (init?.method === "DELETE") held.delete(runner)
         else {
           const body: unknown = JSON.parse(String(init?.body))
           held.set(runner, applePushSubscribeSchema.parse(body))
@@ -47,6 +61,10 @@ function phone() {
     const alerts = createAlerts({
       machines,
       againMs: 1,
+      live: {
+        start: async () => ({ isOn: true, token: says.start }),
+        check: async () => void says.liveChecks++,
+      },
       phone: {
         permission: async () => says.permission,
         request: async () => says.permission,
@@ -69,7 +87,7 @@ function phone() {
       credential: `bearer-of-${runner}`,
     })
   }
-  return { held, off, says, start, machines, alerts }
+  return { held, live, off, says, start, machines, alerts }
 }
 
 // The bug: the owner turns the alerts of a machine off while it sleeps, and it
@@ -112,14 +130,49 @@ test("each start and each new token goes to every machine", async () => {
   expect(held).toEqual(before)
 })
 
-// The bug: the protocol gets a new version, and only the answers of an alert
-// fail, because Swift has its own copy of the values.
-test("the Swift answer speaks the protocol of the app", async () => {
-  const swift = await Bun.file(
-    new URL("../../modules/tiller-alerts/ios/Answer.swift", import.meta.url),
-  ).text()
-  const version = /protocolVersion = "(\d+)"/.exec(swift)?.[1]
+// The bug: Apple gives the token of a Live Activity some seconds after the start
+// of the app, and no machine ever starts one.
+test("a start token that comes late goes to every machine", async () => {
+  const { live, says, alerts } = phone()
+  alerts.check()
+  await tick()
+  expect(live.size).toBe(0)
+  says.start = "ef".repeat(64)
+  alerts.check()
+  await tick()
+  expect([...live]).toEqual([
+    ["studio", says.start],
+    ["laptop", says.start],
+  ])
+})
+
+// The bug: the owner turns the alerts of a Mac off, or removes it, while it
+// sleeps, and its counts stay on the Lock Screen for hours.
+test("the phone ends the activity of a machine that is off itself", async () => {
+  const { live, off, says, machines, alerts } = phone()
+  says.start = "ef".repeat(64)
+  alerts.check()
+  await tick()
+  off.add("studio")
+  machines.setAlerts("studio", false)
+  expect(says.liveChecks).toBe(1)
+  off.delete("studio")
+  await tick()
+  expect([...live.keys()]).toEqual(["laptop"])
+  const checks = says.liveChecks
+  machines.drop("laptop")
+  expect(says.liveChecks).toBe(checks + 1)
+})
+
+// The bug: the protocol gets a new version, and only the Swift code
+// fails, because Swift has its own copy of the values.
+test("the Swift code speaks the protocol of the app", async () => {
+  const read = (file: string) =>
+    Bun.file(new URL(`../../modules/${file}`, import.meta.url)).text()
+  const door = await read("tiller-vault/ios/Door.swift")
+  const version = /protocolVersion = "(\d+)"/.exec(door)?.[1]
   expect(version).toBe(String(PROTOCOL_VERSION))
+  const swift = await read("tiller-alerts/ios/Answer.swift")
   const closed = /closed: Set<String> = \[(.*)\]/.exec(swift)?.[1]
   expect(closed?.replaceAll('"', "").split(", ")).toEqual([
     REFUSAL.approvalAnswered,
