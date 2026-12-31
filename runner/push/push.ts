@@ -15,6 +15,7 @@
 // endpoint, no token and no text of a thread goes there.
 import { randomUUID } from "node:crypto"
 
+import { type AppleBox, threadAlert } from "../../shared/notify/alert-text"
 import { buildApplePayload } from "../../shared/notify/apple-push"
 import {
   CLAIM_KEEP_MS,
@@ -92,6 +93,8 @@ export type SendPush = (
 export type PushOptions = {
   /** The data folder, for the key pair. */
   folder: string
+  /** The name of this machine, for the alerts of the phone app. */
+  name: string
   core: Pick<
     Runner,
     | "access"
@@ -281,27 +284,38 @@ export function startPush(options: PushOptions): Push {
     return outcome
   }
 
+  /** The words of an alert of Apple. */
+  function alertOf(row: ApplePushRow, { fact, notice }: Send): AppleBox {
+    if (fact !== null) {
+      // The words of a card are read now, so no table keeps a copy of them.
+      const push = pushOf(fact.thread, [row])?.push
+      const summary = core.thread(fact.thread)
+      if (push?.key === fact.key && summary !== null) {
+        return threadAlert(push, summary, options.name)
+      }
+    }
+    return {
+      title: notice.title,
+      subtitle: "",
+      body: notice.body,
+      thread:
+        fact?.thread ?? /^\/threads\/([\w-]+)$/.exec(notice.url)?.[1] ?? null,
+      kind: null,
+      answerable: false,
+    }
+  }
+
   /** One alert of Apple. */
   async function sendApple(
     row: ApplePushRow,
-    { fact, notice }: Send,
+    what: Send,
     id: string,
   ): Promise<PushOutcome> {
-    // The command of an approval is read now, so no table keeps a copy of it.
-    const found = fact === null ? null : pushOf(fact.thread, [row])?.push
-    const approval = found?.key === fact?.key ? found?.approval : undefined
-    const thread =
-      fact?.thread ?? /^\/threads\/([\w-]+)$/.exec(notice.url)?.[1] ?? null
-    const payload = buildApplePayload(
-      {
-        title: notice.title,
-        body: notice.body,
-        thread,
-        approval,
-        provider: thread === null ? undefined : core.thread(thread)?.provider,
-      },
-      { id, runner: core.id, key: row.key },
-    )
+    const payload = buildApplePayload(alertOf(row, what), {
+      id,
+      runner: core.id,
+      key: row.key,
+    })
     const outcome = await apple.send({
       environment: row.environment,
       token: row.token,
@@ -771,7 +785,7 @@ export function startPush(options: PushOptions): Push {
       async test() {
         const notice = {
           title: "Test alert",
-          body: "Alerts from this Mac reach this phone.",
+          body: `Alerts from ${options.name} reach this phone.`,
           url: "/",
         }
         const work = Promise.all(

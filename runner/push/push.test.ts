@@ -351,6 +351,7 @@ test("a reminder that comes again goes only to the device that missed it", async
   let tell: ((news: AutomationNews) => unknown) | undefined
   const push = startPush({
     folder: h.folder,
+    name: "test mac",
     core: {
       ...h.core(),
       clock: {

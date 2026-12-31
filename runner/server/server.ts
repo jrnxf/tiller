@@ -1194,6 +1194,7 @@ export function startServer(options: ServerOptions): RunnerServer {
   // them is missed.
   const push = startPush({
     folder,
+    name: options.name,
     core,
     isOn: () => door.state().on,
     origin: () => door.state().origin,

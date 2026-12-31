@@ -29,7 +29,7 @@ import { makeFakeDriver, stoppedResult } from "../drivers/fake"
 import { startServer } from "../server/server"
 import { APPLE_KEY_FILE } from "./apple-key"
 
-import type { AppleBox } from "../../shared/notify/apple-push"
+import type { AppleBox } from "../../shared/notify/alert-text"
 
 const ORIGIN = "https://tiller.example.com"
 const TOPIC = "com.example.tiller.phone"
@@ -293,7 +293,9 @@ test("Apple gets a signed alert that only the phone can read", async () => {
 
   expect(box).toMatchObject({
     thread,
-    body: "Wants to run Bash\ngit push secret-branch",
+    kind: "approval",
+    subtitle: "Approval · test mac",
+    body: "git push secret-branch",
     answerable: true,
   })
   expect(payload).toMatchObject({

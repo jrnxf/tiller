@@ -548,7 +548,7 @@ test("the push texts of a runner thread", () => {
   for (const [name, input, expected] of cases) {
     const push = threadPushOf(input)
     // The card goes to an encrypted alert only (apple-push.test.ts).
-    if (push !== null) delete push.approval
+    if (push !== null) delete push.card
     expect([name, push]).toEqual([name, expected])
   }
 })
