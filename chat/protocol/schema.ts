@@ -923,6 +923,13 @@ export const placeFileSchema = z.looseObject({
   unreadable: z.literal(true).optional(),
   unsearchable: z.literal(true).optional(),
   stagedRemoval: z.literal(true).optional(),
+  moved: z
+    .looseObject({
+      from: z.string(),
+      added: z.number().int().nonnegative(),
+      removed: z.number().int().nonnegative(),
+    })
+    .optional(),
 })
 
 export const placeFileListSchema = z.looseObject({

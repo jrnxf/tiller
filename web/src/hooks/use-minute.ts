@@ -1,11 +1,12 @@
-import * as React from "react"
+import { useClockValue } from "@/lib/clock"
 
-/** A minute clock: the words "in 16h 38m" change once a minute. */
-export function useMinute(): number {
-  const [now, setNow] = React.useState(() => Date.now())
-  React.useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000)
-    return () => clearInterval(timer)
-  }, [])
-  return now
-}
+const MINUTE = 60_000
+
+/**
+ * The start of the minute now, for words that change once a minute ("in 16h
+ * 38m"). The clock of the page looks at the time each second, so it is right
+ * a second after the computer wakes. A timer of a minute does not count the
+ * time that the computer sleeps, so its words stayed old for up to a minute.
+ */
+export const useMinute = (): number =>
+  useClockValue((now) => Math.floor(now / MINUTE)) * MINUTE

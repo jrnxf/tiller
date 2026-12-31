@@ -957,7 +957,7 @@ function ShellBody() {
 /** The sidebar and the page. */
 export function Shell() {
   return (
-    <div className="h-dvh text-sm">
+    <div data-slot="shell" className="h-dvh text-sm">
       <Toaster>
         <ThreadListProvider>
           <ShellBody />

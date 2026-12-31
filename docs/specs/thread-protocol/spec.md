@@ -183,12 +183,13 @@ Each list holds `files` and `more`. A list keeps at most 200 files, in path orde
 | `unreadable` | `true` for a name that is not valid UTF-8, starts with `"` or holds a control byte (below 0x20, or 0x7f). `path` is then the name as git quotes it with `core.quotePath=true` (`"n\376"`) |
 | `unsearchable` | `true`, with `uncounted`, for a file in a folder that the runner cannot search (mode 000 or 644): the runner cannot compare the file or open it, and the work tree state is unknown. The row has no `deleted` mark. When the index holds the file as in `HEAD`, it is no known change: the `uncommitted` view has no row for it, and the `branch` view has a row only when a commit of the branch changes the file, with no `uncommitted` mark. When the index lacks it (a staged removal) or holds a staged edit, the next commit changes it, so the `branch` row keeps `uncommitted` |
 | `stagedRemoval` | `true`, with `unsearchable`, when `HEAD` holds the file and the index lacks it (a staged removal, such as the source of a `git mv` out of the folder). The next commit removes the file whatever the work tree holds, so an owner commit can take it |
+| `moved` | With `new`: `{ from, added, removed }`. `from` is the path of the `deleted` row of the same list that the file came from, by the rule of section 5.32, and the counts are those of the diff between the two. The deleted row stays in the list, and `added` still counts the whole new file. The runner waits at most 250ms for the pairs of a view, so a list can lack the field for a moved file. The diff of the file then tells of it |
 
 The runner asks Git for the index, cached changes, committed changes, attributes, untracked names and local blobs. It checks work-tree files and counts changed lines itself. A config change between Git calls cannot enable a filter for a work-tree comparison. Every call retains the hook, monitor, trace and lazy-fetch guards. A missing required blob fails the read. An owner commit checks its own filters separately.
 
 The reader respects text and end-of-line attributes and `core.autocrlf`. A CRLF checkout under `text=auto` can match an LF blob. A missing last newline counts as an edit. Each comparison uses a shortest line edit script, so counts can differ from Git's default heuristics. A file beyond the count budget can still match by blob ID. The watch keeps completed comparisons across timeouts. A submodule without a usable HEAD keeps its staged commit. See [runner issue 28](../runner/issues/28-race-free-change-counts.md) for limits and measurements.
 
-A mark that is not `true` is left out. A rename shows as a delete and a new file. An untracked file that the index lost (`git rm --cached`) is one row with no `new` and no `deleted` mark: the runner compares the work tree file with the old blob of each view. Appending one line counts as one addition and no removals. Identical contents count as zero additions and zero removals.
+A mark that is not `true` is left out. A rename shows as a delete and a new file, and the new row names the old one in `moved`. An untracked file that the index lost (`git rm --cached`) is one row with no `new` and no `deleted` mark: the runner compares the work tree file with the old blob of each view. Appending one line counts as one addition and no removals. Identical contents count as zero additions and zero removals.
 
 ```json
 {
@@ -577,7 +578,7 @@ A page holds whole turns too, with a stop at 1,000,000 bytes (question 7.3).
 - A page that reaches `seq` 1 holds the entries before the first turn.
 - A cursor of another log answers `cursor_invalid` (400). The stream of the thread has sent `reset` then, and the app reads its tail again.
 - The hub answers from its copy, through the index of turn starts (hub copy spec section 5.5).
-- A page is plain JSON, not a stream. An app loads it when the owner scrolls to the top of the view, and holds the pages in memory while the view is open.
+- A page is plain JSON, not a stream. An app loads it when the owner scrolls to the top of the view, and holds the pages in memory while the view is open. A view that opens at an older entry (a hit of the search, or the kept place) reads pages of 20 turns back to it, and draws them in parts of about 300 KB, not page by page.
 
 ### 5.15 The size limit of an entry
 

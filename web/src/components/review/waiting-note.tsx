@@ -36,14 +36,14 @@ export function WaitingNote({
       data-slot="review-waiting-note"
       className="flex min-h-12 shrink-0 items-center gap-2 border-t bg-note py-1.5 pr-3 pl-4 text-xs max-md:flex-wrap"
     >
-      {/* On a phone the words have a line of their own, so the name of the
-          file keeps its room. */}
+      {/* On a phone the words have a line of their own, and a long name of
+          the file goes to one too before it shortens. */}
       <p
         role="status"
         className="flex min-w-0 flex-1 items-center gap-x-2 gap-y-0.5 max-md:basis-full max-md:flex-wrap max-md:pt-1"
       >
         <span className="shrink-0 font-medium">Note not added</span>
-        <span className="min-w-0 max-md:flex-1">
+        <span className="max-w-full min-w-0">
           <NotePlace
             kind="diff"
             place={place}

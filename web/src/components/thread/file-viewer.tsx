@@ -123,6 +123,12 @@ function Lightbox({
     popup.current?.scrollTo({ top: 0 })
     go((index + by + files.length) % files.length)
   }
+  const factsOf = (one: ViewFile, place: number) => (
+    <div className="pt-1 text-xs text-white/60 num">
+      {many && `${place + 1} of ${files.length} · `}
+      {sizeLabel(one.bytes)}
+    </div>
+  )
   const arrow = (by: number, label: string, icon: React.ReactNode) => (
     <div
       className={cn(
@@ -167,24 +173,23 @@ function Lightbox({
           <div className="grid min-w-0 flex-1 items-start *:col-start-1 *:row-start-1">
             {/* Each title takes its place, with the line under it. So the bar
                 has the height of the longest one, and a step moves neither the
-                image nor a button. */}
+                image nor a button. This room ends at half of the view: past
+                it, only the title on show makes the bar taller. */}
             {files.map((one, place) => (
               <div
                 key={`${place} ${one.key}`}
                 aria-hidden
-                className="invisible pb-5"
+                className="invisible max-h-[calc((100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))/2-0.75rem)] overflow-hidden"
               >
                 <div className={titleClass(one)}>{one.caption ?? one.name}</div>
+                {factsOf(one, place)}
               </div>
             ))}
             <div>
               <DialogPrimitive.Title className={titleClass(file)}>
                 {file.caption ?? file.name}
               </DialogPrimitive.Title>
-              <div className="pt-1 text-xs text-white/60 num">
-                {many && `${index + 1} of ${files.length} · `}
-                {sizeLabel(file.bytes)}
-              </div>
+              {factsOf(file, index)}
             </div>
           </div>
           <Button

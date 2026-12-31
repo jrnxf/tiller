@@ -24,6 +24,7 @@
 // git folders, which are outside the work tree in a linked worktree.
 import {
   type ChangesError,
+  type ChangesView,
   PLACE_FILES_CAP,
   type PlaceChanges,
   type PlaceFile,
@@ -48,7 +49,8 @@ import {
 } from "../github/git"
 import { readSmallFile } from "../launchd/starts"
 import { MissingTool, trustedPath } from "../system/tools"
-import { changedFiles, type FileMemo, type Git } from "./change-files"
+import { changedFiles, type FileMemo, type Git, LITERAL } from "./change-files"
+import { holdTables, withMoves } from "./renames"
 
 /**
  * The looks again for a `.git` folder that has no `HEAD` yet, one each
@@ -1173,11 +1175,21 @@ async function readWith(
   if (signal.aborted) throw new ChangesTimeout()
   const rebasing =
     current === null && operation === "rebase" ? rebasedBranch(gitDir) : null
-  return {
+  const lists = {
     uncommitted: listOf(uncommitted),
+    branch: listOf(branch),
+  }
+  const moves = async (view: ChangesView) => {
+    const { files: rows, more } = lists[view]
+    const shown = { top, gitDir, view, rows, more, from, mergeBase }
+    const gitOf = (until: AbortSignal) => bytesGit(top, until, LITERAL)
+    return { files: await withMoves(shown, gitOf, signal), more }
+  }
+  return {
+    uncommitted: await moves("uncommitted"),
     ...(mergeBase === null || base === null
       ? {}
-      : { branch: { ...listOf(branch), base: base.name, commits } }),
+      : { branch: { ...(await moves("branch")), base: base.name, commits } }),
     ...(current === null
       ? {}
       : { current: current.replace(/^refs\/heads\//, "") }),
@@ -1333,6 +1345,8 @@ export function makeChangesWatch(options: {
   let watchers: FSWatcher[] = []
   /** The stops of the push listeners of the watch session (`onPush`). */
   let pushStops: (() => void)[] = []
+  /** Frees the rename tables of the place, when the thread closes. */
+  let freeTables: (() => void) | null = null
   let safety: ReturnType<typeof setTimeout> | null = null
   let safetyMs = timing.safetyMs
   /** A read was asked for, by other than the safety timer, since one began. */
@@ -1649,6 +1663,10 @@ export function makeChangesWatch(options: {
     gitTimer = null
     quiet = null
     const { top, gitDir, commonDir } = place
+    // The new hold first: the tables stay when the place is the same.
+    const free = holdTables(top)
+    freeTables?.()
+    freeTables = free
     let refsWatched = false
     try {
       const tree = watch(top, { recursive: true }, (_event, name) => {
@@ -1823,6 +1841,8 @@ export function makeChangesWatch(options: {
     stop() {
       stopped = true
       closeWatchers()
+      freeTables?.()
+      freeTables = null
     },
     get watching() {
       return watchers.length

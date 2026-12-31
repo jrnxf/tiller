@@ -65,6 +65,28 @@ function answerOf(read: FileRead): FileDiff | null {
   return "failed" in read ? (read.last ?? null) : read
 }
 
+/** The last good answer of a read, when its diff has rows. */
+export function rowsAnswer(read: FileRead): FileDiff | null {
+  const answer = answerOf(read)
+  return answer?.state === "text" && hunksOf(answer) !== null ? answer : null
+}
+
+/**
+ * The read to draw for the file of the open field. `last` is the answer that
+ * the owner picked the lines from, or a later one. The list can name the new
+ * path of the file before the diff of that path is here. The last rows stay
+ * until it comes, and also when it fails, so the field keeps its place.
+ */
+export function readUnderField(
+  read: FileRead,
+  last: FileDiff | null,
+): FileRead {
+  if (last === null) return read
+  if (read === undefined) return last
+  if (read === null || read === "gone" || !("failed" in read)) return read
+  return read.last === undefined ? { failed: read.failed, last } : read
+}
+
 /** The commit that the rows of a file show against, for a note on them. */
 export function commitOf(read: FileRead): string | null {
   return answerOf(read)?.commit ?? null
@@ -121,12 +143,19 @@ export function wasUpdated(previous: FileRead, next: FileRead): boolean {
    The list
 ------------------------------------------------------------------ */
 
+const isObject = (value: unknown): value is object =>
+  typeof value === "object" && value !== null
+
 function sameFields(a: object, b: object): boolean {
   const left = Object.entries(a)
   const right = new Map<string, unknown>(Object.entries(b))
   return (
     left.length === right.size &&
-    left.every(([key, value]) => right.has(key) && right.get(key) === value)
+    left.every(([key, value]) => {
+      const other = right.get(key)
+      if (value === other) return right.has(key)
+      return isObject(value) && isObject(other) && sameFields(value, other)
+    })
   )
 }
 
@@ -175,14 +204,18 @@ export type Renames = {
   claims: ReadonlyMap<string, string>
 }
 
+/** The old path of a file, by its answer, or by the list before one comes. */
+type Claim = { path: string; from?: string; answer: FileDiff | null }
+
 const NONE: ReadonlySet<string> = new Set()
 const NO_PATHS: ReadonlyMap<string, string> = new Map()
 
 /**
- * The files of a list with each renamed file as one. Only the answer of the
- * new file tells of a rename. So the two rows show until it comes, and they
- * come back when a later answer has no `from`. The counts of a renamed file
- * are those of its diff.
+ * The files of a list with each renamed file as one. The list names the pairs
+ * that the runner found in time, so they show as one row before any diff
+ * comes. Then the answer of the new file rules: it can tell of a pair that
+ * the list does not have, and the two rows come back when it has no `from`.
+ * The counts of a renamed file are those of its diff.
  *
  * An answer is as old as its read. So two answers can name one old path,
  * when a better match came after the first one. The runner gives an old path
@@ -196,39 +229,49 @@ export function pairRenames(
 ): Renames {
   const rows = new Map(list.files.map((file) => [file.path, file]))
   const moved = new Map<string, string>()
-  /** The answers that name an old path, by that path. */
-  const named = new Map<string, FileDiff[]>()
-  for (const { path } of list.files) {
-    const answer = answerOf(reads.get(path))
-    if (answer?.from === undefined) continue
-    named.set(answer.from, [...(named.get(answer.from) ?? []), answer])
+  const claimOf = (file: ChangedFile): Claim => {
+    const answer = answerOf(reads.get(file.path))
+    const from = answer === null ? file.moved?.from : answer.from
+    return { path: file.path, from, answer }
+  }
+  /** The files that name an old path, by that path. */
+  const named = new Map<string, Claim[]>()
+  for (const file of list.files) {
+    const claim = claimOf(file)
+    if (claim.from === undefined) continue
+    named.set(claim.from, [...(named.get(claim.from) ?? []), claim])
   }
   const refused = new Set<string>()
   let { more } = list
   const paired = list.files.map((file): ReviewFile => {
-    const answer = answerOf(reads.get(file.path))
-    const from = answer?.from
-    if (!answer || from === undefined) return file
+    const { from, answer } = claimOf(file)
+    if (from === undefined) return file
     // The list is newer than the answer: the old path is a file again. A
     // list over its limit can hold the old path past its end.
     const old = rows.get(from)
     const free = old === undefined ? more > 0 : old.isDeleted
     const rivals = named.get(from) ?? []
-    const first = rivals.find((one) => reads.get(one.path) === one) ?? rivals[0]
-    if (!file.isNew || first !== answer || !free) {
+    // The list is newer than each answer, and names an old path one time.
+    const first =
+      rivals.find((one) => one.answer === null) ??
+      rivals.find((one) => reads.get(one.path) === one.answer) ??
+      rivals[0]
+    if (!file.isNew || first?.path !== file.path || !free) {
       refused.add(file.path)
       return file
     }
     if (old === undefined) more -= 1
     moved.set(from, file.path)
-    const hunks = answer.state === "text" ? hunksOf(answer) : null
+    const { moved: said, ...row } = file
+    const counts =
+      answer === null ? said : answer.state === "text" ? hunksOf(answer) : null
     return {
-      ...file,
+      ...row,
       from,
       isNew: false,
-      added: hunks?.added ?? 0,
-      removed: hunks?.removed ?? 0,
-      uncounted: answer.cut === true || answer.state === "too_large",
+      added: counts?.added ?? 0,
+      removed: counts?.removed ?? 0,
+      uncounted: answer?.cut === true || answer?.state === "too_large",
     }
   })
   const files =
@@ -244,22 +287,57 @@ export function pairRenames(
     else drawn.delete(path)
   }
   const claims = new Map<string, string>()
-  for (const [from, answers] of named) {
-    if (!answers.some(({ path }) => refused.has(path))) continue
+  for (const [from, rivals] of named) {
+    if (!rivals.some(({ path }) => refused.has(path))) continue
     const stamp = JSON.stringify([
       from,
-      answers.map((one) => [one.path, one.key]),
+      rivals.map(({ path, answer }) => [path, answer?.key]),
     ])
-    for (const { path } of answers) claims.set(path, stamp)
+    for (const { path } of rivals) claims.set(path, stamp)
   }
   return { files, more, moved, reads: drawn, claims }
 }
 
 /**
+ * The old path of each new path that a pair had, with the pairs of now. A file
+ * that the agent renames two times leaves its middle path, and this says where
+ * that path came from.
+ */
+export function keepOrigins(
+  known: ReadonlyMap<string, string>,
+  moved: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> {
+  const fresh = [...moved].filter(([from, path]) => known.get(path) !== from)
+  if (fresh.length === 0) return known
+  return new Map([
+    ...known,
+    ...fresh.map(([from, path]) => [path, from] as const),
+  ])
+}
+
+/**
+ * The path that stands for a path now: the new one of a renamed file. A path
+ * with no row of its own goes on with the file that it came from.
+ */
+export function pathNow(
+  path: string,
+  { files, moved }: Pick<Renames, "files" | "moved">,
+  origins: ReadonlyMap<string, string>,
+): string {
+  const next = moved.get(path)
+  if (next !== undefined) return next
+  const from = origins.get(path)
+  if (from === undefined) return path
+  const has = (one: string) => files.some((file) => file.path === one)
+  if (has(path)) return path
+  return moved.get(from) ?? (has(from) ? from : path)
+}
+
+/**
  * The new files that can be renamed ones, each with a stamp. The review reads
  * them all, also far from the view, so the pairs do not come one by one in a
- * scroll. It reads one again when its stamp changes: its own lines, or the
- * deleted files, are others now.
+ * scroll. It reads one again when its stamp changes: its own lines, its pair
+ * in the list, or the deleted files, are others now.
  */
 export function maybeRenamed(list: {
   files: readonly ChangedFile[]
@@ -273,7 +351,10 @@ export function maybeRenamed(list: {
   return new Map(
     list.files
       .filter((file) => file.isNew)
-      .map((file) => [file.path, `${file.added} ${hash}`]),
+      .map((file) => [
+        file.path,
+        `${file.added} ${hash} ${file.moved?.from ?? ""}`,
+      ]),
   )
 }
 

@@ -1,6 +1,6 @@
 # The detail pass
 
-Status: part 1 built, and points 1 to 7 and 18 of part 2. The rest is in "What is left". A part of it waits for the drawer answer.
+Status: part 1 built. Of part 2, the small faults of the list, the header and the shared parts are built (PR 1259), and points 1 to 5, 7 and 18 (PR 1263). Points 6 and 19 stay. The rest waits for the drawer answer. See "What is left".
 
 Wave 5. Spec: [the review screen](../spec.md), sections 3.10, 3.11 and 7. Depends on: issues 05 to 09.
 
@@ -37,6 +37,23 @@ Each fix that is not part of the review screen goes in a commit of its own.
 - A thread with no git repository says so. A first read that fails shows no empty rail and does not announce "0 files changed".
 - One whole run in WebKit on Linux gave the same results as Chromium.
 
+## Built in part 2: the list, the header and the shared parts
+
+- The list of changes names each renamed file with its counts (`moved`), so the rows are right before any diff comes. The layout shift with 1.5s for each diff went from 0.11 to 0 at 1440px, and from 0.03 to 0 at 390px. The runner waits at most 250ms for the pairs of a view. A list that has no pair in time is still sent, and the diff then tells of the rename, as before.
+- The header has a divider only when something comes after the title.
+- The popover of a note stays inside the scroll box of the review, so it covers no part of the header.
+- At 390px, a long file name in the row of a waiting note goes to a line of its own before it shortens.
+- On a touch screen, a file with a quoted name says what that means over its diff.
+- In the rail, a name keeps the width of nine letters. A mark that does not fit goes away, the last one first.
+- The page does not scroll while the shell shows. The sign-in page still scrolls.
+- The full view of an image keeps room for the longest title up to half of the view.
+- The destructive item of a menu has a solid fill while focused: 4.55 or more in each theme.
+- The destructive button has a thin border in the dark themes. Its fill alone had 1.07 to 1.16 against the footer of a dialog. The border has 1.83 against the footer in Ink and in Charcoal, and 1.78 in Smoke.
+- A rename by the agent keeps the open field of a note, with its focus, its caret and each letter. The last rows stay under the field until the diff of the new path comes. This is also so for a slow diff, a diff that fails, a pair that splits, a second rename, and the field of a phone. When the noted file leaves the list, for example after a commit, the field still parks.
+- The rename tables of all threads hold at most 64 MB, or one table when it alone is larger, and the last thread of a work tree takes its tables with it as it closes. The search for equal lines goes on in the next read, so a long list gets its pairs after some reads.
+- An edit with 95 renamed files in the list costs about 8ms more than a read with no edit for files of 200 lines, and about 15ms more for files of 2,000 lines.
+- Not a fault: the hover color of `ICON_BUTTON` after a tap. Tailwind puts each `hover:` class in `@media (hover: hover)`, and the background stayed clear after a tap.
+
 ## Built in part 2: lines and notes stay in place
 
 The points keep their numbers. Each value is the distance that the line moved, in Chromium and in WebKit on Linux, on a production build.
@@ -48,34 +65,29 @@ The points keep their numbers. Each value is the distance that the line moved, i
 | 3. A pair forms round an open note | 5,907px | 0px | The view held the line at the top, and the note went to another file with its line. |
 | 3. An edit between the top of the view and an open note | 78 to 780px | 0.5px | The same. The line of the note is the one that the owner looks at, so the view holds it. |
 | 4. A rename in a file of equal blocks (WebKit only) | 975px | 0px | The box of the old file left the page, and WebKit moved the page for it a second time. |
-| 5. A note on the `}` of a block that moves | The note lost its line | It stays on its `}` | The lines were compared in order only. Now the copy with the same lines round it wins. |
-| 6. The last short file, an edit at its first line | 78px | 0px | The last file takes the height of the view, so new lines in it made the page no longer. |
+| 5. A note on the `}` of a block that moves | The note lost its line, or went to the `}` of another block | It stays on its `}` | The lines were compared in order only. Now a line has its place when its whole block is there one time, or when the lines round it say which line it is. |
 | 7. Right-to-left text, and bidi control characters | Another order on screen, and no mark | The order of the code, and a mark | The line was one run of text. |
 | 18. Many lines change above, with wrap on (Chromium, 1440px, 10,000 lines) | Unified 273 and 312px, split 546 and 624px | 0px | Chromium laid out the next rows above only after the view was put back, and their wrapped lines made them higher. The code that lays out these rows also measured the room above from two moments, so it stopped too early. |
 | No line near the view stays | Plain rows for 1 or 2 frames | None | The part of the diff in view was found from the lines that stay, and there were none. |
 
 Point 1 was 137px in the first check, and point 4 was 198px. Their exact files are not known, so the cases above were made again.
 
+An open note in view wins over the line at the top: 20 new lines between the two move the top line by 390px.
+
+A note whose place is not certain says that its lines are not in the diff, because a note on a wrong line gives no sign. A random test made 81,000 edits, most of them in code of blocks that are nearly alike. `main` is the state before this work:
+
+| Diff | Wrong line, `main` | Wrong line, now | Lost line, `main` | Lost line, now |
+| --- | --- | --- | --- | --- |
+| A whole new file (44,000 edits) | 13,545 | 0 | 4,251 | 2,772 |
+| Parts of a file (36,941 edits) | 13,216 | 439 | 1,971 | 4,537 |
+
+The cost is a line such as `}` that is lost when the agent edits the block of the note and other blocks are nearly the same. `main` kept it there. With blocks of different code, no such line was lost in a whole file. In a diff that shows parts of a file, the first line of the block can be out of the diff, so some lines still go to another copy.
+
 ## What is left
-
-For the list, the header and the dock:
-
-8. On a slow network (1.5s for each diff), the pairs that form after the first diffs move the rows: a layout shift of 0.11 at 1440px and 0.03 at 390px. Fix: the runner sends `from` in the list.
-9. The header keeps a divider after its title when nothing comes after it (no git repository, or a failed first read).
-10. A note popover that stays in view covers a part of the header title. Fix: keep it below the header.
-11. At 390px, the row of a waiting note cuts the file name before its words.
-12. On a touch screen, the meaning of "quoted name" shows nowhere. Fix: say it in one line in the opened file.
-13. At a rail of 200px, the marks cut a name to one letter. Fix: give the name a least width, and drop the mark first.
-
-For the app:
-
-14. Point 10: the document can scroll through an absolute popover.
-15. `ICON_BUTTON` has a hover color with no media query, so a tap on a touch screen can leave it on. Not measured.
-16. The full view of an image (`file-viewer.tsx`): keep room for the longest title only while it fits in half of the view, and put the count line in the hidden copies.
-17. The destructive item of a menu has the old see-through fill while focused: about 4.1 in the Smoke theme by calculation. Fix: the fill of the destructive button.
 
 For the scroll and anchor code:
 
+6. A new line at the top of the last, short file moves the line by 78px, in the first edit only. The last file takes the height of the view, so new lines in it make the page no longer. A room under the file that grows with each edit was tried and taken out: six deletions at the end of a long file added 3,510px, and a filter could then show a view with no code. One absolute height still left up to 3,616px empty, and in a last file of 30 lines the line moved by 61px all the same. It stays as it is.
 19. With wrap on, a change of the count of digits of the line numbers moves a line that is not at the top. In WebKit at 390px it moves by 58.5px when a file goes from 10,000 to 9,500 rows, and when it grows from 90 to 10,000 rows. The line at the top keeps its place. The column of the numbers gets wider or narrower (the text goes from 322 to 329px, or from 334 to 322px), so each long row between the two lines can wrap at another word: 3 rows of 19.5px. It stays as it is. A column with a fixed width takes room from the code on each phone, and the change is rare.
 
 After the drawer answer: look again at the frame, its motion, its focus, and which part takes a letter key while the drawer is collapsed.
