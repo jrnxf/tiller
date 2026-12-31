@@ -230,6 +230,10 @@ function Fold({
             className={cn(
               quietButton,
               "data-disabled:cursor-default data-disabled:hover:text-muted-foreground",
+              // On a touch screen the line takes the room under it: 8px to
+              // the text while it is closed (34px in all), and 4px to the
+              // first step while it is open (30px). Copy has the room over it.
+              "pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:top-0 pointer-coarse:after:-bottom-2 pointer-coarse:aria-expanded:after:-bottom-1",
             )}
           />
         }
@@ -594,8 +598,10 @@ function SystemLine({ line }: { line: ThreadLine }) {
           <LineDetailBlock detail={line.detail} />
         )
       }
-      // The box is the 22px of a line of text.
-      className="-my-0.5"
+      // The box is the 22px of a line of text. On a touch screen a line that
+      // opens takes the 4px under it too, so its taps have 30px. The room
+      // over it belongs to the row or the buttons there.
+      className="-my-0.5 [&>button]:pointer-coarse:after:absolute [&>button]:pointer-coarse:after:inset-x-0 [&>button]:pointer-coarse:after:top-0 [&>button]:pointer-coarse:after:-bottom-1"
     >
       <LineText line={line} />
     </QuietRow>

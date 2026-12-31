@@ -229,6 +229,8 @@ function AddButton(
       size={phone ? "icon-sm" : "sm"}
       data-slot="add-repository"
       aria-label="Add a repository"
+      // 28px, with taps in 44px on a touch screen.
+      className="relative pointer-coarse:after:absolute pointer-coarse:after:-inset-2.25"
       {...props}
     >
       {phone ? <PlusIcon aria-hidden /> : "Add a repository"}

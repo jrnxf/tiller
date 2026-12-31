@@ -721,11 +721,16 @@ export function OwnerButtons({
   // Off from the click to the receipt, and after it until the thread moves
   // on. A refusal turns them on again.
   const off = sent !== null && sent.state !== "refused"
+  // The choices of a question can be long, and three buttons can wrap.
+  const oneLine =
+    actions.length === 1 ||
+    (actions.length === 2 && actions.every(({ kind }) => kind !== "answer"))
   return (
     <>
       {actions.length > 0 && (
         <div
           data-slot="owner-actions"
+          data-lines={oneLine ? "one" : "more"}
           className={cn(
             "pointer-events-auto flex max-w-full min-w-0 gap-1.5",
             wrap && "flex-wrap",

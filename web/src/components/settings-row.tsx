@@ -33,7 +33,8 @@ export function SettingRow({
     <div
       role="group"
       aria-labelledby={id}
-      className="flex min-h-13 flex-wrap items-center gap-x-4 gap-y-2 py-2 not-first:border-t"
+      // A 24px choice takes taps in 44px on a touch screen.
+      className="flex min-h-13 flex-wrap items-center gap-x-4 gap-y-2 py-2 not-first:border-t [&_[data-choice]]:pointer-coarse:after:absolute [&_[data-choice]]:pointer-coarse:after:inset-x-0 [&_[data-choice]]:pointer-coarse:after:-inset-y-2.75"
       {...props}
     >
       {/* The text keeps 12rem, so on a narrow screen the control wraps under it. */}

@@ -215,7 +215,9 @@ function NeedCard({
         <AutomationMark thread={thread} phone />
         {text}
       </Link>
-      <div className="mt-1.5 flex flex-col items-start gap-1.5 [&_[data-slot=owner-actions]]:flex-wrap [&_[data-slot=owner-actions]>button]:h-8 [&_[data-slot=owner-actions]>button]:px-3 [&_[data-slot=owner-actions]>button]:text-sm">
+      {/* A button takes taps in 44px. Buttons that can wrap take half of
+          the 6px between two lines each: 38px. */}
+      <div className="mt-1.5 flex flex-col items-start gap-1.5 [&_[data-slot=owner-actions]]:flex-wrap [&_[data-slot=owner-actions]>button]:relative [&_[data-slot=owner-actions]>button]:h-8 [&_[data-slot=owner-actions]>button]:px-3 [&_[data-slot=owner-actions]>button]:text-sm [&_[data-slot=owner-actions]>button]:pointer-coarse:after:absolute [&_[data-slot=owner-actions]>button]:pointer-coarse:after:inset-x-0 [&_[data-slot=owner-actions]>button]:pointer-coarse:after:-inset-y-1 [&_[data-slot=owner-actions][data-lines=one]>button]:pointer-coarse:after:-inset-y-1.75">
         <OwnerButtons commands={commands} />
       </div>
     </article>
@@ -373,8 +375,9 @@ function PhoneRow({
 }
 
 /** A round button of the header row. */
+// 32px, with taps in 44px. The two buttons share the 8px between them.
 const roundButton =
-  "inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-4"
+  "relative inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-y-1.5 [&_svg]:size-4"
 
 /**
  * The header row: "Threads", search and more. A line under it shows once
@@ -397,7 +400,10 @@ function HomeHeader({ scrolled = false }: { scrolled?: boolean }) {
         type="button"
         aria-label="Search threads"
         data-slot="phone-search"
-        className={roundButton}
+        className={cn(
+          roundButton,
+          "pointer-coarse:after:-right-1 pointer-coarse:after:-left-2",
+        )}
         onClick={openSearch}
       >
         <SearchIcon aria-hidden />
@@ -407,7 +413,10 @@ function HomeHeader({ scrolled = false }: { scrolled?: boolean }) {
         aria-label="More"
         aria-haspopup="dialog"
         data-slot="phone-home-more"
-        className={roundButton}
+        className={cn(
+          roundButton,
+          "pointer-coarse:after:-right-2 pointer-coarse:after:-left-1",
+        )}
         disabled={openMenu === null}
         onClick={() => openMenu?.()}
       >
@@ -437,7 +446,7 @@ function BottomBar({ live }: { live: boolean }) {
           type="button"
           data-slot="phone-settings"
           onClick={() => settings.go({ kind: "list" })}
-          className="inline-flex h-10 items-center gap-2 rounded-full px-3.5 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="relative inline-flex h-10 items-center gap-2 rounded-full px-3.5 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-0.5"
         >
           <Settings2Icon aria-hidden className="size-4 text-muted-foreground" />
           Settings
