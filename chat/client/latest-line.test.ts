@@ -361,6 +361,52 @@ test("a turn that the owner stopped reads as failed or as done", () => {
   expect(shown("failed", end)).toEqual(["Failed", "Failed"])
 })
 
+// Bug: the owner sent a message with Send now while a turn worked or waited on
+// a card. The end of the cut turn comes into the log after the message, so the
+// row said "Failed" until the next turn wrote something.
+test("the end of a cut turn replaces the message that cut it", () => {
+  const at = (seq: number, turn: string, event: Entry["event"]): Entry => ({
+    seq,
+    at: seq * 1_000,
+    turn,
+    event,
+  })
+  const card = at(2, "turn-1", {
+    type: "approval",
+    id: "card-1",
+    toolName: "Bash",
+    toolUseId: "t1",
+    input: { command: "bun run deploy" },
+  })
+  const cut = at(3, "turn-1", {
+    type: "run.cancel",
+    from: "running",
+    step: null,
+    cause: "send_now",
+  })
+  const message = at(4, "turn-2", {
+    type: "user.message",
+    text: "Check the port",
+  })
+  const end = at(6, "turn-1", {
+    type: "result",
+    status: "error",
+    subtype: "error_during_execution",
+  })
+  const line = (...entries: Entry[]) => latestLineOf(summaryFactsOf(entries))
+  const works = at(1, "turn-1", { type: "user.message", text: "Deploy" })
+  expect(line(works, cut, message, end)).toBe("Check the port")
+  const waits = [works, card, cut, message]
+  const answered = at(5, "turn-1", {
+    type: "approval.update",
+    id: "card-1",
+    state: "cancelled",
+    note: null,
+  })
+  expect(line(...waits, answered)).toBe("Check the port")
+  expect(line(...waits, answered, end)).toBe("Check the port")
+})
+
 // Bug: a turn cut with no result left its text, so the next turn that
 // ended well with no text showed the reply of the turn before.
 test("a done turn shows the reply of another turn", () => {
