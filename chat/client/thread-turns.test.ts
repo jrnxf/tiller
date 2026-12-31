@@ -2152,9 +2152,19 @@ describe("the subagents of a turn", () => {
         }),
       },
     }))
-  /** The end of the call that started one in the background. */
+  /** The end of the call that started one in the background, as its task. */
   const launched = (step: number, from: number, at: number): Line[] =>
-    bash("a", step, "", from, at).slice(2)
+    bash("a", step, "", from, at)
+      .slice(2)
+      .map((line) => ({
+        ...line,
+        body: {
+          ...line.body,
+          ...(line.body.type === "tool.result" && {
+            output: `Async agent launched successfully.\nagentId: agent-${step}`,
+          }),
+        },
+      }))
   const works = (at: number, ids: string[], end?: string): Line => ({
     turn: "a",
     at,
@@ -2325,13 +2335,18 @@ describe("the subagents of a turn", () => {
   // one title changed to the reason of the second.
   test("two subagents with one title each keep their own reason", () => {
     const title = "Send each split to the page"
-    const fails = (at: number, output: string, left: string[]): Line[] => [
+    const fails = (
+      at: number,
+      one: number,
+      output: string,
+      left: string[],
+    ): Line[] => [
       {
         turn: null,
         at,
         body: {
           type: "task.ended",
-          task: `agent-${output}`,
+          task: `agent-${one}`,
           kind: "agent",
           description: title,
           status: "failed",
@@ -2351,12 +2366,20 @@ describe("the subagents of a turn", () => {
     ]
     const reasons = (lines: Line[]) =>
       at([...both, ...lines], 9 * s)?.subagents.map(({ line }) => line.argument)
-    const first = fails(3 * s, "no such model", ["tool-2"])
+    const first = fails(3 * s, 1, "no such model", ["tool-2"])
     expect(reasons(first)).toEqual(["· no such model", ""])
+    // The ends can come in another order than the lists.
+    const [firstEnd, firstList] = first
+    const [secondEnd, secondList] = fails(3 * s, 2, "out of credit", [])
+    const mixed = [secondEnd, firstEnd, firstList, secondList]
+    expect(reasons(mixed.flatMap((line) => line ?? []))).toEqual([
+      "· no such model",
+      "· out of credit",
+    ])
     for (const later of [3 * s, 6 * s]) {
-      expect(reasons([...first, ...fails(later, "out of credit", [])])).toEqual(
-        ["· no such model", "· out of credit"],
-      )
+      expect(
+        reasons([...first, ...fails(later, 2, "out of credit", [])]),
+      ).toEqual(["· no such model", "· out of credit"])
     }
   })
 

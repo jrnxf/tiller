@@ -204,6 +204,14 @@ function stepsUnder(
   return under
 }
 
+/**
+ * Whether a call started this task. Claude Code gives its id in the output of
+ * the call: `agentId: …`, or `resumedAgentId` for a message.
+ */
+function startedTask(root: StreamStep, task: string): boolean {
+  return task !== "" && (root.output ?? "").includes(task)
+}
+
 /** When each subagent worked, and how it ended, from the log of the turn. */
 function workOf(
   roots: readonly StreamStep[],
@@ -256,9 +264,8 @@ function workOf(
     }
   }
   // The list of the background does not say why a subagent failed. The end
-  // of its task does, and comes right before the list that it leaves. Two
-  // that end together give two lists. The title is no key: two can share it.
-  let reason = ""
+  // of its task does. The title is no key: two subagents can share it.
+  const reasons = new Map<string, string>()
   let time = 0
   for (const { event, at } of entries) {
     time = at ?? time
@@ -278,13 +285,16 @@ function workOf(
           : one.root.status === "stopped"
             ? "ended"
             : "done"
-        one.reason = failed ? reasonOf(one.root.output) : ""
+        if (failed) one.reason = reasonOf(one.root.output)
       }
       note(one, time)
     } else if ((event.type as string) === "task.ended") {
       const { data } = taskEndedEventSchema.safeParse(event)
       if (data?.kind === "agent") {
-        reason = data.status === "failed" ? reasonOf(data.output) : ""
+        reasons.set(
+          data.task,
+          data.status === "failed" ? reasonOf(data.output) : "",
+        )
       }
     } else if (event.type === "background.agents") {
       const { data } = backgroundAgentsEventSchema.safeParse(event)
@@ -298,13 +308,16 @@ function workOf(
               : data.end === "stopped"
                 ? "ended"
                 : "done"
-          one.reason = one.end === "failed" ? reason : ""
-          reason = ""
         }
         if (listed && !one.listed) one.listings += 1
         one.listed = listed
         note(one, time)
       }
+    }
+  }
+  for (const one of found) {
+    for (const [task, reason] of reasons) {
+      if (startedTask(one.root, task)) one.reason = reason
     }
   }
   return found
