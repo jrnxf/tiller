@@ -1082,6 +1082,82 @@ test("a card misses or mixes up the details that come just after its ACP request
   })
 })
 
+// Bug: the SDK drops a field that it cannot read, with no sign. A malformed old
+// text makes a replacement look like a new file, a malformed title or kind
+// leaves the older one on the card, and a malformed first title takes the
+// whole call away.
+test("an ACP card hides a field that the SDK dropped", async () => {
+  const record = recordingSink(() => Promise.resolve({ answer: "approve" }))
+  const write = (more: object) => [
+    { type: "diff", path: "/home/user/a.txt", newText: "two", ...more },
+  ]
+  const ask = (id: string, toolCall: object) => ({
+    ...permission,
+    id,
+    params: {
+      ...permission.params,
+      toolCall: { toolCallId: id, ...toolCall },
+    },
+  })
+  const call = (id: string, more: object) =>
+    update({
+      sessionUpdate: "tool_call",
+      toolCallId: id,
+      title: "Read",
+      kind: "read",
+      rawInput: { id: 7 },
+      ...more,
+    })
+  const link = { type: "resource_link", uri: "a:b", name: "b", title: 5 }
+  const asks = [
+    ask("old", { content: write({ oldText: 5 }) }),
+    ask("null", { content: write({ oldText: null }) }),
+    ask("none", { content: write({}) }),
+    ask("title", { title: 5, kind: "erase" }),
+    ask("first", {}),
+    ask("link", { content: [{ type: "content", content: link }] }),
+    ask("fixed", { title: "Delete", kind: "delete" }),
+  ]
+  const allowed = { outcome: { outcome: "selected", optionId: "allow" } }
+  const end = { method: "session/prompt", result: { stopReason: "end_turn" } }
+  const { driver } = make(
+    [
+      ...boot(),
+      heldPrompt([
+        call("title", {}),
+        call("first", { title: 5 }),
+        call("fixed", { title: 5, kind: 5 }),
+        asks[0],
+      ]),
+      // One at a time, so the cards come in this order.
+      ...asks.map(({ id }, index) => ({
+        reply: { id, result: allowed },
+        ...(index < asks.length - 1
+          ? { send: [asks[index + 1]] }
+          : { answer: [end] }),
+      })),
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Change the file."))
+  await record.ended("turn-1")
+  const lost = record.calls.flatMap((one) => {
+    if (one.kind !== "approval") return []
+    const { toolUseId, fields } = one.request
+    const row = fields.find(({ label }) => label === "Not shown")
+    return [[toolUseId, row === undefined ? 0 : Number.parseInt(row.value, 10)]]
+  })
+  expect(lost).toEqual([
+    ["old", 1],
+    ["null", 0],
+    ["none", 0],
+    ["title", 2],
+    ["first", 1],
+    ["link", 1],
+    ["fixed", 0],
+  ])
+})
+
 // Bug: two answers of a request have one id, so the id of a deny also allows
 // the call.
 test("an ACP request with one id for two answers gets that id", async () => {

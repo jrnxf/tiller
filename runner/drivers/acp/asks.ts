@@ -20,7 +20,7 @@ import {
   valueOf,
 } from "../shown"
 import { bare, TITLE_KEYS } from "./details"
-import { toolView } from "./map"
+import { lostParts, toolView } from "./map"
 
 import type {
   PermissionOption,
@@ -150,7 +150,7 @@ export function shownTitle({ call }: SaidCall): string {
 
 /** The question and the fields of a call, whole. */
 function textsOf(agent: string, { call, lost: parts }: SaidCall) {
-  const lost = parts.content + parts.locations
+  const lost = lostParts(parts)
   const title = (call.title ?? "").trim()
   const said = bare(title)
   // The place of the title shows all of it, and it has one line.

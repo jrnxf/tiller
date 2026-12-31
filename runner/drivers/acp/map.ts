@@ -41,14 +41,23 @@ type ModelStep = {
 /** All that the agent said so far of one call. */
 export type SaidCall = {
   call: ToolCallUpdate
-  /** The items of each list that the SDK could not read, and dropped. */
+  /** What the SDK could not read of the call, and dropped. */
   lost: Lost
 }
 
 /** The lists of a call that the SDK reads item by item. */
 const LISTS = ["content", "locations"] as const
-export type Lost = Record<(typeof LISTS)[number], number>
-export const NOTHING_LOST: Lost = { content: 0, locations: 0 }
+type List = (typeof LISTS)[number]
+/** The fields of a call that the SDK drops alone when it cannot read them. */
+const FIELDS = ["title", "kind", "name"] as const
+export type Lost = Record<List, number> & {
+  fields: readonly (typeof FIELDS)[number][]
+}
+export const NOTHING_LOST: Lost = { content: 0, locations: 0, fields: [] }
+
+/** All the parts of a call that the card cannot show. */
+export const lostParts = ({ content, locations, fields }: Lost) =>
+  content + locations + fields.length
 
 type ToolStep = {
   step: number
@@ -173,19 +182,58 @@ function stringify(value: unknown): string {
 }
 
 /** The key of `_meta` where `countParts` leaves the count of a list. */
-const countKey = (list: keyof Lost) => `tiller/${list}`
+const countKey = (list: List) => `tiller/${list}`
+
+/** The key of `_meta` where `countParts` leaves the names of the fields. */
+const GIVEN = "tiller/given"
 
 /**
- * Counts the content and the locations of a tool call in a message of the
- * agent, before the SDK reads it. The SDK drops an item that it cannot read
- * with no sign, and an approval card must say that a part of the call is
- * missing.
+ * The fields that the card shows of an item or of its block, by the type. The
+ * SDK drops each one alone.
+ */
+const ITEM_FIELDS = new Map<unknown, readonly string[]>([
+  ["diff", ["oldText"]],
+  ["resource_link", ["title", "description"]],
+])
+
+/** Leaves the names of the fields that the agent gave in `_meta`. */
+function markGiven(one: JsonObject, fields: readonly string[]) {
+  const given = fields.filter(
+    (field) => one[field] !== undefined && one[field] !== null,
+  )
+  // A mark of the agent goes away too.
+  if (given.length === 0 && !isObject(one._meta)) return
+  one._meta = { ...(isObject(one._meta) ? one._meta : {}), [GIVEN]: given }
+}
+
+/** The fields that the agent gave and that the SDK dropped. */
+function droppedOf(one: object): string[] {
+  const fields = one as Record<string, unknown>
+  const given = isObject(fields._meta) ? fields._meta[GIVEN] : null
+  return Array.isArray(given)
+    ? given.filter(
+        (field): field is string =>
+          typeof field === "string" && fields[field] === undefined,
+      )
+    : []
+}
+
+/**
+ * Counts the parts of a tool call in a message of the agent, before the SDK
+ * reads it. The SDK drops an item or a field that it cannot read with no
+ * sign, and an approval card must say that a part of the call is missing.
  */
 export function countParts(message: unknown) {
   if (!isObject(message) || !isObject(message.params)) return
   // The SDK reads one of the two, by the method. An agent can send both.
   for (const call of [message.params.toolCall, message.params.update]) {
     if (!isObject(call)) continue
+    markGiven(call, FIELDS)
+    // The SDK drops a whole new call with no title that it can read. An update
+    // needs no title, and the map reads both in the same way.
+    if (call.sessionUpdate === "tool_call" && typeof call.title !== "string") {
+      call.sessionUpdate = "tool_call_update"
+    }
     for (const list of LISTS) {
       const items = call[list]
       if (items === undefined || items === null) continue
@@ -194,17 +242,27 @@ export function countParts(message: unknown) {
         [countKey(list)]: Array.isArray(items) ? items.length : 1,
       }
     }
+    if (!Array.isArray(call.content)) continue
+    for (const item of call.content) {
+      if (!isObject(item)) continue
+      for (const one of [item, item.content]) {
+        if (isObject(one)) markGiven(one, ITEM_FIELDS.get(one.type) ?? [])
+      }
+    }
   }
 }
 
-/** The items that the SDK dropped, or null for an update with no such list. */
-function lostOf(
-  call: ToolCall | ToolCallUpdate,
-  list: keyof Lost,
-): number | null {
+/** The parts that the SDK dropped, or null for an update with no such list. */
+function lostOf(call: ToolCall | ToolCallUpdate, list: List): number | null {
   const count = call._meta?.[countKey(list)]
   if (typeof count !== "number") return null
-  return Math.max(count - (call[list]?.length ?? 0), 0)
+  const items = call[list] ?? []
+  let lost = Math.max(count - items.length, 0)
+  for (const item of items) {
+    lost += droppedOf(item).length
+    if ("content" in item) lost += droppedOf(item.content).length
+  }
+  return lost
 }
 
 /** The raw output of a call with no content, as text. */
@@ -311,6 +369,13 @@ export function saidMore(
     if (says[list](next) || (gone ?? 0) > 0) lost[list] = gone ?? 0
     else if (says[list](known.call) || lost[list] > 0) given.delete(list)
   }
+  const dropped = droppedOf(next)
+  // The next value that the SDK can read takes the place of a lost one.
+  lost.fields = FIELDS.filter(
+    (field) =>
+      dropped.includes(field) ||
+      (known.lost.fields.includes(field) && !given.has(field)),
+  )
   return {
     call: { ...known.call, ...Object.fromEntries(given) } as ToolCallUpdate,
     lost,
