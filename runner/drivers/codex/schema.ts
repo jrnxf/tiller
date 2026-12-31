@@ -68,6 +68,32 @@ export const threadOpened = z.looseObject({
   thread: z.looseObject({ id: z.string() }),
   model: z.string().optional(),
 })
+/**
+ * The answer of `config/read`. The rest of the config can hold secrets, so no
+ * part of the answer goes to a log.
+ */
+export const configRead = z.looseObject({
+  config: z.looseObject({
+    approvals_reviewer: z.string().nullish(),
+    auto_review: z
+      .looseObject({
+        policy: z.string().nullish(),
+        experimental_conversation_history_prompt: z.string().nullish(),
+      })
+      .nullish(),
+    sandbox_workspace_write: z
+      .looseObject({
+        writable_roots: z.array(z.string()).nullish(),
+        network_access: z.boolean().nullish(),
+      })
+      .nullish(),
+    shell_environment_policy: z
+      .looseObject({
+        set: z.looseObject({ TMPDIR: z.string().nullish() }).nullish(),
+      })
+      .nullish(),
+  }),
+})
 /** The answer of `thread/start` for a thread with no tools. */
 export const isolatedOpened = z.looseObject({
   thread: z.looseObject({ id: z.string() }),
