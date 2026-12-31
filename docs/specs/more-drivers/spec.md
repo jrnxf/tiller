@@ -290,6 +290,7 @@ A call of a tool of an MCP server gets the card too: "Codex wants to use send (m
 - Any other form, and a link, gets a decline and a line. A call whose input the card cannot show whole gets them too.
 - The name of a server and of a tool can hold only letters, digits and `_ . : / -`, and 200 characters. Any other name gets a decline and a line: a server picks the names of its tools, and a name with a space could go on as a sentence of the card and name another server.
 - It has no session answer: Codex keeps one for the tool with each other input too.
+- Known limit: a tool that the owner allows can write outside the folder, and that ends no lasting answer. The runner cannot tell what a tool writes.
 - "Deny" answers `decline`. "Deny and stop" and a stop answer `cancel`, but no answer stops a sub-agent here, so the driver interrupts it.
 
 A request for more permissions (`item/permissions/requestApproval`) gets the card "Codex wants more permissions." with the title "Wants more permissions". The rows name the network, each path to read and write, and each path to read, in this order, so a long list of paths does not hide the network. The rules of this card are (measured on Codex CLI 0.172.0):
