@@ -1,4 +1,5 @@
 /**
+ * The schemes of react-markdown. Streamdown passes each address through.
  * The schemes that a link in the text of an agent can have. That text is not
  * trusted, so a `javascript:` link and the link of another app must stop here.
  */
