@@ -54,7 +54,7 @@ Read on 2026-12-25, on `main` at `d2afbb5ec`.
 | Term | Meaning |
 |---|---|
 | Automation | A saved prompt with a trigger. The one word for the concept in the glossary, the code and the UI |
-| Reminder | The light kind of automation. It sends a push and adds a line to a thread. No model runs. The UI says "Reminder" on its card and its row |
+| Reminder | The light kind of automation. It sends an alert and adds a line to a thread. No model runs. The UI says "Reminder" on its card and its row |
 | Trigger | The field of an automation that says when it fires. It holds a time or a GitHub event |
 | Schedule | Only the time rule inside a time trigger: "the schedule in words". No screen and no table has this name |
 | Run | One firing of an automation that runs an agent. A reminder has no runs |

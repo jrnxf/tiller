@@ -643,7 +643,7 @@ export const GROUPS: readonly GroupDef[] = [
             ? "A run waits while its machine sleeps, and starts late."
             : onEvent(view)
               ? "It reads GitHub with its own gh sign-in. No model runs."
-              : "A push waits while its machine sleeps, and comes late.",
+              : "An alert waits while its machine sleeps, and comes late.",
         value: ({ values, names }) =>
           values.runner === null ? "Not set" : names.runner(values.runner),
         Control: RunnerControl,
@@ -685,7 +685,7 @@ export const GROUPS: readonly GroupDef[] = [
       {
         field: "quiet",
         title: () => "Stay quiet when a run has nothing to report",
-        hint: () => "A quiet run sends no push and leaves no unread mark.",
+        hint: () => "A quiet run sends no alert and leaves no unread mark.",
         value: ({ values }) => (values.quiet ? "On" : "Off"),
         Control: QuietControl,
         inline: true,

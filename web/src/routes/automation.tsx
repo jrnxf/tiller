@@ -305,7 +305,7 @@ function Detail({
       phone,
     },
     history: {
-      title: reminder ? "Pushes" : "Runs",
+      title: reminder ? "Alerts" : "Runs",
       rows: starting && rows !== null ? [startingRow(reminder), ...rows] : rows,
       empty: emptyWords(automation),
       zone: zone === ownZone() ? null : zoneWords(zone),
@@ -343,7 +343,9 @@ function Detail({
               }
           : detail.late
             ? {
-                text: `The ${reminder ? "push" : "run"} did not start yet. It starts when the machine can start it, and then shows in the history.`,
+                text: reminder
+                  ? "The alert did not go out yet. It goes out when the machine can send it, and then shows in the history."
+                  : "The run did not start yet. It starts when the machine can start it, and then shows in the history.",
                 failed: false,
               }
             : null,
@@ -362,7 +364,7 @@ const startingRow = (reminder: boolean): HistoryRow => ({
   events: null,
   passed: false,
   times: null,
-  detail: reminder ? "The push is on its way." : "The run is on its way.",
+  detail: reminder ? "The alert is on its way." : "The run is on its way.",
   todo: null,
   when: "Now",
   took: null,
@@ -374,7 +376,7 @@ const startingRow = (reminder: boolean): HistoryRow => ({
 function emptyWords(automation: Automation): string {
   const [none, starts] =
     automation.kind === "reminder"
-      ? ["No push yet.", "comes"]
+      ? ["No alert yet.", "comes"]
       : ["No runs yet.", "starts"]
   if (automation.deletedAt !== null) return none
   if (automation.state === "paused") {
