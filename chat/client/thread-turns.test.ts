@@ -368,6 +368,43 @@ describe("threadTurns", () => {
     expect(second).toBeGreaterThan(clear?.place ?? 0)
   })
 
+  // The owner's bug: "Denied" stood over the text that came before the card.
+  test("an answered card stands after the text that came before it", () => {
+    const log = play([
+      { turn: "a", at: 0, body: message("Deploy it") },
+      { turn: "a", at: 0, body: runStart() },
+      ...say("a", 1, "I start with the deploy.", s),
+      ...bash("a", 2, "bun run deploy", 2 * s, 5 * s).slice(0, 2),
+      {
+        turn: "a",
+        at: 2 * s,
+        body: {
+          type: "approval",
+          id: "approval-1",
+          step: 2,
+          toolUseId: "tool-2",
+          toolName: "Bash",
+          input: { command: "bun run deploy" },
+          question: "Run the deploy?",
+          reason: null,
+          fields: [],
+          body: null,
+          calls: 1,
+        },
+      },
+      {
+        turn: null,
+        at: 4 * s,
+        body: { type: "approval.update", id: "approval-1", state: "denied" },
+      },
+      ...say("a", 3, "I leave the deploy for later.", 6 * s),
+      { turn: "a", at: 9 * s, body: result("success") },
+    ])
+    expect(threadTurns({ log, now: 10 * s, clock })[0]?.answers).toMatchObject([
+      { row: { kind: "denied" }, after: 1, afterStep: 2 },
+    ])
+  })
+
   test("the live row says Thinking only while a thinking step streams", () => {
     // The owner's bug: "Thinking" showed from Send and in each gap, then
     // went away when a word or a call came, so it showed only to go away.
@@ -785,7 +822,9 @@ describe("threadTurns", () => {
         },
       ])
     const line = (state: string) =>
-      threadTurns({ log: answered(state), now: 3 * s, clock })[0]?.answers
+      threadTurns({ log: answered(state), now: 3 * s, clock })[0]?.answers.map(
+        ({ row }) => row,
+      )
     expect(line("approved")).toEqual([
       { kind: "approved", text: "Approved: open a pull request", at: 2 * s },
     ])
@@ -822,11 +861,13 @@ describe("threadTurns", () => {
         },
       },
     ])
-    expect(threadTurns({ log, now: 3 * s, clock })[0]?.answers).toEqual([
+    expect(threadTurns({ log, now: 3 * s, clock })[0]?.answers).toMatchObject([
       {
-        kind: "denied",
-        text: "Denied: Run tests · The agent sent no details",
-        at: 1 * s,
+        row: {
+          kind: "denied",
+          text: "Denied: Run tests · The agent sent no details",
+          at: 1 * s,
+        },
       },
     ])
   })
@@ -870,7 +911,7 @@ describe("threadTurns", () => {
       ])
     const text = (state: string, option: string | null) =>
       threadTurns({ log: answered(state, option), now: 3 * s, clock })[0]
-        ?.answers[0]
+        ?.answers[0]?.row
     const cases: [string, string | null, string][] = [
       [
         "approved",
@@ -944,9 +985,11 @@ describe("threadTurns", () => {
     expect(runs?.liveStep?.argument).toContain("bun run notes")
     expect(runs?.answers).toMatchObject([
       {
-        kind: "approved",
-        text: "Approved: run bun run notes",
-        detail: { kind: "call", step: { status: "running" } },
+        row: {
+          kind: "approved",
+          text: "Approved: run bun run notes",
+          detail: { kind: "call", step: { status: "running" } },
+        },
       },
     ])
     const ended = play([
@@ -956,7 +999,9 @@ describe("threadTurns", () => {
     ])
     expect(
       threadTurns({ log: ended, now: 7 * s, clock })[0]?.answers,
-    ).toMatchObject([{ detail: { kind: "call", step: { status: "done" } } }])
+    ).toMatchObject([
+      { row: { detail: { kind: "call", step: { status: "done" } } } },
+    ])
   })
 
   test("a stop line ends the turn by the log alone, and a cancelled merge does not", () => {
@@ -1545,11 +1590,11 @@ describe("threadStatus", () => {
     // The top bar of the skeleton says the same word from the summary, so
     // no pill moves when the log loads. A wait with no known card claims no
     // word: it may be a card the list has not seen.
-    expect(summaryStatus("running", null)).toEqual(status("running"))
-    expect(summaryStatus("idle", null)).toEqual(status("idle"))
-    expect(summaryStatus("failed", null)).toEqual(status("failed"))
-    expect(summaryStatus("ended", null)).toEqual(status("ended"))
-    expect(summaryStatus("waiting", null)).toBeNull()
+    expect(summaryStatus("running", null, false)).toEqual(status("running"))
+    expect(summaryStatus("idle", null, false)).toEqual(status("idle"))
+    expect(summaryStatus("failed", null, false)).toEqual(status("failed"))
+    expect(summaryStatus("ended", null, false)).toEqual(status("ended"))
+    expect(summaryStatus("waiting", null, false)).toBeNull()
   })
 })
 

@@ -5,7 +5,7 @@ import { effortOption } from "../protocol"
 import { worktreeOf, type BranchPick } from "./branch-chip"
 import { withEffort } from "./composer"
 import { modelNameIn, modelRows } from "./providers"
-import { repositoryLabel } from "./thread-turns"
+import { projectFolder, repositoryLabel } from "./thread-turns"
 import { deviceZone } from "./time-zone"
 import { needsTrust } from "./trust"
 
@@ -42,8 +42,8 @@ export const NO_FOLDER: RepositoryItem = {
 }
 
 /**
- * The items of the repository chip: each `folder` of the places of the
- * summaries, once, then each folder of the runner's list that no summary
+ * The items of the repository chip: the project folder of each summary,
+ * once, then each folder of the runner's list that no summary
  * names (thread screens issue 12). The folder of the thread with the newest
  * last entry comes first, as the owner used it last. A thread with no
  * folder gives no item, and a row whose folder is gone gives none.
@@ -54,7 +54,7 @@ export function repositoryItems(
 ): RepositoryItem[] {
   const newest = new Map<string, ThreadSummary>()
   for (const summary of summaries) {
-    const folder = summary.place.folder?.trim()
+    const folder = projectFolder(summary.place)?.trim()
     if (folder === undefined || folder === "") continue
     const seen = newest.get(folder)
     if (seen === undefined || (summary.lastAt ?? 0) > (seen.lastAt ?? 0)) {

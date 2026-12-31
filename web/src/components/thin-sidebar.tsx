@@ -1859,6 +1859,7 @@ export function ThinSidebar({
                     // focus first.
                     navRef.current?.focus({ preventScroll: true })
                     onNeedsOnly(false)
+                    keepProject(null)
                   }}
                 >
                   Show all threads

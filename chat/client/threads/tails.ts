@@ -1,8 +1,8 @@
 // The tail streams of the threads that wait (desktop shell spec 5.10, issue
 // 07): for each thread in the state `waiting`, the shared core reads
 // `GET /v1/threads/:thread/events?tail=0`, the last turn, and takes its open
-// card from it. The filter and the full list both draw part 3 from it, so a
-// row answers an approval in place.
+// card from it. The filter and the full list both draw part 3 from it: a
+// row shows an approval, and answers only a question in place.
 //
 // At most 5 thread streams are open at once for each source, the stream of
 // the open thread included: a browser opens 6 connections to one origin over

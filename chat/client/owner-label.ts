@@ -44,7 +44,10 @@ export { limitHolds, pullRequestStatus }
 export type { CardAnswer, LastResult, LimitStop }
 
 /** What `ownerOf` reads of the last result: no turn and no time. */
-export type OwnerResult = Pick<LastResult, "status" | "subtype" | "cancelled">
+export type OwnerResult = Pick<
+  LastResult,
+  "status" | "subtype" | "cancelled" | "cause"
+>
 
 /**
  * What `ownerOf` reads. Each field but the state is optional: a row with no
@@ -314,6 +317,17 @@ function needsYou(
 
 // --- The function -----------------------------------------------------------
 
+/**
+ * The owner stopped the last turn, by its `result`. "Send now" cuts a turn
+ * too, but its message starts the next one, so it is no stop (protocol spec
+ * 5.19).
+ */
+export function wasStopped(
+  result: Pick<LastResult, "cancelled" | "cause"> | null | undefined,
+): boolean {
+  return result?.cancelled === true && result.cause !== "send_now"
+}
+
 /** The summary part of the input, as the "needs you" mark reads it. */
 function summaryPartOf(input: OwnerInput) {
   return {
@@ -479,6 +493,15 @@ export function ownerOf(input: OwnerInput): OwnerLabel {
     }
   }
   const finish = finishOf(input)
+  if (!finish.landed && state === "idle" && wasStopped(result)) {
+    return {
+      who: "none",
+      label: "Stopped",
+      text: finish.text,
+      actions: [],
+      case: "stopped",
+    }
+  }
   return {
     who: "none",
     label: finish.landed ? "Landed" : "Done",

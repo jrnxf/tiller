@@ -520,11 +520,12 @@ function replyOf(
 }
 
 /**
- * The latest event after an entry of a card, or null when the entry changes
- * none. A card that got its answer asks for nothing: a row that shows
- * it goes to the newest card that still waits, else to the call of the card.
- * A call that the owner denied, or whose card closed, never runs, so the row
- * says the answer and not the call.
+ * The latest event while a card waits and at its answer, or null when no
+ * card decides it. A row that waits names the newest card that waits, also
+ * when the agent goes on beside it with a second call. A card that got its
+ * answer asks for nothing: the row goes to the newest card that still waits,
+ * else to the call of the card. A call that the owner denied, or whose card
+ * closed, never runs, so the row says the answer and not the call.
  */
 function askOf(
   fold: SummaryFold,
@@ -540,16 +541,18 @@ function askOf(
   if (event.type === "question" && latest !== null) {
     fold.asks.set((event as QuestionEvent).id, { latest, asked: null })
   }
+  // No card waits past the result of its turn, also when the log holds no
+  // update of it.
+  if (event.type === "result") fold.asks.clear()
   if (event.type !== "approval.update" && event.type !== "question.update") {
-    return null
+    return [...fold.asks.values()].at(-1)?.latest ?? null
   }
   const { id, state } = event as ApprovalUpdateEvent | QuestionUpdateEvent
   const ask = fold.asks.get(id)
   fold.asks.delete(id)
-  if (ask === undefined || fold.facts.latestEvent !== ask.latest) return null
   const waits = [...fold.asks.values()].at(-1)
   if (waits !== undefined) return waits.latest
-  if (ask.latest.kind !== "approval") return null
+  if (ask === undefined || ask.latest.kind !== "approval") return null
   return state === "approved"
     ? { ...ask.latest, kind: "tool" }
     : { ...ask.latest, kind: "answer", state, asked: ask.asked }

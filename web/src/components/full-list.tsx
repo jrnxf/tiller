@@ -23,6 +23,7 @@ import {
   CheckIcon,
   CircleCheckIcon,
   CircleHelpIcon,
+  CircleStopIcon,
   CircleXIcon,
   FileIcon,
   GitMergeIcon,
@@ -337,6 +338,13 @@ function leadLook(band: Band, openCard: OpenCard | null) {
     case "failed":
       return { icon: <CircleXIcon className="text-attn" />, tone: "text-attn" }
     case "idle":
+      // A turn that the owner stopped is no success: no green check.
+      if (band.label.word === "Stopped") {
+        return {
+          icon: <CircleStopIcon className="text-muted-foreground" />,
+          tone: "text-foreground",
+        }
+      }
       if (band.label.word === "Quiet") {
         return {
           icon: <CircleCheckIcon className="text-muted-foreground" />,
