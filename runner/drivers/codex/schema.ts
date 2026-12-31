@@ -69,24 +69,19 @@ export const threadOpened = z.looseObject({
   model: z.string().optional(),
 })
 /** The approval modes of the MCP servers in a config, by the server name. */
+type McpServer = {
+  [key: string]: unknown
+  default_tools_approval_mode?: string | null
+  enabled?: boolean | null
+  enabled_tools?: string[] | null
+  disabled_tools?: string[] | null
+  tools?: Record<string, { approval_mode?: string | null }> | null
+}
+export type McpServers = Record<string, McpServer>
+/** Codex checked the table. A `z.record` drops a server named `__proto__`. */
 const mcpServers = z
-  .record(
-    z.string(),
-    z.looseObject({
-      default_tools_approval_mode: z.string().nullish(),
-      enabled: z.boolean().nullish(),
-      enabled_tools: z.array(z.string()).nullish(),
-      disabled_tools: z.array(z.string()).nullish(),
-      tools: z
-        .record(
-          z.string(),
-          z.looseObject({ approval_mode: z.string().nullish() }),
-        )
-        .nullish(),
-    }),
-  )
+  .custom<McpServers>((table) => typeof table === "object" && table !== null)
   .nullish()
-export type McpServers = NonNullable<z.infer<typeof mcpServers>>
 
 /**
  * The answer of `config/read`. The rest of the config can hold secrets, so no
