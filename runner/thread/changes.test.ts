@@ -1715,6 +1715,8 @@ describe("the watch", () => {
         },
         read: async () => {
           reads++
+          // As in the app, the read has begun when the turn ends.
+          await Promise.resolve()
           if (reads <= stirs) watch?.turnEnded()
           throw new GitFailed(
             "diff",

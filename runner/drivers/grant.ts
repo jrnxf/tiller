@@ -12,8 +12,8 @@ import { short, textOf } from "./shown"
 
 import type { ApprovalGrant } from "@jrnxf/tiller/chat/protocol"
 
-/** The longest command that a button names whole. */
-const NAME_MAX = 80
+/** The longest command, or tool with its server, that a button names whole. */
+export const NAME_MAX = 80
 
 // One word, up to the next space: bare, or in quotes with nothing in it
 // that a shell expands. Bare words take no `;`, `&`, `|`, `<`, `>`, `$`,
