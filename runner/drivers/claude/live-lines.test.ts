@@ -168,6 +168,35 @@ test("each command shows its own lines, with one question at a time", async () =
   expect(turn.timers()).toBe(0)
 })
 
+// Bug: from 8 KiB on, each answer has lost its start. A row of dots then stood
+// still, and a progress bar took the lines above it away. Half of a character
+// at the end of an answer showed the start of a secret in front of it.
+test("the lines grow past the 8 KiB of an answer", async () => {
+  let printed = Buffer.from("one\ntwo\n")
+  const turn = await running(async (id) => ({
+    task_id: id,
+    output: printed.subarray(-8192).toString(),
+    total_bytes: printed.length,
+    truncated: printed.length > 8192,
+  }))
+  const print = async (part: string | Uint8Array) => {
+    printed = Buffer.concat([printed, Buffer.from(part)])
+    await turn.pass()
+    return turn.shown()[ownCall]
+  }
+  for (let at = 0; at < 5; at++) await print(".".repeat(3000))
+  expect(turn.shown()[ownCall]).toBe(`one\ntwo\n${".".repeat(15_000)}`)
+  for (let at = 0; at < 5; at++) await print(`\r${"é".repeat(1500)}`)
+  expect(turn.shown()[ownCall]).toBe(`one\ntwo\n${"é".repeat(1500)}`)
+  // More than an answer holds, so what is between is not known.
+  expect(await print(`${"x".repeat(9000)}\nend `)).toBe("end ")
+  const [first, second] = Buffer.from("é")
+  expect(await print(Uint8Array.of(first ?? 0))).toBe("end ")
+  expect(await print(Uint8Array.of(second ?? 0))).toBe("end é")
+  turn.fake.release()
+  await turn.record.ended("turn-1")
+})
+
 // Bug: the questions go on after the command, for as long as its turn does.
 test("a command that ended gets no more questions", async () => {
   let asked = 0

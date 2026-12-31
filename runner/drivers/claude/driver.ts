@@ -1731,9 +1731,11 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       text: lines?.text ?? "",
       ...(lines === null
         ? { last: true as const }
-        : lines.cut
+        : lines.part === "end"
           ? { cut: true as const }
-          : { replace: true as const }),
+          : lines.part === "all"
+            ? { replace: true as const }
+            : {}),
       stored: false,
     })
   }
