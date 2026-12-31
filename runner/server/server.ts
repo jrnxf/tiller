@@ -78,6 +78,7 @@ import { terminalPaths } from "./terminal-paths"
 import type { ListFrame } from "../core/list"
 import type { SandboxCheck } from "../drivers/claude/sandbox-check"
 import type { StreamFrame } from "../thread/follow"
+import type { FindTailscale } from "./tailscale"
 
 export { SOCKET_FILE }
 
@@ -109,6 +110,11 @@ export type ServerOptions = {
   >
   /** The folder of the web build, for a test of the door. */
   web?: string
+  /**
+   * Finds the Tailscale command. A test that can turn the phone access on
+   * gives its own, so it never changes the Tailscale of the machine.
+   */
+  tailscale?: FindTailscale
 }
 
 export type RunnerServer = {
@@ -1188,6 +1194,9 @@ export function startServer(options: ServerOptions): RunnerServer {
       add: core.repositories.addForDevice,
     },
     web: options.web,
+    ...(options.tailscale === undefined
+      ? {}
+      : { tailscale: options.tailscale }),
   })
   // Before the core has its threads and the clock its first news, so none of
   // them is missed.
