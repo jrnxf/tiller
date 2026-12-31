@@ -28,6 +28,7 @@ import {
   CheckCheckIcon,
   EllipsisIcon,
   FolderOpenIcon,
+  GitBranchIcon,
   LinkIcon,
   PencilIcon,
   PinIcon,
@@ -86,6 +87,7 @@ import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/toast"
 import { useClockValue } from "@/lib/clock"
 import { keyLabel, keyRow, type KeyId } from "@/lib/keys"
+import { onLongPress } from "@/lib/long-press"
 import { shell } from "@/lib/shell"
 import { togglePin, usePins } from "@/lib/sidebar-rows"
 import { cn } from "@/lib/utils"
@@ -297,9 +299,6 @@ function useRowKeys(thread: string): { settle: string; snooze: string } | null {
   }
 }
 
-/** The press of a finger that opens the menu, as long as on Android. */
-const LONG_PRESS_MS = 500
-
 /** "Pin" or "Unpin": the pins are on this device. */
 function PinItem({ thread }: { thread: string }) {
   const pinned = usePins().includes(thread)
@@ -429,48 +428,21 @@ export function RowMenu({
     }
     // A right-click on the row opens the menu at the pointer.
     const onContext = (event: MouseEvent) => {
+      // A finger that opened it already.
+      if (event.defaultPrevented) return
       event.preventDefault()
-      stopPress()
       openAt(event.clientX, event.clientY)
     }
-    // A long press does too. Safari on a phone sends no contextmenu, so a
-    // timer finds the press. A finger that moves scrolls the list, and the
-    // browser then cancels its pointer.
-    let press: ReturnType<typeof setTimeout> | undefined
-    let held = false
-    const stopPress = () => clearTimeout(press)
-    // The release of a long press gives no click: a click would open the
-    // thread and close the menu.
-    const onRelease = (event: TouchEvent) => {
-      if (held) event.preventDefault()
-      held = false
-    }
-    const onPress = (event: PointerEvent) => {
-      if (event.pointerType !== "touch" || !event.isPrimary) return
-      const { clientX, clientY } = event
-      held = false
-      stopPress()
-      press = setTimeout(() => {
-        held = true
-        openAt(clientX, clientY)
-      }, LONG_PRESS_MS)
-    }
+    // A long press does too. It listens first.
+    const stopLongPress = onLongPress(row, openAt)
     row.addEventListener("pointerenter", onEnter)
     row.addEventListener("focusin", onFocus)
     row.addEventListener("contextmenu", onContext)
-    row.addEventListener("pointerdown", onPress)
-    row.addEventListener("pointerup", stopPress)
-    row.addEventListener("pointercancel", stopPress)
-    row.addEventListener("touchend", onRelease, { passive: false })
     return () => {
       row.removeEventListener("pointerenter", onEnter)
       row.removeEventListener("focusin", onFocus)
       row.removeEventListener("contextmenu", onContext)
-      row.removeEventListener("pointerdown", onPress)
-      row.removeEventListener("pointerup", stopPress)
-      row.removeEventListener("pointercancel", stopPress)
-      row.removeEventListener("touchend", onRelease)
-      stopPress()
+      stopLongPress()
     }
   }, [])
 
@@ -542,6 +514,7 @@ function ArmedRowMenu({
     isSnoozed(thread, snapshot.now),
   )
   const archived = summary.archived
+  const first = summary.branchOf?.thread
   const machine = useOwnMachine(thread.source)
   const { home, settled, refresh } = useThreadHome({
     thread: summary.id,
@@ -613,6 +586,20 @@ function ArmedRowMenu({
             <SquareArrowOutUpRightIcon aria-hidden />
             Open
           </DropdownMenuItem>
+          {first !== undefined && (
+            <DropdownMenuItem
+              data-command="open-first-thread"
+              onClick={() =>
+                void navigate({
+                  to: "/threads/$threadId",
+                  params: { threadId: first },
+                })
+              }
+            >
+              <GitBranchIcon aria-hidden />
+              Open the first thread
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onClick={() => setRenaming(true)}>
             <PencilIcon aria-hidden />
             Rename…
