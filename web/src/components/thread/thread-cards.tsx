@@ -27,7 +27,7 @@ import {
 import * as React from "react"
 
 import { useAllowDelay, useApprovalKeys, type Subject } from "./approval-keys"
-import { ChildMark } from "./child-mark"
+import { ChildMark, childStateOf, type ChildState } from "./child-mark"
 import { QuestionCardView, type QuestionAnswer } from "./question-card"
 import { useThreadActions } from "./thread-actions"
 import { useThreadViewLog } from "./thread-log-context"
@@ -116,10 +116,11 @@ function CardText({
 }
 
 /** The state of a child in words, as the card says it under the title. */
-const childCardWords: Record<ThreadRow["state"], string> = {
+const childCardWords: Record<ChildState, string> = {
   running: "Runs",
   waiting: "Waits on you",
   failed: "Failed",
+  stopped: "Stopped",
   idle: "Done",
   ended: "Ended",
 }
@@ -146,7 +147,11 @@ export function ChildCard({
   /** The summary of the child from the thread list, or null. */
   summary: ThreadRow | null
 }) {
-  const state = failed ? "failed" : (summary?.state ?? null)
+  const state = failed
+    ? "failed"
+    : summary === null
+      ? null
+      : childStateOf(summary)
   const shown = plainTitle(summary?.title ?? title) ?? "New thread"
   return (
     <section

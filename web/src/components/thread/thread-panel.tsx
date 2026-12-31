@@ -75,7 +75,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
-import { ChildMark, childStateWords } from "./child-mark"
+import { ChildMark, childStateOf, childStateWords } from "./child-mark"
 import { CommitDialog, PullRequestDialog } from "./git-dialogs"
 import { PanelBranch } from "./panel-branch"
 import { PanelPlaceContext, useThreadView } from "./thread-context"
@@ -1579,6 +1579,7 @@ function ChildThreads({
       <SectionLabel count={threads.length}>Child threads</SectionLabel>
       {threads.map((child) => {
         const turn = childStopTurn(child)
+        const state = childStateOf(child)
         return (
           <div
             key={child.id}
@@ -1592,13 +1593,11 @@ function ChildThreads({
               className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             >
               <span className="inline-flex w-4 shrink-0 justify-center">
-                <ChildMark state={child.state} />
+                <ChildMark state={state} />
               </span>
               <span className="min-w-0 flex-1 truncate">
                 {titleOf(child)}
-                <span className="sr-only">
-                  , {childStateWords[child.state]}
-                </span>
+                <span className="sr-only">, {childStateWords[state]}</span>
               </span>
               <span
                 className={cn(

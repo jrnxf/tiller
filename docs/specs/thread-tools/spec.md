@@ -258,7 +258,7 @@ allowedTools: ["mcp__thread__*", "mcp__pr__*"],
 
 **The approvals of a child.** An approval or a question of a child goes to the owner, in the child, as in any thread. It never goes to the parent. `thread.wait` returns when the child enters `waiting`, with that state, so the parent knows that the child waits for the owner.
 
-**When the child ends a turn.** If no `thread.wait` of the parent covers the child, the runner sends the parent a notice: "Child thread <title> finished: <first 2,000 characters of the answer>." It is a `message.send` with `how: auto`, so it starts a parent turn when the parent is idle, and it waits in the queue when the parent runs. Claude Code does the same for a background subagent (section 2.5). The command id is `notice:<child>:<turn>`, so a restart cannot send it twice (rule 8).
+**When the child ends a turn.** If no `thread.wait` of the parent covers the child, the runner sends the parent a notice: "Child thread <title> finished: <first 2,000 characters of the answer>." After a stop of the child, it says "was stopped" in the place of "finished". It is a `message.send` with `how: auto`, so it starts a parent turn when the parent is idle, and it waits in the queue when the parent runs. Claude Code does the same for a background subagent (section 2.5). The command id is `notice:<child>:<turn>`, so a restart cannot send it twice (rule 8).
 
 **The chat with a child.** The screens show the notices of a child, and the messages that the parent sends to it with `thread.send`, as one chat card.
 

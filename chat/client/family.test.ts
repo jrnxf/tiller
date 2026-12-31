@@ -26,6 +26,26 @@ test("a failed child is not finished, and a child with an open card is not at wo
   })
 })
 
+// Bug: a child that the owner stopped had the check of a finished one.
+test("a child whose last turn the owner stopped shows as stopped", () => {
+  const lastResult = {
+    turn: "turn-1",
+    status: "error" as const,
+    subtype: "error_during_execution",
+    at: NOW,
+    cancelled: true,
+  }
+  const family = familyOf(
+    [
+      summary({ id: "parent" }),
+      summary({ id: "cut", parent: "parent", state: "idle", lastResult }),
+    ],
+    "parent",
+    { needsYou: new Set(), now: NOW },
+  )
+  expect(family?.children[0]?.state).toBe("stopped")
+})
+
 // Bug: a subagent spins for good under a thread whose runner stopped.
 test("an open subagent of a thread that does not run has stopped", () => {
   const family = familyOf(

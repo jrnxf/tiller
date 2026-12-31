@@ -53,7 +53,7 @@ import {
 import * as React from "react"
 
 import { ChildChatCard } from "./child-chat"
-import { ChildMark } from "./child-mark"
+import { ChildMark, childStateOf } from "./child-mark"
 import { holdLive, type LiveHold } from "./live-hold"
 import { LiveStepRow, useOpenOutput } from "./live-output"
 import {
@@ -872,7 +872,7 @@ function WaitLine({
               data-slot="thread-wait-child"
               className="inline-flex min-w-0 items-center gap-1.5"
             >
-              <ChildMark state={child?.state ?? null} />
+              <ChildMark state={child === null ? null : childStateOf(child)} />
               <span className="truncate">
                 {plainTitle(child?.title) ?? "A child thread"}
               </span>

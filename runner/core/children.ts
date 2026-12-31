@@ -81,6 +81,7 @@ function noticeText(
   title: string | undefined,
   result: Pick<ResultEvent, "status" | "subtype">,
   answer: string | null,
+  stopped: boolean,
 ): string {
   const body =
     answer === null || answer.trim() === ""
@@ -88,7 +89,12 @@ function noticeText(
       : answer.length > NOTICE_ANSWER_CHARS
         ? `${answer.slice(0, NOTICE_ANSWER_CHARS)}… (cut)`
         : answer
-  return childNoticeText(oneLine(title ?? "") || "Untitled", result, body)
+  return childNoticeText(
+    oneLine(title ?? "") || "Untitled",
+    result,
+    body,
+    stopped,
+  )
 }
 
 export function makeChildren(deps: ChildDeps): Children {
@@ -136,13 +142,18 @@ export function makeChildren(deps: ChildDeps): Children {
     place: number,
   ) {
     const id = causeId(`notice:${child.id}:${turn}`)
-    const answer = turnAnswer(deps.log(child.id) ?? [], turn)
+    const log = deps.log(child.id) ?? []
+    const answer = turnAnswer(log, turn)
+    // The result of a stopped turn is an error, and the child did not fail.
+    const stopped =
+      result.status !== "success" &&
+      log.some((one) => one.turn === turn && one.event.type === "run.cancel")
     chains.set(id, place + 1)
     const command: Command = {
       id,
       thread: parent,
       type: "message.send",
-      draft: { id, text: noticeText(child.title, result, answer) },
+      draft: { id, text: noticeText(child.title, result, answer, stopped) },
       how: "auto",
       // A notice comes from no tool call of the child.
       from: { kind: "thread", thread: child.id, toolUseId: "" },
