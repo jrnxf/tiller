@@ -48,6 +48,7 @@ import { automationRunRows, type AutomationRunRows } from "./automation-runs"
 import { automationRows, type AutomationRows } from "./automations"
 import { eventReadRows, type EventReadRows } from "./event-reads"
 import { eventRows, type EventRows } from "./events"
+import { lastStopRow, type LastStop } from "./last-stop"
 import { migrate } from "./migrate"
 import { planLimitRows, type PlanLimitRows } from "./plan-limits"
 import { pushRows, type PushRows } from "./push"
@@ -316,6 +317,8 @@ export type Store = {
    * keeps. Each later open of the same file gives the same id.
    */
   runnerId(): string
+  /** The last normal stop of the runner, for its next start. */
+  lastStop: LastStop
   /** The lane of a thread. Each call for one thread gives the same lane. */
   lane(thread: string): Lane
   /**
@@ -1307,6 +1310,7 @@ export function openStore(options: StoreOptions): Store {
 
   return {
     runnerId: () => id,
+    lastStop: lastStopRow(orm),
     attachments: files,
     planLimits: planLimitRows(orm),
     threadWork: threadWorkRows(orm),

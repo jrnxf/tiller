@@ -156,6 +156,12 @@ export const runner = sqliteTable("runner", {
   id: text("id").notNull(),
   /** When the store made the id, in ms. */
   createdAt: integer("created_at").notNull(),
+  /**
+   * The last run, when it ended with a normal stop: its start and its stop,
+   * in ms. The next start takes both out, so a crash leaves null.
+   */
+  runStartedAt: integer("run_started_at"),
+  stoppedAt: integer("stopped_at"),
 })
 
 /**

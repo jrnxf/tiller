@@ -111,6 +111,7 @@ import type {
   DriverModes,
 } from "../queue/types"
 import type { EventRows } from "../store/events"
+import type { StoppedRun } from "../store/last-stop"
 import type { PushRows } from "../store/push"
 import type {
   AutomationAccess,
@@ -553,6 +554,8 @@ export function startRunner(options: RunnerOptions): Runner {
   const keepAwake = options.keepAwake ?? makeKeepAwake()
   keepAwake.setSetting?.(store.settings().keepAwake)
   const clock = options.now ?? Date.now
+  const startedAt = clock()
+  const lastStop = takeLastStop()
   const attachments = makeAttachmentStore({
     folder: options.folder,
     rows: store.attachments,
@@ -1180,10 +1183,40 @@ export function startRunner(options: RunnerOptions): Runner {
     return entry.done
   }
 
+  /**
+   * The run before this one, when it ended with a normal stop. A value after
+   * this start comes from a clock that moved back, so it does not count.
+   */
+  function takeLastStop(): StoppedRun | null {
+    try {
+      const stop = store.lastStop.take()
+      return stop !== null && stop.stoppedAt <= startedAt ? stop : null
+    } catch (error) {
+      console.error(
+        "The runner could not read the time of its last stop:",
+        error,
+      )
+      return null
+    }
+  }
+
+  /** Keeps the time of this stop. A stop goes on when the write fails. */
+  function keepLastStop() {
+    try {
+      store.lastStop.set({ startedAt, stoppedAt: clock() })
+    } catch (error) {
+      console.error("The runner could not keep the time of its stop:", error)
+    }
+  }
+
   /** Makes the host of a thread in the store, and runs the restart rule. */
   function open(
     thread: string,
-    { resume = true, failedAt }: { resume?: boolean; failedAt?: number } = {},
+    {
+      resume = true,
+      failedAt,
+      stop = null,
+    }: { resume?: boolean; failedAt?: number; stop?: StoppedRun | null } = {},
   ): Promise<void> {
     const stoppedAt = performance.now()
     const host = makeHost(thread)
@@ -1214,6 +1247,7 @@ export function startRunner(options: RunnerOptions): Runner {
     return host
       .recover({
         resumeCutTurn: resume && resumesCutTurn(store.settings(), place),
+        stop,
       })
       .then(settle, settle)
   }
@@ -1368,9 +1402,10 @@ export function startRunner(options: RunnerOptions): Runner {
   // turns and calls no onTurnEnded. The last seq of each log at this start:
   // the recover counts a result at or before it, by log order, not by time.
   const startSeqs = new Map(store.threads().map((row) => [row.id, row.lastSeq]))
-  const ready = Promise.all(store.threads().map((row) => open(row.id))).then(
-    () =>
-      sweepShellRecords(records, { keep: named, booted: processes.bootedAt }),
+  const ready = Promise.all(
+    store.threads().map((row) => open(row.id, { stop: lastStop })),
+  ).then(() =>
+    sweepShellRecords(records, { keep: named, booted: processes.bootedAt }),
   )
 
   // The sweep of the attachments, at the start and then each hour (spec
@@ -1894,7 +1929,11 @@ export function startRunner(options: RunnerOptions): Runner {
         // parallel, so several threads fit in the `ExitTimeOut` of launchd.
         // The store closes only after each lane drained.
         try {
-          await Promise.all(open.map((host) => host.close()))
+          const closes = open.map((host) => host.close())
+          // Each host is closed now and writes no more entries. The write goes
+          // before the wait, so a stop that the system kills still has it.
+          keepLastStop()
+          await Promise.all(closes)
         } finally {
           keepAwake.stop()
           // A sweep in flight reads the store.

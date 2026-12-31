@@ -169,6 +169,7 @@ import type {
 } from "../queue/types"
 import type { Setting } from "../repositories/git-config"
 import type { Repositories, Trust } from "../repositories/list"
+import type { StoppedRun } from "../store/last-stop"
 import type {
   AgentProcess,
   NewWorktree,
@@ -269,8 +270,12 @@ export type ThreadHost = {
   /**
    * Runs the restart rule (rule 6), as the first job of the lane. A command
    * that comes during it waits. It resolves when the rule has decided.
+   * `stop` is the run before this one, when it ended with a normal stop.
    */
-  recover(options: { resumeCutTurn: boolean }): Promise<void>
+  recover(options: {
+    resumeCutTurn: boolean
+    stop?: StoppedRun | null
+  }): Promise<void>
   /**
    * The step of `thread.create` for a new host. A refused create writes
    * nothing, and the host stops.
@@ -4341,7 +4346,10 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     return readLog(store.log(thread)?.entries ?? [])
   }
 
-  async function recover({ resumeCutTurn }: { resumeCutTurn: boolean }) {
+  async function recover({
+    resumeCutTurn,
+    stop = null,
+  }: Parameters<ThreadHost["recover"]>[0]) {
     // The agent process left from before ends first, so a resume never runs
     // a second agent on the session of the first one.
     const leftover = store.driver(thread)
@@ -4376,6 +4384,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       resumeCutTurn:
         resumeCutTurn && unavailable === undefined && distrust === null,
       hasDriverData: data !== null && !facts.freshWaits,
+      stop,
     })
     const ends = new Map<string, TurnEnd>(
       plan.writes.map((write) => [write.turn, write]),
@@ -4428,7 +4437,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       // for the owner, as with no session to resume.
       const events = (end?.events ?? []).map((event) =>
         event.type === "result"
-          ? restartResult(RESTART_SUBTYPE.noSession)
+          ? restartResult(RESTART_SUBTYPE.noSession, event.stoppedAt)
           : event,
       )
       commit(

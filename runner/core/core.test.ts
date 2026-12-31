@@ -42,7 +42,11 @@ import { installCodex } from "../providers/codex"
 import { makeRepositories } from "../repositories/list"
 import { markableTempdir } from "../repositories/markable-temp"
 import { RESTART_SUBTYPE } from "../restart/rule"
-import { dropSectionColumns, dropSettleSettings } from "../store/older-store"
+import {
+  dropLastStop,
+  dropSectionColumns,
+  dropSettleSettings,
+} from "../store/older-store"
 import { openStore, STORE_FILE, type Store } from "../store/store"
 import { CHOICE_ROWS_MAX } from "../thread/choices"
 import { HOST_REFUSAL, makeThreadHost, PAUSED_REASON } from "../thread/host"
@@ -3464,6 +3468,57 @@ describe("the clean stop", () => {
     expect(driver(h).requests.map((r) => r.kind)).toEqual(["resume"])
   })
 
+  // Bug: a normal restart during a long silent command showed the time of the
+  // command before it. And a stop time that stays in the store gives a later
+  // crash a wrong time.
+  test("the end of a cut turn holds the time of a clean stop, and never the time of an old one", async () => {
+    const minute = 60_000
+    const night = 600 * minute
+    const h = harness()
+    let now = 1_000_000
+    h.now = () => now
+    await cutTurn(h)
+    now += 5 * minute
+    const stoppedAt = now
+    await h.runner.stop()
+    now += night
+    await (
+      await h.start()
+    ).ready
+    await driver(h).held()
+
+    // The turn that resumed runs, and then the runner crashes.
+    now += minute
+    const runner = h.crash()
+    now += night
+    await runner.ready
+    const ends = (await storedLog(h)).filter((e) => e.event.type === "result")
+    expect(ends.map((e) => e.event.stoppedAt)).toEqual([stoppedAt, undefined])
+    expect(ends[0]?.at).toBe(stoppedAt + night)
+  })
+
+  test("a runner that cannot keep the time of its stop still stops and starts", async () => {
+    const h = harness()
+    const errors = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      await cutTurn(h)
+      await h.runner.stop()
+      const side = new Database(join(h.folder, STORE_FILE))
+      side.exec(
+        "CREATE TRIGGER refuse BEFORE UPDATE ON runner BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      )
+      side.close()
+      await (
+        await h.start()
+      ).ready
+      await h.runner.stop()
+      expect(errors).toHaveBeenCalledTimes(2)
+    } finally {
+      errors.mockRestore()
+    }
+    expect(driver(h).requests.map((r) => r.kind)).toEqual(["resume", "stop"])
+  })
+
   test("a command in flight during a clean stop commits to a closed store", async () => {
     const h = harness()
     const stops = gate()
@@ -4440,6 +4495,7 @@ describe("the summary facts", () => {
     side.exec("DROP TABLE automation_runs")
     dropSectionColumns(side)
     dropSettleSettings(side)
+    dropLastStop(side)
     side.exec("PRAGMA user_version = 7")
     side.close()
 
