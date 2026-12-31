@@ -5,6 +5,7 @@
 // gives Unarchive in place of Archive. The thin sidebar shows it in its
 // `rowActions` slot.
 import {
+  inTurn,
   isSnoozed,
   snoozeTimes,
   SourceError,
@@ -136,14 +137,6 @@ const SNOOZED: Record<SnoozeId, string> = {
   evening: "Snoozed until this evening",
   tomorrow: "Snoozed until tomorrow",
   "next-week": "Snoozed until next week",
-}
-
-/**
- * Whether a turn runs or waits for the owner. A settle would not hold: the
- * next entry of the turn would bring the thread back.
- */
-export function inTurn({ state }: ThreadSummary): boolean {
-  return state === "running" || state === "waiting"
 }
 
 /**

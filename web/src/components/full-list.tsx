@@ -7,12 +7,12 @@
 import {
   bandOf,
   createCommandGate,
+  listCommand,
   rowCommandKey,
   type Band,
   type ListThread,
   type OpenCard,
   type OwnerAction,
-  type OwnerCommand,
   type OwnerLabel,
   type PullRequestChip,
   type ThreadListSnapshot,
@@ -561,30 +561,6 @@ function OwnerMark({ who }: { who: OwnerLabel["who"] }) {
   if (who === "agent" || who === "ci") return <Ring className="size-[11px]" />
   if (who === "ready")
     return <CircleCheckIcon aria-hidden className="size-[11px]" />
-  return null
-}
-
-/**
- * The command that an action sends from the list: only a retry, the answer
- * of an approval and the choice of a one-question card, which need nothing
- * more. Every other action opens the thread: one with no command, a message
- * (it needs a draft) and a stop (it needs the id of the turn).
- */
-type ListCommand = Extract<
-  OwnerCommand,
-  { type: "turn.retry" | "approval.answer" | "question.answer" }
->
-
-function listCommand(action: OwnerAction): ListCommand | null {
-  const { command } = action
-  if (command === null) return null
-  if (
-    command.type === "turn.retry" ||
-    command.type === "approval.answer" ||
-    command.type === "question.answer"
-  ) {
-    return command
-  }
   return null
 }
 

@@ -1,8 +1,8 @@
 import { repositoryLabel } from "@jrnxf/tiller/chat/client"
+import { markHue, markLetters } from "@shared/threads/mark-view"
 import { SquareDashedIcon } from "lucide-react"
 import * as React from "react"
 
-import { markHue, markLetters } from "@/api/mark-view"
 import { useRepositoryIcon } from "@/api/repository-icons"
 import { useMachineKey } from "@/app/machine"
 import { cn } from "@/lib/utils"
