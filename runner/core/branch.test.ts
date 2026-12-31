@@ -691,9 +691,15 @@ test("an archive takes the worktree under a turn of a child in the same folder",
     answer: "deny",
   })
   await it.ended(child, 2)
+  // The archive ends the tasks of the agent right after it found no turn in
+  // the folder, and before git removes the folder.
+  const checked = Promise.withResolvers<void>()
+  const driver = it.drivers.get(first)
+  if (driver === undefined) throw new Error("The thread has no agent.")
+  spyOn(driver, "endTasks").mockImplementation(async () => checked.resolve())
   const archive = it.update(first, { archived: true })
-  // A turn that starts while git removes the folder waits, then does not run.
-  await Bun.sleep(30)
+  await checked.promise
+  // A turn that starts from here on waits, then does not run.
   await it.send(child, "hold")
   expect((await archive).state).toBe("accepted")
   expect(existsSync(folder)).toBe(false)
