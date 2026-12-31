@@ -515,7 +515,10 @@ const CHIP_SKELETONS = [
 
 /** The box of a repository chip of the phone page, and of its skeleton. */
 const CHIP_BOX =
-  "inline-flex h-8.5 max-w-full items-center gap-1.5 rounded-lg border px-3 text-sm"
+  "relative inline-flex h-8.5 max-w-full items-center gap-1.5 rounded-lg border px-3 text-sm pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1.5"
+
+// The rows of the chips keep the room of those touch areas, so none overlap.
+const PHONE_CHIPS = "flex flex-wrap gap-1.5 pointer-coarse:gap-y-2.5"
 
 /** The Mac chips and the row of a Mac that is off, over the repository. */
 const MAC_PART = "mb-2 empty:hidden"
@@ -665,7 +668,7 @@ function PhoneNewThreadSkeleton() {
         <span className={SECTION}>
           <Skeleton className="h-3 w-20" />
         </span>
-        <div className="flex flex-wrap gap-1.5">
+        <div className={PHONE_CHIPS}>
           {chips === null
             ? CHIP_SKELETONS.map((bar) => (
                 <div key={bar} className={bar}>
@@ -2119,7 +2122,7 @@ function NewThreadPage({
           ) : (
             <>
               <h2 className={SECTION}>Repository</h2>
-              <div className="flex flex-wrap gap-1.5">
+              <div className={PHONE_CHIPS}>
                 <RadioGroup
                   value={item?.folder ?? null}
                   aria-label="Repository"

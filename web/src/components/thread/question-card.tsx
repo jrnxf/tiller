@@ -577,7 +577,7 @@ export function QuestionCardView({
             </span>
             <span
               // oxlint-disable-next-line shadcn/no-arbitrary-values -- the mock of the question card sets this size, between two steps of the scale
-              className="flex max-w-full min-w-0 flex-wrap items-center gap-1 self-start pt-1 text-[11.5px] text-muted-foreground"
+              className="flex max-w-full min-w-0 flex-wrap items-center gap-1 self-start pt-1 text-[11.5px] text-muted-foreground max-md:hidden pointer-coarse:hidden"
             >
               {many && (
                 <>
@@ -733,7 +733,7 @@ export function QuestionCardView({
           data-slot="question-skip"
           disabled={busy}
           onClick={skip}
-          className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
+          className="relative ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3"
         >
           {pending === "skip" && (
             <Spinner aria-label="Sending" className="size-3" />

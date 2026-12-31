@@ -924,9 +924,10 @@ function ViewSwitch({
 }) {
   // Under 12rem (a 195px phone sheet) the switch is wider than the panel,
   // and a tap scrolled the sheet sideways to show the item. There the items
-  // take the desktop text size and a narrower pad.
+  // take the desktop text size and a narrower pad. On a touch screen an item
+  // takes taps in 44px: the room between the branch line and the first file.
   return (
-    <div className="@container mb-1.5 [&_[data-choice]]:@max-[12rem]:px-1 [&_[data-choice]]:@max-[12rem]:text-sm">
+    <div className="@container mb-1.5 [&_[data-choice]]:@max-[12rem]:px-1 [&_[data-choice]]:@max-[12rem]:text-sm [&_[data-choice]]:pointer-coarse:after:absolute [&_[data-choice]]:pointer-coarse:after:inset-x-0 [&_[data-choice]]:pointer-coarse:after:-top-3.25 [&_[data-choice]]:pointer-coarse:after:-bottom-2.25">
       <ChoiceControl
         label="Changes to show"
         value={view}
