@@ -173,6 +173,8 @@ export type SummaryFold = {
   subagents: SubagentFold
   /** The run of a quiet automation (automations spec 5.7). */
   quiet: QuietFold
+  /** The latest event from before the last card turn (`QuietRun.card`). */
+  beforeCard: LatestEvent | null
 }
 
 export function emptySummaryFold(): SummaryFold {
@@ -196,6 +198,7 @@ export function emptySummaryFold(): SummaryFold {
     looseEnd: null,
     reply: null,
     quiet: EMPTY_QUIET_FOLD,
+    beforeCard: null,
   }
 }
 
@@ -876,6 +879,31 @@ function endFacts(
 }
 
 /**
+ * The latest event of a row, or null when the entry changes none. A turn that
+ * opened only for the card of a sub-agent has no reply, so its silent end
+ * gives the row the reply from before it back: "Done" would say that the work
+ * ended. A failure or a stop from before it does not come back, because
+ * `lastResult` no longer says who ended that turn.
+ */
+function rowLatest(fold: SummaryFold, entry: Entry): LatestEvent | null {
+  const latest = latestAfter(fold, entry)
+  const { beforeCard, newest, quiet } = fold
+  if (
+    entry.event.type !== "result" ||
+    entry.turn !== quiet.run?.turn ||
+    !endsSilently(quiet) ||
+    beforeCard === null ||
+    beforeCard.kind === "result"
+  ) {
+    return latest
+  }
+  if (newest !== null && newest.turn === entry.turn) {
+    newest.latest = beforeCard
+  }
+  return beforeCard
+}
+
+/**
  * Folds one more entry of the log, in `seq` order, and gives the four facts
  * after it. It changes `fold` in place, as `noteTurnEntry` does: the runner
  * keeps one fold for the life of a thread, and a copy at each entry would
@@ -888,7 +916,12 @@ function endFacts(
  */
 export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
   const { event } = entry
+  const before = fold.quiet.run
   fold.quiet = foldQuiet(fold.quiet, entry)
+  const { run } = fold.quiet
+  if (run?.card === true && run.turn !== before?.turn) {
+    fold.beforeCard = fold.facts.latestEvent
+  }
   if (event.type === "approval") {
     const { id, toolName } = event as ApprovalEvent
     fold.tools.set(id, toolName)
@@ -914,7 +947,7 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
     fold.segment = { fold: EMPTY_TURN_FOLD, more: { resultAt: null } }
   }
   noteSpent(fold.spent, event)
-  const latest = latestAfter(fold, entry)
+  const latest = rowLatest(fold, entry)
   const { usd, steps } = fold.spent
   const spent =
     usd === fold.facts.spent.usd && steps === fold.facts.spent.steps

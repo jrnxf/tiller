@@ -259,9 +259,9 @@ export function placeOf({ news, work }: PlaceFold, state: string) {
 
 /**
  * The seen mark after an entry, with the fold after it. A quiet run and a
- * silent card turn raise the mark to their end, but only when the owner saw all that came before the
- * run: a mark covers each entry under it, so it would hide the news of an
- * earlier run.
+ * silent card turn raise the mark to their end, but only when the owner saw
+ * all that came before the run: a mark covers each entry under it, so it
+ * would hide the news of an earlier run.
  */
 export function seenOfQuiet(fold: QuietFold, seen: number, seq: number) {
   return (quietReason(fold) !== null || endsSilently(fold)) &&

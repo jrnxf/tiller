@@ -215,7 +215,7 @@ allowedTools: ["mcp__thread__*", "mcp__pr__*"],
 |---|---|---|---|
 | `thread.start` | `title`, `prompt`, `model` (optional), `mode` (optional), `worktree` (optional), `base` (optional, only with `worktree`), `top` (optional), `folder` (optional, only with `top`) | Makes a child thread in the place of the caller, with `parent` set, and sends `prompt` as its first message. With `top`, it makes a top-level thread with no parent (section 5.14) | The id and the title of the thread, and `top` for a top-level one |
 | `thread.send` | `thread`, `text`, `how` (`auto` or `interrupt`, default `auto`) | Sends a message to a thread of this runner, with a notice mark (section 5.8). `interrupt` stops a turn, so it reaches only a child or a grandchild of the caller, as `thread.stop` does (decision 8) | The command receipt |
-| `thread.wait` | `threads` (1 to 6 ids), `timeoutSec` (default 600, at most 3600) | Waits until each thread is not `running`, or the time ends | For each thread: its state, the id of its last ended turn, and the final answer of that turn, cut to 4,000 characters |
+| `thread.wait` | `threads` (1 to 6 ids), `timeoutSec` (default 600, at most 3600) | Waits until each thread is not `running`, or the time ends | For each thread: its state, the id of its last ended turn, and the final answer of that turn, cut to 4,000 characters. A turn that opened only for the card of a sub-agent does not count (`lastResult.silent`, more drivers spec 5.5) |
 | `thread.read` | `thread`, `turns` (default 3, at most 20), `before` (optional cursor), `steps` (default false) | Reads a thread of this runner (section 5.10) | The title, the state, the place, the parent, and the turns |
 | `thread.stop` | `thread` | Cancels the turn of a child or a grandchild of the caller | The command receipt |
 | `thread.list` | `scope`: `children` (default) or `all` | Lists threads of this runner | Summaries: id, title, state, parent, archived, settled, the end of a snooze that holds (or null), last time, and the folder that the thread works in. Also the id of the caller, and the scope, so an empty list of children does not read as "no threads" |
@@ -371,7 +371,7 @@ The block is not stored in the `user.message`. So the screens show the owner's t
 **What the agent can read.** `thread.read` reads any thread of this runner, archived ones too. It gives:
 
 - The title, the state, the place, the provider, the model and the parent.
-- The last `turns` turns, oldest first. For each turn: the message of the owner or the notice, the final answer, the status of the `result`, and the pull requests that the turn linked.
+- The last `turns` turns, oldest first. For each turn: the message of the owner or the notice, the final answer, the status of the `result`, and the pull requests that the turn linked. A turn that opened only for the card of a sub-agent and ended well is left out, as it has no answer. While its card waits, it shows. A cursor can still name it.
 - With `steps: true`, each step of those turns as one line: the tool name and a short input, as the fold of the screens shows it.
 - A cursor for older turns.
 - At most 30,000 characters. A longer text is cut at the oldest turn, with a cursor.

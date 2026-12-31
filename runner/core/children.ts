@@ -113,6 +113,16 @@ function noticeText(
   )
 }
 
+/** The command of the `user.message` that started a turn, or null. */
+function startOf(log: readonly Entry[], turn: string): string | null {
+  for (const entry of log) {
+    if (entry.turn !== turn || entry.event.type !== "user.message") continue
+    const command = (entry.event as { command?: unknown }).command
+    return typeof command === "string" ? command : null
+  }
+  return null
+}
+
 export function makeChildren(deps: ChildDeps): Children {
   const note = deps.note ?? ((line: string) => console.log(line))
   /**
@@ -140,18 +150,8 @@ export function makeChildren(deps: ChildDeps): Children {
     )
   }
 
-  /** The command of the `user.message` that started a turn, or null. */
-  function startOf(thread: string, turn: string): string | null {
-    for (const entry of deps.log(thread) ?? []) {
-      if (entry.turn !== turn || entry.event.type !== "user.message") continue
-      const command = (entry.event as { command?: unknown }).command
-      return typeof command === "string" ? command : null
-    }
-    return null
-  }
-
   function chain(thread: string, turn: string): number {
-    const command = startOf(thread, turn)
+    const command = startOf(deps.log(thread) ?? [], turn)
     return command === null ? 0 : (chains.get(command) ?? 0)
   }
 
@@ -168,9 +168,8 @@ export function makeChildren(deps: ChildDeps): Children {
    * "Send now" cut the turn, and its message has a turn or gets one later.
    * The end of that turn sends the notice.
    */
-  function goesOn(thread: string, end: End): boolean {
+  function goesOn(thread: string, end: End, log: readonly Entry[]): boolean {
     cuts.delete(thread)
-    const log = deps.log(thread) ?? []
     const cancel = cancelOf(log, end)
     if (
       cancel === undefined ||
@@ -190,19 +189,30 @@ export function makeChildren(deps: ChildDeps): Children {
     return true
   }
 
-  /** Tells the parent of an end: a wait that covers the child, or a notice. */
-  function tell(thread: string, end: End, wasCut = false) {
+  /**
+   * Tells the parent of an end: a wait that covers the child, or a notice.
+   * The caller reads the log once: a read of a long log costs far more than
+   * a walk over it.
+   */
+  function tell(
+    thread: string,
+    end: End,
+    log: readonly Entry[],
+    wasCut = false,
+  ) {
     const summaries = deps.threads()
     const child = summaries.find((one) => one.id === thread)
     const parent = child?.parent
     if (child === undefined || parent === undefined) return
     if (!summaries.some((one) => one.id === parent)) return
     // The turn opened only for the card of a sub-agent, which still works.
-    if (silentTurns(deps.log(thread) ?? []).has(end.turn)) return
-    if (goesOn(thread, end)) return
+    // Its own entries alone say so.
+    const own = log.filter((one) => one.turn === end.turn)
+    if (silentTurns(own).has(end.turn)) return
+    if (goesOn(thread, end, log)) return
     const waits = coversOf(parent, thread)
     for (const wait of waits) wait.ended.set(thread, end)
-    if (waits.length === 0) void send(child, parent, end, wasCut)
+    if (waits.length === 0) void send(child, parent, end, log, wasCut)
   }
 
   /** `wasCut`: a stop ended the turn. A delete takes the log that says it. */
@@ -210,11 +220,11 @@ export function makeChildren(deps: ChildDeps): Children {
     child: ThreadSummary,
     parent: string,
     end: End,
+    log: readonly Entry[],
     wasCut = false,
   ) {
     const { turn, result, place } = end
     const id = causeId(`notice:${child.id}:${turn}`)
-    const log = deps.log(child.id) ?? []
     // The result of a stopped turn is an error, and the child did not fail.
     const stopped = wasCut || cancelOf(log, end) !== undefined
     const answer = turnAnswer(log, turn)
@@ -260,7 +270,7 @@ export function makeChildren(deps: ChildDeps): Children {
           if (coversOf(parent, thread).length > 0) continue
           const child = deps.threads().find((one) => one.id === thread)
           if (child === undefined || child.parent !== parent) continue
-          void send(child, parent, end)
+          void send(child, parent, end, deps.log(thread) ?? [])
         }
       }
     },
@@ -275,17 +285,18 @@ export function makeChildren(deps: ChildDeps): Children {
     },
     turnEnded(thread, turn, result) {
       sends.delete(turn)
-      const started = startOf(thread, turn)
+      const log = deps.log(thread) ?? []
+      const started = startOf(log, turn)
       const place = started === null ? 0 : (chains.get(started) ?? 0)
       if (started !== null) chains.delete(started)
-      tell(thread, { turn, result, place })
+      tell(thread, { turn, result, place }, log)
     },
     changed(thread) {
       const end = cuts.get(thread)
       if (end === undefined || deps.startsLater(thread)) return
       // A message that started, or that the trust check refused, has a turn
       // in the log, and the end of that turn sends the notice.
-      tell(thread, end, true)
+      tell(thread, end, deps.log(thread) ?? [], true)
     },
     deleted(parent) {
       for (const child of deps.threads()) {
@@ -337,7 +348,8 @@ export function makeChildren(deps: ChildDeps): Children {
           continue
         }
         const end = { turn, result: last.event as ResultEvent, place: 0 }
-        if (!goesOn(child.id, end)) lost.push(send(child, parent, end))
+        if (goesOn(child.id, end, log)) continue
+        lost.push(send(child, parent, end, log))
       }
       await Promise.all(lost)
     },
