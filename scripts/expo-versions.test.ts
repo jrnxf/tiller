@@ -17,6 +17,7 @@ test("each package of the phone app has the version that its Expo SDK takes", ()
     dependencies: Record<string, string>
   }
   const known = Object.keys(dependencies).filter((name) => name in wanted)
+  expect(known).toContain("react")
   expect(known).toContain("react-native")
   const wrong = known
     .filter(

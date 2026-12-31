@@ -153,7 +153,7 @@ phone: Approve --(approval.answer over HTTPS)--> runner
 - A question alert opens the thread.
 - Apple's answer 410 or `BadDeviceToken` removes the subscription.
 
-**The key of Apple.** The owner adds the file, the key id and the team id in Settings of the Mac app, for each machine. Settings reach the runner of the Mac only, so another machine takes the key with `tiller-runner apple-key add`, on stdin. Only the socket takes it, never the door. The runner never gives it back.
+**The key of Apple.** The owner adds the file, the key id and the team id in Settings of the Mac app. Settings reach the runner of the Mac only, so each other machine takes the key with `tiller-runner apple-key add`, on stdin. Only the socket takes it, never the door. The runner never gives it back.
 
 ### 5.6 The Live Activity and the widget
 

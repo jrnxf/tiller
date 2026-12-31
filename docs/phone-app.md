@@ -43,19 +43,19 @@ xcrun devicectl device install app --device <device id> \
 
 ## Pair a machine
 
-1. On the Mac, open Settings, then Phone, and turn on "Phone access".
+1. On the Mac, open Settings, then Phone, and turn on "Phone access". The app shows a code. When the access is on already, choose "Pair a phone".
 2. Open the app on the iPhone, and scan the code.
-3. For a machine with no screen, run `tiller-runner pair` there. It prints a code to scan.
+3. For a machine with no screen, turn on its phone access first, with the commands in [the README](../README.md#add-a-second-machine). `./tiller-runner pair` then prints a code to scan.
 
 ## Make the push key
 
 Apple shows the file of a key one time. Keep it in your password manager.
 
 1. Open [Keys](https://developer.apple.com/account/resources/authkeys/list) in your developer account, and add a key.
-2. Give it a name, and select "Apple Push Notifications service (APNs)". Then select Configure.
+2. Give it a name, select "Apple Push Notifications service (APNs)", and continue. Then select Configure beside it.
 3. Set the environment to "Sandbox & Production". An app from Xcode uses Sandbox, and an app from TestFlight uses Production.
 4. Set the key restriction to "Team Scoped". The Live Activity has a topic of its own, and this key covers both.
-5. Save, register, and download `AuthKey_<key id>.p8`.
+5. Review the key, confirm, and download `AuthKey_<key id>.p8`.
 
 ## Give the key to each machine
 
@@ -90,7 +90,7 @@ A build from TestFlight works for 90 days. Send a new one before that.
 
 2. The first time, make the app in [App Store Connect](https://appstoreconnect.apple.com/apps): New App, iOS, the bundle id `co.jrnxf.tiller.phone`. The name must be free in the whole App Store, so `tiller` can be taken. The name on the Home Screen stays `tiller`.
 3. Open the archive with `open ../.derived/tiller.xcarchive`. In the Organizer of Xcode, select Distribute App, then TestFlight Internal Only. Xcode gives each upload a new build number.
-4. In App Store Connect, open TestFlight, and add yourself to an internal group. A build for internal testers needs no review of Apple.
+4. In App Store Connect, open TestFlight, and make an internal group with "Enable automatic distribution" on, so each build reaches it. Add yourself as a tester. A build for internal testers needs no review of Apple.
 5. Install the TestFlight app on the iPhone, and install tiller from it.
 
 Then check the parts that only a real iPhone can show. Section 2.4 of the [spec](specs/phone-app/spec.md) has the list.
