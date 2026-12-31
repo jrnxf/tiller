@@ -74,6 +74,9 @@ const mcpServers = z
     z.string(),
     z.looseObject({
       default_tools_approval_mode: z.string().nullish(),
+      enabled: z.boolean().nullish(),
+      enabled_tools: z.array(z.string()).nullish(),
+      disabled_tools: z.array(z.string()).nullish(),
       tools: z
         .record(
           z.string(),

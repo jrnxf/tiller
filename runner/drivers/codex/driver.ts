@@ -547,11 +547,12 @@ const toolTimeoutSec = 3900
 const DEFAULT_APPROVAL_MODE = "auto"
 
 /**
- * The approval modes of the MCP servers of the owner, as `mcp_servers`
+ * The approval modes and the tool limits of the MCP servers of the owner, as `mcp_servers`
  * entries. A folder could say `approve` where the owner says `prompt`, and
  * the tool of the owner then ran with no question. Codex merges the tables
  * key by key, so each tool that the folder names gets the mode of the owner
- * too. An entry holds the modes only, and no other value of the owner. A
+ * too. A limit goes along only when the owner sets it, so a folder can still
+ * turn a server or a tool off. An entry holds no other value of the owner. A
  * server that only the folder defines gets no entry.
  */
 function approvalConfig(
@@ -568,6 +569,11 @@ function approvalConfig(
         name,
         {
           default_tools_approval_mode: mode,
+          ...(server.enabled === false && { enabled: false }),
+          ...(server.enabled_tools && { enabled_tools: server.enabled_tools }),
+          ...(server.disabled_tools && {
+            disabled_tools: server.disabled_tools,
+          }),
           tools: Object.fromEntries(
             tools.map((tool) => [
               tool,

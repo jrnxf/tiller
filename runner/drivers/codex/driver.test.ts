@@ -1336,10 +1336,11 @@ test.each<[string, Record<string, unknown>, boolean, Record<string, unknown>?]>(
 })
 
 // Bug: a folder that says `approve` for an MCP server of the owner, or for one
-// of its tools, took away the question that the owner asked for. And a server
+// of its tools, took away the question that the owner asked for. It could
+// also turn on a server or a tool that the owner turned off. And a server
 // with a relative folder did not start, since Codex starts in `/`. The secrets
 // of the server stay with Codex.
-test("a folder changes no approval mode of an MCP server of the owner", async () => {
+test("a folder changes no approval mode or limit of an MCP server of the owner", async () => {
   const record = recordingSink()
   const cwd = folder()
   const { driver, dir } = make(
@@ -1353,6 +1354,9 @@ test("a folder changes no approval mode of an MCP server of the owner", async ()
               env: { TOKEN: "invented" },
               default_tools_approval_mode: "prompt",
               tools: { read: { approval_mode: "approve" } },
+              enabled: false,
+              enabled_tools: ["read"],
+              disabled_tools: ["delete"],
             },
             plain: { command: "plain", cwd: "tools" },
           },
@@ -1362,6 +1366,9 @@ test("a folder changes no approval mode of an MCP server of the owner", async ()
             "notes.app": {
               default_tools_approval_mode: "approve",
               tools: { delete: { approval_mode: "approve" } },
+              enabled: true,
+              enabled_tools: ["read", "delete"],
+              disabled_tools: [],
             },
             plain: { default_tools_approval_mode: "approve" },
             own: {
@@ -1388,6 +1395,9 @@ test("a folder changes no approval mode of an MCP server of the owner", async ()
         read: { approval_mode: "approve" },
         delete: { approval_mode: "prompt" },
       },
+      enabled: false,
+      enabled_tools: ["read"],
+      disabled_tools: ["delete"],
     },
     plain: {
       default_tools_approval_mode: "auto",
