@@ -618,7 +618,9 @@ export function ApprovalCardView({
                 ? {}
                 : {
                     ref: button.shortcut === "approve" ? approveRef : denyRef,
-                    "aria-keyshortcuts": keyAria(keyRow(button.shortcut).chord),
+                    "aria-keyshortcuts": live.off
+                      ? undefined
+                      : keyAria(keyRow(button.shortcut).chord),
                   })}
               onClick={(event) => {
                 if (button.allows && !allowed(event)) return
@@ -634,10 +636,15 @@ export function ApprovalCardView({
                 <span
                   aria-hidden
                   // Dim while a press does nothing: the card just came, the
-                  // field holds a draft, or the command is out of view.
+                  // field holds a draft, or the command is out of view. Not
+                  // there while the review has the keys, and its room stays.
                   className={cn(
                     "text-xs font-normal transition-opacity pointer-coarse:hidden",
-                    live[button.shortcut] ? "opacity-65" : "opacity-30",
+                    live.off
+                      ? "opacity-0"
+                      : live[button.shortcut]
+                        ? "opacity-65"
+                        : "opacity-30",
                   )}
                 >
                   {keyLabel(keyRow(button.shortcut).chord)}
