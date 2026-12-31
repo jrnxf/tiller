@@ -164,6 +164,33 @@ test.each<[string, boolean, (own: string, home: string) => object]>([
     false,
     () => ({ GIT_SSH_COMMAND: "${TMPDIR:-/tmp}/ssh" }),
   ],
+  [
+    "a relative program as the default of a variable",
+    false,
+    () => ({ GIT_SSH_COMMAND: "${WRAP:-tools/ssh}" }),
+  ],
+  [
+    "a variable that holds a relative program",
+    false,
+    () => ({ WRAP: "tools/ssh", GIT_SSH_COMMAND: "$WRAP -4" }),
+  ],
+  [
+    "a git config that names a relative program by a variable",
+    false,
+    (_own, home) => {
+      const config = "[core]\nsshCommand = ${WRAP:-tools/ssh}"
+      writeFileSync(join(home, ".gitconfig"), config)
+      return {}
+    },
+  ],
+  [
+    "a program of the owner by a variable",
+    true,
+    () => ({
+      WRAP: "/usr/bin/ssh",
+      GIT_SSH_COMMAND: "${WRAP:-$HOME/bin/ssh} -4",
+    }),
+  ],
   ["a relative entry of PATH", false, () => ({ PATH: "/usr/bin:tools" })],
   [
     "an empty entry of a library path",

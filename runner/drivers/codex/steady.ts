@@ -195,7 +195,9 @@ async function holdsConfig(
     const key = entry.slice(0, end)
     const value = entry.slice(end + 1)
     if (QUIET_KEYS.test(key)) continue
-    if (PROGRAM_KEYS.test(key) && runsInside(folder, home, value)) return false
+    if (PROGRAM_KEYS.test(key) && runsInside(folder, home, value, env)) {
+      return false
+    }
     if (value.includes(folder + sep)) return false
     // A plain word is no path here: `main` can be a branch and a folder.
     const paths = [value, ...value.split(WORDS)].filter((w) => w.includes("/"))
@@ -286,7 +288,7 @@ function holdsEnvironment(folder: string, env: NodeJS.ProcessEnv): boolean {
     const list = PATH_LIST.test(name) && !HARMLESS_LIST.has(name)
     const none = value === "" && name !== "PATH"
     if (list && !none && !listed.every((one) => isAbsolute(one))) return false
-    if (PROGRAM.test(name) && runsInside(folder, home, value)) return false
+    if (PROGRAM.test(name) && runsInside(folder, home, value, env)) return false
     const words = value.split(WORDS)
     for (const word of new Set([...listed, ...words])) {
       if (word !== "" && leadsInside(folder, home, word)) return false
@@ -309,14 +311,24 @@ function holdsEnvironment(folder: string, env: NodeJS.ProcessEnv): boolean {
 /** What ends a word in a value: an address or a shell can hold each of them. */
 const WORDS = /[\s:;,="'|&()<>!]+/
 
+/** The text that a shell can take for a variable: `${X:-text}`, `${X+text}`. */
+const GIVEN = /\$\{\w+:?[-=+]([^{}]*)\}/g
+
 /**
  * True when the text that names a program leads to a path that the agent can
  * write: in the work tree, a relative path, since the agent can make a file
- * there, or a path with a variable that can lead there. `$HOME` is known. A
- * variable alone, such as `$1`, gets its value from another word or from the
- * environment, and each of them has its own check.
+ * there, or a path with a variable that can lead there. `$HOME` is known. The
+ * same rule holds for the text that `${X:-text}` gives, and for the value that
+ * `env` has for a variable in the text. A shell expands that value no further.
+ * A variable such as `$1` gets its value from another word, which has its own
+ * check.
  */
-function runsInside(folder: string, home: string, value: string): boolean {
+function runsInside(
+  folder: string,
+  home: string,
+  value: string,
+  env: NodeJS.ProcessEnv,
+): boolean {
   const text = value.replace(/\$HOME\b|\$\{HOME\}/g, () => home)
   if (text.includes("`") || text.includes(folder + sep)) return true
   // Each command or expression in the text becomes a plain `$`.
@@ -324,6 +336,12 @@ function runsInside(folder: string, home: string, value: string): boolean {
     .replace(/\$\([^()]*\)/g, () => "$")
     .replace(/\$\{[^{}]*\}/g, () => "$")
   if (/\$[({]/.test(flat)) return true
+  for (const [, given = ""] of text.matchAll(GIVEN)) {
+    if (runsInside(folder, home, given, env)) return true
+  }
+  for (const [, name = ""] of text.matchAll(/\$\{?([A-Za-z_]\w*)/g)) {
+    if (runsInside(folder, home, env[name] ?? "", {})) return true
+  }
   const pathsOf = (from: string) =>
     from
       .split(WORDS)
