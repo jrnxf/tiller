@@ -78,6 +78,8 @@ export function useReviewScroll({
   layout,
   sticks,
   landed,
+  current,
+  setCurrent,
 }: {
   scroller: HTMLElement | null
   /** The files in the order of the page. */
@@ -94,8 +96,10 @@ export function useReviewScroll({
   sticks: boolean
   /** A jump ended. */
   landed: () => void
+  /** The file at the top of the view, as the screen holds it. */
+  current: string | null
+  setCurrent: (path: string | null) => void
 }): ReviewScroll {
-  const [current, setCurrent] = React.useState<string | null>(null)
   const [known, setKnown] = React.useState(order)
   let shown = current
   // A filter with no hit leaves an empty page. The place holds until then.
@@ -135,7 +139,7 @@ export function useReviewScroll({
       at.current = { path, px, part: px / Math.max(1, box.offsetHeight) }
       if (pin.current === null) setCurrent(path)
     },
-    [scroller],
+    [scroller, setCurrent],
   )
 
   // The list has other files now: a filter, or "Hide viewed". The file at the
@@ -180,7 +184,7 @@ export function useReviewScroll({
           : { path: shown, px: 0, held: true },
       )
     }
-  }, [order, pathNow, filtered, shown, scroller, look])
+  }, [order, pathNow, filtered, shown, scroller, look, setCurrent])
 
   const jump = React.useCallback(
     (path: string) => {
@@ -194,7 +198,7 @@ export function useReviewScroll({
       landed()
       return true
     },
-    [scroller, look, landed],
+    [scroller, look, landed, setCurrent],
   )
 
   const toStart = React.useCallback(() => {
@@ -297,8 +301,14 @@ export function useReviewScroll({
         note !== null && note.file === path
           ? noteNow(note)
           : pathNow(path ?? "")
+      const box = boxes.current.get(path ?? "")
+      const line = box === undefined ? null : lineBelow(box, edge)
+      // A folded file shows nothing that the owner reads, so the view stays
+      // where it is when that file takes another place.
       const follows =
-        goes !== path && after.order.some((one) => one.path === goes)
+        goes !== path &&
+        after.order.some((one) => one.path === goes) &&
+        (line !== null || note?.file === path || pin.current === path)
       // At the start of the page there is no line above the view, unless the
       // files there are folded: a change can open them again. A rename can take
       // the first file to another place.
@@ -308,7 +318,7 @@ export function useReviewScroll({
         path === before.order[0]?.path &&
         !(follows && goes !== after.order[0]?.path)
       )
-        return null
+        return () => look(after.order)
       // The file of the last jump is a renamed one now: that one takes its
       // place at the top.
       const joined = pathNow(pin.current ?? "")
@@ -325,10 +335,8 @@ export function useReviewScroll({
           look(after.order)
         }
       const owed = rest.current.top === scroller.scrollTop ? rest.current.px : 0
-      const box = boxes.current.get(path ?? "")
       if (path === undefined || box === undefined) return null
       const lines = linesOf(before, path, before.reads.get(path))
-      const line = lineBelow(box, edge)
       const own = spotIn(path, line)
       const start = box.getBoundingClientRect().top
       const goesSpot = follows ? spotIn(goes, line) : null

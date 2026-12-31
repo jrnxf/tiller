@@ -190,7 +190,7 @@ export type Renames = {
   /**
    * The reads to draw. A row whose answer names an old path that it does not
    * have waits: that answer is a diff against a file that the row does not
-   * show.
+   * show. A row with a late answer waits too.
    */
   reads: FileReads
   /**
@@ -198,6 +198,22 @@ export type Renames = {
    * stamp of those answers. The same stamp after a read asks no more.
    */
   claims: ReadonlyMap<string, string>
+}
+
+/**
+ * The answer says that the path has no change, and the list names it as the
+ * new path of a pair. The agent moved the file on after the list came, so the
+ * answer is late: the next list has the path of now.
+ */
+function isLate(file: ChangedFile, read: FileRead): boolean {
+  if (file.moved === undefined) return false
+  if (read === "gone") return true
+  const answer = answerOf(read)
+  return (
+    answer?.state === "text" &&
+    answer.from === undefined &&
+    hunksOf(answer) === null
+  )
 }
 
 /** The old path of a file, by its answer, or by the list before one comes. */
@@ -221,8 +237,17 @@ const NO_PATHS: ReadonlyMap<string, string> = new Map()
  */
 export function pairRenames(
   list: { files: readonly ChangedFile[]; more: number },
-  reads: FileReads,
+  answers: FileReads,
 ): Renames {
+  const late = list.files.filter((file) => isLate(file, answers.get(file.path)))
+  const reads: FileReads =
+    late.length === 0
+      ? answers
+      : new Map(
+          [...answers].filter(
+            ([path]) => !late.some((one) => one.path === path),
+          ),
+        )
   const rows = new Map(list.files.map((file) => [file.path, file]))
   const moved = new Map<string, string>()
   const claimOf = (file: ChangedFile): Claim => {
@@ -344,17 +369,24 @@ export type FileBoxes = ReadonlyMap<string, FileBoxState>
  * path, so the rows, the focus and a selection stay. A new file at the old
  * path gets another box. The rows of a box stay until its file has an answer
  * to draw: it has none just after a rename began or ended.
+ *
+ * The two paths of a pair can each have a box: the agent wrote the new file
+ * some time before it deleted the old one. The box of the owner stays then,
+ * and else the old one, when it has rows.
  */
 export function keepBoxes(
   known: FileBoxes,
   {
     files,
     at,
+    mine,
     reads,
   }: {
     files: readonly ReviewFile[]
     /** The path that stands for a path now. */
     at: (path: string) => string
+    /** The file that the owner writes a note on, or else reads. */
+    mine: string | null
     reads: FileReads
   },
 ): FileBoxes {
@@ -365,9 +397,12 @@ export function keepBoxes(
   for (const [path, box] of known) {
     if (listed.has(path)) continue
     const to = at(path)
-    if (to !== path && listed.has(to) && !next.has(to)) {
+    const other = next.get(to)
+    const goes =
+      other === undefined || mine === path || (mine !== to && box.rows !== null)
+    if (to !== path && listed.has(to) && goes) {
       next.delete(path)
-      next.set(to, box)
+      next.set(to, { id: box.id, rows: box.rows ?? other?.rows ?? null })
       changed = true
     } else if (box.rows !== null) {
       // Its rows are those of a change that is not there now.

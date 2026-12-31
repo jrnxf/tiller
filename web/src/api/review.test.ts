@@ -191,7 +191,8 @@ test("the file that I read goes blank while the agent renames it", () => {
   const show = (files: ChangedFile[], reads: Map<string, FileRead>) => {
     const pairs = pairRenames({ files, more: 0 }, reads)
     const at = (path: string) => pathNow(path, pairs, new Map())
-    boxes = keepBoxes(boxes, { files: pairs.files, at, reads: pairs.reads })
+    const now = { files: pairs.files, at, mine: null, reads: pairs.reads }
+    boxes = keepBoxes(boxes, now)
     const drawn = readsOfBoxes(pairs.reads, boxes)
     return pairs.files.map(({ path }) => ({
       path,
@@ -213,6 +214,11 @@ test("the file that I read goes blank while the agent renames it", () => {
   const failed = { failed: "no answer" }
   const [late] = show([gone, renamed], new Map([["b.ts", failed]]))
   expect(late).toEqual({ path: "b.ts", box, read: { ...failed, last: old } })
+  // The agent moved the file on before the runner read the diff.
+  for (const none of ["gone", answer("b.ts", { diff: "" })] as const) {
+    const [moves] = show([gone, renamed], new Map([["b.ts", none]]))
+    expect(moves).toEqual({ path: "b.ts", box, read: old })
+  }
   const now = answer("b.ts", { from: "a.ts" })
   expect(show([gone, renamed], new Map([["b.ts", now]]))).toEqual([
     { path: "b.ts", box, read: now },
@@ -226,6 +232,34 @@ test("the file that I read goes blank while the agent renames it", () => {
   expect(fresh?.box).not.toBe(box)
   expect(fresh?.read).toBeUndefined()
   expect(same).toEqual({ path: "b.ts", box, read: now })
+})
+
+test("the words of my note go to the page when the agent copies a file and then deletes it", () => {
+  const old = answer("a.ts")
+  const copy = answer("b.ts", { from: "a.ts" })
+  const reads = new Map([
+    ["a.ts", old],
+    ["b.ts", answer("b.ts")],
+  ])
+  const at = (path: string) => (path === "a.ts" ? "b.ts" : path)
+  const both = keepBoxes(new Map(), {
+    files: [changed("a.ts"), changed("b.ts", { isNew: true })],
+    at: (path) => path,
+    mine: null,
+    reads,
+  })
+  const pair = {
+    files: [{ ...changed("b.ts"), from: "a.ts" }],
+    at,
+    reads: new Map([["b.ts", copy]]),
+  }
+  const boxFor = (mine: string | null) =>
+    keepBoxes(both, { ...pair, mine }).get("b.ts")?.id
+  const [first, second] = ["a.ts", "b.ts"].map((path) => both.get(path)?.id)
+  expect(first).not.toBe(second)
+  expect(boxFor("a.ts")).toBe(first)
+  expect(boxFor("b.ts")).toBe(second)
+  expect(boxFor(null)).toBe(first)
 })
 
 test("a new file shows the diff of a rename that another file has", () => {

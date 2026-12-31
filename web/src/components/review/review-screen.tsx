@@ -207,10 +207,16 @@ export function ReviewScreen({
     setBoxes({ scope, thread, era })
   }
   // A renamed file has its new path here before the diff of that path comes.
+  const phone = useIsPhone()
+  const { file } = search
+  /** The file at the top of the view. */
+  const [top, setTop] = React.useState<string | null>(null)
+  const written = note === null || note.parked ? null : note.file
   const [shownIn, setShownIn] = React.useState({ era, boxes: NO_BOXES })
   const boxed = keepBoxes(shownIn.era === era ? shownIn.boxes : NO_BOXES, {
     files: paired.files,
     at,
+    mine: written ?? (phone ? (file ?? null) : top),
     reads,
   })
   if (shownIn.era !== era || shownIn.boxes !== boxed)
@@ -257,8 +263,6 @@ export function ReviewScreen({
 
   // --- The phone (spec 3.9) ---------------------------------------------------
   // With no file in the address it shows the list, and else that file alone.
-  const phone = useIsPhone()
-  const { file } = search
   // The open field went to another file: the screen shows that one at once,
   // before the address has it.
   const [led, setLed] = React.useState<{ file: string; path: string }>()
@@ -377,6 +381,8 @@ export function ReviewScreen({
     layout: `${layout} ${wrap} ${paneWidth}`,
     sticks: !phone,
     landed: land,
+    current: top,
+    setCurrent: setTop,
   })
   useUpdatedMarks({ updated, current: phone ? page : current, onSeen })
   const onBox = React.useCallback(
