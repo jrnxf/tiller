@@ -132,6 +132,14 @@ const agentMessage = (id: string, text: string) => ({
   text,
   phase: null,
 })
+/** The item of a message that the agent reads, with the id of its steer. */
+const readBack = (turn: string, id: string) =>
+  item("started", turn, {
+    type: "userMessage",
+    id: `item-${id}`,
+    clientId: id,
+    content: [],
+  })
 const command = (
   id: string,
   status: string,
@@ -295,6 +303,7 @@ function scriptOf(scenario: DriverScenario): FakeCodexStep[] {
           result: { turnId: "t1" },
           after: [
             item("completed", "t1", command("c1", "completed", "a note", 0)),
+            readBack("t1", "d2"),
             ...answer("t1", "Bye.").slice(1),
           ],
         },
@@ -415,6 +424,7 @@ test("a steer during a Codex command starts a second turn", async () => {
   expect(sent.filter((one) => one.method === "turn/start")).toHaveLength(1)
   expect(sent.find((one) => one.method === "turn/steer")?.params).toEqual({
     threadId: thread,
+    clientUserMessageId: "d2",
     input: [{ type: "text", text: "Then say bye.", text_elements: [] }],
     expectedTurnId: "t1",
   })
@@ -426,6 +436,40 @@ test("a steer during a Codex command starts a second turn", async () => {
   expect(
     record.eventsOf("turn-1").find((event) => event.type === "tool.input"),
   ).toMatchObject({ input: { command: "cat note.txt" } })
+})
+
+// Bug: Codex accepts a message while a command runs, and drops it at a stop
+// before the next model call. The thread showed it as read, with no answer.
+test("a message that came just before a stop gets no answer", async () => {
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", heldCommand("t1")),
+      { method: "turn/steer", result: { turnId: "t1" } },
+      interruptTurn("t1"),
+      noTerminals,
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "tool.input") held()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await still
+  await driver.steer("turn-1", draft("d2", "Then say bye."))
+  await driver.stop("turn-1")
+  // The queue sends each message that the outcome names as the next turn.
+  expect((await record.ended("turn-1")).unread).toEqual(["d2"])
+  expect(record.eventsOf("turn-1")).not.toContainEqual({
+    type: "steer.read",
+    id: "d2",
+  })
 })
 
 // Bug: Codex sends the end of a command after `turn/completed` of an
@@ -860,6 +904,7 @@ test("the card of a sub-agent that ended stays open", async () => {
         result: { turnId: "t1" },
         after: [
           note("serverRequest/resolved", { threadId: "one", requestId: 51 }),
+          readBack("t1", "d2"),
           ...answer("t1", "Done.").slice(1),
         ],
       },
@@ -896,6 +941,7 @@ test("the card of a command that Codex gave up stays open", async () => {
         result: { turnId: "t1" },
         after: [
           note("serverRequest/resolved", { threadId: thread, requestId: 50 }),
+          readBack("t1", "d2"),
           ...answer("t1", "Done.").slice(1),
         ],
       },
