@@ -15,7 +15,7 @@ import {
   Shield,
   WifiOff,
 } from "lucide-react-native"
-import { memo, useRef, useSyncExternalStore } from "react"
+import { memo, useLayoutEffect, useRef, useSyncExternalStore } from "react"
 import { StyleSheet, useWindowDimensions, View } from "react-native"
 
 import { machines } from "../machines"
@@ -108,6 +108,13 @@ export const ThreadCard = memo(function ThreadCard({
   const open = () => {
     if (!stage.closeSwiped()) onOpen(item)
   }
+  // A machine that comes back puts Approve where Open was.
+  const { guard } = stage
+  const choices = view.answers.map(({ command }) => choiceOf(command)).join()
+  useLayoutEffect(
+    () => guard.offers(item.key, choices),
+    [guard, item.key, choices],
+  )
   const [first] = view.answers
   const asked = (command: ListCommand) => ({
     machine,
