@@ -9,8 +9,17 @@ import { controls, plainText, sequences } from "@jrnxf/tiller/chat/protocol"
  * `PASS` also takes PASSWORD and PASSWD. `PAT` must stand as a word of the
  * name, as `GITHUB_PAT`, so that `PATH` stays.
  */
-const secretName =
+const secretWord =
   /KEY|TOKEN|SECRET|PASS|CREDENTIAL|AUTH|COOKIE|DSN|(^|_)PAT($|_)/i
+
+// The parts of a name that hold a secret word and name no secret, as in
+// `GIT_AUTHOR_NAME`. `AUTHORIZATION` is not one of them.
+const plainWords = /AUTHORS?(?![A-Z])|KEYBOARD|AUTH_(?:METHOD|URL)(?![A-Z\d])/gi
+const urlName = /AUTH_URL(?![A-Z\d])/i
+
+function isSecretName(name: string): boolean {
+  return secretWord.test(name.replaceAll(plainWords, ""))
+}
 
 // The user part of a URL, as `postgres://user:password@host` or a git
 // remote with a token in it. The scheme takes 32 characters at most and
@@ -20,20 +29,73 @@ const urlUser = /(?<=[a-z][a-z0-9+.-]{0,31}:\/\/)([^\s:/@]*)(:[^\s@/]*)?@/gi
 // User names that name no one, as in `ssh://git@github.com`, stay.
 const plainUsers = new Set(["git", "anonymous"])
 
+const isUrl = (value: string) => /^[a-z][a-z\d+.-]*:\/\//i.test(value)
+
 /**
- * The secrets that an agent can repeat: each value of its own env, and each
- * value of a runner key whose name names a secret. The longest is first, so
- * a value inside another does not leave a part of the other.
+ * Whether a value says that it is no secret: a number, a boolean, one word of
+ * letters, a path, or a URL with no user, password and query. In doubt it is
+ * one, as a word of mixed letters or a path with a random part in it.
+ */
+function looksPlain(value: string): boolean {
+  if (/^[-+]?\d+(?:\.\d+)?$/.test(value)) return true
+  if (/^(?:[a-z]+|[A-Z][a-z]*|[A-Z]+)$/.test(value)) return value.length <= 24
+  const path = /^(?:\.{0,2}|~|[a-z]:)[\\/]/i.test(value)
+  if (!path && !isUrl(value)) return false
+  if (/[@?#=\n]/.test(value)) return false
+  return !value
+    .split(/[\\/:.]/)
+    .some(
+      (part) =>
+        part.length >= 16 &&
+        /[a-z]/.test(part) &&
+        /[A-Z]/.test(part) &&
+        /\d/.test(part),
+    )
+}
+
+/**
+ * The parts of a URL that can be a secret: its password, a user with no
+ * password, and each value of its query.
+ */
+function urlSecrets(url: string): string[] {
+  const user = /^[^/]*\/\/([^/?#]*)@/.exec(url)?.[1] ?? ""
+  const colon = user.indexOf(":")
+  const values = url
+    .split(/[?&#]/)
+    .slice(1)
+    .map((pair) => {
+      const value = pair.slice(pair.indexOf("=") + 1)
+      // A common word stands in other text too. With its name it does not.
+      return value.length < 8 || looksPlain(value) ? pair : value
+    })
+  const name = colon < 0 && !looksPlain(user) ? [user] : []
+  return [...name, ...(colon < 0 ? [] : [user.slice(colon + 1)]), ...values]
+}
+
+/**
+ * The secrets that an agent can repeat: each value of a runner key whose name
+ * names a secret, and each value of its own env that has such a name or does
+ * not look plain. The longest is first, so a value inside another does not
+ * leave a part of the other.
  */
 export function secretsOf(
   env: Readonly<Record<string, string | undefined>>,
   own: Readonly<Record<string, string>> = {},
 ): string[] {
   const values = new Set<string>()
-  for (const [name, value] of Object.entries(env)) {
-    if (value !== undefined && secretName.test(name)) values.add(value)
+  const add = (value: string, whole: boolean) => {
+    if (whole) values.add(value)
+    if (isUrl(value)) for (const part of urlSecrets(value)) values.add(part)
   }
-  for (const value of Object.values(own)) values.add(value)
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined) continue
+    if (isSecretName(name)) add(value, true)
+    // The name of a URL is no reason to hide it, but its parts can be.
+    else if (urlName.test(name)) add(value, !isUrl(value) && !looksPlain(value))
+  }
+  for (const [name, value] of Object.entries(own)) {
+    if (isSecretName(name) || !looksPlain(value)) add(value, true)
+  }
   // A short value matches common words, so only a value of 8 characters
   // or more is removed.
   return [...values]
