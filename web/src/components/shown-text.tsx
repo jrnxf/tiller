@@ -53,6 +53,12 @@ const chipTone = {
   filled: "border-current/45 bg-transparent text-current",
 }
 
+/** The words and the look of the chip of a code point, for a line of code. */
+export function hiddenChip(hidden: number) {
+  const { name, label } = chipTexts({ hidden })
+  return { name, label, className: cn(chipClass, chipTone.page) }
+}
+
 /**
  * A hidden character or a long run of nothing as a chip: its code point or
  * its size in a bordered pill, drawn by the app and not by the text, so model text cannot make one. VS Code

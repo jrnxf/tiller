@@ -54,7 +54,7 @@ test("A press does not approve a card that just moved under the finger.", () => 
   let now = 0
   const guard = createGuard(() => now)
   const card = (key: string) =>
-    ({ kind: "card", key, openCard: { id: key } }) as HomeItem
+    ({ kind: "card", key, openCard: { kind: "question", id: key } }) as HomeItem
 
   guard.shown([card("first")])
   guard.offers("first", "")
@@ -73,4 +73,44 @@ test("A press does not approve a card that just moved under the finger.", () => 
   now += STILL_MS
   expect(guard.isOpen("first")).toBe(false)
   expect(guard.isOpen("new")).toBe(true)
+})
+
+// Bug: an approval comes again with the same id and another command, and a
+// press for the first command approves the second one.
+test("An approval that comes again with another command is a new request.", async () => {
+  let now = 0
+  const guard = createGuard(() => now)
+  const card = (seq: number) =>
+    ({
+      kind: "card",
+      key: "thread",
+      openCard: { kind: "approval", id: "approval-1", seq },
+    }) as HomeItem
+  guard.shown([card(1)])
+  now += 2000
+  expect(guard.isOpen("thread")).toBe(true)
+  guard.shown([card(2)])
+  now += STILL_MS
+  expect(guard.isOpen("thread")).toBe(false)
+
+  const ids: string[] = []
+  const send: Fetch = async (_input, init) => {
+    const { id } = JSON.parse(String(init?.body)) as { id: string }
+    ids.push(id)
+    return new Promise<Response>(() => {})
+  }
+  let ended = Promise.withResolvers<string>()
+  const answers = createAnswers({
+    limitMs: 5,
+    onEnd: (how) => ended.resolve(how),
+  })
+  answers.send(asked, send)
+  await ended.promise
+  const again = { ...asked, since: 2 }
+  expect(answers.of(askedKey(again))).toBeNull()
+  ended = Promise.withResolvers()
+  answers.send(again, send)
+  await ended.promise
+  // With the old command id, the runner gives its receipt for the first one.
+  expect(new Set(ids).size).toBe(2)
 })

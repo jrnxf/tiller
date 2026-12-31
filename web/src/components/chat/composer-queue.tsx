@@ -123,13 +123,17 @@ export function ComposerQueue({
   remove?: QueueAction
   /**
    * The queue takes room over the field and covers nothing: in the note dock
-   * of the review, the last lines of a file stand above it.
+   * of the review, the last lines of a file stand above it, and in a thread,
+   * the card that waits for an answer.
    */
   inFlow?: boolean
 }) {
   const outgoingKind = outgoing?.kind ?? null
   const firstCan = sendNow?.can === true
   const ref = useOverlayRoom()
+  // A short window: the list gives its height to what stands above the queue,
+  // down to one row of a touch screen.
+  const list = inFlow ? "max-h-[clamp(2.75rem,100dvh-26rem,10rem)]" : undefined
   return (
     <Queue
       ref={inFlow ? undefined : ref}
@@ -154,7 +158,7 @@ export function ComposerQueue({
             />
           </QueueSectionTrigger>
           <QueueSectionContent>
-            <QueueList>
+            <QueueList className={list}>
               {queued.map((item, i) => (
                 <QueuedSteer
                   key={item.id}
@@ -207,7 +211,7 @@ export function ComposerQueue({
             />
           </QueueSectionTrigger>
           <QueueSectionContent>
-            <QueueList>
+            <QueueList className={list}>
               {held.map((item) => (
                 <QueueItem key={item.id} data-slot="held-steer">
                   <QueueItemIndicator className="border-dashed" />
@@ -261,7 +265,7 @@ export function ComposerQueue({
             />
           </QueueSectionTrigger>
           <QueueSectionContent>
-            <QueueList>
+            <QueueList className={list}>
               {/* The host keeps a note until the answer, so it has no remove
                 control. */}
               {notes.map((item) => (

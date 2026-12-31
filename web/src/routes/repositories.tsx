@@ -11,11 +11,13 @@ import { useQueryClient } from "@tanstack/react-query"
 import { PlusIcon } from "lucide-react"
 import * as React from "react"
 
+import { useAddsAtDoor } from "@/api/machine-folders"
 import {
   appChooseFolder,
   useAppSettings,
   type ChooseFolder,
 } from "@/api/new-thread-ports"
+import { HOME } from "@/api/other-machines"
 import { useOwnMachine } from "@/api/own-machine"
 import {
   protocolClient,
@@ -26,7 +28,11 @@ import { readsMacRunner } from "@/api/runner-settings"
 import { type RepositoryRow } from "@/api/workspace-view"
 import { useRepositoryRows } from "@/app/repository-rows"
 import { GitCommandsGroup } from "@/components/git-commands-setting"
-import { MachineFolderGroups } from "@/components/machine-folders"
+import {
+  AddAtDoorDialog,
+  AddOnMacLine,
+  MachineFolderGroups,
+} from "@/components/machine-folders"
 import { PageHeader } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
 import { useSettings } from "@/components/settings/use-settings"
@@ -210,13 +216,33 @@ function addFailed(step: AddStep, title: string, failure: unknown) {
 }
 
 /**
+ * On a phone only the plus shows, with the same name: the words do not fit
+ * beside the title there.
+ */
+function AddButton(
+  props: Pick<React.ComponentProps<typeof Button>, "onClick" | "ref">,
+) {
+  const phone = useIsPhone()
+  return (
+    <Button
+      variant="outline"
+      size={phone ? "icon-sm" : "sm"}
+      data-slot="add-repository"
+      aria-label="Add a repository"
+      {...props}
+    >
+      {phone ? <PlusIcon aria-hidden /> : "Add a repository"}
+    </Button>
+  )
+}
+
+/**
  * "Add a repository" (thread screens issue 12, item 4): the folder dialog,
  * then "Trust this folder?", then the runner's mark. The new row comes from
  * the list read again. A source with no list hides the button.
  */
 function AddRepository({ chooseFolder }: { chooseFolder: ChooseFolder }) {
   const queries = useQueryClient()
-  const phone = useIsPhone()
   const [folder, setFolder] = React.useState<string | null>(null)
   const [pending, setPending] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
@@ -286,28 +312,7 @@ function AddRepository({ chooseFolder }: { chooseFolder: ChooseFolder }) {
 
   return (
     <>
-      {/* On a phone only the plus shows, with the same name: the words do
-          not fit beside the title there. */}
-      {phone ? (
-        <Button
-          variant="outline"
-          size="icon-sm"
-          data-slot="add-repository"
-          aria-label="Add a repository"
-          onClick={() => void choose()}
-        >
-          <PlusIcon aria-hidden />
-        </Button>
-      ) : (
-        <Button
-          variant="outline"
-          size="sm"
-          data-slot="add-repository"
-          onClick={() => void choose()}
-        >
-          Add a repository
-        </Button>
-      )}
+      <AddButton onClick={() => void choose()} />
       <TrustDialog
         folder={folder}
         action="Trust and add"
@@ -321,11 +326,44 @@ function AddRepository({ chooseFolder }: { chooseFolder: ChooseFolder }) {
   )
 }
 
+/**
+ * The same in a browser: the form for the path, which holds the trust step. The
+ * new row comes from the list read again. A folder that makes no new row gets a
+ * toast: the list has it, or another folder of its repository.
+ */
+function AddAtDoor({ rows }: { rows: readonly RepositoryRow[] }) {
+  const [open, setOpen] = React.useState(false)
+  const opener = React.useRef<HTMLButtonElement>(null)
+  const listed = useRunnerFolders()
+  return (
+    <>
+      <AddButton ref={opener} onClick={() => setOpen(true)} />
+      <AddAtDoorDialog
+        open={open}
+        onOpenChange={setOpen}
+        onAdded={({ folder, repository }) => {
+          const known = listed?.some((one) => one.folder === folder) === true
+          const merged =
+            typeof repository === "string" &&
+            rows.some((one) => one.repository === repository)
+          if (!known && !merged) return
+          toast.add({
+            title: known ? "Already in the list" : "Added to its repository",
+            description: folder,
+          })
+        }}
+        finalFocus={opener}
+      />
+    </>
+  )
+}
+
 export function RepositoriesScreen() {
   const { rows, settled } = useRepositoryRows()
   const settings = useAppSettings()
   // Null when the source has no runner list: then "Add a repository" hides.
   const runnerFolders = useRunnerFolders()
+  const addsAtDoor = useAddsAtDoor(HOME)
   // The rows wait for each read of them, so none comes in under the
   // owner's pointer.
   if (!settled) return <RepositoriesSkeleton />
@@ -335,6 +373,7 @@ export function RepositoriesScreen() {
         {runnerFolders !== null && appChooseFolder !== null && (
           <AddRepository chooseFolder={appChooseFolder} />
         )}
+        {addsAtDoor === true && <AddAtDoor rows={rows} />}
       </PageHeader>
       <WorkspaceColumn>
         {rows.length === 0 ? (
@@ -358,6 +397,7 @@ export function RepositoriesScreen() {
         {/* The approvals live on the runner of this Mac (runner spec 5.11). */}
         {readsMacRunner && <GitCommandsGroup className="mt-6" />}
         <MachineFolderGroups className="mt-6" />
+        <AddOnMacLine className="mt-6 px-2 text-ui leading-5" />
       </WorkspaceColumn>
     </div>
   )

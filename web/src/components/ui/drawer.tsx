@@ -23,10 +23,13 @@ function DrawerContent({
   className: given,
   children,
   backdrop = true,
+  stands = false,
   ...props
 }: DrawerPrimitive.Popup.Props & {
   /** False for a sheet that keeps the page above it in view and in reach. */
   backdrop?: boolean
+  /** True for a sheet that was on the page before: it opens with no motion. */
+  stands?: boolean
 }) {
   // With no backdrop, an edge keeps the sheet apart from the page under it,
   // also in the dark theme, where the shadow does not show.
@@ -52,6 +55,8 @@ function DrawerContent({
             // release of a swipe the drawer has the ending style before its
             // owner closes it, or keeps it open.
             "motion-reduce:transition-opacity motion-reduce:data-ending-style:[transform:translateY(var(--drawer-swipe-movement-y,0px))] motion-reduce:data-ending-style:duration-200 motion-reduce:data-starting-style:[transform:none] motion-reduce:data-starting-style:opacity-0 motion-reduce:data-closed:opacity-0",
+            stands &&
+              "data-starting-style:[transform:none] motion-reduce:data-starting-style:opacity-100",
             className,
           )}
           {...props}

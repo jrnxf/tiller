@@ -11,7 +11,7 @@ import {
 } from "node:fs"
 import { basename, isAbsolute } from "node:path"
 
-import { scrubSecrets } from "../scrub"
+import { hideSecrets, secretForms, secretsOf } from "../scrub"
 
 /** The most bytes of an output that an entry keeps: the end says how it went. */
 export const TASK_OUTPUT_MAX = 16 * 1024
@@ -46,7 +46,10 @@ export function readTaskOutput(
       text = text.slice(line.index + line[0].length)
     }
     return {
-      output: scrubSecrets(plainText(text), env),
+      // The redact comes first: a terminal code can take a letter of a secret.
+      output: plainText(
+        hideSecrets(text, secretForms(secretsOf(env)), start > 0),
+      ),
       outputCut: start > 0,
     }
   } catch {

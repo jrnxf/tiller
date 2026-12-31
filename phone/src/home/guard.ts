@@ -4,11 +4,20 @@
 // The touch counts from its start, not from its end.
 import { motion } from "../ui/tokens"
 
+import type { OpenCard } from "@jrnxf/tiller/chat/client"
+
 import type { HomeItem } from "./rows"
 
 /** How long a card must stand still. */
 export const STILL_MS = 500
 const MOVE_MS = motion.listMove.spring.duration
+
+/**
+ * What a card asks. An approval can come again with the same id and another
+ * command, and then its `seq` is another one. The web app has the same rule.
+ */
+export const askMark = (card: OpenCard | null) =>
+  card?.kind === "approval" ? `${card.id} ${card.seq}` : (card?.id ?? null)
 
 type Place = { before: string; asks: string | null }
 
@@ -35,7 +44,7 @@ export function createGuard(now: () => number = Date.now): Guard {
       let before = ""
       for (const item of items) {
         if (item.kind === "card") {
-          const asks = item.openCard?.id ?? null
+          const asks = askMark(item.openCard)
           const old = places.get(item.key)
           if (old?.before !== before || old.asks !== asks) close(item.key)
           next.set(item.key, { before, asks })

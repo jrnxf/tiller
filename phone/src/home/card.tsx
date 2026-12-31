@@ -4,7 +4,8 @@ import {
   phoneCardActions,
   phoneCardKind,
   titleOf,
-  type ListCommand,
+  type OpenApprovalCard,
+  type OwnerLabel,
   type PhoneCardKind,
 } from "@jrnxf/tiller/chat/client"
 import { approvalFit } from "@shared/notify/approval-fit"
@@ -24,9 +25,15 @@ import { Icon } from "../ui/icon"
 import { PressRow } from "../ui/press"
 import { Text } from "../ui/text"
 import { color, space } from "../ui/theme"
-import { askedKey, choiceOf, type AnswerState } from "./answers"
+import {
+  askedKey,
+  choiceOf,
+  type AnswerCommand,
+  type AnswerState,
+} from "./answers"
 import { cardBox } from "./boxes"
 import { useSlowNow } from "./clock"
+import { askMark } from "./guard"
 import { answers } from "./index"
 import { CardAge, MetaLine } from "./meta"
 import { useStage } from "./stage"
@@ -44,7 +51,44 @@ const icons: Record<PhoneCardKind, LucideIcon> = {
   Waits: Clock,
 }
 
-type Answer = { label: string; primary: boolean; command: ListCommand }
+type Answer = { label: string; primary: boolean; command: AnswerCommand }
+
+/**
+ * The answer that allows the call once. The list of `chat/client` opens an
+ * approval and never answers it, because it does not show the command. This
+ * card shows the whole of it, or it has no answer.
+ */
+function approveOf({ id, options = [] }: OpenApprovalCard): Answer[] {
+  const command = { type: "approval.answer", approval: id } as const
+  if (options.length === 0) {
+    return [
+      {
+        label: "Approve",
+        primary: true,
+        command: { ...command, answer: "approve" },
+      },
+    ]
+  }
+  const once = options.find((option) => option.kind === "allow_once")
+  return once === undefined
+    ? []
+    : [
+        {
+          label: once.label,
+          primary: true,
+          command: { ...command, answer: { option: once.id } },
+        },
+      ]
+}
+
+function answersOf(owner: OwnerLabel): Answer[] {
+  return phoneCardActions(owner).flatMap((action) => {
+    const command = listCommand(action)
+    return command === null
+      ? []
+      : [{ label: action.label, primary: action.primary, command }]
+  })
+}
 
 type CardView = {
   kind: PhoneCardKind
@@ -60,21 +104,18 @@ function viewOf(item: ThreadItem, now: number): CardView {
   const { machine, openCard, seenSeq, thread } = item
   const { summary } = thread
   const { owner } = bandOf({ summary, seenSeq, openCard, now })
-  const fit =
-    owner.case === "approval" && openCard?.kind === "approval"
-      ? approvalFit(openCard, summary)
-      : null
+  const approval =
+    owner.case === "approval" && openCard?.kind === "approval" ? openCard : null
+  const fit = approval === null ? null : approvalFit(approval, summary)
   const questions =
     openCard?.kind === "question" ? openCard.questions.length : 0
-  const given =
-    machine.isOff || (owner.case === "approval" && fit?.fits !== true)
-      ? []
-      : phoneCardActions(owner).flatMap((action): Answer[] => {
-          const command = listCommand(action)
-          return command === null
-            ? []
-            : [{ label: action.label, primary: action.primary, command }]
-        })
+  const given = machine.isOff
+    ? []
+    : approval === null
+      ? answersOf(owner)
+      : fit?.fits === true
+        ? approveOf(approval)
+        : []
   const saysOff = machine.isOff && !machine.isEachOff
   return {
     kind: phoneCardKind(owner),
@@ -110,16 +151,20 @@ export const ThreadCard = memo(function ThreadCard({
   }
   // A machine that comes back puts Approve where Open was.
   const { guard } = stage
-  const choices = view.answers.map(({ command }) => choiceOf(command)).join()
+  const mark = askMark(item.openCard)
+  const choices = `${mark} ${view.answers.map(({ command }) => choiceOf(command)).join()}`
   useLayoutEffect(
     () => guard.offers(item.key, choices),
     [guard, item.key, choices],
   )
   const [first] = view.answers
-  const asked = (command: ListCommand) => ({
+  const asked = (command: AnswerCommand) => ({
     machine,
     thread: thread.summary.id,
-    since: thread.summary.stateSince ?? thread.summary.seq,
+    since:
+      command.type === "approval.answer" && item.openCard?.kind === "approval"
+        ? item.openCard.seq
+        : (thread.summary.stateSince ?? thread.summary.seq),
     command,
   })
   // Each answer of a card is about the same request.
@@ -129,7 +174,7 @@ export const ThreadCard = memo(function ThreadCard({
     key === null ? noAnswer : () => answers.of(key),
   )
 
-  function send(command: ListCommand) {
+  function send(command: AnswerCommand) {
     const fetch = machines.open().find((one) => one.key === machine.key)?.fetch
     if (fetch !== undefined) answers.send(asked(command), fetch)
   }
@@ -208,6 +253,7 @@ export const ThreadCard = memo(function ThreadCard({
               <AnswerButton
                 key={choiceOf(answer.command)}
                 cardKey={item.key}
+                mark={mark}
                 answer={answer}
                 state={state}
                 onAnswer={send}
@@ -225,22 +271,24 @@ export const ThreadCard = memo(function ThreadCard({
 
 /**
  * A button that answers for the owner. The start of the touch decides: the
- * card must stand still by then, and what it asked then is what goes out.
+ * card must stand still by then, and it must still ask the same at the end.
  */
 function AnswerButton({
   cardKey,
+  mark,
   answer: { label, primary, command },
   state,
   onAnswer,
 }: {
   cardKey: string
+  mark: string | null
   answer: Answer
   state: AnswerState | null
-  onAnswer: (command: ListCommand) => void
+  onAnswer: (command: AnswerCommand) => void
 }) {
   const { guard } = useStage()
   /** `undefined`: no touch, as with VoiceOver, which finds the button itself. */
-  const touched = useRef<ListCommand | null | undefined>(undefined)
+  const touched = useRef<{ canAnswer: boolean; mark: string | null }>(undefined)
   const end = useRef<ReturnType<typeof setTimeout>>(undefined)
   const isOut = state !== null && state.state !== "failed"
   const isMine = isOut && state.choice === choiceOf(command)
@@ -254,7 +302,7 @@ function AnswerButton({
       disabled={isOut && !isMine}
       onPressIn={() => {
         clearTimeout(end.current)
-        touched.current = guard.isOpen(cardKey) ? command : null
+        touched.current = { canAnswer: guard.isOpen(cardKey), mark }
       }}
       // The press can come right after this.
       onPressOut={() => {
@@ -265,9 +313,11 @@ function AnswerButton({
       onPress={() => {
         const at = touched.current
         touched.current = undefined
-        const given =
-          at === undefined && guard.isOpen(cardKey) ? command : (at ?? null)
-        if (given !== null) onAnswer(given)
+        const canAnswer =
+          at === undefined
+            ? guard.isOpen(cardKey)
+            : at.canAnswer && at.mark === mark
+        if (canAnswer) onAnswer(command)
       }}
     />
   )

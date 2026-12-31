@@ -775,7 +775,8 @@ export function startServer(options: ServerOptions): RunnerServer {
   }
 
   // The repository list and the trust marks (runner spec 5.11), on the
-  // socket only. Only these paths set a mark (rule 9): no command does.
+  // socket only. The door adds a folder by a way of its own, while the owner
+  // lets it (`door-folder.ts`). No command sets a mark (rule 9).
   async function repositoryPaths(
     request: Request,
     url: URL,
@@ -1002,6 +1003,7 @@ export function startServer(options: ServerOptions): RunnerServer {
         newThreadAnswer(
           await providers(core.acpAgents, options.sandbox?.reason() ?? null),
           core.repositories.list(),
+          core.settings().pairedDevicesAddFolders,
         ),
       )
     }
@@ -1188,6 +1190,10 @@ export function startServer(options: ServerOptions): RunnerServer {
     access: core.access,
     handle,
     push: (asked) => pushPath(push, asked),
+    folders: {
+      on: () => core.settings().pairedDevicesAddFolders,
+      add: core.repositories.addForDevice,
+    },
     web: options.web,
   })
   // Before the core has its threads and the clock its first news, so none of

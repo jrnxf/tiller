@@ -8,19 +8,21 @@ import {
 } from "@jrnxf/tiller/chat/client"
 // The three chips under the field of the new thread page (thread screens spec
 // 5.13): the repository, a menu with "No project" first (no-folder threads
-// spec 4.1), the folders with a search, and "Choose a folder" last, the
-// place, where the thread runs, and the branch, with a new worktree.
+// spec 4.1), the folders with a search that puts them before "No project",
+// and "Choose a folder" last, the place, where the thread runs, and the branch, with a new worktree.
 import {
   ChevronDownIcon,
   FolderGit2Icon,
   FolderOpenIcon,
   GitBranchIcon,
   GitBranchPlusIcon,
+  InfoIcon,
   LaptopIcon,
   SquareDashedIcon,
 } from "lucide-react"
 import * as React from "react"
 
+import { ADD_ON_MAC, ADD_ON_MAC_WHY } from "@/components/machine-folders"
 import { RepoMark } from "@/components/repo-mark"
 import {
   Combobox,
@@ -83,17 +85,47 @@ const CHOOSE: MenuItem = { folder: "", label: "Choose a folder…", choose: true
 const CHOOSE_GROUP: MenuGroup = { value: "choose", items: [CHOOSE] }
 
 /**
- * The search matches the label and the folder. "No project" and "Choose a
- * folder" stay.
+ * The search matches the label and the folder of each row. "No project" and
+ * "Choose a folder" are no exception: Enter takes the first row, so a row
+ * that the owner did not type for must not stay above the match.
  */
-function matches(item: MenuItem, query: string): boolean {
-  if (item.choose === true || item.none === true) return true
+export function matches(item: MenuItem, query: string): boolean {
   const text = query.trim().toLowerCase()
   return (
     text === "" ||
     item.label.toLowerCase().includes(text) ||
     item.folder.toLowerCase().includes(text)
   )
+}
+
+/**
+ * "No project", the folders, then "Choose a folder", each in a group of its
+ * own: a listbox holds options and groups only, so no separator. The first
+ * row is on when the list opens and while the owner types. So "No project" is
+ * not the first while it is off, and not while the search has text: Enter
+ * then takes a folder that matches.
+ */
+export function menuGroups(
+  items: readonly RepositoryItem[],
+  {
+    query,
+    noFolder,
+    choose,
+  }: {
+    query: string
+    /** "No project" can start. */
+    noFolder: boolean
+    /** The page can add a folder, or says where to add one. */
+    choose: boolean
+  },
+): MenuGroup[] {
+  const folders: MenuGroup = { value: "folders", items: [...items] }
+  return [
+    ...(noFolder && query.trim() === ""
+      ? [NONE_GROUP, folders]
+      : [folders, NONE_GROUP]),
+    ...(choose ? [CHOOSE_GROUP] : []),
+  ]
 }
 
 /** The parts of a folder path, with a home folder as `~`. */
@@ -156,7 +188,9 @@ export function RepositoryChip({
   field,
   onPick,
   onChoose,
+  chooseOff = false,
   noFolderOff,
+  trigger,
 }: {
   items: readonly RepositoryItem[]
   value: RepositoryItem | null
@@ -165,23 +199,21 @@ export function RepositoryChip({
   /** The text field, which gets the focus after a pick. */
   field: React.RefObject<HTMLElement | null>
   onPick: (item: RepositoryItem) => void
-  /** Opens the folder dialog. Null: the window has no dialog. */
+  /** Opens the folder dialog, or the form. Null: the page has neither. */
   onChoose: (() => void) | null
+  /** The runner takes no folder from a browser, so the row says where to add one. */
+  chooseOff?: boolean
   /** Why "No project" is off, or null: it is on. */
   noFolderOff: string | null
+  /** The chip, which gets the focus back from the form. */
+  trigger?: React.Ref<HTMLButtonElement>
 }) {
-  // "No project", the folders, then "Choose a folder", each in a group of
-  // its own: a listbox holds options and groups only, so no separator. The
-  // first row is on when the list opens, so "No project" is not the first
-  // while it is off.
-  const groups = React.useMemo<MenuGroup[]>(
-    () => [
-      ...(noFolderOff === null ? [NONE_GROUP] : []),
-      { value: "folders", items: [...items] },
-      ...(noFolderOff === null ? [] : [NONE_GROUP]),
-      ...(onChoose === null ? [] : [CHOOSE_GROUP]),
-    ],
-    [items, onChoose, noFolderOff],
+  const [query, setQuery] = React.useState("")
+  const noFolder = noFolderOff === null
+  const choose = onChoose !== null || chooseOff
+  const groups = React.useMemo(
+    () => menuGroups(items, { query, noFolder, choose }),
+    [items, query, noFolder, choose],
   )
   const hints = React.useMemo(() => clashHints(items), [items])
   const focus = usePickFocus(field)
@@ -190,13 +222,24 @@ export function RepositoryChip({
       items={groups}
       value={value}
       open={open}
-      onOpenChange={(next) => onOpenChange(next)}
+      onOpenChange={(next, details) => {
+        // Base UI closes the list on Enter with no match. Here Enter does
+        // nothing, so the owner can correct the search.
+        const { event, reason } = details
+        const missed =
+          reason === "none" &&
+          event instanceof KeyboardEvent &&
+          event.key === "Enter"
+        if (!next && missed) details.cancel()
+        else onOpenChange(next)
+      }}
       onValueChange={(item) => {
         if (item === null) return
         focus.picked()
         if (item.choose === true) onChoose?.()
         else onPick(item)
       }}
+      onInputValueChange={setQuery}
       filter={matches}
       itemToStringLabel={(item) => item.label}
       isItemEqualToValue={(a, b) =>
@@ -205,6 +248,7 @@ export function RepositoryChip({
       autoHighlight={HIGHLIGHT_ON_OPEN}
     >
       <ComboboxTrigger
+        ref={trigger}
         data-slot="new-thread-repository"
         title="Change the repository"
         render={
@@ -263,6 +307,24 @@ export function RepositoryChip({
                         <span>No project</span>
                         <span className="text-xs text-muted-foreground">
                           {noFolderOff ?? "An empty sandboxed folder"}
+                        </span>
+                      </span>
+                    </ComboboxItem>
+                  ) : item.choose === true && chooseOff ? (
+                    <ComboboxItem
+                      key="choose"
+                      value={item}
+                      data-slot="new-thread-choose-off"
+                      disabled
+                      className="items-start"
+                    >
+                      <span className="flex h-5 items-center text-muted-foreground">
+                        <InfoIcon aria-hidden className="size-4" />
+                      </span>
+                      <span className="flex min-w-0 flex-col">
+                        <span>{ADD_ON_MAC}</span>
+                        <span className="text-xs text-muted-foreground">
+                          {ADD_ON_MAC_WHY}
                         </span>
                       </span>
                     </ComboboxItem>

@@ -427,7 +427,8 @@ export function parseStart(text: string): number | null {
   return Number.isNaN(at) ? null : at
 }
 
-type Row = {
+/** A process, as `ps` gives it. */
+export type Row = {
   pid: number
   ppid: number
   pgid: number
@@ -435,7 +436,8 @@ type Row = {
   startedAt: number
 }
 
-async function processTable(): Promise<Row[]> {
+/** The processes that run now. A zombie has ended, so it is not one. */
+export async function processTable(): Promise<Row[]> {
   const ps = Bun.spawn(
     [systemTool("ps"), "-A", "-o", "pid=,ppid=,pgid=,uid=,stat=,lstart="],
     {

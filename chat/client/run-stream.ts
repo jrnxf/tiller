@@ -901,9 +901,10 @@ function applyStored(
       }
       return { ...view, refusals: [...view.refusals, refusal] }
     }
+    case "approval.refused":
     case "question":
     case "question.update":
-      // A host run writes no question: only a thread of a runner has one.
+      // A host run writes none of these: only a thread of a runner has one.
       // A reader of a thread rebuilds its cards with replayQuestions.
       return view
     case "run.cancel":
