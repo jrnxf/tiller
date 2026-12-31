@@ -1,0 +1,109 @@
+import { PROTOCOL_VERSION } from "@jrnxf/tiller/chat/protocol"
+import { expect, test } from "bun:test"
+
+import { readAppLink, readTarget } from "./link"
+import { createPairing } from "./pairing"
+import { createMachines, type MachineRecord } from "./store"
+
+import type { Fetch } from "@jrnxf/tiller/chat/client"
+
+const STUDIO = "https://studio.example.com"
+const LAPTOP = "https://laptop.example.com"
+const CODE = "K7M2-9QXA-P4TB"
+
+const record = (url: string, runner: string): MachineRecord => ({
+  url,
+  runner,
+  name: runner,
+  device: `phone-at-${runner}`,
+  credential: `bearer-of-${runner}`,
+})
+
+/** A phone with these machines, and what goes out of it. */
+function phone(
+  answer: (request: string) => Response | null,
+  kept: MachineRecord[] = [],
+) {
+  const items = new Map(kept.map((one) => [one.runner, JSON.stringify(one)]))
+  const sent: string[] = []
+  const send: Fetch = async (input, init) => {
+    const request = `${init?.method ?? "GET"} ${input}`
+    sent.push(request)
+    const response = answer(request)
+    if (response === null) throw new TypeError("The network request failed.")
+    return response
+  }
+  const vault = {
+    all: () => [...items.values()],
+    save: (runner: string, value: string) => void items.set(runner, value),
+    remove: (runner: string) => void items.delete(runner),
+  }
+  const machines = createMachines({ vault, send })
+  const pairing = createPairing({ machines, send, phoneName: "iPhone" })
+  return { items, sent, machines, pairing }
+}
+
+const versions = () =>
+  Response.json({ versions: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION } })
+const signedOut = () =>
+  Response.json({ code: "signin_required", message: "" }, { status: 401 })
+
+// The bug: the owner removes this phone on the machine, and each stream of the
+// phone asks again with the dead credential for as long as the app is open.
+test("a 401 clears the credential of that machine, and it gets no request more", async () => {
+  const { items, sent, machines } = phone(
+    (request) => (request.includes(STUDIO) ? signedOut() : Response.json([])),
+    [record(STUDIO, "studio"), record(LAPTOP, "laptop")],
+  )
+  const studio = machines.at(STUDIO)
+  await studio?.fetch(`${STUDIO}/v1/threads`)
+  expect((await studio?.fetch(`${STUDIO}/v1/threads`))?.status).toBe(401)
+  expect(sent).toEqual([`GET ${STUDIO}/v1/threads`])
+  expect(items.get("studio")).not.toContain("bearer-of-studio")
+  expect(machines.open().map(({ runner }) => runner)).toEqual(["laptop"])
+  expect(machines.all().map(({ signedOut: out }) => out)).toEqual([false, true])
+})
+
+// The bug: the camera reports one code twice, the second redeem fails, and the
+// screen says that a pairing that works did not work.
+test("a code goes out one time, also when a scan fires twice", async () => {
+  let isOn = false
+  const { sent, pairing } = phone((request) => {
+    if (!isOn) return null
+    if (request.endsWith("/v1/pair/versions")) return versions()
+    return Response.json(
+      { code: "pairing_invalid", message: "" },
+      { status: 400 },
+    )
+  })
+  const target = { origin: STUDIO, code: CODE }
+  const off = await pairing.pair(target)
+  expect(off).toMatchObject({ problem: { why: "off" } })
+  // The code did not go out, so the same code can try again.
+  isOn = true
+  const twice = [
+    pairing.pair(target),
+    pairing.pair({ origin: STUDIO, code: "k7m29qxap4tb" }),
+  ]
+  for (const answer of await Promise.all(twice)) {
+    expect(answer).toMatchObject({ problem: { why: "code" } })
+  }
+  await pairing.pair(target)
+  expect(sent.filter((one) => one.startsWith("POST"))).toHaveLength(1)
+})
+
+// The bug: a link from a message sends the code to an address that the owner
+// did not read, or in clear text.
+test("a link gives only an https address, the one that the owner reads", () => {
+  const good = { origin: STUDIO, code: CODE }
+  expect(readTarget(`${STUDIO}/pair#${CODE}`)).toEqual(good)
+  expect(readTarget(`http://studio.example.com/pair#${CODE}`)).toBeNull()
+  expect(readAppLink("studio.example.com", CODE)).toEqual(good)
+  for (const at of [
+    "studio.example.com@evil.example.com",
+    "studio.example.com/x",
+    "http://studio.example.com",
+  ]) {
+    expect(readAppLink(at, CODE)).toBeNull()
+  }
+})
