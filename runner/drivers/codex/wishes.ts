@@ -223,6 +223,10 @@ export function permissionWish(params: unknown): Wish | null {
   const fields = permissionFields(permissions)
   if (fields === null || fields.length === 0) return null
   const options = approvalOptions(null)
+  // Codex sets the permissions of a command when it starts, and a command can
+  // outlive its turn (measured on Codex CLI 0.172.0).
+  const outlives =
+    " A command that starts before then keeps them until it ends."
   return {
     turnId,
     itemId,
@@ -243,9 +247,10 @@ export function permissionWish(params: unknown): Wish | null {
         ...shown({
           question: join(asker(agent), " wants more permissions."),
           effect: [
-            agent === null
+            (agent === null
               ? "Allow gives them to Codex until this turn ends. Its sub-agents do not get them."
-              : "Allow gives them to this sub-agent only, until its turn ends.",
+              : "Allow gives them to this sub-agent only, until its turn ends.") +
+              outlives,
           ],
           fields: [...whyField(reason), ...fields],
           options: options.map(({ label }) => [label]),

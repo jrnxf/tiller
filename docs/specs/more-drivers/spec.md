@@ -294,7 +294,7 @@ A call of a tool of an MCP server gets the card too: "Codex wants to use send (m
 
 A request for more permissions (`item/permissions/requestApproval`) gets the card "Codex wants more permissions." The rows name each path to read and write, each path to read, and the network. The rules of this card are (measured on Codex CLI 0.172.0):
 
-- An allow gives exactly what Codex asked for, with `scope: "turn"`. Codex keeps it until the turn of that agent ends, and a sub-agent does not share it with the main agent. The card says so. It has no session answer.
+- An allow gives exactly what Codex asked for, with `scope: "turn"`. Codex keeps it until the turn of that agent ends, and a sub-agent does not share it with the main agent. A command keeps the permissions that it started with, so one that runs on after the turn still has them, until it ends. The card says so. It has no session answer.
 - A request that the card cannot show whole gets a decline and a line: a key that the driver does not know, a pattern, a path to deny (Codex drops both from the grant with no word), another environment, more than 100 paths, or more than 8000 characters.
 - Codex follows a link at the time of each command, so the row of a link names the place that it leads to. Known limit: a link that moves after the answer takes the permission along.
 - A deny gives nothing. "Deny and stop" and a stop also interrupt the agent, as for a tool.
