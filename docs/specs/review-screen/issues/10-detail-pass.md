@@ -68,6 +68,8 @@ The points keep their numbers. Each value is the distance that the line moved, i
 | 5. A note on the `}` of a block that moves | The note lost its line, or went to the `}` of another block | It stays on its `}` | The lines were compared in order only. Now a line has its place when its whole block is there one time, or when the lines round it say which line it is. |
 | 7. Right-to-left text, and bidi control characters | Another order on screen, and no mark | The order of the code, and a mark | The line was one run of text. |
 | 18. Many lines change above, with wrap on (Chromium, 1440px, 10,000 lines) | Unified 273 and 312px, split 546 and 624px | 0px | Chromium laid out the next rows above only after the view was put back, and their wrapped lines made them higher. The code that lays out these rows also measured the room above from two moments, so it stopped too early. |
+| "Add note" after an edit above the field | 675px unified, 987px split | 0px | The focus went back to the row of the last press by its number, and the edit had moved that row out of the view. Now it goes to the line of the note. |
+| A second rename with an open note | 947px unified, 1,727px split | 0px | The view knew only the renames of the newest list, and the diff of the new path was not read yet. |
 | No line near the view stays | Plain rows for 1 or 2 frames | None | The part of the diff in view was found from the lines that stay, and there were none. |
 
 Point 1 was 137px in the first check, and point 4 was 198px. Their exact files are not known, so the cases above were made again.
@@ -82,6 +84,8 @@ A note whose place is not certain says that its lines are not in the diff, becau
 | Parts of a file (36,941 edits) | 13,216 | 439 | 1,971 | 4,537 |
 
 The cost is a line such as `}` that is lost when the agent edits the block of the note and other blocks are nearly the same. `main` kept it there. With blocks of different code, no such line was lost in a whole file. In a diff that shows parts of a file, the first line of the block can be out of the diff, so some lines still go to another copy.
+
+The search for the line of an open note costs nothing that shows in the median. In a diff of 10,000 lines at 4x CPU slowdown, the longest stop for an edit at the top was 372ms on `main` and 364ms now, and for an edit near the note 274ms and 271ms (12 edits each). The worst stop near the note was 292ms on `main` and 356ms now.
 
 ## What is left
 

@@ -73,6 +73,8 @@ The fixes of issue 10 keep the speed. The longest stop at 4x, 21 runs of each ca
 
 The 692ms is one run of the 21, and the next worst is 423ms. Its cause was not found.
 
+The last version of these fixes had 7 runs of each case: 343 / 378ms at the top (320 / 348ms for this change in the same series), 232 / 307ms in the view (206 / 229ms) and 112 / 170ms at the end (113 / 161ms). So an edit in the view can cost about 25ms more at 4x.
+
 In the speed runs, with 4 new lines, the line moved 1px at most. In one of 19 edits at the end, one frame had no row at the place of the line. It did not happen in 19 runs before this change, and its cause was not found.
 
 ## Options for what is left
