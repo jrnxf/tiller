@@ -12,7 +12,6 @@ import {
   causeOf,
   descriptionOf,
   foldTurn,
-  fromSdkName,
   changedPaths,
   pathWords,
   prLinkEventSchema,
@@ -68,6 +67,7 @@ import {
 import { limitHolds, limitWindowName } from "./owner-label"
 import { closedQuestionOf, type AnsweredQuestion } from "./question-card"
 import { noticeFromOf, type NoticeFrom } from "./sender"
+import { toolNameOf, toolVerb, toolWords } from "./tool-verbs"
 import {
   activeMs,
   buildTurns,
@@ -455,16 +455,6 @@ function isUserMessage(event: SessionEvent): event is UserMessageEvent {
   return event.type === "user.message"
 }
 
-/** The name of a tool as its definition names it: `thread.start`. */
-export function toolNameOf(name: string | null): string | null {
-  if (name === null || !name.startsWith("mcp__")) return name
-  try {
-    return fromSdkName(name)
-  } catch {
-    return name
-  }
-}
-
 /** Whether a step is a call that sends a message to a thread. */
 export function isThreadSend(step: StreamStep): boolean {
   return step.kind === "tool" && toolNameOf(step.toolName) === "thread.send"
@@ -556,10 +546,13 @@ function verbOf(step: StreamStep, folder: string | null): string {
  * call has one name in the list and in the thread.
  */
 export function callVerb(step: CalledTool, folder: string | null): string {
-  const name = toolNameOf(step.toolName)
-  if (name === "thread.start") return "Start"
-  if (name === "thread.wait") return "Wait"
-  return kindVerb(classifyCall(step, folder).kind) ?? name ?? "Call"
+  const name = step.toolName
+  if (name === null) return "Call"
+  return (
+    kindVerb(classifyCall(step, folder).kind) ??
+    toolVerb(name) ??
+    toolWords(name)
+  )
 }
 
 /** The verb of what a call does. Null: the name of the tool says it. */
@@ -919,7 +912,9 @@ function askedStep(
 ): string {
   const words = askedWords(event)
   if (words !== null) return afterVerb(words)
-  if (step === undefined) return toolNameOf(event.toolName) ?? "a call"
+  if (step === undefined) {
+    return afterVerb(toolVerb(event.toolName) ?? toolWords(event.toolName))
+  }
   const { verb, argument } = stepLabel(step, folder)
   return askedCall(verb, argument)
 }

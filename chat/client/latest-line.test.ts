@@ -15,6 +15,7 @@ import { latestLineOf } from "./latest-line"
 import { callVerb } from "./thread-turns"
 import { bandLabelOf, latestEventOf } from "./threads/band"
 import { gapSummary } from "./threads/summaries.fixtures"
+import { toolNameOf } from "./tool-verbs"
 import { callArgument } from "./turns"
 
 import type { StreamStep } from "./run-stream"
@@ -48,12 +49,23 @@ test("a row and the step line of its thread name one call in two ways", () => {
       { description: "Find the form", subagent_type: "Explore" },
       "Agent Explore Find the form",
     ],
-    ["pr.open", { title: "Fix the login test" }, "pr.open Fix the login test"],
+    // Bug: a tool of the runner showed its name in code, "automations.remind".
+    ["pr.open", { title: "Fix the login test" }, "Open PR Fix the login test"],
+    [
+      "mcp__weather__get_forecast",
+      { city: "Oslo" },
+      "Weather: get forecast Oslo",
+    ],
   ]
   for (const [toolName, input, line] of calls) {
     const { latestEvent } = summaryFactsOf(call(toolName, input))
     expect(latestLineOf({ latestEvent })).toBe(line)
-    const step = { kind: "tool", toolName, input } as StreamStep
+    // The run view of a thread holds the name of the definition.
+    const step = {
+      kind: "tool",
+      toolName: toolNameOf(toolName),
+      input,
+    } as StreamStep
     expect(`${callVerb(step, null)} ${callArgument(step)}`).toBe(line)
   }
 
