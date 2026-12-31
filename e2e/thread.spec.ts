@@ -92,6 +92,7 @@ test.beforeAll(async () => {
       { has: "plan", steps: textStep(1, plan) },
       // The steps of a thread never repeat a number.
       { has: "signup", steps: reply(2) },
+      { has: "changelog", steps: textStep(2, "The changelog is done.") },
     ],
   })
 })
@@ -436,7 +437,8 @@ test.describe("in a short window", () => {
 //
 // The bugs: Approve on the phone never reaches the agent, so the turn waits
 // for good. After an update of the runner, the thread is empty, or the phone
-// must pair again.
+// must pair again. A message in the queue lies over Approve and Deny, so no tap
+// reaches them.
 test.describe("on the phone", () => {
   test.use({ viewport: { width: 390, height: 844 } })
 
@@ -454,6 +456,10 @@ test.describe("on the phone", () => {
     const view = page.locator('[data-slot="thread-view"]')
     const card = view.locator('[data-slot="approval-card"]')
     await expect(card).toContainText("Run the deploy?")
+    // The queue of the composer takes no tap from the card.
+    await page.getByRole("textbox").fill("Write the changelog")
+    await page.keyboard.press("ControlOrMeta+Enter")
+    await expect(view.getByText("1 queued for the next turn")).toBeVisible()
     // The card takes a tap once it stood for half a second.
     await expect(async () => {
       await card
@@ -462,6 +468,7 @@ test.describe("on the phone", () => {
       await expect(card).toHaveCount(0, { timeout: 1000 })
     }).toPass()
     await expect(view).toContainText("The deploy is done.")
+    await expect(view).toContainText("The changelog is done.")
     expect(await runner.log(thread)).toContainEqual(
       expect.objectContaining({ type: "approval.update", state: "approved" }),
     )
@@ -471,6 +478,7 @@ test.describe("on the phone", () => {
     await expect(view).toContainText("The deploy is done.")
     await expect(view.locator('[data-slot="thread-message"]')).toHaveText([
       "Run the deploy",
+      "Write the changelog",
     ])
   })
 })
