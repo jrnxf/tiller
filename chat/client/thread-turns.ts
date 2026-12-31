@@ -18,6 +18,9 @@ import {
   prMergeCancelledEventSchema,
   reminderEventSchema,
   steerEventSchema,
+  cutEndOf,
+  isCutWork,
+  isTimedWork,
   replayQuestions,
   runCancelEventSchema,
   restartFailedEventSchema,
@@ -1429,6 +1432,21 @@ function endsTurn(event: { type: string }): boolean {
   )
 }
 
+/**
+ * When a restart of the runner cut the turn, or null for a turn that none
+ * cut: the time of the stop, or else of the last work of the turn.
+ */
+function restartCutAt(entries: readonly ThreadEntry[]): number | null {
+  const lastWork =
+    entries.findLast((entry) => entry.at !== null && isCutWork(entry))?.at ??
+    null
+  for (const { event } of entries) {
+    const cutAt = cutEndOf(event, lastWork)
+    if (cutAt !== undefined) return cutAt
+  }
+  return null
+}
+
 function isEnded(entries: readonly ThreadEntry[]): boolean {
   return entries.some(({ event }) => endsTurn(event))
 }
@@ -1643,18 +1661,11 @@ export function threadTurns(
     // after the driver ends, and after the next message for "Send now".
     const stopAt = entries.find((e) => e.event.type === "run.cancel")?.at
     // A stopped turn leaves its call open: its time ends with the stop.
-    // An entry with no turn that `byTurn` put here (a `pr.link`, a
-    // `restart.failed` or a `reminder`) does not end the time of the turn.
+    const cutAt = stopAt ?? restartCutAt(entries)
     const end = running
       ? now
-      : (stopAt ??
-        entries.findLast(
-          (e) =>
-            e.at !== null &&
-            e.turn !== null &&
-            // It can come after the end of its turn.
-            (e.event.type as string) !== "automation.link",
-        )?.at ??
+      : (cutAt ??
+        entries.findLast((e) => e.at !== null && isTimedWork(e))?.at ??
         now)
     const ran = view?.steps ?? emptyRun
     const { main, subagentOf } = placeSteps(
@@ -1662,7 +1673,7 @@ export function threadTurns(
     )
     const endedAt = running
       ? null
-      : (stopAt ??
+      : (cutAt ??
         entries.findLast((e) => e.event.type === "result")?.at ??
         null)
     // The work of a turn counts from the message that started it, as Claude
@@ -1680,9 +1691,7 @@ export function threadTurns(
           steps: main,
           waits,
           startedAt,
-          // A restart cuts a turn with no end of its background subagents, so
-          // the view still counts them and has no end.
-          endedAt: stopAt ?? view?.endedAt ?? endedAt,
+          endedAt: cutAt ?? view?.endedAt ?? endedAt,
         },
         subagentOf,
         live: running,

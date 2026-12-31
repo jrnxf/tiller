@@ -95,3 +95,32 @@ test("the time of a child goes on with its turn, and stops at its last entry", (
     20 * MINUTE,
   ])
 })
+
+// Bug: the next start of the runner writes the end of a cut turn, so a child
+// that then stayed idle showed a night of work in the Timeline.
+test("the time of a child whose turn a restart cut stops at the cut", () => {
+  const family = familyOf(
+    [
+      summary({ id: "parent" }),
+      summary({
+        id: "cut",
+        parent: "parent",
+        state: "idle",
+        turn: undefined,
+        firstAt: NOW - 600 * MINUTE,
+        lastAt: NOW,
+        lastResult: {
+          turn: "turn-1",
+          status: "error",
+          subtype: "runner_restart_approval",
+          at: NOW,
+          cutAt: NOW - 595 * MINUTE,
+        },
+      }),
+    ],
+    "parent",
+    { needsYou: new Set(), now: NOW },
+  )
+  const [child] = family?.children ?? []
+  expect(child && familyTime(child, NOW)).toBe(5 * MINUTE)
+})

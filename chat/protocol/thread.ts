@@ -295,6 +295,11 @@ export const lastResultSchema = z.looseObject({
   subtype: z.string(),
   /** The `at` of the entry of the result. */
   at: z.number(),
+  /**
+   * When the work of the turn ended, for a turn that a restart of the runner
+   * cut (`cutEndOf`). Its `at` is the time of the next start.
+   */
+  cutAt: z.number().optional(),
   /** The turn has a `run.cancel`: the owner stopped it, or "Send now" cut it. */
   cancelled: z.boolean().optional(),
   /** The cause of that cancel (spec 5.19). `causeOf` reads it. */

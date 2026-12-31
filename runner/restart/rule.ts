@@ -1,11 +1,14 @@
 // The restart rule (runner issue 04, runner spec 5.5). At start, the runner
 // asks it what to do with each turn of a thread that has no `result`. The
 // rule is pure: it does no I/O and reads no clock.
-import type {
-  ApprovalUpdateEvent,
-  QuestionUpdateEvent,
-  ResultEvent,
+import {
+  CUT_TERMINAL_REASON,
+  type ApprovalUpdateEvent,
+  type QuestionUpdateEvent,
+  type ResultEvent,
 } from "@jrnxf/tiller/chat/protocol"
+
+import type { StoppedRun } from "../store/last-stop"
 
 /** A turn of the log with no `result`. */
 export type CutTurn = {
@@ -21,6 +24,8 @@ export type CutTurn = {
   unreadApproval: boolean
   /** The ids of the questions of the turn with no `question.update`. */
   pendingQuestions: string[]
+  /** The time of the last work of the turn, in ms, or null for none. */
+  lastWork: number | null
 }
 
 /** What the rule reads from the log of the thread (see `readLog`). */
@@ -39,6 +44,8 @@ export type RestartInput = LogFacts & {
   resumeCutTurn: boolean
   /** The `driver` table holds saved data for the thread. */
   hasDriverData: boolean
+  /** The run before this one, or null when it did not end with a stop. */
+  stop: StoppedRun | null
 }
 
 /** Why the turn that ran waits for the owner, as the subtype of its result. */
@@ -80,9 +87,6 @@ export type RestartPlan = {
 /** The count of restart recoveries in a row after which a cut turn waits. */
 export const RESTART_LIMIT = 3
 
-/** The terminal reason of the `result` of a turn that the rule ends. */
-export const RESTART_TERMINAL_REASON = "runner_restart"
-
 /** The subtypes of the `result` of a turn that the rule ends. */
 export const RESTART_SUBTYPE = {
   cancel: "runner_restart_cancel",
@@ -106,7 +110,7 @@ export const RESTART_RESULT = {
   type: "result",
   status: "error",
   stopReason: null,
-  terminalReason: RESTART_TERMINAL_REASON,
+  terminalReason: CUT_TERMINAL_REASON,
   totalCostUsd: null,
   costIsEstimate: true,
   usage: {
@@ -124,13 +128,27 @@ export const RESTART_RESULT = {
 /** The `result` of a turn that the rule ends, with its subtype. */
 export function restartResult(
   subtype: (typeof RESTART_SUBTYPE)[keyof typeof RESTART_SUBTYPE],
+  stoppedAt?: number,
 ): ResultEvent {
   return {
     ...RESTART_RESULT,
     usage: { ...RESTART_RESULT.usage },
     errors: [],
     subtype,
+    ...(stoppedAt === undefined ? {} : { stoppedAt }),
   }
+}
+
+/**
+ * The time of the stop, for a turn that this stop cut. The turn worked in
+ * the run that stopped, and not after the stop. A turn that an earlier run
+ * left with no `result` has its last work before that run, so it gets none.
+ */
+function stopOf(cut: CutTurn, stop: StoppedRun | null): number | undefined {
+  if (stop === null || cut.lastWork === null) return undefined
+  const isOfRun =
+    stop.startedAt <= cut.lastWork && cut.lastWork <= stop.stoppedAt
+  return isOfRun ? stop.stoppedAt : undefined
 }
 
 /**
@@ -142,6 +160,7 @@ export function restartResult(
 export function endTurn(
   cut: CutTurn,
   subtype: (typeof RESTART_SUBTYPE)[keyof typeof RESTART_SUBTYPE],
+  stop: StoppedRun | null,
 ): TurnEnd {
   return {
     turn: cut.turn,
@@ -158,7 +177,7 @@ export function endTurn(
         state: "cancelled",
         answers: null,
       })),
-      restartResult(subtype),
+      restartResult(subtype, stopOf(cut, stop)),
     ],
   }
 }
@@ -170,7 +189,9 @@ export function endTurn(
  */
 export function restartRule(input: RestartInput): RestartPlan {
   const cancelled = input.cut.filter((cut) => cut.cancelled)
-  const writes = cancelled.map((cut) => endTurn(cut, RESTART_SUBTYPE.cancel))
+  const writes = cancelled.map((cut) =>
+    endTurn(cut, RESTART_SUBTYPE.cancel, input.stop),
+  )
   const end = cancelled.map((cut) => cut.turn)
 
   // At most one cut turn has no cancel (spec 5.5). Should a log hold more,
@@ -180,10 +201,10 @@ export function restartRule(input: RestartInput): RestartPlan {
 
   const reason = waitReason(ran, input)
   if (reason === null) {
-    writes.push(endTurn(ran, RESTART_SUBTYPE.resume))
+    writes.push(endTurn(ran, RESTART_SUBTYPE.resume, input.stop))
     return { end, ran: { kind: "resume", turn: ran.turn }, writes }
   }
-  writes.push(endTurn(ran, reason))
+  writes.push(endTurn(ran, reason, input.stop))
   return { end, ran: { kind: "wait", turn: ran.turn, reason }, writes }
 }
 
