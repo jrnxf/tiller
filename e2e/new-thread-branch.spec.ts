@@ -67,10 +67,11 @@ test("a send waits for the branch, and stops when a terminal switched it", async
   await expect(page).toHaveURL(`${runner.url}/`)
   const field = page.getByRole("textbox", { name: "Task" })
   await field.fill("Work beside it")
+  const send = page.getByRole("button", { name: "Send", exact: true })
+  const sending = send.getByRole("status")
+  // The page takes no Enter before it knows the machine and its folders.
+  await expect(send).toBeEnabled()
   await field.press("Enter")
-  const sending = page
-    .getByRole("button", { name: "Send", exact: true })
-    .getByRole("status")
   await expect(sending).toBeVisible()
   await field.press("Enter")
   expect(created).toEqual([])
