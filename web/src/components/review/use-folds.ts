@@ -1,7 +1,8 @@
 // Which files are open (review screen spec 3.2, 3.4 and 3.7). A deleted, a
 // generated or a very long file starts folded. The first answer of a file
 // says so for good: lines that the agent adds later fold nothing that the
-// owner reads.
+// owner reads. A deleted file says it for itself only: the agent can write its
+// lines at another path, and that file opens.
 //
 // A file that shows a sentence and no rows, such as the reason of a first read
 // that failed, is open also when it starts folded.
@@ -84,7 +85,10 @@ export function useFolds(
   const [kept, setKept] = React.useState(() => nothing(scope))
   let now = kept.scope === scope ? kept : nothing(scope)
   const first = files.filter(
-    ({ path }) => reads.get(path) !== undefined && !now.starts.has(idOf(path)),
+    ({ path, isDeleted }) =>
+      !isDeleted &&
+      reads.get(path) !== undefined &&
+      !now.starts.has(idOf(path)),
   )
   if (first.length > 0) {
     now = {
