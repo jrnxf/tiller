@@ -71,7 +71,7 @@ import {
 import { QuestionCard } from "../thread/question"
 import { useOutgoing } from "../thread/send"
 import { TurnView } from "../thread/turn"
-import { useThreadView } from "../thread/view"
+import { primedLogs, useThreadView } from "../thread/view"
 import { color, space, usePlainColors } from "../ui/theme"
 
 import type { LegendListRef } from "@legendapp/list/react-native"
@@ -261,7 +261,10 @@ function OpenThread({
     listRef: list,
   })
   const [isAtEnd, setAtEnd] = useState(true)
-  const [isPlaced, setPlaced] = useState(false)
+  // A thread that the app just started has one turn, so nothing scrolls first.
+  const [isPlaced, setPlaced] = useState(
+    () => primedLogs.of(open.key, id) !== null,
+  )
 
   const cardId = card?.id ?? null
   const rows = useMemo((): Row[] => {

@@ -54,9 +54,14 @@ const stateSchema = z.object({
     .object({ pick: branchPickSchema, isPicked: z.boolean() })
     .nullable()
     .catch(null),
-  /** A command that got no answer. The machine may have it. */
+  /** A command that got no answer. */
   kept: z
-    .object({ machine: z.string(), command: threadCreateSchema })
+    .object({
+      machine: z.string(),
+      command: threadCreateSchema,
+      /** The machine may have it. False: it never left the phone. */
+      isUnsure: z.boolean().catch(true),
+    })
     .nullable()
     .catch(null),
 })
@@ -172,10 +177,10 @@ export function createNewThread({
       draft: NewThreadDraft,
     ): Promise<SendAnswer | null> {
       if (state.isSending) return null
-      const kept =
-        state.kept?.machine === machine.key ? state.kept.command : null
-      const command = createOrRetry(kept, draft)
+      const kept = state.kept?.machine === machine.key ? state.kept : null
+      const command = createOrRetry(kept?.command ?? null, draft)
       if (command === null) return null
+      const wasUnsure = kept?.isUnsure === true && kept.command === command
       const { branch } = state
       const isPicked = branch?.isPicked === true
       const old = picksOf(machine.key)
@@ -183,7 +188,7 @@ export function createNewThread({
       change({
         isSending: true,
         error: null,
-        kept: { machine: machine.key, command },
+        kept: { machine: machine.key, command, isUnsure: true },
         machine: machine.key,
         // The next try starts from the same place, also when the default
         // changes because this one runs already.
@@ -212,21 +217,20 @@ export function createNewThread({
       // A refusal is an answer: this thread does not start, and the runner
       // keeps the refusal for this id.
       const isAnswer = failure.code !== NO_ANSWER && !failure.isUnsent
+      const isUnsure = failure.code === NO_ANSWER || wasUnsure
       change({
         isSending: false,
-        error: failureText(name, failure),
-        ...(isAnswer ? { kept: null, branch } : {}),
+        error:
+          isAnswer || !isUnsure
+            ? notStarted(failure.reason)
+            : `No answer from ${name}. It may have started. Send again: that makes no second thread.`,
+        ...(isAnswer
+          ? { kept: null, branch }
+          : { kept: { machine: machine.key, command, isUnsure } }),
       })
       return { is: "failed", failure }
     },
   }
-}
-
-function failureText(name: string, failure: NonNullable<Failure>): string {
-  if (failure.code === NO_ANSWER) {
-    return `No answer from ${name}. It may have started. Send again: that makes no second thread.`
-  }
-  return notStarted(failure.reason)
 }
 
 export const notStarted = (reason: string) =>
