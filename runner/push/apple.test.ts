@@ -260,6 +260,8 @@ async function setup() {
       permissionMode: "default",
       message: { id: crypto.randomUUID(), text: command },
     })
+    // The ask comes after the answer to the command.
+    await waitFor(() => core.thread(thread)?.needsYou === true, "the ask")
     return thread
   }
 
