@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -730,9 +731,9 @@ test("an archive keeps the plain text of a file with a filter in git", async () 
   expect(ran()).toBe("")
 })
 
-// Bug: a crash between the two steps of the make left a worktree with no
-// file, and the retry started the turn in it.
-test("a retry after a crash of the make starts in a worktree with no file", async () => {
+// Bug: a crash of the make left a worktree with no file, or with some of
+// them, and the retry started the turn in it.
+test("a retry after a crash of the make starts in a worktree with missing files", async () => {
   const { main } = repository()
   const folder = join(tempFolder("worktree-root-"), "app", "fix")
   const base = sh(main, "rev-parse", "main")
@@ -741,6 +742,14 @@ test("a retry after a crash of the make starts in a worktree with no file", asyn
 
   expect(await makeWorktree(row, folder)).toBeNull()
   expect(readFileSync(join(folder, "README.md"), "utf8")).toBe("app\n")
+
+  // A kill in the checkout: a cut file, no index, and the lock of git.
+  const index = sh(folder, "rev-parse", "--absolute-git-dir") + "/index"
+  renameSync(index, `${index}.lock`)
+  writeFileSync(join(folder, "README.md"), "a")
+  expect(await makeWorktree(row, folder)).toBeNull()
+  expect(readFileSync(join(folder, "README.md"), "utf8")).toBe("app\n")
+  expect(sh(folder, "status", "--porcelain")).toBe("")
 
   // An agent that deleted each file made a change: it stays.
   sh(folder, "rm", "--quiet", "-r", ".")

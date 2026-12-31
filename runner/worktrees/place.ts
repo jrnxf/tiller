@@ -6,7 +6,7 @@
 // the first turn, so the driver makes nothing (spec rule 4). A step that fails
 // then ends that turn, and `turn.retry` makes it again.
 import { REFUSAL, type Refusal } from "@jrnxf/tiller/chat/protocol"
-import { existsSync, mkdirSync, readdirSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs"
 import { basename, dirname, join, relative } from "node:path"
 
 import { fetchOrigin } from "../github/fetch"
@@ -341,19 +341,22 @@ async function isWorktreeOf(main: string, folder: string): Promise<boolean> {
  * Writes the files of a new worktree, with the command that `git worktree
  * add` runs for its own checkout, and each filter driver off. The names of
  * the drivers come from the config as the worktree reads it: an `includeIf`
- * can hold only there. A new worktree holds only its `.git` file and has no
- * index: one whose files an agent deleted has an index, and stays as it is.
- * Null when done.
+ * can hold only there. git writes the index last, so a worktree with no index
+ * is new, or a crash cut its checkout: git writes each file again. One whose
+ * files an agent deleted has an index, and stays as it is. Null when done.
  */
 async function checkOut(folder: string): Promise<string | null> {
-  if (readdirSync(folder).some((name) => name !== ".git")) return null
   const index = await read(folder, [
     "rev-parse",
     "--path-format=absolute",
     "--git-path",
     "index",
   ])
-  if (index !== null && existsSync(index)) return null
+  if (index !== null) {
+    if (existsSync(index)) return null
+    // A git that was killed leaves its lock, and the next one refuses to run.
+    rmSync(`${index}.lock`, { force: true })
+  }
   const done = await runNoFilters(folder, [
     "reset",
     "--hard",
@@ -411,7 +414,8 @@ export async function makeWorktree(
       )
     }
   }
-  // A crash between the two steps leaves no file, so a retry checks out too.
+  // A crash can cut the make before or in the checkout, so a retry checks
+  // out too.
   const failure = await checkOut(row.folder)
   if (failure !== null) {
     // As a failed checkout of `git worktree add`: the next try starts again.
