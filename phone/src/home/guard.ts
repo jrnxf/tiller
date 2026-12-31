@@ -15,7 +15,9 @@ type Place = { before: string; asks: string | null }
 export type Guard = {
   /** The list shows these items from now. */
   shown(items: readonly HomeItem[]): void
-  /** The item grew or shrank, and each card below it moved. */
+  /** The buttons of a card. Approve can come in the place of Open. */
+  offers(key: string, buttons: string): void
+  /** The item grew or shrank: its buttons and each card below it moved. */
   resized(key: string): void
   isOpen(key: string): boolean
 }
@@ -23,6 +25,7 @@ export type Guard = {
 export function createGuard(now: () => number = Date.now): Guard {
   let places = new Map<string, Place>()
   const closedUntil = new Map<string, number>()
+  const buttons = new Map<string, string>()
   const close = (key: string) =>
     closedUntil.set(key, now() + MOVE_MS + STILL_MS)
 
@@ -41,10 +44,18 @@ export function createGuard(now: () => number = Date.now): Guard {
       }
       places = next
       for (const key of closedUntil.keys()) {
-        if (!next.has(key)) closedUntil.delete(key)
+        if (next.has(key)) continue
+        closedUntil.delete(key)
+        buttons.delete(key)
       }
     },
+    offers(key, given) {
+      if (buttons.get(key) === given) return
+      buttons.set(key, given)
+      close(key)
+    },
     resized(key) {
+      if (places.has(key)) close(key)
       for (const [card, { before }] of places) {
         if (`${before}\n`.includes(`\n${key}\n`)) close(card)
       }

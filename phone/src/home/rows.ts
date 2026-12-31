@@ -88,6 +88,13 @@ const offWords = (name: string, state: MachineState): string => {
   }
 }
 
+/** "Studio", "Studio and Mini", "Studio, Mini and Loft". */
+const namesOf = (machines: readonly HomeMachine[]) => {
+  const names = machines.map(({ name }) => name)
+  const last = names.pop() ?? ""
+  return names.length === 0 ? last : `${names.join(", ")} and ${last}`
+}
+
 /** `heardAt`: when the machine last gave a byte in this run, or null. */
 export function homeMachine(
   machine: MachineFacts,
@@ -128,12 +135,16 @@ export function bannerText(machines: readonly HomeMachine[]): string | null {
   if (first === undefined) return null
   if (off.length === 1)
     return `${first.offWords}${copyOf(first.heardAt, "its")}`
+  // An update, or a new pairing, is for the owner to do, so each line stays.
+  if (off.some((one) => one.offWords !== offWords(one.name, "away"))) {
+    return off.map((one) => one.offWords).join(" ")
+  }
   if (off.length === machines.length) {
     const times = off.flatMap(({ heardAt }) => heardAt ?? [])
     const oldest = times.length === off.length ? Math.min(...times) : null
     return `No machine answers.${copyOf(oldest, "the")}`
   }
-  return `${off.map(({ name }) => name).join(" and ")} do not answer.`
+  return `${namesOf(off)} do not answer.`
 }
 
 /** A thread that goes to Snoozed or Settled leaves one row and gets another,
@@ -244,8 +255,8 @@ export function homeItems({
           one === undefined
             ? ""
             : unread.length === 1
-              ? `${one.name} is not searched. ${one.offWords.replace(one.name, "It")}`
-              : `${unread.map(({ name }) => name).join(" and ")} are not searched.`,
+              ? `${one.name} is not searched. ${one.offWords.replace(one.name, (_, at) => (at === 0 ? "It" : "it"))}`
+              : `${namesOf(unread)} are not searched.`,
       },
     ]
   }
@@ -278,7 +289,13 @@ export function homeItems({
         : {
             kind: "none",
             key: "none",
-            title: "No threads yet.",
+            // A machine that gave no list can have threads.
+            title: machines.every(
+              ({ key }) =>
+                shown.find((list) => list.key === key)?.source?.loaded === true,
+            )
+              ? "No threads yet."
+              : "No threads to show.",
             text: machines.some(({ isOff }) => !isOff)
               ? "Start one on your machine."
               : "",

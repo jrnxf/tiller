@@ -57,6 +57,7 @@ test("A press does not approve a card that just moved under the finger.", () => 
     ({ kind: "card", key, openCard: { id: key } }) as HomeItem
 
   guard.shown([card("first")])
+  guard.offers("first", "")
   now += 2000
   expect(guard.isOpen("first")).toBe(true)
 
@@ -66,4 +67,10 @@ test("A press does not approve a card that just moved under the finger.", () => 
   expect(guard.isOpen("new")).toBe(false)
   now += 2000
   expect(guard.isOpen("first")).toBe(true)
+
+  // Its machine is back, so Approve is where Open was.
+  guard.offers("first", "approve")
+  now += STILL_MS
+  expect(guard.isOpen("first")).toBe(false)
+  expect(guard.isOpen("new")).toBe(true)
 })

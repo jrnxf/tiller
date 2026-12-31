@@ -7,7 +7,13 @@ import {
   CircleCheck,
   Undo2,
 } from "lucide-react-native"
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
 import { StyleSheet, useWindowDimensions, View } from "react-native"
 import ReanimatedSwipeable, {
   type SwipeableMethods,
@@ -147,6 +153,19 @@ function Swipe({
 
   useLayoutEffect(() => () => clearTimeout(back.current), [])
 
+  /** A row that leaves in the middle of a swipe gives no end of it. */
+  const isHolding = useRef(false)
+  const hold = () => {
+    isHolding.current = true
+    stage.hold("swipe")
+  }
+  const release = useCallback(() => {
+    if (!isHolding.current) return
+    isHolding.current = false
+    stage.release("swipe")
+  }, [stage])
+  useLayoutEffect(() => release, [release])
+
   /** The thread goes to another group, so its row leaves this one. */
   const leave = () => {
     if (stays) {
@@ -193,12 +212,12 @@ function Swipe({
         animationOptions={{ duration: 350, dampingRatio: 1 }}
         containerStyle={styles.container}
         onSwipeableOpenStartDrag={() => {
-          stage.hold("swipe")
+          hold()
           onMove()
         }}
-        onSwipeableCloseStartDrag={() => stage.hold("swipe")}
+        onSwipeableCloseStartDrag={hold}
         onSwipeableWillOpen={() => {
-          stage.release("swipe")
+          release()
           if (isFull.current && last !== undefined) {
             isFull.current = false
             act(last)
@@ -212,7 +231,7 @@ function Swipe({
           })
         }}
         onSwipeableWillClose={() => {
-          stage.release("swipe")
+          release()
           isOpen.current = false
           isFull.current = false
           setReach(false)
