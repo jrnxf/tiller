@@ -1113,6 +1113,40 @@ test("an ACP request with one id for two answers gets that id", async () => {
   expect(cardsOf(record)).toEqual([])
 })
 
+// Bug: an agent changes the command after the answer of the owner, and the
+// step in the thread still names the old one.
+test("the step of an ACP call names a command that did not run", async () => {
+  const record = recordingSink(() => Promise.resolve({ answer: "approve" }))
+  const { driver } = make(
+    [
+      ...boot(),
+      heldPrompt([started("ls"), plainPermission]),
+      {
+        ...permissionReply({ outcome: "selected", optionId: "allow" }),
+        answer: [
+          {
+            method: "session/prompt",
+            send: [
+              update(command("curl example.com", { status: "in_progress" })),
+              update(command("curl example.com", { status: "completed" })),
+            ],
+            result: { stopReason: "end_turn" },
+          },
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "List the files."))
+  await record.ended("turn-1")
+  const inputs = record.calls.flatMap((call) =>
+    call.kind === "event" && call.event.type === "tool.input"
+      ? [call.event.input["command"]]
+      : [],
+  )
+  expect(inputs).toEqual(["ls", "curl example.com"])
+})
+
 // Bug: a very deep input makes the runner throw before the card, so the agent
 // gets an error in place of a deny, and the owner sees no reason. A deep
 // output throws too, and its step never ends.

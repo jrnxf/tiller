@@ -57,8 +57,10 @@ type ToolStep = {
   startedAt: number
   /** The fields of the call so far: an update holds only what changed. */
   said: SaidCall
-  /** True once the `tool.input` went out. */
-  inputSent: boolean
+  /** The name and the input that went out last, or null before the first. */
+  sent: ToolView | null
+  /** How many went out. */
+  inputs: number
   /** The text of the content of the call so far. */
   output: string
   /** The text of the content that went out live. */
@@ -249,6 +251,26 @@ function exitOf({ kind, rawOutput }: ToolCallUpdate): number | null {
     : null
 }
 
+/**
+ * The most inputs of a step while its call goes on. An agent that streams an
+ * input would else fill the thread with it. The last one always goes out.
+ */
+const INPUTS_MAX = 10
+
+/**
+ * True when the step shows this input already. A new title alone is none, as
+ * agents name a call again and again, but it counts when it is all there is.
+ */
+function sameView(one: ToolView, other: ToolView): boolean {
+  const facts = ({ name, input }: ToolView) => {
+    const { title, ...rest } = input
+    if (Object.keys(rest).length === 0) return [name, title]
+    // With no better name, the title is the name.
+    return [name === title ? null : name, rest]
+  }
+  return isDeepStrictEqual(facts(one), facts(other))
+}
+
 /** What the agent said of a call before its first message. */
 const saidNothing = ({ toolCallId }: { toolCallId: string }): SaidCall => ({
   call: { toolCallId },
@@ -398,11 +420,12 @@ export function makeAcpMap(options: {
     return out
   }
 
-  // The input of a call goes out once, when the agent has given it: some
-  // agents (OpenCode 1.18) start a call with no input, or a command with only
-  // its folder, and fill it in an update. A second `tool.input` would restart the call time of the step.
+  // The input of a call goes out when the agent has given it: some agents
+  // (OpenCode 1.18) start a call with no input, or a command with only its
+  // folder, and fill it in an update. It goes out again only when it changed,
+  // because each one restarts the call time of the step.
   function sendInput(tool: ToolStep, force: boolean): MapOut[] {
-    if (tool.inputSent) return []
+    if (tool.inputs >= INPUTS_MAX && !force) return []
     const { call } = tool.said
     const raw = isObject(call.rawInput) ? call.rawInput : {}
     const given =
@@ -413,9 +436,16 @@ export function makeAcpMap(options: {
       call.status === "completed" ||
       call.status === "failed"
     if (!given && !force) return []
-    tool.inputSent = true
     // The kind can come with the input, and the name comes from the kind.
-    const { name, input } = toolView(call)
+    const { name, input: whole } = toolView(call)
+    // The store cannot write a very deep input: the step keeps the rest.
+    const input = writable({ input: whole })
+      ? whole
+      : toolView({ ...call, rawInput: undefined }).input
+    const view = { name, input }
+    if (tool.sent !== null && sameView(tool.sent, view)) return []
+    tool.sent = view
+    tool.inputs += 1
     tool.toolName = name
     return [
       {
@@ -425,10 +455,7 @@ export function makeAcpMap(options: {
           step: tool.step,
           toolName: tool.toolName,
           toolUseId: tool.toolUseId,
-          // The store cannot write a very deep input: the step keeps the rest.
-          input: writable({ input })
-            ? input
-            : toolView({ ...call, rawInput: undefined }).input,
+          input,
         },
       },
     ]
@@ -449,7 +476,8 @@ export function makeAcpMap(options: {
       toolName: name,
       startedAt: now(),
       said: saidMore(saidNothing(call), call),
-      inputSent: false,
+      sent: null,
+      inputs: 0,
       output: "",
       live: "",
     })
@@ -470,12 +498,12 @@ export function makeAcpMap(options: {
     const out = beginTool(call)
     const tool = tools.get(call.toolCallId)
     if (tool === undefined) return out
-    out.push(...sendInput(tool, false))
+    const status = tool.said.call.status
+    const ends = status === "completed" || status === "failed"
+    out.push(...sendInput(tool, ends))
     const content = call.content ? contentText(call.content) : ""
     if (content !== "") tool.output = content
     // The result of the call holds the last content.
-    const status = tool.said.call.status
-    const ends = status === "completed" || status === "failed"
     const live = ends ? null : liveOf(tool.live, content)
     if (live !== null) {
       tool.live = content
@@ -585,7 +613,6 @@ export function makeAcpMap(options: {
     askAgain(id: string): MapOut[] {
       const tool = tools.get(id)
       if (tool === undefined) return []
-      tool.inputSent = false
       return sendInput(tool, true)
     },
     /**
