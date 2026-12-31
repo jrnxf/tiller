@@ -2,7 +2,7 @@
 // (more drivers spec, section 5.5). The shapes come from
 // `codex app-server generate-ts`, Codex CLI 0.167.1. Each answer that the
 // owner did not give is a decline or a cancel, never an accept.
-import { questionItemsSchema } from "@jrnxf/tiller/chat/protocol"
+import { jsonSchema, questionItemsSchema } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
 import { grantLabel, wholeName } from "../grant"
@@ -142,7 +142,7 @@ const commandApproval = z.looseObject({
   networkApprovalContext: z
     .looseObject({ host: z.string(), protocol: z.string() })
     .nullish(),
-  additionalPermissions: z.unknown().optional(),
+  additionalPermissions: jsonSchema.nullish(),
   // Not in the 0.167.1 types of this request, but in the auto review of a
   // stdin write: read it if it comes.
   stdin: z.string().nullish(),
@@ -309,6 +309,7 @@ export function approvalAsk(
       ...(command === null ? {} : { command }),
       ...(cwd ? { cwd } : {}),
       ...(host === null ? {} : { host }),
+      ...(more ? { additionalPermissions: more } : {}),
     }
     const session =
       host === null

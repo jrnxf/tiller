@@ -1,6 +1,7 @@
 import { summaryFactsOf, type Entry } from "@jrnxf/tiller/chat/protocol"
 import { expect, test } from "bun:test"
 
+import { approvalFit } from "../../../shared/notify/approval-fit"
 import { EFFECT_MAX } from "../shown"
 import {
   approvalAsk,
@@ -172,6 +173,35 @@ test("a Codex session answer hides what it allows", () => {
     "Allow writes under `/repo/out` for the rest of the session",
   )
   expect(session(file, { grantRoot: `/${"a".repeat(300)}` })).toBeUndefined()
+})
+
+// Bug: I approve `git push` from the lock screen, and Codex also gets the network.
+test("an alert offers Approve only for the command that it shows", () => {
+  const fits = (params: object) => {
+    const asked = approvalAsk(
+      method,
+      { turnId: "t1", itemId: "c1", cwd: "/repo", ...params },
+      lookup,
+    )
+    if (asked === null || !("ask" in asked)) throw new Error("No card.")
+    return approvalFit(asked.ask, {
+      provider: "codex",
+      place: { folder: "/repo" },
+    }).fits
+  }
+  const command = "git push"
+  expect(fits({ command, reason: "The branch is ready." })).toBe(true)
+  expect(
+    fits({ command, additionalPermissions: { network: { enabled: true } } }),
+  ).toBe(false)
+  expect(
+    fits({
+      command,
+      networkApprovalContext: { host: "example.com", protocol: "https" },
+    }),
+  ).toBe(false)
+  expect(fits({ command, cwd: "/other" })).toBe(false)
+  expect(fits({ kind: "writeStdin", stdin: command })).toBe(false)
 })
 
 // Bug: the row of a denied file change named no file: "Denied: edit".
