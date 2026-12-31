@@ -147,7 +147,7 @@ A log from before the field `ids` has no way to name a background subagent. Its 
 | Title | `title` |
 | State | The existing child mark and the needs-you set of the list |
 | Start | `firstAt` |
-| End of the last work | `lastAt`, when the thread has no turn. Now, while it has one |
+| End of the last work | `lastResult.cutAt`, when a restart of the runner cut the last turn, else `lastAt`. Now, while the thread has a turn |
 | Failed | The state `failed` |
 | Pull request | `pullRequests`: the newest that is not closed, else none |
 

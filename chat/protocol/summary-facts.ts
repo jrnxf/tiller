@@ -121,6 +121,8 @@ type TurnMore = {
   cause?: string
   /** The `at` of its last work, before any restart that cut it. */
   lastWork?: number
+  /** When its work ended, when a restart cut it. */
+  cutAt?: number | null
 }
 
 /** The events since the last `result`, for a `result` outside a turn. */
@@ -654,7 +656,10 @@ function latestAfter(fold: SummaryFold, entry: Entry): LatestEvent | null {
 
 function noteMore(more: TurnMore, entry: Entry) {
   const { event } = entry
-  if (event.type === "result") more.resultAt = entry.at
+  if (event.type === "result") {
+    more.resultAt = entry.at
+    more.cutAt = cutEndOf(event, more.lastWork ?? null) ?? null
+  }
   if (isCutWork(entry)) more.lastWork = entry.at
   if (event.type === "run.cancel") {
     const { cause } = event as RunCancelEvent
@@ -846,6 +851,7 @@ function endFacts(
       status: result.status,
       subtype: result.subtype,
       at: end.more.resultAt,
+      ...(typeof end.more.cutAt === "number" ? { cutAt: end.more.cutAt } : {}),
       ...(cancelled ? { cancelled: true } : {}),
       ...(cancelled && end.more.cause !== undefined
         ? { cause: end.more.cause }

@@ -214,7 +214,13 @@ test("a subagent of a cut turn ends when the runner stopped, not when it started
         ...stop,
       },
     ]).map((entry, index) => (index < 3 ? entry : { ...entry, at: night }))
-    return summaryFactsOf(log).subagents?.list[0]
+    const { subagents, lastResult } = summaryFactsOf(log)
+    // The bar of the thread ends with its turn.
+    expect(lastResult).toMatchObject({
+      at: night,
+      cutAt: subagents?.list[0]?.endedAt,
+    })
+    return subagents?.list[0]
   }
   // After a crash the last work counts, here an entry of the subagent.
   expect(endOf({})).toMatchObject({ endedAt: 3_000, end: "stopped" })
