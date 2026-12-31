@@ -169,7 +169,10 @@ test("a Codex session answer hides what it allows", () => {
     { command: null },
     { command: "git push", cwd: null },
     { command: "git push", cwd: "/repo\u200B" },
-    { command: "git push", additionalPermissions: { network: true } },
+    {
+      command: "git push",
+      additionalPermissions: { network: { enabled: true } },
+    },
     { networkApprovalContext: { host: "a".repeat(300), protocol: "https" } },
   ]) {
     expect(session(method, params)).toBeUndefined()
@@ -180,6 +183,36 @@ test("a Codex session answer hides what it allows", () => {
     "Allow writes under `/repo/out` for the rest of the session",
   )
   expect(session(file, { grantRoot: `/${"a".repeat(300)}` })).toBeUndefined()
+})
+
+// Bug: a command that asked for more permissions got a card with the command
+// only, and an allow gave the permissions too.
+test("a Codex card for a command hides the permissions that come with it", () => {
+  const ask = (additionalPermissions: unknown, more = {}) =>
+    approvalAsk(
+      method,
+      {
+        turnId: "t1",
+        itemId: "c1",
+        command: "make",
+        additionalPermissions,
+        ...more,
+      },
+      lookup,
+      null,
+    )
+
+  const write = ["/var/cache-a", "/var/cache-b"]
+  const wanted = { network: { enabled: true }, fileSystem: { write } }
+  expect(ask(wanted)).toMatchObject({
+    ask: {
+      effect:
+        "Read and write: /var/cache-a\n/var/cache-b\nNetwork: Every host\n$ make",
+    },
+  })
+  const declined = expect.stringContaining("could not show all of them")
+  expect(ask({ ...wanted, camera: true })).toMatchObject({ declined })
+  expect(ask(wanted, { kind: "writeStdin" })).toMatchObject({ declined })
 })
 
 // Bug: Codex keeps a grant for the text of the folder. After "Always allow"

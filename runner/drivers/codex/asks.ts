@@ -21,6 +21,7 @@ import {
   type ShownTexts,
 } from "../shown"
 import { innerCommand } from "./map"
+import { permissionFields } from "./permissions"
 
 import type {
   ApprovalOption,
@@ -216,6 +217,10 @@ function shown({ session, ...texts }: CodexTexts) {
 /** The kinds of a command approval that the card shows. */
 const commandKinds = new Set(["command", "humanCommand"])
 
+/** The line for a command that asks for permissions that no card can show. */
+const UNSHOWN_PERMISSIONS =
+  "Codex asked to run a command with more permissions. The runner declined: it could not show all of them."
+
 /** The line for a command approval of a kind that the card cannot show. */
 export function unknownKindLine(kind: string) {
   return `Codex asked to approve an action of the kind "${textOf(short(kind))}", which this app cannot show. The runner declined it.`
@@ -332,6 +337,11 @@ export function approvalAsk(
       typeof one.data.command === "string"
         ? innerCommand(one.data.command)
         : null
+    // Codex gives them to the command with an allow, so the card says each one.
+    const extra = more ? permissionFields(more) : []
+    if (extra === null || (extra.length > 0 && kind === "writeStdin")) {
+      return { turnId, declined: UNSHOWN_PERMISSIONS }
+    }
     if (kind === "writeStdin") {
       const sent = one.data.stdin ?? command
       const texts = shown({
@@ -371,6 +381,9 @@ export function approvalAsk(
       ...(command === null ? {} : { command }),
       ...(cwd ? { cwd } : {}),
       ...(host === null ? {} : { host }),
+      ...Object.fromEntries(
+        extra.map(({ label, value }) => [label, textOf(value)]),
+      ),
     }
     const lasting =
       agent !== null
@@ -397,6 +410,8 @@ export function approvalAsk(
       effect: lines([
         // A grant is only for the folder of the thread, so it needs no line.
         cwd && grant === null ? flat(`In ${cwd}`) : null,
+        // Above the command: the box scrolls, and a long command hides the end.
+        ...extra.map(({ label, value }) => join(`${label}: `, value)),
         command === null ? null : line(`$ ${command}`),
         networkApprovalContext
           ? flat(
