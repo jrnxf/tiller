@@ -10,6 +10,7 @@ import { folderFeature } from "./folder"
 import { goFeature } from "./go"
 import { loginFeature } from "./login"
 import { menusFeature } from "./menus"
+import { ownerFeature } from "./owner"
 import { remoteFeature } from "./remote"
 import { runnerFeature } from "./runner"
 import { shortcutFeature } from "./shortcut"
@@ -25,6 +26,7 @@ export const features: readonly Feature[] = [
   folderFeature,
   editorFeature,
   alertsFeature,
+  ownerFeature,
   runnerFeature,
   updateFeature,
   goFeature,
