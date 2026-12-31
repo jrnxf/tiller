@@ -217,6 +217,7 @@ A device credential can already send a message to an agent, and the agent runs c
 | Pairing a new device, removing another device | No. Socket only |
 | Removing the device that asks | Yes |
 | The path of the own folder of a chat with no project, and the count of its files | Yes |
+| A new folder with its trust mark, `POST /v1/repositories` ([decision 0026](../../decisions/0026-a-paired-device-may-add-a-folder.md)) | Only while "Paired devices may add folders" is on. The switch is off at first and changes on the socket only |
 | A change of settings, the commands of a repository, the files of a folder | No at first. A task opens each one with its own check |
 
 ### 5.4 The web UI from the runner

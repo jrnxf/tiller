@@ -20,6 +20,7 @@ export const DEFAULT_RUNNER_SETTINGS = {
   settleAfterDays: 7,
   settleOnPullRequestEnd: true,
   keepOpenPullRequests: false,
+  pairedDevicesAddFolders: false,
   repositories: {},
 } as const satisfies Required<RunnerSettings>
 
@@ -55,6 +56,8 @@ export function applySettingsPatch(
       patch.settleOnPullRequestEnd ?? settings.settleOnPullRequestEnd,
     keepOpenPullRequests:
       patch.keepOpenPullRequests ?? settings.keepOpenPullRequests,
+    pairedDevicesAddFolders:
+      patch.pairedDevicesAddFolders ?? settings.pairedDevicesAddFolders,
     repositories,
   }
 }

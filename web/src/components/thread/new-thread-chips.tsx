@@ -16,11 +16,13 @@ import {
   FolderOpenIcon,
   GitBranchIcon,
   GitBranchPlusIcon,
+  InfoIcon,
   LaptopIcon,
   SquareDashedIcon,
 } from "lucide-react"
 import * as React from "react"
 
+import { ADD_ON_MAC, ADD_ON_MAC_WHY } from "@/components/machine-folders"
 import { RepoMark } from "@/components/repo-mark"
 import {
   Combobox,
@@ -113,7 +115,7 @@ export function menuGroups(
     query: string
     /** "No project" can start. */
     noFolder: boolean
-    /** The window has a folder dialog. */
+    /** The page can add a folder, or says where to add one. */
     choose: boolean
   },
 ): MenuGroup[] {
@@ -186,7 +188,9 @@ export function RepositoryChip({
   field,
   onPick,
   onChoose,
+  chooseOff = false,
   noFolderOff,
+  trigger,
 }: {
   items: readonly RepositoryItem[]
   value: RepositoryItem | null
@@ -195,14 +199,18 @@ export function RepositoryChip({
   /** The text field, which gets the focus after a pick. */
   field: React.RefObject<HTMLElement | null>
   onPick: (item: RepositoryItem) => void
-  /** Opens the folder dialog. Null: the window has no dialog. */
+  /** Opens the folder dialog, or the form. Null: the page has neither. */
   onChoose: (() => void) | null
+  /** The runner takes no folder from a browser, so the row says where to add one. */
+  chooseOff?: boolean
   /** Why "No project" is off, or null: it is on. */
   noFolderOff: string | null
+  /** The chip, which gets the focus back from the form. */
+  trigger?: React.Ref<HTMLButtonElement>
 }) {
   const [query, setQuery] = React.useState("")
   const noFolder = noFolderOff === null
-  const choose = onChoose !== null
+  const choose = onChoose !== null || chooseOff
   const groups = React.useMemo(
     () => menuGroups(items, { query, noFolder, choose }),
     [items, query, noFolder, choose],
@@ -240,6 +248,7 @@ export function RepositoryChip({
       autoHighlight={HIGHLIGHT_ON_OPEN}
     >
       <ComboboxTrigger
+        ref={trigger}
         data-slot="new-thread-repository"
         title="Change the repository"
         render={
@@ -298,6 +307,24 @@ export function RepositoryChip({
                         <span>No project</span>
                         <span className="text-xs text-muted-foreground">
                           {noFolderOff ?? "An empty sandboxed folder"}
+                        </span>
+                      </span>
+                    </ComboboxItem>
+                  ) : item.choose === true && chooseOff ? (
+                    <ComboboxItem
+                      key="choose"
+                      value={item}
+                      data-slot="new-thread-choose-off"
+                      disabled
+                      className="items-start"
+                    >
+                      <span className="flex h-5 items-center text-muted-foreground">
+                        <InfoIcon aria-hidden className="size-4" />
+                      </span>
+                      <span className="flex min-w-0 flex-col">
+                        <span>{ADD_ON_MAC}</span>
+                        <span className="text-xs text-muted-foreground">
+                          {ADD_ON_MAC_WHY}
                         </span>
                       </span>
                     </ComboboxItem>

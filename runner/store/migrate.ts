@@ -818,6 +818,13 @@ CREATE TRIGGER search_rows_delete AFTER DELETE ON search_rows BEGIN
 END;
 `
 
+// Version 33: "Paired devices may add folders" (runner spec 5.11), off at
+// first. To go back to version 32: `ALTER TABLE settings DROP COLUMN
+// paired_devices_add_folders;` and `PRAGMA user_version = 32;`.
+const VERSION_33 = `
+ALTER TABLE settings ADD COLUMN paired_devices_add_folders INTEGER NOT NULL DEFAULT 0;
+`
+
 /** One step: SQL text, or a function that runs in the same transaction. */
 type Step = string | ((orm: BunSQLiteDatabase, now: number) => void)
 
@@ -855,6 +862,7 @@ export const STEPS: readonly Step[][] = [
   [VERSION_30],
   [VERSION_31],
   [VERSION_32],
+  [VERSION_33],
 ]
 
 /** The schema version that this code reads and writes: the last step. */
