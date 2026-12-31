@@ -19,6 +19,7 @@ import { PhoneHeader } from "@/components/thread/thread-phone"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useIsPhone } from "@/hooks/use-media-query"
 import { useMinute } from "@/hooks/use-minute"
+import { inPhoneApp } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
 /** "Fri, Dec 25, 10:18 AM, New York time": the clock that the times follow. */
@@ -44,14 +45,16 @@ export function AutomationsFrame({
   children: React.ReactNode
 }) {
   const now = useMinute()
+  const isPhone = useIsPhone()
   return (
     <div
       data-screen="automations"
       aria-busy={busy || undefined}
       className="flex h-full min-h-0 flex-col"
     >
-      {useIsPhone() ? (
-        <PhoneHeader title="Automations" line={line} />
+      {isPhone ? (
+        // The list says the count of the line too.
+        !inPhoneApp && <PhoneHeader title="Automations" line={line} />
       ) : (
         <PageHeader title="Automations" sub={clockWords(now)} />
       )}

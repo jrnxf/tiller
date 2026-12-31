@@ -46,7 +46,7 @@ import {
 } from "@/components/ui/dialog-panel"
 import { WorkspaceColumn } from "@/components/workspace/parts"
 import { useIsPhone } from "@/hooks/use-media-query"
-import { atDoor } from "@/lib/shell"
+import { atDoor, inPhoneApp } from "@/lib/shell"
 import { MachinesScreen, OpenMachineContext } from "@/routes/machines"
 import { RepositoriesScreen, RepositoriesSkeleton } from "@/routes/repositories"
 import {
@@ -282,12 +282,19 @@ function useFrame(
       if (phone) {
         return (
           <>
-            <DialogPanelPhoneBar
-              title={title}
-              closeLabel={CLOSE}
-              onClose={close}
-              {...(backTo === undefined ? {} : { back: backTo })}
-            />
+            {inPhoneApp && section === "usage" ? (
+              // The phone app opens Usage as a screen of its own.
+              <DialogPrimitive.Title className="sr-only">
+                {title}
+              </DialogPrimitive.Title>
+            ) : (
+              <DialogPanelPhoneBar
+                title={title}
+                closeLabel={CLOSE}
+                onClose={close}
+                {...(backTo === undefined ? {} : { back: backTo })}
+              />
+            )}
             {actions !== undefined && (
               <div
                 data-slot="settings-pane-actions"
