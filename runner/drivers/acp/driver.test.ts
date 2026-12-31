@@ -41,6 +41,18 @@ function folder() {
   return path
 }
 
+/** The tools of a thread with this token. No server answers there. */
+const threadTools = (token: string, redact: (text: string) => string) => ({
+  urls: {
+    thread: "http://127.0.0.1:9/mcp/thread",
+    pr: "http://127.0.0.1:9/mcp/pr",
+    chat: "http://127.0.0.1:9/mcp/chat",
+    automations: "http://127.0.0.1:9/mcp/automations",
+  },
+  token,
+  redact,
+})
+
 /** Timers that run only when the test moves the clock. */
 function fakeClock() {
   let at = 0
@@ -660,18 +672,7 @@ test("a token prefix in one ACP update and the whole token in a changed update r
       ]),
     ],
     record.sink,
-    {
-      threadTools: {
-        urls: {
-          thread: "http://127.0.0.1:9/mcp/thread",
-          pr: "http://127.0.0.1:9/mcp/pr",
-          chat: "http://127.0.0.1:9/mcp/chat",
-          automations: "http://127.0.0.1:9/mcp/automations",
-        },
-        token,
-        redact: registry.redact,
-      },
-    },
+    { threadTools: threadTools(token, registry.redact) },
   )
   await driver.start("turn-1", draft("d1", "Print the env."))
   await record.ended("turn-1")
@@ -1113,6 +1114,65 @@ test("an ACP request with one id for two answers gets that id", async () => {
   await record.ended("turn-1")
   expect(receivedBy(dir)).toContainEqual(reply.reply)
   expect(cardsOf(record)).toEqual([])
+})
+
+// Bug: the agent knows its own token. It names its Allow `[redacted]` and its
+// Deny as the token, so the redaction makes both ids of the card the same, and
+// a Deny of the owner allows the call. An id that the card does not have must
+// not allow the call either.
+test("a Deny allows an ACP call whose option ids the redaction makes equal", async () => {
+  const registry = makeTokenRegistry()
+  const token = registry.issue("thread-a")
+  const cards: string[][] = []
+  // As the host: the first option of the card with the picked id.
+  const record = recordingSink(({ options = [] }) => {
+    cards.push(options.map((one) => one.id))
+    const picked = options.find((one) => one.kind === "reject_once")?.id
+    const option =
+      cards.length === 3
+        ? "allow"
+        : options.find((one) => one.id === picked)?.id
+    return Promise.resolve({ answer: { option: option ?? "" } })
+  })
+  const ask = (id: string, allow: string, reject: string) => ({
+    ...permission,
+    id,
+    params: {
+      ...permission.params,
+      toolCall: { ...command("rm -rf data"), toolCallId: id },
+      options: [
+        { optionId: allow, name: "Allow", kind: "allow_once" },
+        { optionId: reject, name: "Reject", kind: "reject_once" },
+      ],
+    },
+  })
+  const part = token.slice(-6)
+  const replies = [
+    { outcome: "selected", optionId: token },
+    { outcome: "selected", optionId: part },
+    { outcome: "cancelled" },
+  ].map((outcome, index) => ({ id: "abc"[index], result: { outcome } }))
+  const end = { method: "session/prompt", result: { stopReason: "end_turn" } }
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      heldPrompt([
+        ask("a", "[redacted]", token),
+        ask("b", "[redacted]", part),
+        ask("c", "allow", "reject"),
+      ]),
+      ...replies.map((reply, index) => ({
+        reply,
+        ...(index === 2 ? { answer: [end] } : {}),
+      })),
+    ],
+    record.sink,
+    { threadTools: threadTools(token, registry.redact) },
+  )
+  await driver.start("turn-1", draft("d1", "Clean up."))
+  await record.ended("turn-1")
+  expect(receivedBy(dir).filter((one) => "result" in one)).toEqual(replies)
+  for (const ids of cards) expect(new Set(ids).size).toBe(2)
 })
 
 // Bug: two requests for one call show the same card, and an Approve of the

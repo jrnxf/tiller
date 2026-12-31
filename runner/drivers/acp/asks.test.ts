@@ -221,7 +221,7 @@ test("an ACP call hides a part of itself", () => {
     fields: [{ label: "File", value: "/a⟨U+000A⟩/b" }],
     options: [
       { label: "Allow" },
-      { id: "all", label: "No⟨U+200B⟩ · Always allow" },
+      { id: "1", label: "No⟨U+200B⟩ · Always allow" },
     ],
     parts: {
       question: ["Delete ", { hidden: 0x202e }, "txt"],

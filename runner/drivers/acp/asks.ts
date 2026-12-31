@@ -281,6 +281,17 @@ function textsOf(agent: string, { call, lost: parts }: SaidCall) {
 }
 
 /**
+ * The option of the agent behind an id of the card. The card counts the
+ * options, and no id of the agent goes on it: the redaction can make two ids
+ * the same, and a Deny would then name the Allow.
+ */
+export const offeredAs = (
+  id: string,
+  offered: readonly PermissionOption[],
+): PermissionOption | undefined =>
+  offered.find((_, index) => String(index) === id)
+
+/**
  * The approval of an ACP call, with the answers of the agent. It throws
  * `AskRefused` for a call that the card cannot show: the driver then rejects
  * the call, and a line tells the owner why.
@@ -335,8 +346,9 @@ export function approvalAsk(
       calls: 1,
       ...(offered.length > 0
         ? {
-            options: offered.map(({ optionId, kind }, index) => ({
-              id: optionId,
+            options: offered.map(({ kind }, index) => ({
+              // `offeredAs` reads it back.
+              id: String(index),
               label: textOf(labels[index] ?? []),
               kind,
             })),
@@ -348,7 +360,7 @@ export function approvalAsk(
       `The runner denied this ${toolName} call, and the owner did not see it: the runner could not make its card.`,
     )
   }
-  // The ids and the answers of the agent stay whole, so only they can still
+  // The id of the call and the answers stay whole, so only they can still
   // take the card over the limit, where the host would cut it with no mark.
   if (eventBytes(ask) > ENTRY_MAX_BYTES - ID_BYTES) {
     throw new AskRefused(

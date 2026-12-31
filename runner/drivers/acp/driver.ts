@@ -34,7 +34,7 @@ import { servedTools } from "../../tools/tool"
 import { endProcessGroup, killGroup } from "../claude/process"
 import { liveOutputSink } from "../live-output"
 import { scrubSecrets } from "../scrub"
-import { approvalAsk, shownTitle } from "./asks"
+import { approvalAsk, offeredAs, shownTitle } from "./asks"
 import {
   countParts,
   makeAcpMap,
@@ -381,9 +381,7 @@ function chosen(
 ): string | null {
   const { answer } = reply
   if (typeof answer === "object") {
-    return options.some((one) => one.optionId === answer.option)
-      ? answer.option
-      : null
+    return offeredAs(answer.option, options)?.optionId ?? null
   }
   const kinds =
     answer === "approve" ? ["allow_once"] : ["reject_once", "reject_always"]
@@ -400,8 +398,7 @@ function allows(
   options: readonly acp.PermissionOption[],
 ): boolean {
   if (typeof answer === "string") return answer === "approve"
-  const kind = options.find((one) => one.optionId === answer.option)?.kind
-  return kind?.startsWith("reject") !== true
+  return offeredAs(answer.option, options)?.kind.startsWith("allow") === true
 }
 
 /**
