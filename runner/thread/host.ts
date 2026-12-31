@@ -368,6 +368,8 @@ export type ThreadHost = {
    * folder of the thread must stay then, also when the thread is archived.
    */
   working(): boolean
+  /** An approval or a question of the thread waits for the owner. */
+  asksOwner(): boolean
   /** Ends the setup steps and the background tasks: the folder goes next. */
   leaveFolder(): Promise<void>
   /** Runs the setup of the worktree that a deleted thread did not finish. */
@@ -1953,9 +1955,26 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
   /** The refusal of a step that removes the folder while `other` works there. */
   function folderWorks(other: ThreadHost, then: string): Refusal {
     const { title } = other.facts()
+    const name = `Another thread${title ? ` (${title})` : ""}`
     return {
       code: REFUSAL.turnRunning,
-      message: `Another thread${title ? ` (${title})` : ""} works in the worktree folder of this thread. Wait for it or stop it, then ${then}.`,
+      // A wait for the owner has no end of its own.
+      message: other.asksOwner()
+        ? `${name} waits for your answer in the worktree folder of this thread. Answer it or stop it, then ${then}.`
+        : `${name} works in the worktree folder of this thread. Wait for it or stop it, then ${then}.`,
+    }
+  }
+
+  /** The refusal of git work of the owner in a worktree that was removed. */
+  function folderGone(): Refusal | null {
+    const { folder } = facts.place
+    if (folder === undefined || existsSync(folder)) return null
+    if (ownWorktree === null && facts.place.worktree === undefined) return null
+    // The first run did not make the folder yet.
+    if (ownWorktree?.removedAt === null && !worktreeMade) return null
+    return {
+      code: REFUSAL.worktreeGone,
+      message: `The worktree folder ${folder} is gone. Unarchive the thread that it belongs to, then try again.`,
     }
   }
 
@@ -2200,10 +2219,17 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     const keeps = folderInUse()
     const others = keeps ? [] : await othersIn(row)
     const worker = others.find((other) => other.working())
-    if (worker !== undefined) {
+    // A push runs outside the lane, so the archive did not wait for it.
+    if (worker !== undefined || (!keeps && gitRuns > 0)) {
       const receipt = refused(
         command,
-        folderWorks(worker, "archive the thread"),
+        worker === undefined
+          ? {
+              code: REFUSAL.turnRunning,
+              message:
+                "A push of this thread still runs in its worktree folder. Wait for it, then archive the thread.",
+            }
+          : folderWorks(worker, "archive the thread"),
       )
       keepReceipt(command, receipt)
       return receipt
@@ -3530,7 +3556,11 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       try {
         const waited =
           place.folder !== undefined && (await folderFree(place.folder))
-        return (waited ? untrusted() : null) ?? (await work(command, place))
+        return (
+          (waited ? untrusted() : null) ??
+          folderGone() ??
+          (await work(command, place))
+        )
       } finally {
         gitRuns -= 1
       }
@@ -4767,6 +4797,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       return recovery
     },
     recovered: () => recovery.catch(() => undefined),
+    asksOwner,
     working: () =>
       (!closed || deleting) &&
       (queueState.turn !== null || starting || gitRuns > 0),

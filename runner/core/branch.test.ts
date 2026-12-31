@@ -35,6 +35,8 @@ import { markableTempdir } from "../repositories/markable-temp"
 import { planBranch } from "../thread/branch"
 import { startRunner, type Runner } from "./core"
 
+import type { GithubClient, GithubSignInCheck } from "../github/client"
+
 const cleanups: (() => void | Promise<void>)[] = []
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).toReversed()) await cleanup()
@@ -81,6 +83,8 @@ function setUp() {
     data: new Map<string, DriverData | null>(),
     fork: async (): Promise<DriverData> => ({ sessionId: "s-fork" }),
     can: true,
+    /** A push asks for the sign-in first. */
+    signIn: async (): Promise<GithubSignInCheck> => "missing",
     /** The sessions that the runner asked the agent to remove. */
     dropped: [] as DriverData[],
     /** The driver of each thread. The text "hold" runs until its release. */
@@ -91,6 +95,7 @@ function setUp() {
         folder,
         worktreeRoot: root,
         now: () => it.now,
+        github: { signIn: () => it.signIn() } as unknown as GithubClient,
         keepAwake: { setTurns() {}, stop() {} },
         makeDriver({ thread, sink, data }) {
           it.data.set(thread, data)
@@ -154,6 +159,13 @@ function setUp() {
         )
       if (found === undefined) throw new Error(`No message ${text}.`)
       return found
+    },
+    async state(thread: string, state: string) {
+      const deadline = Date.now() + 10_000
+      while (it.summary(thread)?.state !== state) {
+        if (Date.now() > deadline) throw new Error(`It is not ${state}.`)
+        await Bun.sleep(2)
+      }
     },
     async ended(thread: string, turns: number) {
       const deadline = Date.now() + 10_000
@@ -407,11 +419,7 @@ test("a branch after the card of a sub-agent waits for that card, or takes its f
   const first = await it.thread(["one"])
   const openCard = async () => {
     const turn = await it.drivers.get(first)?.task("approval")
-    const deadline = Date.now() + 10_000
-    while (it.summary(first)?.state !== "waiting") {
-      if (Date.now() > deadline) throw new Error("The card did not open.")
-      await Bun.sleep(2)
-    }
+    await it.state(first, "waiting")
     const card = it
       .log(first)
       .findLast(({ event }) => event.type === "approval")
@@ -647,6 +655,23 @@ test("an archive takes the worktree under a turn of a child in the same folder",
   expect(existsSync(folder)).toBe(true)
   it.drivers.get(child)?.release()
   await it.ended(child, 1)
+  // A wait for the owner has no end, so the refusal must not say "wait".
+  await it.drivers.get(child)?.task("approval")
+  await it.state(child, "waiting")
+  expect(await it.update(first, { archived: true })).toMatchObject({
+    reason: { message: expect.stringContaining("Answer it or stop it") },
+  })
+  await it.core.command({
+    id: crypto.randomUUID(),
+    thread: child,
+    type: "approval.answer",
+    approval: String(
+      it.log(child).findLast(({ event }) => event.type === "approval")?.event
+        .id,
+    ),
+    answer: "deny",
+  })
+  await it.ended(child, 2)
   const archive = it.update(first, { archived: true })
   // A turn that starts while git removes the folder waits, then does not run.
   await Bun.sleep(30)
@@ -658,6 +683,38 @@ test("an archive takes the worktree under a turn of a child in the same folder",
     status: "error",
     errors: [expect.stringContaining(folder)],
   })
+  // Git says only that the folder is in no work tree.
+  expect(
+    await it.core.command({
+      id: crypto.randomUUID(),
+      thread: child,
+      type: "git.commit",
+      paths: ["draft.txt"],
+      message: "Add the draft",
+      head: "0".repeat(40),
+    }),
+  ).toMatchObject({ reason: { code: REFUSAL.worktreeGone } })
+})
+
+test("an archive takes the worktree under a push of the same thread", async () => {
+  const { it, first, second, folder } = await shared()
+  await it.update(second, { archived: true })
+  let answer = (_: GithubSignInCheck) => {}
+  it.signIn = () => new Promise((resolve) => (answer = resolve))
+  const push = it.core.command({
+    id: crypto.randomUUID(),
+    thread: first,
+    type: "git.push",
+    head: "0".repeat(40),
+  })
+  expect(await it.update(first, { archived: true })).toMatchObject({
+    reason: { code: REFUSAL.turnRunning },
+  })
+  expect(existsSync(folder)).toBe(true)
+  answer("missing")
+  expect((await push).state).toBe("refused")
+  await it.update(first, { archived: true })
+  expect(existsSync(folder)).toBe(false)
 })
 
 test("a refused branch leaves a session of the agent with no thread", async () => {
