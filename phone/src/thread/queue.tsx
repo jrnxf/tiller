@@ -51,9 +51,9 @@ function Row({
         testID="edit-queued"
         accessibilityLabel={row.text}
         accessibilityHint={
-          row.isOwn ? "Takes it back to the message field" : undefined
+          row.canEdit ? "Takes it back to the message field" : undefined
         }
-        disabled={!row.isOwn || isBusy}
+        disabled={!row.canEdit || isBusy}
         onPress={() => void compose.editQueued(row)}
         style={[styles.words, row.isWaiting && styles.waiting]}
       >

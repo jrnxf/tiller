@@ -69,7 +69,7 @@ import {
   UnsentRow,
 } from "../thread/parts"
 import { QuestionCard } from "../thread/question"
-import { sendCommandTo, useOutgoing } from "../thread/send"
+import { useOutgoing } from "../thread/send"
 import { TurnView } from "../thread/turn"
 import { useThreadView } from "../thread/view"
 import { color, space, usePlainColors } from "../ui/theme"
@@ -122,6 +122,20 @@ function useListed(key: string, id: string) {
   }
 }
 
+/**
+ * A machine that is paired again is another object, with another credential.
+ * The open thread must read with that one, so its key names the object.
+ */
+const pairings = new WeakMap<OpenMachine, number>()
+let pairingCount = 0
+function pairingOf(open: OpenMachine): number {
+  const known = pairings.get(open)
+  if (known !== undefined) return known
+  pairingCount += 1
+  pairings.set(open, pairingCount)
+  return pairingCount
+}
+
 export function Thread() {
   const { machine: runner, id } = useLocalSearchParams<{
     machine: string
@@ -129,7 +143,6 @@ export function Thread() {
   }>()
   const key = machineKey(runner)
   const listed = useListed(key, id)
-  // A machine that is paired again is a new one, with a new credential.
   const open = useSyncExternalStore(machines.subscribe, () =>
     machines.open().find((one) => one.key === key),
   )
@@ -151,7 +164,7 @@ export function Thread() {
   }
   return (
     <OpenThread
-      key={`${key}:${id}:${tries}`}
+      key={`${pairingOf(open)}:${id}:${tries}`}
       id={id}
       open={open}
       machine={listed.machine}
@@ -204,6 +217,7 @@ function OpenThread({
   const view = useThreadView(open, id, summary, sending, children)
   const { log, items, card, connection, earlier, status, title, isReady } = view
   const isOff = machine.isOff
+  const since = summary?.stateSince ?? log.entries.at(-1)?.seq ?? 0
 
   // --- The parts of the turns -------------------------------------------------
 
@@ -220,6 +234,7 @@ function OpenThread({
       ...kept,
       machine,
       thread: id,
+      since,
       reads,
       summaries,
       openThread: (thread) =>
@@ -227,13 +242,12 @@ function OpenThread({
           pathname: "/thread/[machine]/[id]",
           params: { machine: machine.runner, id: thread },
         }),
-      run: (command) => sendCommandTo(open, machine.name, command),
       edit: (message) => {
         drafts.write(key, { text: wordsAfter(message, drafts.read(key).text) })
         field.current?.focus()
       },
     }),
-    [kept, machine, id, reads, summaries, router, open, key],
+    [kept, machine, id, since, reads, summaries, router, key],
   )
 
   // --- The list ---------------------------------------------------------------
@@ -309,9 +323,15 @@ function OpenThread({
       ?.markSeen(id)
       .catch(() => undefined)
   })
+  /** The last change that is on the screen. */
+  const seen = isAtEnd && isFront && isPlaced ? lastSeq : null
   useEffect(() => {
-    if (isAtEnd && isFront && isPlaced && lastSeq !== null) saw()
-  }, [isAtEnd, isFront, isPlaced, lastSeq])
+    if (seen === null) return
+    saw()
+    // News that came in the background counts when the owner is back.
+    const listener = AppState.addEventListener("change", () => saw())
+    return () => listener.remove()
+  }, [seen])
 
   // --- The bar ------------------------------------------------------------------
 
@@ -409,7 +429,6 @@ function OpenThread({
     asking: card?.kind === "question" ? asking.say : null,
     onSend: showEnd,
   })
-  const since = summary?.stateSince ?? summary?.seq ?? 0
   const lastTurn = view.turns.at(-1) ?? null
   const { retry, takeBack } = compose
 

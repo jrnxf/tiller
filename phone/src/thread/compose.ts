@@ -29,16 +29,19 @@ import {
   useEffect,
   useEffectEvent,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react"
 
+import { STILL_MS } from "../home/guard"
 import { haptic } from "../ui/haptics"
 import { draftKey, drafts } from "./drafts"
 import {
   againOf,
   NO_ANSWER,
   outgoing,
+  refusalOf,
   sendCommandTo,
   type Failure,
 } from "./send"
@@ -51,15 +54,24 @@ export type QueueRow = {
   text: string
   /** Who wrote it, when the owner did not. */
   from: ReturnType<typeof noticeFromOf>
-  /** It can go in the turn that runs, or back to the composer. */
+  /** It can go in the turn that runs. */
   isOwn: boolean
+  /** It can go back to the field, which holds text and nothing else. */
+  canEdit: boolean
   /** The machine has not said yet that it is in the queue. */
   isWaiting: boolean
 }
 
-/** The words that come back stand before the ones in the field. */
+/**
+ * The words that come back stand before the ones in the field. After a second
+ * press they are there already.
+ */
 export const wordsAfter = (words: string, kept: string) =>
-  kept.trim() === "" ? words : `${words}\n\n${kept}`
+  kept.trim() === ""
+    ? words
+    : kept === words || kept.startsWith(`${words}\n\n`)
+      ? kept
+      : `${words}\n\n${kept}`
 
 export function useCompose({
   machine,
@@ -77,9 +89,12 @@ export function useCompose({
   view: ThreadView
   sending: readonly Outgoing[]
   isOff: boolean
-  /** The open question takes the words. Null when none is open. */
-  asking: ((text: string) => void) | null
-  /** The message left the field: the list shows its end. */
+  /**
+   * The open question takes the words. False: it does not take them now. Null
+   * when none is open.
+   */
+  asking: ((text: string) => boolean) | null
+  /** The list shows its end: the new message, or the question. */
   onSend: () => void
 }) {
   const key = draftKey(machine.key, thread)
@@ -88,6 +103,8 @@ export function useCompose({
     () => drafts.read(key).text,
   )
   const setText = (next: string) => drafts.write(key, { text: next })
+  const giveBack = (words: string) =>
+    setText(wordsAfter(words, drafts.read(key).text))
   const [error, setError] = useState<string | null>(null)
   const run = (command: Command) => sendCommandTo(machine, name, command)
 
@@ -101,7 +118,8 @@ export function useCompose({
     outgoing.change(key, (all) => all.filter((one) => !landed.includes(one)))
   })
 
-  async function dispatch(message: Outgoing) {
+  /** `before`: the message before this try. */
+  async function dispatch(message: Outgoing, before = message) {
     const { draft } = message.command
     const sent: Outgoing = {
       ...message,
@@ -112,29 +130,24 @@ export function useCompose({
       sent,
     ])
     const failure = await run(sent.command)
-    if (failure?.isUnsent === true) {
-      // It never left, so its words go back to the field.
+    const refused =
+      failure === null
+        ? null
+        : refusalOf({ ...sent, code: before.code ?? null }, failure)
+    if (failure !== null) haptic("failed")
+    if (failure !== null && refused === null) {
       drop(draft.id)
-      setText(wordsAfter(draft.text, drafts.read(key).text))
+      giveBack(draft.text)
       setError(`Not sent. ${failure.reason}`)
-      haptic("failed")
       return
     }
-    if (failure !== null) haptic("failed")
     // The stream can return the message before its receipt. Then it left the
     // list already, and nothing brings it back.
     outgoing.change(key, (all) =>
       all.map((one) =>
         one.command.draft.id !== draft.id
           ? one
-          : failure === null
-            ? { ...one, state: "accepted" }
-            : {
-                ...one,
-                state: "refused",
-                reason: failure.reason,
-                code: failure.code,
-              },
+          : (refused ?? { ...one, state: "accepted" }),
       ),
     )
   }
@@ -143,23 +156,40 @@ export function useCompose({
       all.filter((one) => one.command.draft.id !== id),
     )
 
+  // The log is read again when the thread opens, so it holds each message that
+  // the machine took before. A long thread holds it above its first page.
+  useEffect(() => {
+    outgoing.change(key, (all) =>
+      all.filter(({ state: at }) => at !== "accepted"),
+    )
+  }, [key])
+
   const controls = composerControls(state)
   const isEmpty = text.trim() === ""
+  /** When the words left the field. Stop then takes the place of Send. */
+  const leftAt = useRef(-Infinity)
 
   function submit(how: SendHow) {
-    if (isEmpty) return
+    // The store and not the last draw: a second press finds an empty field.
+    const words = drafts.read(key).text
+    if (words.trim() === "") return
     if (asking !== null) {
-      asking(text.trim())
-      setText("")
+      // The words stay when the question does not take them. The list goes to
+      // the question, so the owner sees what they answer.
+      if (asking(words.trim())) {
+        setText("")
+        leftAt.current = Date.now()
+      } else onSend()
       return
     }
     if (controls.off) return
-    const draft = draftOf({ text, attachments: [], notes: [] })
+    const draft = draftOf({ text: words, attachments: [], notes: [] })
     if (largeDraft(draft, false) !== null) {
       setError("The message is too long. A message has room for 64 KiB.")
       return
     }
     setText("")
+    leftAt.current = Date.now()
     setError(null)
     haptic("snap")
     void dispatch({
@@ -205,7 +235,8 @@ export function useCompose({
   }, [stopId])
 
   function stop() {
-    if (turn === null) return
+    // The second tap of a double tap on Send lands on Stop.
+    if (turn === null || Date.now() - leftAt.current < STILL_MS) return
     setStopping(true)
     setError(null)
     if (!isEarlyTurn(turn)) {
@@ -249,28 +280,33 @@ export function useCompose({
 
   /** The message whose command is on its way. */
   const [acting, setActing] = useState<string | null>(null)
-  async function act(id: string, command: Command) {
+  async function act(id: string, command: Command): Promise<Failure> {
     setActing(id)
     setError(null)
     const failure = await run(command)
     setActing(null)
-    // It left the queue in the meantime, so the wish is done.
-    if (failure === null || failure.code === REFUSAL.queuedUnknown) return true
+    return failure
+  }
+  /** For a wish that is done when the message left the queue by itself. */
+  async function actOnce(id: string, command: Command) {
+    const failure = await act(id, command)
+    if (failure === null || failure.code === REFUSAL.queuedUnknown) return
     setError(failure.reason)
     haptic("failed")
-    return failure.code === NO_ANSWER ? null : false
   }
   const queue = useMemo((): QueueRow[] => {
     const rows = (state?.queued ?? []).map((one): QueueRow => {
       const from = noticeFromOf(one)
+      const isOwn =
+        from === null && one.session === undefined && one.options === undefined
       return {
         id: one.id,
         text: one.text,
         from,
-        isOwn:
-          from === null &&
-          one.session === undefined &&
-          one.options === undefined,
+        isOwn,
+        canEdit:
+          isOwn &&
+          (one.attachments ?? []).length + (one.notes ?? []).length === 0,
         isWaiting: false,
       }
     })
@@ -283,6 +319,7 @@ export function useCompose({
         text: command.draft.text,
         from: null,
         isOwn: false,
+        canEdit: false,
         isWaiting: true,
       })
     }
@@ -290,19 +327,22 @@ export function useCompose({
   }, [state, sending])
 
   const primary: { how: SendHow; label: string } | null =
-    controls.send !== null
-      ? {
-          how: sendHowOf(controls.send),
-          label:
-            controls.send === "queue"
-              ? "Queue"
-              : controls.send === "steer"
-                ? "Steer"
-                : "Send",
-        }
-      : controls.sendNow
-        ? { how: "interrupt", label: "Send now" }
-        : null
+    // A question takes the words also while the turn takes no message.
+    asking !== null
+      ? { how: "auto", label: "Send answer" }
+      : controls.send !== null
+        ? {
+            how: sendHowOf(controls.send),
+            label:
+              controls.send === "queue"
+                ? "Queue"
+                : controls.send === "steer"
+                  ? "Steer"
+                  : "Send",
+          }
+        : controls.sendNow
+          ? { how: "interrupt", label: "Send now" }
+          : null
 
   return {
     text,
@@ -355,20 +395,36 @@ export function useCompose({
     queue,
     acting,
     steers: controls.send === "steer",
-    steerQueued: (id: string) => act(id, steerQueuedCommand(thread, id)),
-    removeQueued: (id: string) => act(id, removeCommand(thread, id)),
+    steerQueued: (id: string) => actOnce(id, steerQueuedCommand(thread, id)),
+    removeQueued: (id: string) => actOnce(id, removeCommand(thread, id)),
     /** Takes a queued message back to the field, once it left the queue. */
     async editQueued({ id, text: words }: QueueRow) {
-      const isOut = await act(id, removeCommand(thread, id))
-      // With no answer it can be in both places. That is better than in none.
-      if (isOut === false) return
-      setText(wordsAfter(words, drafts.read(key).text))
+      const failure = await act(id, removeCommand(thread, id))
+      if (failure !== null) haptic("failed")
+      if (failure === null) return giveBack(words)
+      if (failure.code === REFUSAL.queuedUnknown) {
+        // The agent has it, so the words in the field would go a second time.
+        setError(
+          "This message left the queue already, so it did not come back to the field.",
+        )
+      } else if (failure.code === NO_ANSWER) {
+        // It can be in both places. That is better than in none.
+        giveBack(words)
+        setError(
+          `No answer from ${name}. The message can still be in the queue.`,
+        )
+      } else setError(failure.reason)
     },
-    retry: (message: Outgoing) => void dispatch(againOf(message)),
+    retry(message: Outgoing) {
+      // A second press finds the message on its way.
+      if (!outgoing.of(key).includes(message)) return
+      void dispatch(againOf(message), message)
+    },
     /** Takes a message that did not go back to the field. */
     takeBack(message: Outgoing) {
+      if (!outgoing.of(key).includes(message)) return
       drop(message.command.draft.id)
-      setText(wordsAfter(message.command.draft.text, drafts.read(key).text))
+      giveBack(message.command.draft.text)
     },
   }
 }

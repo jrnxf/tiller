@@ -16,6 +16,7 @@ import { Check, CircleHelp } from "lucide-react-native"
 import { useEffect, useEffectEvent, useState } from "react"
 import { StyleSheet, TextInput, View } from "react-native"
 
+import { STILL_MS } from "../home/guard"
 import { haptic } from "../ui/haptics"
 import { Icon } from "../ui/icon"
 import { Press } from "../ui/press"
@@ -84,13 +85,16 @@ export function QuestionCard({
     goOn(all)
   }
 
-  // The words of the composer answer the question that shows.
+  // The words of the composer answer the question that shows. Words that went
+  // out as the card came were for the agent, so they stay in the field.
+  const [shownAt] = useState(() => Date.now())
   const say = useEffectEvent((text: string) => {
-    if (isOut) return
+    if (isOut || Date.now() - shownAt < STILL_MS) return false
     const all = put(typeAnswer(draft, text))
     const whole = answerOf(all)
     if (whole !== null) give(whole)
     else goOn(all)
+    return true
   })
   useEffect(() => asking.listen((text) => say(text)), [asking])
 
