@@ -127,3 +127,18 @@ test("an older wait hides the lost notice after a clock step back", async () => 
   expect(await notices(wait(t - hour - 10))).toEqual([c2])
   expect(await notices(wait(t - hour + 10))).toEqual([])
 })
+
+// Bug: "Send now" in a child told the agent of the parent "was stopped: (no
+// answer)" while the child went on with the message.
+test("a turn of a child that Send now cut sends no notice", async () => {
+  const cut = (cause: string): Entry[] => {
+    const event = { type: "run.cancel", from: "running", step: null, cause }
+    const end = { type: "result", status: "error", subtype: "stopped" }
+    return [
+      { seq: 1, at: 10, turn: "c1", event },
+      { seq: 2, at: 11, turn: "c1", event: end },
+    ] as Entry[]
+  }
+  expect(await recovered([], cut("send_now"), 2)).toHaveLength(0)
+  expect(await recovered([], cut("stop"), 2)).toHaveLength(1)
+})

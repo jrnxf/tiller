@@ -8,7 +8,7 @@
 // notice row, never as the owner's words. Its command id comes from its cause
 // (`notice:<child>:<turn>`), so a second send gets the first receipt (rule 8).
 
-import { childNoticeText } from "@jrnxf/tiller/chat/protocol"
+import { causeOf, childNoticeText } from "@jrnxf/tiller/chat/protocol"
 
 import { causeId } from "../tools/ids"
 import { NOTICE_ANSWER_CHARS, oneLine } from "../tools/limits"
@@ -20,6 +20,7 @@ import type {
   Entry,
   Receipt,
   ResultEvent,
+  RunCancelEvent,
   ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
 
@@ -143,17 +144,31 @@ export function makeChildren(deps: ChildDeps): Children {
   ) {
     const id = causeId(`notice:${child.id}:${turn}`)
     const log = deps.log(child.id) ?? []
-    const answer = turnAnswer(log, turn)
     // The result of a stopped turn is an error, and the child did not fail.
-    const stopped =
-      result.status !== "success" &&
-      log.some((one) => one.turn === turn && one.event.type === "run.cancel")
+    const cancel =
+      result.status === "success"
+        ? undefined
+        : log.findLast(
+            (one) => one.turn === turn && one.event.type === "run.cancel",
+          )
+    // "Send now" cuts a turn for the message of the next one, so the child
+    // goes on. The end of that turn sends the notice.
+    if (
+      cancel !== undefined &&
+      causeOf(cancel.event as RunCancelEvent) === "send_now"
+    ) {
+      return Promise.resolve()
+    }
+    const answer = turnAnswer(log, turn)
     chains.set(id, place + 1)
     const command: Command = {
       id,
       thread: parent,
       type: "message.send",
-      draft: { id, text: noticeText(child.title, result, answer, stopped) },
+      draft: {
+        id,
+        text: noticeText(child.title, result, answer, cancel !== undefined),
+      },
       how: "auto",
       // A notice comes from no tool call of the child.
       from: { kind: "thread", thread: child.id, toolUseId: "" },

@@ -108,7 +108,7 @@ export function ChildChatCard({
                 open && "opacity-0",
               )}
             >
-              <Preview message={last} />
+              <Preview message={last} live={live} />
             </span>
             <span
               aria-hidden={!open}
@@ -164,10 +164,19 @@ function endWordOf({ end }: ChildChatMessage): string | null {
   return end === "stopped" ? "Stopped" : null
 }
 
-/** The last message on one line, with no Markdown marks. */
-function Preview({ message }: { message: ChildChatMessage }) {
+/**
+ * The last message on one line, with no Markdown marks. A child that runs
+ * again shows no end word: "Stopped." beside its live dot said both.
+ */
+function Preview({
+  message,
+  live,
+}: {
+  message: ChildChatMessage
+  live: boolean
+}) {
   const text = React.useMemo(() => plainText(message.text), [message.text])
-  const endWord = endWordOf(message)
+  const endWord = live ? null : endWordOf(message)
   return (
     <>
       {endWord !== null && (
