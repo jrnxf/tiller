@@ -2301,7 +2301,7 @@ test.each<[string, unknown[], FakeCodexStep[], boolean]>([
 // word from Codex, or whose name the push and the row can read as another one.
 test.each<[string, object, ToolOf]>([
   ["a web address", { httpOrigin: "https://example.com" }, {}],
-  ["a config that changed", { runtimeStatus: null }, {}],
+  ["a server that is not connected", { runtimeStatus: null }, {}],
   ["another environment", { environmentId: "box" }, {}],
   ["a tool that names a server", {}, { tool: "evil__send" }],
   ["a server with the name of one of the runner", {}, { server: "tiller_pr" }],

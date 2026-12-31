@@ -1405,11 +1405,10 @@ export function makeCodexDriver(
   /**
    * The start of an MCP server that a lasting answer of its tool can hold for,
    * or null. Codex keeps the program of a server until it says that it starts
-   * the server again: one that ends stays away, and Codex reads no changed
-   * config by itself. Behind a web address another program can answer with no
-   * word from Codex, so such a server gets none. With a config that changed
-   * since the start, Codex gives no state, and then the address can be of
-   * another server (all measured on Codex CLI 0.172.0).
+   * the server again: one that ends stays away, and a changed config does
+   * nothing until then, so the answer holds after one. Behind a web address
+   * another program can answer with no word from Codex, so such a server gets
+   * none (all measured on Codex CLI 0.172.0).
    *
    * For the state of a server at a web address, Codex calls that server, and
    * waits for it. So the runner asks for it once for each start, and not at
