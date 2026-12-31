@@ -356,7 +356,7 @@ Issue 04 builds the band model around `ownerOf`: the band label with its age (pa
 - The runner sets `failed` for a failed turn (section 2). Its row shows "Failed", it needs you while it has entries past the seen mark, and it alerts. A thread that waited for you (an approval or a question) and then fails alerts "Failed" too, as it was in the needs-you set already. A cut turn waits in `idle` (thread screens spec, section 5.8, case "A cut turn waits"). So it opens no tail stream, and it is not in the filter. It waits on the gap "The last `result` of a thread" (section 5.24). A turn that a limit stopped waits in `idle` too (thread screens spec, section 5.8, case "A limit stopped the turn"). It needs the last `rate_limit.sample` of the turn, which only a stream carries, so a row with no stream shows it as "Done" until the summary gap below carries that sample.
 - At most 5 thread streams are open at once for each source, the stream of the open thread included. So the tail streams are the 5 threads with the newest last entry, or 4 of them while a thread is open. Another row opens its stream when it scrolls into view (the web layer passes the ids of the rows in view to the core, which has no DOM), and the oldest stream out of view closes. A stream closes when its thread leaves the state `waiting`. When the open thread waits, its stream is its tail stream. The core opens no second stream for it. Over HTTP/1.1, 5 thread streams and the list stream use all 6 connections, so a hub must serve HTTP/2 (section 2).
 - Until the tail read exists (protocol section 5.13, issue 07), the shared core reads the log with no cursor, which gives the whole log.
-- A thread that needs you shows its part 3 with its buttons in place. An approval answers with `approval.answer`. "Retry" on a failed turn with no failed check sends `turn.retry` (thread screens spec, section 5.8). The buttons that need a gap ("Ask to fix #n", "Merge #n", "Merge when green") do not show while their data is absent, because their case of `ownerOf` does not hold (section 5.9).
+- A thread that needs you shows its part 3 with its buttons in place. No list approves or denies, because a row does not show the whole command: an approval has one button, "Open", which leads to its card in the thread. That holds for the thin and the full list, the board and the phone home list. A one-question card answers from the row. "Retry" on a failed turn with no failed check sends `turn.retry` (thread screens spec, section 5.8). The buttons that need a gap ("Ask to fix #n", "Merge #n", "Merge when green") do not show while their data is absent, because their case of `ownerOf` does not hold (section 5.9).
 
 The needs-you sidebar spec decided which threads need the owner, and why. It had four needs: Answer, Offer, Failed and New host.
 
@@ -629,7 +629,7 @@ Two fakes serve the tests, each for its own layer. The fake runner of issue 02 t
 | Part 1: latest event | Gap. Fallback: the title on 2 lines |
 | Part 2: work produced | Gap. Fallback: the part is empty. "No changes yet" is not shown |
 | Part 3: owner, label, text | `ownerOf` (thread screens spec) from the summary and, for a thread that needs you, the open approval (wire). The last `result` with the `run.cancel` and the last card answer of its turn: gap |
-| Part 3: Approve and Deny | `GET /v1/threads/:thread/events?tail=0`, opened for each thread in the state `waiting`, at most 5 (section 5.10). The tail read is a gap until protocol issue 07 (section 5.13). Fallback: a read with no cursor. The answer: `POST /v1/threads/:thread/commands` with `approval.answer` (wire) |
+| Part 3: the question of an approval | `GET /v1/threads/:thread/events?tail=0`, opened for each thread in the state `waiting`, at most 5 (section 5.10). The tail read is a gap until protocol issue 07 (section 5.13). Fallback: a read with no cursor. The answer goes from the card in the thread |
 | Part 3: "Retry" on a failed turn | `turn.retry` (wire) |
 | Part 3: a question and its buttons | Gap |
 | Part 3: "Agent fixing", "Ready for you", "Waiting for CI", "Merge #n", "Merge when green", "Ask to fix #n" | Gap |
@@ -773,7 +773,7 @@ No time is given: no measured base exists for one.
 | [04](issues/04-shared-thread-list.md) | The shared core: the source list with the host-thread source, the joined list, the needs-you set from `ownerOf`, the band model, the search | The thread screens issue 04 |
 | [05](issues/05-thin-sidebar.md) | The thin sidebar on the runner list, the browser build on the host list, the routes | 04, the thread screens issues 01 and 05 (the fake source) |
 | [06](issues/06-full-list.md) | The full list: the grow in 280ms, the bands, the three parts, the count line, the keyboard mark | 05, the thread screens issues 04 and 05 |
-| [07](issues/07-needs-you-filter.md) | The "Needs you" filter, the tail streams with their cap, the answer of an approval in place | 02, 05, 06, 12, the thread screens issues 04 and 05 |
+| [07](issues/07-needs-you-filter.md) | The "Needs you" filter, the tail streams with their cap, the way from a row to its approval | 02, 05, 06, 12, the thread screens issues 04 and 05 |
 | [08](issues/08-palette.md) | The palette and the search | 04, 05, the thread screens issue 05 |
 | [09](issues/09-workspace.md) | The Workspace row, the quota, the section sidebar and the five screens | 05, 06 |
 | [10](issues/10-settings.md) | The settings screens, with the runner group behind a port and a fake, and the rows of the runner state, its removal, its update and its log | 09, 11, 12, 15, the thread screens issue 02 |
@@ -824,7 +824,7 @@ These parts wait:
 5. A test stops the runner and starts it again. The window shows "Reconnecting…" after 5s and then the threads, and each stream goes on from its cursor, sent in the `Last-Event-ID` header.
 6. The full list grows in 280ms. A recording at 60 frames per second shows each row in its place in each frame.
 7. The band model gives the label of each state name of section 5.9. Part 3 shows each case of the owner label table of the thread screens spec (its section 5.8), and each row of its fallback table, as `ownerOf` gives it.
-8. An approval answered from the "Needs you" filter reaches the runner as one `approval.answer`.
+8. "Open" on an approval in the "Needs you" filter shows the card in the thread and sends no command. The answer in the thread takes the row out of the filter.
 9. The browser build at `/` lists the host threads of today, with no runner banner.
 10. With "Show the app in" at Menu bar, the app has no Dock icon, and the menu bar item shows the needs-you count.
 11. Each row of section 5.23 is built, or shows its fallback.
