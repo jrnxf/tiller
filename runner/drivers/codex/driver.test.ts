@@ -1236,6 +1236,49 @@ test("the end of a stop on a card names no owner", async () => {
   expect(cut.result.errors).toEqual(["Codex interrupted the turn."])
 })
 
+// Bug: the main agent failed (a usage limit) while a card waited, and "Deny and
+// stop" on the card, or the Stop button, then turned the failure into a stop:
+// its error showed nowhere. The card can be one of a sub-agent or one of the
+// main agent. In the second case a command stays open, and Codex exits before
+// it ends the command.
+test.each([
+  ["a sub-agent", [turnStarted("t1")], "touch /later", [decided(51, "cancel")]],
+  [
+    "the main agent",
+    [...heldCommand("t1"), commandApproval("t1")],
+    "curl -sI",
+    [decided(50, "cancel"), agentName("/root/one"), decided(51, "cancel")],
+  ],
+])(
+  "a stop on the card of %s hides an earlier failure",
+  async (_who, work, text, answers) => {
+    const record = heldCards()
+    const { driver } = make(
+      [
+        ...boot(),
+        startTurn("t1", [
+          ...work,
+          agentAsks(51, "one", "touch /later"),
+          note("turn/completed", {
+            threadId: thread,
+            turn: turnOf("t1", "failed", { message: "Usage limit reached." }),
+          }),
+        ]),
+        agentName("/root/one"),
+        ...answers,
+      ],
+      record.sink,
+    )
+    await driver.start("turn-1", draft("d1", "Give it to an agent."))
+    await record.card("touch /later")
+    ;(await record.card(text)).answer({ option: "cancel" })
+    const { result, stoppedByAnswer } = await record.ended("turn-1")
+    expect(stoppedByAnswer).toBeUndefined()
+    expect(result.errors).toEqual(["Usage limit reached."])
+    expect(result.failedFirst).toBe(true)
+  },
+)
+
 // Bug: a sub-agent runs on after "stopped" and starts its next command, as
 // Codex interrupts only the turn of its parent. One that starts in the moment
 // of the stop must end too. A sub-agent of an earlier turn stays.

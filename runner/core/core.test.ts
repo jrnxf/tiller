@@ -3115,6 +3115,28 @@ describe("the failed state", () => {
     },
   )
 
+  // Bug: a turn of Codex failed (a usage limit) while the card of a sub-agent
+  // waited, so its end was held. The owner then pressed Deny on the card, and
+  // the list said that the deny ended the turn: no error showed.
+  test("a deny hides a failure that came first", async () => {
+    const h = harness()
+    h.script = endsWith({ ...failedResult, failedFirst: true }, [
+      { kind: "approval", request: ask },
+    ])
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    const asked = await entryOf(h, (e) => e.event.type === "approval")
+    await runner.command({
+      id: crypto.randomUUID(),
+      thread: h.thread,
+      type: "approval.answer",
+      approval: String(asked.event.id),
+      answer: "deny",
+    } as Command)
+    await stateIs(h, "failed")
+    expect(runner.threads()[0]?.lastCardAnswer).toBeNull()
+  })
+
   test("a cut turn that waits stays idle", async () => {
     const h = harness()
     h.resumeCutTurn = false

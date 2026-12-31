@@ -214,6 +214,12 @@ export type ResultEvent = {
    */
   stoppedAt?: number
   /**
+   * The turn failed while a card of a sub-agent still waited, so it ended only
+   * after the owner answered the card or stopped the turn. The failure came
+   * first: a deny does not explain this end.
+   */
+  failedFirst?: true
+  /**
    * The running total of the session, as the SDK reports it. Null for a
    * stream from the sandbox (M4 6.11): code there can forge it, so the
    * records of the model proxy give the cost of such a run.
