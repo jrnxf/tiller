@@ -271,7 +271,7 @@ query($owner: String!, $name: String!) {
 - A rollup is `null` in the first seconds after a push. That is no failure and no success.
 - An answer that lacks a part of the query, or that holds `errors` beside its data, is a failed read. Else a first read would miss what is there, and the next read would take it as new.
 - GitHub answers `NOT_FOUND` for a repository that does not exist or that the sign-in cannot see, and `FORBIDDEN` when an organization has not let `gh` in. Both give the state `no_access`. It is no first read, so the runner writes no row for it.
-- The read never writes. The runner never reads a token: `gh` holds the sign-in (tools for threads spec, rule 7).
+- The read never writes. The runner never stores a token: `gh` holds the sign-in (tools for threads spec, rule 7).
 - The reads run one after the other, as GitHub asks (section 2.3). They are no part of the 4 calls of the watch.
 - A repository with more than 50 open pull requests gets only the ones that changed last. The status of that repository says so (section 5.11).
 - A trigger can name a branch that does not exist. The runner writes one line in its log, and the owner sees no state.

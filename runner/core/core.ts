@@ -1083,7 +1083,9 @@ export function startRunner(options: RunnerOptions): Runner {
       now: clock,
       onChange() {
         countTurns()
-        if (hosts.get(thread) === host) show(thread)
+        if (hosts.get(thread) !== host) return
+        show(thread)
+        if (!stopped) children.changed(thread)
       },
       onTurnEnded(turn, result) {
         if (stopped || hosts.get(thread) !== host) return
@@ -1394,6 +1396,7 @@ export function startRunner(options: RunnerOptions): Runner {
     command: (one) => command(one),
     hasReceipt: (thread, one) =>
       store.receipts(thread).some((kept) => kept.command.id === one),
+    startsLater,
   })
   // Take this before any host opens: open() writes restart results for cut
   // turns and calls no onTurnEnded. The last seq of each log at this start:
@@ -1646,6 +1649,10 @@ export function startRunner(options: RunnerOptions): Runner {
     () => undefined,
   )
 
+  function startsLater(thread: string): boolean {
+    return hosts.get(thread)?.startsLater() === true
+  }
+
   function modeOfThread(thread: string): ThreadMode | null {
     const host = hosts.get(thread)
     if (host === undefined || host.deleting) return null
@@ -1887,10 +1894,7 @@ export function startRunner(options: RunnerOptions): Runner {
       return { modes: own, models: models.get(thread) ?? [] }
     },
     modeOf: modeOfThread,
-    startsLater(thread) {
-      const host = hosts.get(thread)
-      return host !== undefined && host.startsLater()
-    },
+    startsLater,
     ask(thread, turn, request) {
       const host = hosts.get(thread)
       if (stopped || host === undefined || host.closed || host.deleting) {

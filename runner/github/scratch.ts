@@ -1,7 +1,8 @@
 // The folders of the bare repositories that a push and a fetch use (runner
-// issue 31). They are in the data folder, not in the temp folder: whoever can
-// write such a folder can change its config while git runs there, and an agent
-// can write the temp folder. The data folder stays outside every folder that
+// issue 31), and of the config that each `gh` call reads (`login.ts`). They
+// are in the data folder, not in the temp folder: whoever can write such a
+// folder can change its config while git runs there, and an agent can write
+// the temp folder. The data folder stays outside every folder that
 // an agent can write (runner spec 5.9, with its limits).
 import { rmSync } from "node:fs"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
@@ -25,7 +26,7 @@ export async function inScratch<T>(
     dir = await mkdtemp(join(parent, "run-"))
   } catch {
     throw new GitError(
-      "The runner could not make a folder for git in its data folder.",
+      "The runner could not make a temporary folder in its data folder.",
     )
   }
   try {

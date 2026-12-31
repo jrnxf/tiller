@@ -31,6 +31,8 @@ export type ChildDeps = {
   command(command: Command): Promise<Receipt>
   /** True when the thread kept a receipt of the command. */
   hasReceipt(thread: string, command: string): boolean
+  /** A queued message of the thread starts a turn later (ThreadHost). */
+  startsLater(thread: string): boolean
   /** A log line of the runner. It never holds text of a thread. */
   note?: (line: string) => void
 }
@@ -63,11 +65,13 @@ export type Children = {
   sent(turn: string): number
   /** A turn of a thread ended with its result. */
   turnEnded(thread: string, turn: string, result: ResultEvent): void
+  /** The state of a thread changed, so a "Send now" can start no turn now. */
+  changed(thread: string): void
   /** The owner deleted a thread: the turn of each child that runs stops. */
   deleted(parent: string): void
   /**
-   * Sends each notice that a crash lost: the last child turn that ended
-   * before this start of the runner, with no receipt of its notice in the
+   * Sends each notice that a crash lost: the last child turn that ended, or
+   * that a stop cut, before this start of the runner, with no receipt of its notice in the
    * parent, and no stored result of a wait of the parent that gave its end.
    * `startSeqs` holds the last seq of each log at the start, so the log
    * order, not the clock, says which turn ended before it. A stored wait
@@ -75,6 +79,13 @@ export type Children = {
    * from an older runner, falls back to the time.
    */
   recover(startSeqs: ReadonlyMap<string, number>): Promise<void>
+}
+
+/** The end of a turn of a child, with its place in a chain. */
+type End = {
+  turn: string
+  result: Pick<ResultEvent, "status" | "subtype">
+  place: number
 }
 
 /** The text of a notice. The title and the answer are text of an agent. */
@@ -107,8 +118,13 @@ export function makeChildren(deps: ChildDeps): Children {
   const covers = new Set<{
     parent: string
     threads: ReadonlySet<string>
-    ended: Map<string, { turn: string; result: ResultEvent; place: number }>
+    ended: Map<string, End>
   }>()
+  /**
+   * The turns that "Send now" cut, by child, while the message of it waits
+   * for its own turn. When it can start none, the parent hears of the cut.
+   */
+  const cuts = new Map<string, End>()
   /** The place in a chain of each agent message, by its command id. */
   const chains = new Map<string, number>()
   /** The `thread.send` calls of each turn that runs. */
@@ -135,30 +151,66 @@ export function makeChildren(deps: ChildDeps): Children {
     return command === null ? 0 : (chains.get(command) ?? 0)
   }
 
+  /** The cancel of a turn that ended with it. */
+  function cancelOf(log: readonly Entry[], { turn, result }: End) {
+    return result.status === "success"
+      ? undefined
+      : log.findLast(
+          (one) => one.turn === turn && one.event.type === "run.cancel",
+        )
+  }
+
+  /**
+   * "Send now" cut the turn, and its message has a turn or gets one later.
+   * The end of that turn sends the notice.
+   */
+  function goesOn(thread: string, end: End): boolean {
+    cuts.delete(thread)
+    const log = deps.log(thread) ?? []
+    const cancel = cancelOf(log, end)
+    if (
+      cancel === undefined ||
+      causeOf(cancel.event as RunCancelEvent) !== "send_now"
+    ) {
+      return false
+    }
+    const next = log.some(
+      ({ seq, turn, event }) =>
+        seq > cancel.seq &&
+        turn !== end.turn &&
+        (event.type === "user.message" || event.type === "run.start"),
+    )
+    if (next) return true
+    if (!deps.startsLater(thread)) return false
+    cuts.set(thread, end)
+    return true
+  }
+
+  /** Tells the parent of an end: a wait that covers the child, or a notice. */
+  function tell(thread: string, end: End, wasCut = false) {
+    const summaries = deps.threads()
+    const child = summaries.find((one) => one.id === thread)
+    const parent = child?.parent
+    if (child === undefined || parent === undefined) return
+    if (!summaries.some((one) => one.id === parent)) return
+    if (goesOn(thread, end)) return
+    const waits = coversOf(parent, thread)
+    for (const wait of waits) wait.ended.set(thread, end)
+    if (waits.length === 0) void send(child, parent, end, wasCut)
+  }
+
+  /** `wasCut`: a stop ended the turn. A delete takes the log that says it. */
   function send(
     child: ThreadSummary,
     parent: string,
-    turn: string,
-    result: Pick<ResultEvent, "status" | "subtype">,
-    place: number,
+    end: End,
+    wasCut = false,
   ) {
+    const { turn, result, place } = end
     const id = causeId(`notice:${child.id}:${turn}`)
     const log = deps.log(child.id) ?? []
     // The result of a stopped turn is an error, and the child did not fail.
-    const cancel =
-      result.status === "success"
-        ? undefined
-        : log.findLast(
-            (one) => one.turn === turn && one.event.type === "run.cancel",
-          )
-    // "Send now" cuts a turn for the message of the next one, so the child
-    // goes on. The end of that turn sends the notice.
-    if (
-      cancel !== undefined &&
-      causeOf(cancel.event as RunCancelEvent) === "send_now"
-    ) {
-      return Promise.resolve()
-    }
+    const stopped = wasCut || cancelOf(log, end) !== undefined
     const answer = turnAnswer(log, turn)
     chains.set(id, place + 1)
     const command: Command = {
@@ -167,7 +219,7 @@ export function makeChildren(deps: ChildDeps): Children {
       type: "message.send",
       draft: {
         id,
-        text: noticeText(child.title, result, answer, cancel !== undefined),
+        text: noticeText(child.title, result, answer, stopped),
       },
       how: "auto",
       // A notice comes from no tool call of the child.
@@ -202,7 +254,7 @@ export function makeChildren(deps: ChildDeps): Children {
           if (coversOf(parent, thread).length > 0) continue
           const child = deps.threads().find((one) => one.id === thread)
           if (child === undefined || child.parent !== parent) continue
-          void send(child, parent, end.turn, end.result, end.place)
+          void send(child, parent, end)
         }
       }
     },
@@ -220,18 +272,14 @@ export function makeChildren(deps: ChildDeps): Children {
       const started = startOf(thread, turn)
       const place = started === null ? 0 : (chains.get(started) ?? 0)
       if (started !== null) chains.delete(started)
-      const summaries = deps.threads()
-      const child = summaries.find((one) => one.id === thread)
-      const parent = child?.parent
-      if (child === undefined || parent === undefined) return
-      if (!summaries.some((one) => one.id === parent)) return
-      const waits = coversOf(parent, thread)
-      if (waits.length > 0) {
-        for (const wait of waits)
-          wait.ended.set(thread, { turn, result, place })
-        return
-      }
-      void send(child, parent, turn, result, place)
+      tell(thread, { turn, result, place })
+    },
+    changed(thread) {
+      const end = cuts.get(thread)
+      if (end === undefined || deps.startsLater(thread)) return
+      // A message that started, or that the trust check refused, has a turn
+      // in the log, and the end of that turn sends the notice.
+      tell(thread, end, true)
     },
     deleted(parent) {
       for (const child of deps.threads()) {
@@ -259,9 +307,15 @@ export function makeChildren(deps: ChildDeps): Children {
         // Only the last turn before this start: a crash loses at most the
         // notice of the turn that ended last.
         const before = startSeqs.get(child.id) ?? 0
+        // A crash can come between a cancel and its result. The start then
+        // wrote the result, and that turn ended before it all the same.
+        const cancelled = new Set<string | undefined>()
         let last: Entry | undefined
         for (const entry of deps.log(child.id) ?? []) {
-          if (entry.event.type === "result" && entry.seq <= before) {
+          const early = entry.seq <= before
+          const { type } = entry.event
+          if (type === "run.cancel" && early) cancelled.add(entry.turn)
+          if (type === "result" && (early || cancelled.has(entry.turn))) {
             last = entry
           }
         }
@@ -273,7 +327,8 @@ export function makeChildren(deps: ChildDeps): Children {
         if (waitGave(deps.log(parent) ?? [], child.id, { turn, at: last.at })) {
           continue
         }
-        lost.push(send(child, parent, turn, last.event as ResultEvent, 0))
+        const end = { turn, result: last.event as ResultEvent, place: 0 }
+        if (!goesOn(child.id, end)) lost.push(send(child, parent, end))
       }
       await Promise.all(lost)
     },

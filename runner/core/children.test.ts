@@ -61,6 +61,7 @@ async function recovered(
       return Promise.resolve({ command: command.id, state: "accepted" })
     },
     hasReceipt: () => false,
+    startsLater: () => false,
     note: () => {},
   })
   await children.recover(new Map([[child, startSeq]]))
@@ -137,6 +138,7 @@ test("a turn of a child that Send now cut sends no notice", async () => {
     return [
       { seq: 1, at: 10, turn: "c1", event },
       { seq: 2, at: 11, turn: "c1", event: end },
+      { seq: 3, at: 12, turn: "c2", event: { type: "user.message" } },
     ] as Entry[]
   }
   expect(await recovered([], cut("send_now"), 2)).toHaveLength(0)

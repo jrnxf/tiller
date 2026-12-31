@@ -2871,6 +2871,16 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     }).catch(() => undefined)
   }
 
+  /**
+   * The trust check refused the queue (`StartRefused`), so each message got a
+   * turn that never ran. The last one tells the end of them all.
+   */
+  function tellRefused(entries: readonly Entry[]) {
+    const end = entries.findLast(({ event }) => event.type === "result")
+    if (end?.turn === undefined) return
+    options.onTurnEnded?.(end.turn, end.event as ResultEvent)
+  }
+
   /** A driver event of a turn that ended or that the owner cancelled is dropped. */
   function turnIsLive(turn: string) {
     return !hasEnded(facts, turn) && !wasCancelled(facts, turn)
@@ -3089,6 +3099,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     changes.turnEnded()
     readWorktreeChanges()
     options.onTurnEnded?.(turn, ended)
+    tellRefused(step.entries)
     if (ended.status !== "success" || facts.turnsDone !== 1) return
     titleOpen = true
     if (sessionTitle !== null) writeTitle(sessionTitle)
@@ -3460,6 +3471,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
       },
       taken.entries,
     )
+    tellRefused(taken.entries)
     return receipt
   }
 
@@ -4525,6 +4537,7 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
         const step = await queue.release()
         if (step.entries.length > 0) {
           commit({ queue: step.state }, step.entries)
+          tellRefused(step.entries)
           return
         }
         starting = false

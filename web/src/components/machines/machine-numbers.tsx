@@ -63,9 +63,15 @@ const barBox = "mt-1 h-1"
  */
 export function MachineNumbersRow({
   machine,
+  runs,
 }: {
   /** The key of its source. */
   machine: string
+  /**
+   * The live runs, when the card lists them itself. So the number and the
+   * list always agree. Else the number of the last read shows.
+   */
+  runs?: number
 }) {
   const {
     data: numbers,
@@ -85,7 +91,11 @@ export function MachineNumbersRow({
         <Cell
           id="runs"
           label="Live runs"
-          value={numbers?.runs ?? <Skeleton className="size-3" />}
+          value={
+            (numbers && (runs ?? numbers.runs)) ?? (
+              <Skeleton className="size-3" />
+            )
+          }
         />
         {numbers === undefined
           ? bones.map(({ id, label, bone }) => (
