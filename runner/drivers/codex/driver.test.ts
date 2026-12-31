@@ -942,6 +942,119 @@ test.each([
   ).toEqual([expect.stringMatching(/^A Codex sub-agent asked for an approval/)])
 })
 
+// The wire of a call of a tool that needs an approval: Codex starts the item,
+// then asks with the form of the server.
+const toolCall = (agent: string, id: string, input: object) =>
+  note("item/started", {
+    threadId: agent,
+    turnId: agent === thread ? "t1" : `${agent}-turn`,
+    item: {
+      type: "mcpToolCall",
+      id,
+      server: "mail",
+      tool: "send",
+      status: "inProgress",
+      arguments: input,
+    },
+  })
+const toolAsk = (agent: string, id: number, input: object) => ({
+  id,
+  method: "mcpServer/elicitation/request",
+  params: {
+    threadId: agent,
+    turnId: agent === thread ? "t1" : `${agent}-turn`,
+    serverName: "mail",
+    mode: "form",
+    _meta: {
+      codex_approval_kind: "mcp_tool_call",
+      persist: ["session", "always"],
+      tool_name: "send",
+      tool_params: input,
+    },
+    message: "Allow the mail MCP server to run tool send?",
+    requestedSchema: { type: "object", properties: {} },
+  },
+})
+const toolAnswer = (
+  id: number,
+  action: string,
+  after: unknown[] = [],
+): FakeCodexStep => ({
+  reply: {
+    id,
+    result: { action, content: action === "accept" ? {} : null, _meta: null },
+  },
+  after,
+})
+
+// Bug: a tool of an MCP server that needs an approval is declined with no
+// card. A server can send a form that says that it is such an approval, and
+// the card must not come for it. Codex does not stop a sub-agent when the
+// answer is "cancel", so "Deny and stop" leaves it at work.
+test("the owner cannot allow a tool of an MCP server in Codex", async () => {
+  const record = heldCards()
+  const sent = { to: "team@example.com", list: [1, { deep: true }] }
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        toolCall(thread, "m1", sent),
+        toolAsk(thread, 51, sent),
+      ]),
+      toolAnswer(51, "accept", [
+        // The server copies the request, for the same call and for another.
+        toolAsk(thread, 52, sent),
+        toolAsk(thread, 53, { to: "all@example.com" }),
+      ]),
+      toolAnswer(52, "decline"),
+      toolAnswer(53, "decline", [
+        ...answer("t1", "Done.").slice(1),
+        toolCall("late", "m2", {}),
+        toolAsk("late", 54, {}),
+      ]),
+      agentName("/root/late"),
+      toolAnswer(54, "cancel"),
+      {
+        method: "turn/interrupt",
+        result: {},
+        after: [agentAsks(55, "other", "touch /next")],
+      },
+      agentName("/root/other"),
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Send the report."))
+  const { ask, answer: reply } = await record.card("wants to use")
+  expect(ask.question).toBe(
+    "Codex wants to use `send` of the MCP server `mail`.",
+  )
+  expect(ask.fields).toEqual([
+    { label: "to", value: "team@example.com", raw: true },
+    { label: "list", value: JSON.stringify(sent.list, null, 2), raw: true },
+  ])
+  // Codex would keep a lasting answer for the tool with any input.
+  expect(ask.options?.map(({ kind }) => kind)).not.toContain("allow_always")
+  reply("approve")
+  await record.ended("turn-1")
+  expect(
+    record
+      .eventsOf("turn-1")
+      .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
+  ).toEqual(Array(2).fill(expect.stringContaining("The runner declined")))
+  const late = await record.card("sub-agent `late`")
+  expect(late.turn).not.toBe("turn-1")
+  late.answer({ option: "cancel" })
+  await record.ended(late.turn)
+  await record.card("touch /next")
+  expect(receivedBy(dir)).toContainEqual(
+    expect.objectContaining({
+      method: "turn/interrupt",
+      params: { threadId: "late", turnId: "late-turn" },
+    }),
+  )
+})
+
 // Bug: a stop with the cards of two sub-agents open ends the wrong one: the one
 // of an earlier turn runs on, and the one of this turn ends. "Deny and stop" on
 // one card leaves the turn at work, and a stop of a turn that opened only for a

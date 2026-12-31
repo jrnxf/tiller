@@ -282,9 +282,16 @@ A Codex command approval and a Codex file change approval each become one `appro
 | Deny | `reject_once` | `decline` |
 | Deny and stop | `reject_once` | `cancel` |
 
-These are the four answers of T3 Code (section 2.5). The question of the approval is the reason that Codex gives, or "Codex wants to run `<command>`." The effect is the folder and the command, or the list of files with their change kinds. The driver answers `item/permissions/requestApproval` and `mcpServer/elicitation/request` with a decline, and writes a line that says so.
+These are the four answers of T3 Code (section 2.5). The question of the approval is the reason that Codex gives, or "Codex wants to run `<command>`." The effect is the folder and the command, or the list of files with their change kinds. The driver answers `item/permissions/requestApproval` with a decline, and writes a line that says so.
 
-A sub-agent of Codex gets the same card for a command and for a file change, and the question names the sub-agent: "Codex sub-agent `check_tests` wants to run `<command>`." The name is the path of the sub-agent in Codex, or its nickname when the model gives no path. The rules of this card are:
+A call of a tool of an MCP server gets the card too: "Codex wants to use `send` of the MCP server `mail`." Each value of the input is a row. The rules of this card are (measured on Codex CLI 0.172.0):
+
+- Codex asks with `mcpServer/elicitation/request`, the same request as a form of a server. A server can copy that form. So a request counts only for a call that Codex started (`item/started`) with the same server, tool and input, and once. The card shows that call.
+- Any other form, and a link, gets a decline and a line. A call whose name or input the card cannot show whole gets them too.
+- It has no session answer: Codex keeps one for the tool with each other input too.
+- "Deny" answers `decline`. "Deny and stop" and a stop answer `cancel`, but no answer stops a sub-agent here, so the driver interrupts it.
+
+A sub-agent of Codex gets the same cards, and the question names the sub-agent: "Codex sub-agent `check_tests` wants to run `<command>`." The name is the path of the sub-agent in Codex, or its nickname when the model gives no path. The rules of this card are:
 
 - It has no session answer. Codex keeps such a grant only for the thread of that one sub-agent: the main agent and each other sub-agent ask again (measured on Codex CLI 0.172.0).
 - A sub-agent can outlive its turn. The turn stays open while its card waits. When no turn runs, the driver opens one for the card, as for a turn that the agent starts by itself (runner spec section 5.13), and that turn ends with the answer. Its `run.start` has `origin: "approval"`.
@@ -293,7 +300,7 @@ A sub-agent of Codex gets the same card for a command and for a file change, and
 - Codex can take the request back, for example when the main agent interrupts the sub-agent. The card then closes.
 - A note goes to the sub-agent as a steer. Codex refuses a steer for a sub-agent of its newer models, and a line then says so.
 
-A sub-agent gets no card for an MCP tool or for more permissions, as the main agent has none. It also gets none when a turn of the owner starts at that moment. The runner then declines the approval, and a line in the thread says so and names the command, if there is one, with its secrets hidden. The line shows in the turn that runs, or else at the start of the next turn. A sub-agent of a turn that is being stopped gets no line, as the stop ends it too. A restart of the runner loses a line that still waits.
+A sub-agent gets no card for a request that gives the main agent none. It also gets none when a turn of the owner starts at that moment. The runner then declines the approval, and a line in the thread says so and names the command or the tool, if there is one, with its secrets hidden. The line shows in the turn that runs, or else at the start of the next turn. A sub-agent of a turn that is being stopped gets no line, as the stop ends it too. A restart of the runner loses a line that still waits.
 
 An ACP permission request becomes one `approval` whose `options` are the options of the agent, one to one. Their kinds are the same four kinds. A stop answers `cancelled`.
 
@@ -552,7 +559,7 @@ No time is given: no measured base exists for one.
 - The ACP registry and any download of an agent.
 - ACP v2, elicitation, and the client `fs` and `terminal` capabilities.
 - Codex Plan mode, review mode, sub-agents (`collabAgentToolCall`) and image items.
-- Codex MCP elicitation and permission profile requests, past a decline.
+- The form or the link of an MCP server, and permission profile requests of Codex, past a decline.
 - The cost in dollars of a subscription turn.
 - How long a source keeps an old protocol version: the phone app spec.
 - The MCP server and its token: the tools for threads spec. This spec builds the stdio bridge (issue 12) to the shape of that spec's section 5.4.

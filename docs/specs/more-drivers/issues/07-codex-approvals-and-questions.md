@@ -7,7 +7,7 @@ Status: built in PR 589.
 ## What
 
 1. A command approval and a file change approval each become one `approval` event with four options: Allow (`allow_once`, `accept`), a session answer (`allow_always`, `acceptForSession`) that names its grant, Deny (`reject_once`, `decline`), Deny and stop (`reject_once`, `cancel`). The question is "Codex wants to run `<command>`." (or the file or stdin title), and the reason of Codex is the "Why" field. The effect is the folder and the command, or the files with their change kinds.
-2. `item/permissions/requestApproval` and `mcpServer/elicitation/request` get a decline, and a line in the log of the thread that says so.
+2. A `mcpServer/elicitation/request` for a call of a tool gets a card (spec section 5.5). Each other one, and `item/permissions/requestApproval`, get a decline, and a line in the log of the thread that says so.
 3. `item/tool/requestUserInput` becomes one `question` event of version 2 (issue 03). The Codex question id goes in the `id` of the item. A question with no options is an item with an empty `options`. The driver maps each reply back by `id`: a label or a text is `answers: [value]`, a skip is an empty list.
 4. A secret question (`isSecret`) never reaches the event or the store. The driver answers it with an empty list and writes "Codex asked for a secret. Type it in Codex CLI, not here."
 5. A stop answers each open approval with `cancel` and each open question with an empty list.

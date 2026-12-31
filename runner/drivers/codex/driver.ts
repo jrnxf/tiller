@@ -22,6 +22,7 @@ import {
 import { mkdtemp, rm } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 
 import { redactedSink, tokenRedactor } from "../../mcp/redact"
 import {
@@ -47,10 +48,11 @@ import {
   approvalAsk,
   type AskingAgent,
   askedCommand,
+  type Decision,
   decisionOf,
-  declineLines,
   declines,
   defaultIdleMs,
+  ELICITATION,
   NO_NOTE_LINE,
   noteSteer,
   questionPlan,
@@ -85,6 +87,7 @@ import {
   type McpServers,
 } from "./schema"
 import { holdsGrant } from "./steady"
+import { declineLine, toolCalls, toolWish, type Wish } from "./wishes"
 import { isIdle, makeWorkLog, type Work, type WorkLog } from "./work"
 
 import type {
@@ -217,6 +220,8 @@ type Proc = {
   work: WorkLog
   /** The file changes of the sub-agents that are open, by `itemKey`. */
   changes: Map<string, unknown>
+  /** The calls of the tools of MCP servers that run. */
+  calls: ReturnType<typeof toolCalls>
   /** The approvals of sub-agents that wait, by the id of the request. */
   agentAsks: Map<string | number, AgentAsk>
   model: string
@@ -245,6 +250,8 @@ type Ask = {
   id: string | number
   /** The answer that a stop gives. */
   cancel: unknown
+  /** Stops the sub-agent that asks, when no answer does that. */
+  interrupt?: () => void
   answered: boolean
   /** The answer that went to Codex, once one did. */
   sent?: unknown
@@ -853,6 +860,9 @@ function turnIdOf(params: unknown) {
   return typeof turnId === "string" ? turnId : null
 }
 
+/** The answer of a command or a file change approval. */
+const decisionAnswer = (decision: Decision): unknown => ({ decision })
+
 const approvalMethods = new Set([
   "item/commandExecution/requestApproval",
   "item/fileChange/requestApproval",
@@ -1241,7 +1251,10 @@ export function makeCodexDriver(
 
   function cancelAsks(turn: Turn) {
     // A delete of the entry that the loop is on is safe in a Map.
-    for (const ask of turn.asks.values()) respond(turn, ask, ask.cancel)
+    for (const ask of turn.asks.values()) {
+      respond(turn, ask, ask.cancel)
+      ask.interrupt?.()
+    }
   }
 
   // The turn that a request of Codex belongs to, or null for a request of
@@ -1276,7 +1289,13 @@ export function makeCodexDriver(
 
   // Tells the owner that a sub-agent got no card: in the turn that runs,
   // or else in the next one, as a sub-agent can outlive its turn.
-  function tellAgentAsk(p: Proc, id: string, agent: string, params: unknown) {
+  function tellAgentAsk(
+    p: Proc,
+    id: string,
+    agent: string,
+    params: unknown,
+    wanted?: string,
+  ) {
     const turn = turnOn(p)
     // The stop of the owner ends the sub-agents of the turn too. One of an
     // earlier turn runs on.
@@ -1284,22 +1303,32 @@ export function makeCodexDriver(
     if (turn?.stopped === true && own !== null) {
       if (p.work.of(own).agents.has(agent)) return
     }
-    const line = agentLine(params, (text) =>
-      hideSecrets(text, secretForms(secretsOf(process.env))),
+    const line = agentLine(
+      params,
+      (text) => hideSecrets(text, secretForms(secretsOf(process.env))),
+      wanted,
     )
     if (turn === null) missed.push(line)
     else show(turn, id, line)
   }
 
+  /** The card of a request that is no command and no file change, if any. */
+  function wishOf(p: Proc, method: string, params: unknown): Wish | null {
+    if (method !== ELICITATION) return null
+    const call = p.calls.take(params)
+    return call === null ? null : toolWish(call)
+  }
+
   /**
-   * Asks the owner a command or a file change approval. A request of no
-   * live turn gets a decline, and one of a stopped turn a cancel.
+   * Asks the owner an approval: a command, a file change or a `wish`. A
+   * request of no live turn gets a decline, and one of a stopped turn a cancel.
    */
   async function approve(
     p: Proc,
     method: string,
     id: string | number,
     params: unknown,
+    wish: Wish | null,
   ) {
     // The read comes first: a stop or an end of the turn in that time counts
     // below, before the owner sees a card.
@@ -1316,27 +1345,31 @@ export function makeCodexDriver(
       }))
         ? config.cwd
         : null
-    const asked = approvalAsk(method, params, map.lookup, own)
+    const asked =
+      wish === null
+        ? approvalAsk(method, params, map.lookup, own)
+        : wish.asked(map.lookup(wish.itemId).step, null)
+    const answer = wish?.answer ?? decisionAnswer
     const turn = turnFor(p, asked?.turnId ?? turnIdOf(params))
     const withdrawn = new AbortController()
     const ask: Ask = {
       proc: p,
       id,
-      cancel: { decision: "cancel" },
+      cancel: answer("cancel"),
       answered: false,
       withdrawn,
     }
     if (turn === null || asked === null) {
       log(`runner: declined Codex ${method}, which names no turn that runs`)
-      return respond(null, ask, { decision: "decline" })
+      return respond(null, ask, answer("decline"))
     }
     if (turn.stopped) return respond(null, ask, ask.cancel)
     if ("declined" in asked) {
       notice(turn, String(id), asked.declined)
-      return respond(null, ask, { decision: "decline" })
+      return respond(null, ask, answer("decline"))
     }
     turn.asks.set(id, ask)
-    let decision: string = "cancel"
+    let decision: Decision = "cancel"
     let note = ""
     try {
       const reply = await sink.approval(turn.id, asked.ask, withdrawn.signal)
@@ -1352,7 +1385,7 @@ export function makeCodexDriver(
         notice(turn, String(id), error.message)
       }
     }
-    const ok = decide(turn, ask, decision)
+    const ok = decide(turn, ask, decision, answer(decision))
     if (note !== "") {
       const to = { threadId: p.threadId, turnId: turn.codexTurn }
       void sendNote(turn, asked.ask.toolUseId, note, ok ? to : null)
@@ -1365,19 +1398,24 @@ export function makeCodexDriver(
    * Sends the decision of the owner. True when Codex got it and a note can
    * follow: a note with "Deny and stop" would reach a turn that stops.
    */
-  function decide(turn: Turn, ask: Ask, decision: string): boolean {
-    respond(turn, ask, { decision })
+  function decide(
+    turn: Turn,
+    ask: Ask,
+    decision: Decision,
+    answer: unknown,
+  ): boolean {
+    respond(turn, ask, answer)
     // A stop sent its cancel before the owner answered: the log says what
     // Codex got, not what the owner tapped.
-    const sent = (ask.sent as { decision?: unknown } | undefined)?.decision
-    if (sent === decision) {
+    const same = isDeepStrictEqual(ask.sent, answer)
+    if (same) {
       log(`runner: answered Codex approval ${ask.id} with ${decision}`)
     } else {
       log(
-        `runner: Codex approval ${ask.id} got ${String(sent)}, not the owner's ${decision}`,
+        `runner: Codex approval ${ask.id} got the answer of a stop, not the owner's ${decision}`,
       )
     }
-    return sent === decision && decision !== "cancel"
+    return same && decision !== "cancel"
   }
 
   /** The sub-agent of a thread, with its name in Codex. */
@@ -1453,11 +1491,12 @@ export function makeCodexDriver(
     id: string | number,
     agent: string,
     params: unknown,
+    wish: Wish | null,
   ) {
     const ask: AgentAsk = {
       proc: p,
       id,
-      cancel: { decision: "cancel" },
+      cancel: (wish?.answer ?? decisionAnswer)("cancel"),
       answered: false,
       threadId: agent,
       turnId: turnIdOf(params) ?? "",
@@ -1465,7 +1504,7 @@ export function makeCodexDriver(
     }
     p.agentAsks.set(id, ask)
     try {
-      await askForAgent(p, method, ask, params)
+      await askForAgent(p, method, ask, params, wish)
     } finally {
       if (p.agentAsks.get(id) === ask) p.agentAsks.delete(id)
       const turn = turnOn(p)
@@ -1478,7 +1517,9 @@ export function makeCodexDriver(
     method: string,
     ask: AgentAsk,
     params: unknown,
+    wish: Wish | null,
   ) {
+    const answer = wish?.answer ?? decisionAnswer
     const { threadId: agent } = ask
     const id = String(ask.id)
     // The item can end while the name is on its way.
@@ -1486,29 +1527,39 @@ export function makeCodexDriver(
       step: null,
       item: p.changes.get(itemKey(agent, itemId)) ?? null,
     })
-    const fits = approvalAsk(method, params, lookup, null, { name: null })
+    const askedBy = (named: AskingAgent) =>
+      wish === null
+        ? approvalAsk(method, params, lookup, null, named)
+        : wish.asked(null, named)
+    const fits = askedBy({ name: null })
     const named =
       fits === null || "declined" in fits
         ? fits
-        : approvalAsk(method, params, lookup, null, await agentNamed(p, agent))
+        : askedBy(await agentNamed(p, agent))
     const shows = named !== null && "ask" in named ? named.ask : null
     const turn = shows === null || ask.answered ? null : await turnForAgent(p)
     // Codex took the request back.
     if (ask.answered || p.gone) return
     if (shows === null || turn === null) {
       log(`runner: declined Codex ${method} of a sub-agent`)
-      tellAgentAsk(p, id, agent, params)
-      return respond(null, ask, { decision: "decline" })
+      tellAgentAsk(p, id, agent, params, wish?.wanted)
+      return respond(null, ask, answer("decline"))
     }
-    ask.cancel = {
-      decision: endsWith(turn, p, agent) ? "cancel" : "decline",
+    const to = { threadId: agent, turnId: ask.turnId }
+    const interrupt = () => {
+      // Codex stops the agent itself for the cancel of any other approval.
+      if (wish !== null && !p.gone) interruptIn(p, to.threadId, to.turnId)
     }
+    const ends = endsWith(turn, p, agent)
+    ask.cancel = answer(ends ? "cancel" : "decline")
+    if (ends) ask.interrupt = interrupt
     if (turn.stopped || turn.finished || turn.ending) {
-      tellAgentAsk(p, id, agent, params)
-      return respond(null, ask, ask.cancel)
+      tellAgentAsk(p, id, agent, params, wish?.wanted)
+      respond(null, ask, ask.cancel)
+      return ask.interrupt?.()
     }
     turn.asks.set(ask.id, ask)
-    let decision: string
+    let decision: Decision
     let note = ""
     try {
       const reply = await sink.approval(turn.id, shows, ask.withdrawn.signal)
@@ -1519,12 +1570,12 @@ export function makeCodexDriver(
       // The card closed with no answer. Only a "Deny and stop" of the owner
       // stops the turn.
       if (error instanceof AskRefused) notice(turn, id, error.message)
-      return respond(turn, ask, { decision: "decline" })
+      return respond(turn, ask, answer("decline"))
     }
-    const ok = decide(turn, ask, decision)
+    const ok = decide(turn, ask, decision, answer(decision))
+    if (decision === "cancel") interrupt()
     // The turn can end with the answer, so the line of a lost note goes first.
     if (note !== "") {
-      const to = { threadId: agent, turnId: ask.turnId }
       await sendNote(turn, shows.toolUseId, note, ok ? to : null)
     }
     if (decision === "cancel" && !turn.finished) halt(turn)
@@ -1639,12 +1690,13 @@ export function makeCodexDriver(
       respond(null, { proc: p, id, cancel: refusal, answered: false }, refusal)
       return true
     }
-    if (approvalMethods.has(method)) {
+    const wish = wishOf(p, method, params)
+    if (wish !== null || approvalMethods.has(method)) {
       // First, as a turn that Codex did not name yet would take the ask of a
       // sub-agent as its own.
       const agent = agentOf(p, params)
-      if (agent === null) void approve(p, method, id, params)
-      else void approveAgent(p, method, id, agent, params)
+      if (agent === null) void approve(p, method, id, params, wish)
+      else void approveAgent(p, method, id, agent, params, wish)
       return true
     }
     if (method === "item/tool/requestUserInput") {
@@ -1658,8 +1710,7 @@ export function makeCodexDriver(
       log(`runner: declined Codex ${method} of a sub-agent`)
       tellAgentAsk(p, String(id), agent, params)
     } else {
-      const line =
-        declineLines[method] ?? `The runner declined Codex ${method}.`
+      const line = declineLine(method, params)
       notice(turnFor(p, turnIdOf(params)), String(id), line)
     }
     respond(null, { proc: p, id, cancel: decline, answered: false }, decline)
@@ -1679,6 +1730,7 @@ export function makeCodexDriver(
     }
     if (method === "item/started" || method === "item/completed") {
       keepChange(p, method, params)
+      p.calls.note(method, params)
     }
     const work = p.work.note(method, params, p.threadId)
     if (work?.cut === true) void endLate(p, work)
@@ -1819,6 +1871,7 @@ export function makeCodexDriver(
       served: servedKey(config.threadTools),
       work: makeWorkLog(),
       changes: new Map(),
+      calls: toolCalls(),
       agentAsks: new Map(),
       model: "",
       access: noAccess,

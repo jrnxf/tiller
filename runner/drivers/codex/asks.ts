@@ -108,13 +108,16 @@ export function noteSteer(note: string) {
   return `My note on that approval: ${note}`
 }
 
+/** Codex sends the forms of an MCP server, and asks for its tools, as this. */
+export const ELICITATION = "mcpServer/elicitation/request"
+
 // The lines that the thread shows when the runner answers by itself.
 export const SECRET_LINE =
   "Codex asked for a secret. Type it in Codex CLI, not here."
 export const declineLines: Partial<Record<string, string>> = {
   "item/permissions/requestApproval":
     "Codex asked for more permissions. The runner declined: it cannot ask for them yet.",
-  "mcpServer/elicitation/request":
+  [ELICITATION]:
     "An MCP server asked for input through Codex. The runner declined: it cannot ask for it yet.",
   execCommandApproval:
     "Codex asked for an approval in its old form. The runner declined it.",
@@ -128,11 +131,7 @@ export const UNFIT_QUESTION_LINE =
 export const declines: Partial<Record<string, unknown>> = {
   // Grants nothing, for this turn only.
   "item/permissions/requestApproval": { permissions: {}, scope: "turn" },
-  "mcpServer/elicitation/request": {
-    action: "decline",
-    content: null,
-    _meta: null,
-  },
+  [ELICITATION]: { action: "decline", content: null, _meta: null },
   // The v1 answer (`ReviewDecision`): deny, and the turn goes on.
   execCommandApproval: {
     decision: { denied: { rejection: "The runner declined it." } },
@@ -223,7 +222,7 @@ export function unknownKindLine(kind: string) {
 export type AskingAgent = { name: string | null }
 
 /** Who asks, as the start of the title of a card. */
-function asker(agent: AskingAgent | null): TextPart[] {
+export function asker(agent: AskingAgent | null): TextPart[] {
   if (agent === null) return ["Codex"]
   return agent.name === null
     ? ["A Codex sub-agent"]
@@ -233,15 +232,17 @@ function asker(agent: AskingAgent | null): TextPart[] {
 /**
  * The line for an approval of a sub-agent that gets no card. `hide` takes
  * the secrets out of a value before the cut, as half of one is no match.
+ * `wanted` says what it asked for when that is no command.
  */
 export function agentLine(
   params: unknown,
   hide: (text: string) => string,
+  wanted = "asked for an approval",
 ): string {
   const command = askedCommand(params)
   const wish =
     command === null
-      ? "asked for an approval"
+      ? hide(wanted)
       : `asked to run \`${textOf(short(hide(command)))}\``
   return `A Codex sub-agent ${wish}. The runner declined it: it could not show a card for it.`
 }
