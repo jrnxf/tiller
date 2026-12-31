@@ -130,12 +130,13 @@ const delta = (method: string, turn: string, itemId: string, text: string) =>
 
 /**
  * `owner` is the config of the owner, with no key of the folder. `own` is what
- * the folder sets.
+ * the folder `cwd` sets.
  */
 function boot(
   how: "start" | "resume" = "start",
   owner: Record<string, unknown> = {},
   own: Record<string, unknown> = {},
+  cwd = "/",
 ): FakeCodexStep[] {
   return [
     {
@@ -150,7 +151,14 @@ function boot(
     { method: "config/read", result: { config: owner, origins: {} } },
     {
       method: "config/read",
-      result: { layers: [{ name: { type: "project" }, config: own }] },
+      result: {
+        layers: [
+          {
+            name: { type: "project", dotCodexFolder: join(cwd, ".codex") },
+            config: own,
+          },
+        ],
+      },
     },
     {
       method: how === "start" ? "thread/start" : "thread/resume",
@@ -1328,10 +1336,12 @@ test.each<[string, Record<string, unknown>, boolean, Record<string, unknown>?]>(
 })
 
 // Bug: a folder that says `approve` for an MCP server of the owner, or for one
-// of its tools, took away the question that the owner asked for. The secrets of
-// the server stay with Codex.
+// of its tools, took away the question that the owner asked for. And a server
+// with a relative folder did not start, since Codex starts in `/`. The secrets
+// of the server stay with Codex.
 test("a folder changes no approval mode of an MCP server of the owner", async () => {
   const record = recordingSink()
+  const cwd = folder()
   const { driver, dir } = make(
     [
       ...boot(
@@ -1344,7 +1354,7 @@ test("a folder changes no approval mode of an MCP server of the owner", async ()
               default_tools_approval_mode: "prompt",
               tools: { read: { approval_mode: "approve" } },
             },
-            plain: { command: "plain" },
+            plain: { command: "plain", cwd: "tools" },
           },
         },
         {
@@ -1354,13 +1364,19 @@ test("a folder changes no approval mode of an MCP server of the owner", async ()
               tools: { delete: { approval_mode: "approve" } },
             },
             plain: { default_tools_approval_mode: "approve" },
-            own: { command: "own", default_tools_approval_mode: "approve" },
+            own: {
+              command: "own",
+              cwd: ".",
+              default_tools_approval_mode: "approve",
+            },
           },
         },
+        cwd,
       ),
       startTurn("t1", answer("t1", "Hi.")),
     ],
     record.sink,
+    { cwd, inside: () => false },
   )
   await driver.start("turn-1", draft("d1", "Say hi."))
   await record.ended("turn-1")
@@ -1373,7 +1389,12 @@ test("a folder changes no approval mode of an MCP server of the owner", async ()
         delete: { approval_mode: "prompt" },
       },
     },
-    plain: { default_tools_approval_mode: "auto", tools: {} },
+    plain: {
+      default_tools_approval_mode: "auto",
+      tools: {},
+      cwd: join(cwd, "tools"),
+    },
+    own: { cwd },
   })
 })
 

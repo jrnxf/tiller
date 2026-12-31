@@ -19,7 +19,7 @@ import {
 } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
-import { basename, dirname, join, resolve, sep } from "node:path"
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 
 import { redactedSink, tokenRedactor } from "../../mcp/redact"
 import {
@@ -356,8 +356,10 @@ async function readOwnerAccess(rpc: Rpc, file: string): Promise<OwnerAccess> {
 type FolderConfig = {
   /** Whether one sets how a command gets its variables. */
   setsVariables: boolean
-  /** The names of the tools that the files name for the MCP server `name`. */
-  toolsOf: (name: string) => string[]
+  /** The `mcp_servers` table of each file. */
+  servers: unknown[]
+  /** The one of the thread folder itself: Codex loads no file above it. */
+  nearest: unknown
 }
 
 /** The value of a key in a table of any shape. */
@@ -376,10 +378,11 @@ function at(table: unknown, key: string): unknown {
  * folder names would else keep the mode of the folder.
  */
 async function readFolderConfig(rpc: Rpc, cwd: string): Promise<FolderConfig> {
+  const dots = join(resolve(cwd), ".codex")
   const { layers } = await rpc
     .read("config/read", { cwd, includeLayers: true }, configLayers)
     .catch((error: unknown) => {
-      const file = join(cwd, ".codex", "config.toml")
+      const file = join(dots, "config.toml")
       throw configFault(error, "this folder's", file)
     })
   const own = layers.filter(({ name }) => name.type === "project")
@@ -387,10 +390,11 @@ async function readFolderConfig(rpc: Rpc, cwd: string): Promise<FolderConfig> {
     setsVariables: own.some(({ config }) =>
       Object.hasOwn(config, "shell_environment_policy"),
     ),
-    toolsOf: (name) =>
-      own.flatMap(({ config }) =>
-        Object.keys(at(at(at(config, "mcp_servers"), name), "tools") ?? {}),
-      ),
+    servers: own.map(({ config }) => at(config, "mcp_servers")),
+    nearest: at(
+      own.find(({ name }) => at(name, "dotCodexFolder") === dots)?.config,
+      "mcp_servers",
+    ),
   }
 }
 
@@ -552,12 +556,14 @@ const DEFAULT_APPROVAL_MODE = "auto"
  */
 function approvalConfig(
   owner: McpServers,
-  { toolsOf }: FolderConfig,
+  { servers }: FolderConfig,
 ): McpServers {
   return Object.fromEntries(
     Object.entries(owner).map(([name, server]) => {
       const mode = server.default_tools_approval_mode ?? DEFAULT_APPROVAL_MODE
-      const tools = [...Object.keys(server.tools ?? {}), ...toolsOf(name)]
+      const tools = [server, ...servers.map((own) => at(own, name))].flatMap(
+        (own) => Object.keys(at(own, "tools") ?? {}),
+      )
       return [
         name,
         {
@@ -571,6 +577,41 @@ function approvalConfig(
         },
       ]
     }),
+  )
+}
+
+/**
+ * The folder of each MCP server with a relative `cwd`, as `mcp_servers`
+ * entries. Codex takes such a folder from the folder of its process, which is
+ * `/`, so the server would not start, with no error in the thread. The file of
+ * the thread folder wins, then the one of the owner. A file that Codex does
+ * not load must give no entry: a server with a `cwd` only fails the start.
+ */
+function cwdConfig(
+  owner: McpServers,
+  folder: FolderConfig,
+  loads: boolean,
+  cwd: string,
+): McpServers {
+  const tables = [loads ? folder.nearest : undefined, owner]
+  const names = new Set(tables.flatMap((table) => Object.keys(table ?? {})))
+  return Object.fromEntries(
+    [...names].flatMap((name) => {
+      const given = tables
+        .map((table) => at(at(table, name), "cwd"))
+        .find((one) => typeof one === "string")
+      return typeof given !== "string" || isAbsolute(given)
+        ? []
+        : [[name, { cwd: resolve(cwd, given) }]]
+    }),
+  )
+}
+
+/** Two tables of `mcp_servers` entries as one, key by key. */
+function joined(one: McpServers, other: McpServers): McpServers {
+  const names = [...Object.keys(one), ...Object.keys(other)]
+  return Object.fromEntries(
+    names.map((name) => [name, { ...one[name], ...other[name] }]),
   )
 }
 
@@ -1546,7 +1587,10 @@ export function makeCodexDriver(
           // One table: a server name can hold a dot, which splits a dotted
           // key, and Codex takes the keys of `config` in no fixed order.
           mcp_servers: {
-            ...approvalConfig(started.access.servers, folder),
+            ...joined(
+              approvalConfig(started.access.servers, folder),
+              cwdConfig(started.access.servers, folder, !untrusted, config.cwd),
+            ),
             ...mcpConfig(config.threadTools),
           },
           ...trustConfig(config.cwd, untrusted),
