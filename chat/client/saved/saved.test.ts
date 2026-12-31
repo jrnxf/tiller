@@ -215,6 +215,24 @@ describe.each(Object.entries(testDevices))("on a %s", (_kind, disk) => {
     }
   })
 
+  test("a machine that I paired again had no copy after a clear of another one", async () => {
+    const [mac, other] = [machineOf("again"), machineOf("other")]
+    const phone = disk()
+    const device = phone.start()
+    await openSavedThreads({ ...mac, device }).clear()
+    const page = openSavedThreads({ ...mac, device })
+    await page.saveList(mac.info, [mac.row], Date.now())
+    expect((await page.readList())?.rows).toHaveLength(1)
+    {
+      // The third try deletes the whole file, with the count of each clear.
+      using _ = phone.fail("write", 2)
+      expect(await openSavedThreads({ ...other, device }).clear()).toBe(true)
+    }
+    expect(await page.readList()).toBeNull()
+    await page.saveList(mac.info, [mac.row], Date.now())
+    expect((await page.readList())?.rows).toHaveLength(1)
+  })
+
   test("a thread that I archived or deleted stays on my phone", async () => {
     const mac = machineOf("left")
     const mine = { ...mac, device: disk().start() }
