@@ -42,4 +42,6 @@ The runner also takes `away`, `back`, `devices`, `forget` and `quit`. Use `--nam
 - `metro.config.js` copies Mermaid to `src/thread/generated/`. Git ignores that folder.
 - Judge a scroll in a Release build only. More than half of the work of a Debug build is React's own checks.
 - Two screens on one route share the header. Clear each option that the other one sets, and do not hide the header: a hidden one keeps the search field.
+- A sheet needs one box with `collapsable={false}` around a list that scrolls. Without it, iOS puts the list at the wrong place.
+- A sheet calls `useSheet` of `src/ui/sheet.ts`. A link from outside then closes the sheet first. Without it, the screen of the link has no way back.
 - Take colors, sizes and motion from `src/ui/theme.ts`. Give each command an id in `src/commands.ts`.

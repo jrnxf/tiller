@@ -1,6 +1,6 @@
 # New thread
 
-Status: open.
+Status: done on 2026-12-31, except the parts that need a later task: a new thread that waits for its machine (the saved copy), and a file or a photo in the first message.
 
 Wave 6. Spec: [the native phone app](../spec.md).
 
