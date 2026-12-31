@@ -9,7 +9,7 @@
 // send it, and the agent does not get the note.
 
 import { expect, test } from "@playwright/test"
-import { mkdir, rename, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { startDoorRunner, textStep, type DoorRunner } from "./support/door"
@@ -44,24 +44,32 @@ test.afterAll(async () => {
 const code = (sign: string) =>
   `export function total(left: number, right: number) {\n  return left ${sign} right\n}\n`
 
+async function commitAll(folder: string) {
+  for (const args of [
+    ["add", "-A"],
+    [
+      ..."-c user.name=Test -c user.email=test@example.com".split(" "),
+      ..."-c commit.gpgsign=false commit -q -m change".split(" "),
+    ],
+  ]) {
+    await git(folder, args)
+  }
+}
+
+async function git(folder: string, args: string[]) {
+  const run = Bun.spawn(["git", ...args], { cwd: folder, stderr: "pipe" })
+  if ((await run.exited) !== 0) {
+    throw new Error(`git: ${await new Response(run.stderr).text()}`)
+  }
+}
+
 /** Makes a trusted repository in `folder`, with a change that has no commit. */
 async function makeRepository(folder: string) {
   const file = join(folder, "src/total.ts")
   await mkdir(join(folder, "src"), { recursive: true })
   await writeFile(file, code("+"))
-  for (const args of [
-    ["init", "-q", "-b", "main"],
-    ["add", "."],
-    [
-      ..."-c user.name=Test -c user.email=test@example.com".split(" "),
-      ..."-c commit.gpgsign=false commit -q -m start".split(" "),
-    ],
-  ]) {
-    const git = Bun.spawn(["git", ...args], { cwd: folder, stderr: "pipe" })
-    if ((await git.exited) !== 0) {
-      throw new Error(`git: ${await new Response(git.stderr).text()}`)
-    }
-  }
+  await git(folder, ["init", "-q", "-b", "main"])
+  await commitAll(folder)
   await writeFile(file, code("-"))
   await runner.request("POST", "/v1/repositories", { folder, trust: true })
 }
@@ -107,9 +115,9 @@ test("a note on a line of the review reaches the agent", async ({
 // the two paths, and the diffs of both. The unit tests see one draw at a time,
 // so none of them sees the letters that go to the keys of the review.
 //
-// The bug: the agent renames a file while I write a note on it. The field goes
-// away, and the rest of my words press keys: the review closes.
-test("a rename by the agent leaves the note that I write alone", async ({
+// The bug: the agent renames a file while I write a note on it, or commits it.
+// The field goes away, and the rest of my words press keys: the review closes.
+test("a rename, a commit and an edit by the agent leave the note that I write alone", async ({
   page,
 }, testInfo) => {
   const folder = testInfo.outputPath("shop")
@@ -137,7 +145,24 @@ test("a rename by the agent leaves the note that I write alone", async ({
   const answer = page.waitForResponse(/\/diff\?.*path=src%2Fsum\.ts/)
   diff.resolve()
   await (await answer).finished()
-  await page.keyboard.type("subtract.")
+  await page.keyboard.type("subtract")
   await expect(comment).toBeFocused()
+
+  // The file has no change now, so it leaves the list.
+  await commitAll(folder)
+  await expect(page.getByText("This file has no change now.")).toBeVisible()
+  await page.keyboard.type(".")
   await expect(comment).toHaveValue("Add, do not subtract.")
+
+  // The file comes back under its new path, with no rename: once, and with
+  // the one field.
+  await appendFile(join(folder, "src/sum.ts"), "export const zero = 0\n")
+  await expect(page.getByText("This file has no change now.")).toBeHidden()
+  await expect(review.getByRole("region", { name: "src/sum.ts" })).toHaveCount(
+    1,
+  )
+  await page.keyboard.type(" Ok")
+  await expect(comment).toHaveValue("Add, do not subtract. Ok")
+  await page.keyboard.press("Enter")
+  await expect(review.getByText("1 note", { exact: true })).toBeVisible()
 })

@@ -29,28 +29,51 @@ function ActButton(props: React.ComponentProps<typeof Button>) {
 
 const LINE = "flex flex-wrap items-center gap-x-3 gap-y-2 px-4 text-xs"
 
+/** A state with one sentence and no rows. */
+type Plain = Exclude<FileContent, { kind: "waiting" | "failed" | "text" }>
+
+const wordOf = (content: Plain) =>
+  content.kind === "unreadable" ? UNREADABLE[content.why] : WORDS[content.kind]
+
 /** The sentence for a file with no rows. */
 export function FileNote({
   content,
   onOpen,
 }: {
-  content: Exclude<FileContent, { kind: "waiting" | "failed" | "text" }>
+  content: Plain
   /** Opens the file in the editor, where the shell can. */
   onOpen: (() => void) | null
 }) {
-  const word =
-    content.kind === "unreadable"
-      ? UNREADABLE[content.why]
-      : WORDS[content.kind]
   const opens =
     onOpen !== null &&
     (content.kind === "binary" || content.kind === "too_large")
   return (
     <div className={`${LINE} min-h-12 py-2.5 text-muted-foreground`}>
-      <span>{word}</span>
+      <span>{wordOf(content)}</span>
       {opens && <ActButton onClick={onOpen}>Open in editor</ActButton>}
     </div>
   )
+}
+
+/**
+ * Says in the box of a note that the rows under it are not those of the file
+ * now. Null for the rows of now.
+ */
+export function overWord(
+  content: FileContent | null,
+  /** The file can be past the end of the list. */
+  unlisted: boolean,
+): string | null {
+  if (
+    content === null ||
+    content.kind === "waiting" ||
+    content.kind === "failed" ||
+    content.kind === "text"
+  )
+    return null
+  const why = unlisted ? "This file is not in the list now." : wordOf(content)
+  // Short, so the most stay on one line, as the copy of the code does.
+  return `${why} You can add the note.`
 }
 
 /** The reason of a failed read, above the last good rows when it has some. */
