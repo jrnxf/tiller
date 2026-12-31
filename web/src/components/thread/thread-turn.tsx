@@ -56,7 +56,7 @@ import { ChildChatCard } from "./child-chat"
 import { ChildMark, childStateOf } from "./child-mark"
 import { holdLive, type LiveHold } from "./live-hold"
 import { LiveStepRow, useOpenOutput } from "./live-output"
-import { LiveSubagents, useSubagentRows } from "./live-subagents"
+import { EndRoom, LiveSubagents, useSubagentRows } from "./live-subagents"
 import {
   drawnRow,
   liveDraw,
@@ -1521,6 +1521,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
         over={!turn.running}
         steps={turn.steps}
       />
+      <EndRoom subagents={subagents} />
       {!holding &&
         (turn.cut !== null ||
           turn.lines.length > 0 ||

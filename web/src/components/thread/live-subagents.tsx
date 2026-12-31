@@ -152,6 +152,13 @@ export function LiveSubagents({
   React.useLayoutEffect(() => {
     if (over && count === 0 && drew.current && closedRef !== null) {
       closedRef.current = true
+      // With `EndRoom` the height can stay the same. The view then sees no
+      // change that unsets it, so it goes after the paint of this frame.
+      requestAnimationFrame(() =>
+        setTimeout(() => {
+          closedRef.current = false
+        }),
+      )
     }
     drew.current = count > 0
   }, [over, count, closedRef])
@@ -183,5 +190,43 @@ export function LiveSubagents({
         </div>
       ))}
     </div>
+  )
+}
+
+// Heights in px, with the gap over each: the rows are 44px with 6px between
+// them, and the line under the answer and each end line take 30px.
+const ROW = 50
+const LINE = 30
+
+/**
+ * Room under the live rows for what takes the place of the rows as the turn
+ * ends: the line under the answer, and an end line for each subagent of the
+ * background. One subagent needs 8px more than its two rows, and one that
+ * got a new message has two end lines. With no room, the text above jumped
+ * up by that much in the last frame. It opens with the rows, so it adds no
+ * move of its own. Most turns with two or more need none.
+ */
+export function EndRoom({
+  subagents,
+}: {
+  subagents: readonly ThreadSubagent[]
+}) {
+  const lines = subagents.reduce((sum, { endLines }) => sum + endLines, 0)
+  const rows = subagents.length * ROW + 2
+  const room = subagents.length === 0 ? 0 : LINE * (lines + 1) - rows
+  // As the rows: a room in the first draw of the turn shows at once.
+  const [first] = React.useState(room > 0)
+  if (room <= 0) return null
+  return (
+    <div
+      aria-hidden
+      data-slot="thread-end-room"
+      style={{ "--room": `${room}px` } as React.CSSProperties}
+      className={cn(
+        // oxlint-disable-next-line shadcn/no-arbitrary-values -- the room is a sum of rows, and only its height moves
+        "-mt-2 h-(--room) transition-[height] duration-220 ease-out-strong motion-reduce:transition-none",
+        !first && "starting:h-0",
+      )}
+    />
   )
 }

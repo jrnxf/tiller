@@ -2406,6 +2406,7 @@ describe("the subagents of a turn", () => {
     expect(at(lines, 21 * s)?.subagents).toMatchObject([
       {
         ms: 5 * s,
+        endLines: 2,
         line: { kind: "thinking" },
         still: { line: { argument: "· Also test a late split" } },
       },

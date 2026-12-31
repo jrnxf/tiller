@@ -46,6 +46,11 @@ export type ThreadSubagent = {
    * that just ended, or of a new message. Null when none do.
    */
   still: { line: SubagentLine; forMs: number } | null
+  /**
+   * How many end lines, as "Finished: …", its work gives the turn: one each
+   * time it works in the background.
+   */
+  endLines: number
 }
 
 export type SubagentsInput = {
@@ -76,6 +81,8 @@ type Found = {
   called: boolean
   /** It is in the last list of the background. */
   listed: boolean
+  /** How many times it came into that list. */
+  listings: number
   end: "done" | "failed" | "ended"
   reason: string
 }
@@ -173,6 +180,7 @@ function workOf(
     spans: [],
     called: false,
     listed: false,
+    listings: 0,
     end: "done",
     reason: "",
   }))
@@ -259,6 +267,7 @@ function workOf(
           one.reason = one.end === "failed" ? reason : ""
           reason = ""
         }
+        if (listed && !one.listed) one.listings += 1
         one.listed = listed
         note(one, time)
       }
@@ -430,6 +439,7 @@ export function threadSubagents(input: SubagentsInput): {
           0,
         ),
         ...lineOf(one, own, input),
+        endLines: one.listings,
       },
     ]
   })
