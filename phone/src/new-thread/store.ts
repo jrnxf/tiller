@@ -1,12 +1,13 @@
 // The thread that the owner is about to start: the choices, the words, and the
 // one command that a Send makes.
 //
-// An answer can be lost on the way back, and iOS can end the app in the middle.
-// So the command is in the storage before it goes, and it leaves only with an
-// answer. The next Send of the same thread sends it again with its ids, and a
-// runner takes each id once.
+// The command goes through the outbox of its machine. That keeps it with its
+// ids until an answer comes, also over a restart, and a runner takes each id
+// once. So this file keeps no copy of it, and the draft lets the words go when
+// the outbox has them.
 import {
   branchPickSchema,
+  CannotWait,
   createOrRetry,
   itemOf,
   NO_FOLDER,
@@ -17,18 +18,17 @@ import {
   type StoragePort,
   type ThreadCreate,
 } from "@jrnxf/tiller/chat/client"
-import { threadCreateSchema } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
-import { NO_ANSWER, sendCommandTo, type Failure } from "../thread/send"
+import { wordsAfter } from "../thread/words-after"
+
+import type { FolderBranch } from "@jrnxf/tiller/chat/protocol"
 
 import type { OpenMachine } from "../machines/store"
 
 const KEY = "tiller.new-thread.v1"
 /** The words are a draft, as the ones of a thread. No thread has this key. */
 export const WORDS = "new-thread"
-/** The machine fetches the branch before it answers, for at most 30s. */
-const LIMIT_MS = 45_000
 
 const byProvider = z.record(z.string(), z.string()).catch({})
 
@@ -54,16 +54,6 @@ const stateSchema = z.object({
     .object({ pick: branchPickSchema, isPicked: z.boolean() })
     .nullable()
     .catch(null),
-  /** A command that got no answer. */
-  kept: z
-    .object({
-      machine: z.string(),
-      command: threadCreateSchema,
-      /** The machine may have it. False: it never left the phone. */
-      isUnsure: z.boolean().catch(true),
-    })
-    .nullable()
-    .catch(null),
 })
 type Stored = z.infer<typeof stateSchema>
 
@@ -79,7 +69,7 @@ function parse(text: string | null): Stored {
   try {
     return stateSchema.parse(JSON.parse(text ?? "{}"))
   } catch {
-    return { machine: null, machines: {}, branch: null, kept: null }
+    return { machine: null, machines: {}, branch: null }
   }
 }
 
@@ -94,18 +84,19 @@ export function pickedItem({
 
 export type SendAnswer =
   | { is: "started"; command: ThreadCreate }
-  | { is: "failed"; failure: NonNullable<Failure> }
+  /** This phone sends it when the machine answers. */
+  | { is: "waiting"; command: ThreadCreate }
+  /** `branch`: the one of the folder now, when it is the reason. */
+  | { is: "failed"; branch?: FolderBranch | null }
 
 export type NewThread = ReturnType<typeof createNewThread>
 
 export function createNewThread({
   storage,
   drafts,
-  limitMs = LIMIT_MS,
 }: {
   storage: StoragePort
   drafts: Pick<DraftStore, "read" | "write">
-  limitMs?: number
 }) {
   let state: NewThreadState = {
     ...parse(storage.get(KEY)),
@@ -116,21 +107,27 @@ export function createNewThread({
 
   function change(next: Partial<NewThreadState>) {
     state = { ...state, ...next }
-    const { machine, machines, branch, kept } = state
-    storage.set(KEY, JSON.stringify({ machine, machines, branch, kept }))
+    const { machine, machines, branch } = state
+    try {
+      storage.set(KEY, JSON.stringify({ machine, machines, branch }))
+    } catch {
+      // A full storage costs the choices after a restart, and no Send.
+    }
     for (const listener of listeners) listener()
   }
 
   const picksOf = (machine: string) => state.machines[machine] ?? NO_PICKS
 
-  const isDraft = (command: ThreadCreate) =>
-    drafts.read(WORDS).text.trim() === command.message.text
-
-  /** A thread that started: its words are not a draft now. */
-  function done(command: ThreadCreate, more: Partial<NewThreadState> = {}) {
-    if (isDraft(command)) drafts.write(WORDS, { text: "" })
-    change({ kept: null, branch: null, error: null, ...more })
-    return command
+  /** The words are in the outbox now, so they are not a draft. */
+  function letGo(words: string) {
+    if (drafts.read(WORDS).text.trim() !== words) return
+    drafts.write(WORDS, { text: "" })
+  }
+  /** The words of a thread that did not start stand before newer ones. */
+  function giveBack(words: string) {
+    const { text } = drafts.read(WORDS)
+    if (text.trim() !== words)
+      drafts.write(WORDS, { text: wordsAfter(words, text) })
   }
 
   return {
@@ -161,23 +158,8 @@ export function createNewThread({
     },
 
     /**
-     * The machine has the thread of a Send whose answer did not come. Gives
-     * its command, or null when the owner writes another message by now: that
-     * draft stays, with the branch that the owner picked.
-     */
-    landed(machine: string, has: (thread: string) => boolean) {
-      const { kept, isSending } = state
-      if (kept === null || isSending || kept.machine !== machine) return null
-      if (!has(kept.command.thread)) return null
-      if (isDraft(kept.command)) return done(kept.command)
-      const { branch } = state
-      change({ kept: null, branch: branch?.isPicked === true ? branch : null })
-      return null
-    },
-
-    /**
-     * Starts the thread. Null when nothing went: the last Send still waits for
-     * its answer, or the agent is not ready.
+     * Starts the thread. Null when nothing went: the last Send still runs, or
+     * the agent is not ready.
      */
     async send(
       machine: OpenMachine,
@@ -185,10 +167,8 @@ export function createNewThread({
       draft: NewThreadDraft,
     ): Promise<SendAnswer | null> {
       if (state.isSending) return null
-      const kept = state.kept?.machine === machine.key ? state.kept : null
-      const command = createOrRetry(kept?.command ?? null, draft)
+      const command = createOrRetry(null, draft)
       if (command === null) return null
-      const wasUnsure = kept?.isUnsure === true && kept.command === command
       const { branch } = state
       const isPicked = branch?.isPicked === true
       const old = picksOf(machine.key)
@@ -196,11 +176,7 @@ export function createNewThread({
       change({
         isSending: true,
         error: null,
-        kept: { machine: machine.key, command, isUnsure: true },
         machine: machine.key,
-        // The next try starts from the same place, also when the default
-        // changes because this one runs already.
-        branch: { pick: draft.pick, isPicked },
         machines: {
           ...state.machines,
           [machine.key]: {
@@ -217,33 +193,59 @@ export function createNewThread({
           },
         },
       })
-      const failure = await sendCommandTo(machine, name, command, limitMs)
-      if (failure === null) {
-        done(command, { isSending: false })
-        return { is: "started", command }
+      const { outbox, runner } = machine
+      const words = command.message.text
+      let hasLeft = false
+      const look = () => {
+        const row = outbox.snapshot().rows.find((one) => one.id === command.id)
+        if (row === undefined) return
+        if (row.starts > 0) hasLeft = true
+        if (row.unsaved !== true) letGo(words)
       }
-      // The machine may have it from an earlier try. Then only its own refusal,
-      // with a code, says that it does not: no connection and a lost pairing
-      // say nothing of that try.
-      const isUnsure =
-        failure.code === NO_ANSWER || (wasUnsure && failure.code === null)
-      // A refusal is an answer: this thread does not start, and the runner
-      // keeps the refusal for this id.
-      const isAnswer = !isUnsure && !failure.isUnsent
-      const why =
-        failure.code === NO_ANSWER
-          ? `No answer from ${name}.`
-          : sentence(failure.reason)
-      change({
-        isSending: false,
-        error: isUnsure
-          ? `${why} It may have started. Send again: that makes no second thread.`
-          : notStarted(failure.reason),
-        ...(isAnswer
-          ? { kept: null, branch }
-          : { kept: { machine: machine.key, command, isUnsure } }),
-      })
-      return { is: "failed", failure }
+      const stop = outbox.subscribe(look)
+      const failed = (error: string): SendAnswer => {
+        giveBack(words)
+        change({ error })
+        return { is: "failed" }
+      }
+      // This phone lost its pairing in the middle, and the outbox with it.
+      const lost = () =>
+        failed(
+          hasLeft
+            ? `No answer from ${name}. The thread may have started. Look on ${name} before you send it again.`
+            : notStarted(`This phone is not connected to ${name} any more.`),
+        )
+      try {
+        const answer = await outbox.send({ kind: "command", command }, runner)
+        if (answer.state === "refused") {
+          const { message, branch: now } = answer.reason
+          return {
+            ...failed(notStarted(message)),
+            ...(now === undefined ? {} : { branch: now }),
+          }
+        }
+        const { rows, ended } = outbox.snapshot()
+        const isKept =
+          ended.has(command.id) ||
+          rows.some(({ id: row }) => row === command.id)
+        if (answer.state === "waiting" && !isKept) return lost()
+        letGo(words)
+        change({ branch: null })
+        return {
+          is: answer.state === "accepted" ? "started" : "waiting",
+          command,
+        }
+      } catch (error) {
+        if (error instanceof CannotWait) return lost()
+        return failed(
+          notStarted(
+            error instanceof Error ? error.message : "It did not work.",
+          ),
+        )
+      } finally {
+        stop()
+        change({ isSending: false })
+      }
     },
   }
 }
