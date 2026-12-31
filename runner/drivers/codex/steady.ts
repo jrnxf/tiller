@@ -2,10 +2,10 @@
 // Codex keeps the grant for the text of the command and of the folder, and
 // looks at neither again. So the folder must be one in which the agent, in
 // its sandbox, cannot change where a push goes or what git runs with it.
-import { realpathSync } from "node:fs"
+import { lstatSync } from "node:fs"
 import { lstat, readdir, realpath } from "node:fs/promises"
 import { homedir } from "node:os"
-import { isAbsolute, join, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 
 import { git, HOOK_LIST, hooksPath } from "../../github/git"
 import {
@@ -13,7 +13,7 @@ import {
   localPath,
   submodulePaths,
 } from "../../repositories/git-config"
-import { covers } from "../../repositories/path"
+import { covers, follow } from "../../repositories/path"
 import { grantName } from "../grant"
 
 /** A fetch with no option, of `origin` and of plain branches. */
@@ -53,19 +53,24 @@ function holdsCommand(command: string): boolean {
  *
  * A push to a local repository runs the hooks of that repository, so no
  * remote may be a path that the agent can write.
+ *
+ * `env` holds the variables of the command (`holdsEnvironment`).
  */
 export async function holdsGrant(
   folder: string,
   command: string,
+  env: NodeJS.ProcessEnv,
 ): Promise<boolean> {
   try {
     if (!holdsCommand(command)) return false
+    if (!holdsEnvironment(folder, env)) return false
     if ((await realpath(folder)) !== folder) return false
     const found = findRepository(folder)
     if (found === null || found === "none" || found.top !== folder) return false
     const modules = submodulePaths(folder, found.gitDir)
     if (modules === null || modules.length > 0) return false
     if (!(await holdsNoKey(folder, SUBMODULE_KEYS))) return false
+    if (!(await holdsConfig(folder, env))) return false
     if (!(await holdsNoInnerRemote(folder, GIT.test(command)))) return false
     // Git 2.54 runs a hook of the config beside those of the hooks folder.
     if (!(await holdsNoKey(folder, HOOK_LIST))) return false
@@ -147,11 +152,75 @@ async function holdsNoInnerRemote(
   })
 }
 
+/** Every entry of the git config that a command sees, after its file. */
+const WHOLE_CONFIG = [
+  "config",
+  "--includes",
+  "--show-origin",
+  "--null",
+  "--list",
+]
+
+/**
+ * The config keys that say nothing about a program or a file for a push.
+ * `holdsNoInnerRemote` reads the addresses. The first two name the checkout.
+ */
+const QUIET_KEYS =
+  /^(?:safe\.directory$|maintenance\.repo$|(?:alias|branch|url)\.|remote\..*\.(?:url|pushurl|fetch|push)$)/
+
+/** The config keys that name a program that a fetch or a push can run. */
+const PROGRAM_KEYS =
+  /(?:command|helper|askpass|gitproxy|program|pack|fsmonitor)$/
+
+/**
+ * True when no file of the git config is in the work tree, and no value names
+ * a path there. The config of the owner can come from the thread folder, as in
+ * a repository of dotfiles, and the agent then picks the program of a push.
+ */
+async function holdsConfig(
+  folder: string,
+  env: NodeJS.ProcessEnv,
+): Promise<boolean> {
+  const home = env["HOME"] || homedir()
+  const list = await textOf(folder, WHOLE_CONFIG, env)
+  if (list.code !== 0) return false
+  const parts = list.text.split("\0")
+  for (let index = 0; index + 1 < parts.length; index += 2) {
+    const origin = parts[index] ?? ""
+    const entry = parts[index + 1] ?? ""
+    const file = origin.startsWith("file:") ? origin.slice(5) : null
+    if (file !== null && inWorkTree(folder, file)) return false
+    const end = entry.indexOf("\n")
+    if (end === -1) continue
+    const key = entry.slice(0, end)
+    const value = entry.slice(end + 1)
+    if (QUIET_KEYS.test(key)) continue
+    if (PROGRAM_KEYS.test(key) && runsInside(folder, home, value)) return false
+    if (value.includes(folder + sep)) return false
+    // A plain word is no path here: `main` can be a branch and a folder.
+    const paths = [value, ...value.split(WORDS)].filter((w) => w.includes("/"))
+    if (paths.some((w) => /^[/~]/.test(w) && leadsInside(folder, home, w))) {
+      return false
+    }
+    // Git skips a file that is not there yet, so the list does not show it.
+    const included = /^include(?:if\..*)?\.path$/.test(key)
+    if (included && file !== null && !/^[/~]/.test(value)) {
+      if (inWorkTree(folder, `${dirname(file)}/${value}`)) return false
+    }
+  }
+  return true
+}
+
 /** The whole output of one git call: a checkout can have many branches. */
-async function textOf(folder: string, args: readonly string[]) {
+async function textOf(
+  folder: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv = {},
+) {
   const decoder = new TextDecoder("utf-8", { fatal: true })
   let text = ""
   const { code } = await git(folder, args, {
+    env,
     onStdout: (chunk) => {
       text += decoder.decode(chunk, { stream: true })
     },
@@ -159,22 +228,143 @@ async function textOf(folder: string, args: readonly string[]) {
   return { code, text: text + decoder.decode() }
 }
 
-/** True when the agent can write the path: in the folder, not in its `.git`. */
-function inWorkTree(folder: string, path: string): boolean {
-  const own = join(folder, ".git")
-  const text = resolve(folder, path)
-  return [text, realPath(text)].some(
-    (one) => covers(folder, one) && !covers(own, one),
+/**
+ * The variables that name a folder that the agent can write by design, or
+ * that say where the runner started. No program loads code by them.
+ */
+const PLAIN = new Set(["TMPDIR", "PWD", "OLDPWD"])
+
+/**
+ * The variables that hold a list of folders or files, such as `PATH`,
+ * `LD_LIBRARY_PATH` and `PERL5LIB`. An empty or a relative entry counts from
+ * the folder of the command, and the agent can make a file that is not there
+ * yet. No program loads code by the three after them, and Homebrew and Nix
+ * put such an entry in them.
+ */
+const PATH_LIST = /(?:PATH|LIB)$|^(?:LD|DYLD)_|^BASH_ENV$/
+const HARMLESS_LIST = new Set(["MANPATH", "INFOPATH", "NIX_PATH"])
+
+/** The variables that name a program for git, ssh or the shell. */
+const PROGRAM = /^(?:GIT|SSH)_|(?:EDITOR|PAGER|VISUAL|SHELL|ASKPASS)$|^ENV$/
+
+/** A value that a shell turns into another text, such as `$PWD/ssh`. */
+const EXPANDS = /\$\{?(?:OLD)?PWD|\$\(|`/
+
+/** The files in the home folder that a login shell, `git` or `ssh` reads. */
+const HOME_FILES = [
+  ".gitconfig",
+  ".profile",
+  ".bash_profile",
+  ".bash_login",
+  ".bashrc",
+  ".zshenv",
+  ".zprofile",
+  ".zlogin",
+  ".zshrc",
+  join(".ssh", "config"),
+]
+
+/** The programs of `PATH` that a push starts by their plain name. */
+const PUSH_PROGRAMS = ["git", "ssh", "sh", "bash", "zsh"]
+
+/**
+ * True when no variable of a command, no start file of its shell, of `git` or
+ * of `ssh`, and none of these programs on `PATH`, leads to a path that the
+ * agent can write. Else the agent could write the program that the variable
+ * names (`GIT_SSH_COMMAND`, `PATH`, `BASH_ENV`), and a granted command would
+ * run it outside the sandbox. Each variable counts, so a new one needs no line
+ * here. Known limits: the text of a start file is not read, so it can load
+ * another file or change `PATH`, and no other program on `PATH` is followed.
+ */
+function holdsEnvironment(folder: string, env: NodeJS.ProcessEnv): boolean {
+  const home = env["HOME"] || homedir()
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined || PLAIN.has(name)) continue
+    if (EXPANDS.test(value) || value.includes(folder + sep)) return false
+    const listed = value.split(":")
+    // An empty value is no list, but an empty `PATH` is the folder itself.
+    const list = PATH_LIST.test(name) && !HARMLESS_LIST.has(name)
+    const none = value === "" && name !== "PATH"
+    if (list && !none && !listed.every((one) => isAbsolute(one))) return false
+    if (PROGRAM.test(name) && runsInside(folder, home, value)) return false
+    const words = value.split(WORDS)
+    for (const word of new Set([...listed, ...words])) {
+      if (word !== "" && leadsInside(folder, home, word)) return false
+    }
+  }
+  const folders = (env["PATH"] ?? "").split(":").filter((one) => one !== "")
+  const programs = [...PUSH_PROGRAMS, basename(env["SHELL"] || "sh")]
+  for (const from of folders) {
+    for (const name of programs) {
+      if (inWorkTree(folder, join(from, name))) return false
+    }
+  }
+  const configs = env["XDG_CONFIG_HOME"] || join(home, ".config")
+  if (inWorkTree(folder, join(configs, "git", "config"))) return false
+  return [home, env["ZDOTDIR"] || home].every((from) =>
+    HOME_FILES.every((name) => !inWorkTree(folder, join(from, name))),
   )
 }
 
-/** The path with each link followed, or as it is when nothing is there. */
-function realPath(path: string): string {
-  try {
-    return realpathSync.native(path)
-  } catch {
-    return path
+/** What ends a word in a value: an address or a shell can hold each of them. */
+const WORDS = /[\s:;,="'|&()<>!]+/
+
+/**
+ * True when the text that names a program leads to a path that the agent can
+ * write: in the work tree, a relative path, since the agent can make a file
+ * there, or a path with a variable that can lead there. `$HOME` is known. A
+ * variable alone, such as `$1`, gets its value from another word or from the
+ * environment, and each of them has its own check.
+ */
+function runsInside(folder: string, home: string, value: string): boolean {
+  const text = value.replace(/\$HOME\b|\$\{HOME\}/g, () => home)
+  if (text.includes("`") || text.includes(folder + sep)) return true
+  // Each command or expression in the text becomes a plain `$`.
+  const flat = text
+    .replace(/\$\([^()]*\)/g, () => "$")
+    .replace(/\$\{[^{}]*\}/g, () => "$")
+  if (/\$[({]/.test(flat)) return true
+  const pathsOf = (from: string) =>
+    from
+      .split(WORDS)
+      .filter((word) => word.includes("/"))
+      .map((word) => (word.startsWith("~/") ? home + word.slice(1) : word))
+  const inside = (path: string) => isAbsolute(path) && inWorkTree(folder, path)
+  if (pathsOf(text).some(inside)) return true
+  return pathsOf(flat).some((path) => {
+    if (!isAbsolute(path) || inside(path)) return true
+    const [known = "", ...open] = path.split("$")
+    const from = known.slice(0, known.lastIndexOf(sep) + 1)
+    return (
+      open.length > 0 && follow(from).ways.some((one) => covers(one, folder))
+    )
+  })
+}
+
+/**
+ * True when the word of a variable is a path that the agent can write. A
+ * relative one is a path only when it starts with `./` or `../` or when the
+ * folder holds it: most words name no file.
+ */
+function leadsInside(folder: string, home: string, word: string): boolean {
+  if (word === "~" || word.startsWith("~/")) {
+    return inWorkTree(folder, home + word.slice(1))
   }
+  if (isAbsolute(word)) return inWorkTree(folder, word)
+  if (/^\.\.?(?:\/|$)/.test(word)) return true
+  return lstatSync(join(folder, word), { throwIfNoEntry: false }) !== undefined
+}
+
+/**
+ * True when the agent can write the path, or a link on the way to it: in the
+ * folder, not in its `.git`.
+ */
+function inWorkTree(folder: string, path: string): boolean {
+  const own = join(folder, ".git")
+  // No `resolve`: it drops `<link>/..` as text.
+  return follow(isAbsolute(path) ? path : folder + sep + path).ways.some(
+    (one) => covers(folder, one) && !covers(own, one),
+  )
 }
 
 /**

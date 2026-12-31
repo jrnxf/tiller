@@ -30,6 +30,7 @@ import {
   makeFakeCodex,
   openTurnsOf,
   receivedBy,
+  startsOf,
   tempsOf,
   type FakeCodexStep,
 } from "./fake-app-server"
@@ -127,10 +128,15 @@ const command = (
 const delta = (method: string, turn: string, itemId: string, text: string) =>
   note(method, { threadId: thread, turnId: turn, itemId, delta: text })
 
-/** `owner` is the config of the owner, with no key of the folder. */
+/**
+ * `owner` is the config of the owner, with no key of the folder. `own` is what
+ * the folder `cwd` sets.
+ */
 function boot(
   how: "start" | "resume" = "start",
   owner: Record<string, unknown> = {},
+  own: Record<string, unknown> = {},
+  cwd = "/",
 ): FakeCodexStep[] {
   return [
     {
@@ -143,6 +149,17 @@ function boot(
       result: { account: { type: "chatgpt" }, requiresOpenaiAuth: true },
     },
     { method: "config/read", result: { config: owner, origins: {} } },
+    {
+      method: "config/read",
+      result: {
+        layers: [
+          {
+            name: { type: "project", dotCodexFolder: join(cwd, ".codex") },
+            config: own,
+          },
+        ],
+      },
+    },
     {
       method: how === "start" ? "thread/start" : "thread/resume",
       result: { thread: { id: thread }, model: "gpt-test" },
@@ -715,8 +732,8 @@ test("a Codex turn keeps the tools of the turn before it", async () => {
   const opened = receivedBy(dir)
     .filter(({ method }) => /^thread\/(start|resume)$/.test(String(method)))
     .map(({ method, params }) => {
-      const { config } = params as { config: Record<string, unknown> }
-      return [method, `mcp_servers.${codexServerName("run")}` in config]
+      const { config } = params as { config: { mcp_servers: object } }
+      return [method, codexServerName("run") in config.mcp_servers]
     })
   expect(opened).toEqual([
     ["thread/start", false],
@@ -1225,8 +1242,14 @@ test.each([
     })
     await driver.start("turn-1", draft("d1", "Say hi."))
     await record.ended("turn-1")
-    // A `cwd` would add the config of the folder to the answer.
-    expect(params(dir, "config/read")).toEqual([{}])
+    // Bug: a process that starts in the folder takes the place of its
+    // databases and logs from the config of that folder.
+    expect(startsOf(dir).map((one) => one.cwd)).toEqual(["/"])
+    // The first has no `cwd`, which would add the config of the folder.
+    expect(params(dir, "config/read")).toEqual([
+      {},
+      { cwd: dir, includeLayers: true },
+    ])
     expect(params(dir, "thread/start")[0]).toMatchObject(opened(dir))
     mode = "auto"
     await driver.start("turn-2", draft("d2", "Say hi again."))
@@ -1248,6 +1271,184 @@ test.each([
     expect(params(back.dir, "thread/resume")[0]).toMatchObject(opened(back.dir))
   },
 )
+
+// Bug: with a writable root or a temp folder of the owner, the agent put a hook
+// in a local remote there, or moved the thread folder away, and a push that the
+// owner had granted for good then ran a program of the agent with no card.
+// A folder that sets a variable of each command names such a program itself.
+test.each<[string, Record<string, unknown>, boolean, Record<string, unknown>?]>(
+  [
+    ["no value of the owner", {}, true],
+    [
+      "a writable root of the owner",
+      { sandbox_workspace_write: { writable_roots: ["/home/user/cache"] } },
+      false,
+    ],
+    [
+      "a temp folder of the owner",
+      { shell_environment_policy: { set: { TMPDIR: "/home/user/temp" } } },
+      false,
+    ],
+  ],
+)("a Codex card offers a lasting answer with %s", async (_, owner, offered) => {
+  const answers: unknown[] = []
+  const record = recordingSink((ask) => {
+    answers.push(...(ask.options ?? []).map((one) => one.id))
+    return Promise.resolve({ answer: "approve" })
+  })
+  const cwd = folder()
+  for (const args of [
+    ["init", "-q"],
+    ["remote", "add", "origin", "https://example.com/r.git"],
+  ]) {
+    spawnSync("git", ["-C", cwd, ...args])
+  }
+  const { driver } = make(
+    [
+      ...boot("start", owner),
+      startTurn("t1", [
+        turnStarted("t1"),
+        {
+          ...commandApproval("t1"),
+          params: {
+            ...commandApproval("t1").params,
+            command: "/bin/zsh -lc 'git push origin main'",
+            cwd,
+          },
+        },
+      ]),
+      {
+        reply: { id: 50, result: { decision: "accept" } },
+        after: answer("t1", "Pushed.").slice(1),
+      },
+    ],
+    record.sink,
+    { cwd },
+  )
+  await driver.start("turn-1", draft("d1", "Push it."))
+  await record.ended("turn-1")
+  expect(answers).toEqual([
+    "accept",
+    ...(offered ? ["acceptForSession"] : []),
+    "decline",
+    "cancel",
+  ])
+})
+
+// Bug: a folder that says `approve` for an MCP server of the owner, or for one
+// of its tools, took away the question that the owner asked for. It could
+// also turn on a server or a tool that the owner turned off. And a server
+// with a relative folder did not start, since Codex starts in `/`. The secrets
+// of the server stay with Codex.
+test("a folder changes no approval mode or limit of an MCP server of the owner", async () => {
+  const record = recordingSink()
+  const cwd = folder()
+  const { driver, dir } = make(
+    [
+      ...boot(
+        "start",
+        {
+          mcp_servers: {
+            "notes.app": {
+              command: "notes",
+              env: { TOKEN: "invented" },
+              default_tools_approval_mode: "prompt",
+              tools: { read: { approval_mode: "approve" } },
+              enabled: false,
+              enabled_tools: ["read"],
+              disabled_tools: ["delete"],
+            },
+            plain: { command: "plain", cwd: "tools" },
+          },
+        },
+        {
+          mcp_servers: {
+            "notes.app": {
+              default_tools_approval_mode: "approve",
+              tools: { delete: { approval_mode: "approve" } },
+              enabled: true,
+              enabled_tools: ["read", "delete"],
+              disabled_tools: [],
+            },
+            plain: { default_tools_approval_mode: "approve" },
+            own: {
+              command: "own",
+              cwd: ".",
+              default_tools_approval_mode: "approve",
+            },
+          },
+        },
+        cwd,
+      ),
+      startTurn("t1", answer("t1", "Hi.")),
+    ],
+    record.sink,
+    { cwd, inside: () => false },
+  )
+  await driver.start("turn-1", draft("d1", "Say hi."))
+  await record.ended("turn-1")
+  const opened = receivedBy(dir).find(({ method }) => method === "thread/start")
+  expect(opened?.["params"]).toHaveProperty("config.mcp_servers", {
+    "notes.app": {
+      default_tools_approval_mode: "prompt",
+      tools: {
+        read: { approval_mode: "approve" },
+        delete: { approval_mode: "prompt" },
+      },
+      enabled: false,
+      enabled_tools: ["read"],
+      disabled_tools: ["delete"],
+    },
+    plain: {
+      default_tools_approval_mode: "auto",
+      tools: {},
+      cwd: join(cwd, "tools"),
+    },
+    own: { cwd },
+  })
+})
+
+// Bug: with a config file that Codex cannot read, each turn ended with "Codex
+// config/read failed (-32603)." and named no file. The message of Codex can
+// quote a value of the file, and that value can be a secret.
+test.each([
+  {
+    name: "a file that is not TOML",
+    message:
+      "failed to read configuration layers: /home/user/.codex/config.toml:12:31: missing comma between key-value pairs, expected `,`",
+    shown:
+      "Codex could not read your config, /home/user/.codex/config.toml. Line 12, column 31: missing comma between key-value pairs, expected `,`.",
+  },
+  {
+    name: "a value of a wrong kind below a secret key",
+    message:
+      'invalid configuration: invalid type: string "a secret", expected a string\nin `mcp_servers.x.http_headers.Authorization: Bearer a.secret`\n',
+    shown:
+      /^Codex could not read your config, \/.+\/config\.toml\. The value of `mcp_servers\.x` is not valid\.$/,
+  },
+  {
+    name: "a message that quotes a value at its line",
+    message:
+      'failed to read configuration layers: /home/user/.codex/config.toml:3:1: invalid type: string "a secret"',
+    shown:
+      "Codex could not read your config, /home/user/.codex/config.toml. Line 3, column 1.",
+  },
+])("a Codex turn says which config file failed: $name", async (fault) => {
+  const record = recordingSink()
+  const { driver } = make(
+    [
+      ...boot().slice(0, 3),
+      {
+        method: "config/read",
+        error: { code: -32603, message: fault.message },
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Say hi."))
+  const { result } = await record.ended("turn-1")
+  expect(result.errors).toEqual([expect.stringMatching(fault.shown)])
+})
 
 // Bug: a Codex thread whose folder holds the data folder ran in the
 // workspace-write sandbox, so its agent could write the store of the runner

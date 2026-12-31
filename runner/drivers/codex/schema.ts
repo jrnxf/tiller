@@ -68,6 +68,21 @@ export const threadOpened = z.looseObject({
   thread: z.looseObject({ id: z.string() }),
   model: z.string().optional(),
 })
+/** The approval modes of the MCP servers in a config, by the server name. */
+type McpServer = {
+  [key: string]: unknown
+  default_tools_approval_mode?: string | null
+  enabled?: boolean | null
+  enabled_tools?: string[] | null
+  disabled_tools?: string[] | null
+  tools?: Record<string, { approval_mode?: string | null }> | null
+}
+export type McpServers = Record<string, McpServer>
+/** Codex checked the table. A `z.record` drops a server named `__proto__`. */
+const mcpServers = z
+  .custom<McpServers>((table) => typeof table === "object" && table !== null)
+  .nullish()
+
 /**
  * The answer of `config/read`. The rest of the config can hold secrets, so no
  * part of the answer goes to a log.
@@ -89,10 +104,25 @@ export const configRead = z.looseObject({
       .nullish(),
     shell_environment_policy: z
       .looseObject({
-        set: z.looseObject({ TMPDIR: z.string().nullish() }).nullish(),
+        set: z.record(z.string(), z.string()).nullish(),
       })
       .nullish(),
+    mcp_servers: mcpServers,
   }),
+})
+/**
+ * The answer of `config/read` with the layers of a folder. A layer of the
+ * type `project` holds what one `.codex/config.toml` sets, also while Codex
+ * does not trust the folder, so a value can have any shape. No part of it goes
+ * to a log either.
+ */
+export const configLayers = z.looseObject({
+  layers: z.array(
+    z.looseObject({
+      name: z.looseObject({ type: z.string() }),
+      config: z.record(z.string(), z.unknown()),
+    }),
+  ),
 })
 /** The answer of `thread/start` for a thread with no tools. */
 export const isolatedOpened = z.looseObject({

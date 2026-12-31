@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 
 import { holdsGrant } from "./steady"
 
@@ -18,6 +18,9 @@ function git(folder: string, ...args: string[]) {
   const run = Bun.spawnSync(["git", "-C", folder, ...who, ...args])
   if (!run.success) throw new Error(run.stderr.toString())
 }
+
+// No test reads the git config of the person who runs it.
+const HOME = { HOME: root }
 
 const PUSH = "git push origin main"
 
@@ -38,9 +41,9 @@ test("a lasting Codex grant holds in a folder that is a link", async () => {
   const own = repository()
   symlinkSync(own, join(root, "link"))
 
-  expect(await holdsGrant(own, PUSH)).toBe(true)
-  expect(await holdsGrant(join(root, "link"), PUSH)).toBe(false)
-  expect(await holdsGrant(`${own}/`, PUSH)).toBe(false)
+  expect(await holdsGrant(own, PUSH, HOME)).toBe(true)
+  expect(await holdsGrant(join(root, "link"), PUSH, HOME)).toBe(false)
+  expect(await holdsGrant(`${own}/`, PUSH, HOME)).toBe(false)
 })
 
 // Most threads run in a linked worktree, so it must keep the grant.
@@ -52,7 +55,7 @@ test("a lasting Codex grant holds in a linked worktree", async () => {
   git(own, "config", "branch.main.remote", "origin")
   git(own, "config", "branch.feat.remote", ".")
 
-  expect(await holdsGrant(tree, PUSH)).toBe(true)
+  expect(await holdsGrant(tree, PUSH, HOME)).toBe(true)
 })
 
 // Bug: in each of these folders the agent, in its sandbox, sent the granted
@@ -104,7 +107,7 @@ test.each<[string, (own: string) => string]>([
     },
   ],
 ])("a lasting Codex grant holds in %s", async (_, folderOf) => {
-  expect(await holdsGrant(folderOf(repository()), PUSH)).toBe(false)
+  expect(await holdsGrant(folderOf(repository()), PUSH, HOME)).toBe(false)
 })
 
 // Bug: a grant of the last three sent a push to another repository or ran a
@@ -112,13 +115,122 @@ test.each<[string, (own: string) => string]>([
 test("a lasting Codex grant holds for a git command that the agent can redirect", async () => {
   const own = repository()
 
-  expect(await holdsGrant(own, "git fetch origin")).toBe(true)
-  expect(await holdsGrant(own, "bun install")).toBe(true)
+  expect(await holdsGrant(own, "git fetch origin", HOME)).toBe(true)
+  expect(await holdsGrant(own, "bun install", HOME)).toBe(true)
   for (const command of [
     "git -C nested push origin main",
     "git push ./inner.git main",
     "git add -A",
   ]) {
-    expect(await holdsGrant(own, command)).toBe(false)
+    expect(await holdsGrant(own, command, HOME)).toBe(false)
   }
+})
+
+// Bug: with each of these the agent wrote the program that a variable or a
+// start file of the shell names, and a granted push ran it outside the
+// sandbox. A variable of the owner that names no path of the agent must keep
+// the lasting answer.
+test.each<[string, boolean, (own: string, home: string) => object]>([
+  [
+    "a harmless value of the owner",
+    true,
+    () => ({
+      GIT_SSH_COMMAND: "ssh -i ~/.ssh/key -o BatchMode=yes",
+      PATH: "/usr/bin:/bin",
+      LANG: "en_US.UTF-8",
+      // As Homebrew and Nix set them.
+      MANPATH: ":/opt/homebrew/share/man",
+      INFOPATH: "/opt/homebrew/share/info:",
+      NIX_PATH: "nixpkgs=flake:nixpkgs:/nix/channels",
+    }),
+  ],
+  [
+    "a program in the work tree",
+    false,
+    (own) => ({ GIT_SSH_COMMAND: `sh ${own}/ssh` }),
+  ],
+  [
+    "a relative program that is not there yet",
+    false,
+    () => ({ GIT_SSH_COMMAND: "tools/ssh -4" }),
+  ],
+  [
+    "a program with a variable in its path",
+    false,
+    (own) => ({ GIT_SSH_COMMAND: `$HOME/../${basename(own)}/tools/ssh` }),
+  ],
+  [
+    "a program with an unknown variable in its path",
+    false,
+    () => ({ GIT_SSH_COMMAND: "${TMPDIR:-/tmp}/ssh" }),
+  ],
+  ["a relative entry of PATH", false, () => ({ PATH: "/usr/bin:tools" })],
+  [
+    "an empty entry of a library path",
+    false,
+    () => ({ LD_LIBRARY_PATH: ":/opt/x/lib" }),
+  ],
+  [
+    "a link that leads into the work tree",
+    false,
+    (own, home) => {
+      symlinkSync(own, join(home, "bin"))
+      return { PATH: `/usr/bin:${home}/bin/tools` }
+    },
+  ],
+  [
+    "a plain git config of the owner",
+    true,
+    (own, home) => {
+      const config = [
+        "[credential]\nhelper = !gh auth git-credential",
+        // As Nix setups name `gh`.
+        `helper = "!f() { for g in \\"/etc/${"$"}{USER:-$(id -un)}/bin/gh\\" \\"$HOME/.nix-profile/bin/gh\\"; do $g auth git-credential \\"$@\\"; done; }; f"`,
+        `[safe]\ndirectory = ${own}`,
+        "[include]\npath = work.gitconfig",
+        "[core]\nexcludesFile = ~/.gitignore\npager = web",
+      ]
+      writeFileSync(join(home, ".gitconfig"), config.join("\n"))
+      return {}
+    },
+  ],
+  [
+    "a git config that names a program in the work tree",
+    false,
+    (own, home) => {
+      const config = `[core]\nsshCommand = ${own}/ssh`
+      writeFileSync(join(home, ".gitconfig"), config)
+      return {}
+    },
+  ],
+  [
+    "a git config that includes a file of the work tree",
+    false,
+    (own, home) => {
+      const config = `[include]\npath = ../${basename(own)}/later`
+      writeFileSync(join(home, ".gitconfig"), config)
+      return {}
+    },
+  ],
+  [
+    "a program on PATH that is a link into the work tree",
+    false,
+    (own, home) => {
+      symlinkSync(join(own, "ssh"), join(home, "ssh"))
+      return { PATH: `/usr/bin:${home}` }
+    },
+  ],
+  [
+    "a shell start file in the work tree",
+    false,
+    (own, home) => {
+      symlinkSync(join(own, "zshenv"), join(home, ".zshenv"))
+      return {}
+    },
+  ],
+])("a lasting Codex grant holds with %s", async (_, holds, envOf) => {
+  const own = repository()
+  const home = mkdtempSync(join(root, "home-"))
+  const env = { HOME: home, ...envOf(own, home) }
+  expect(await holdsGrant(own, PUSH, env)).toBe(holds)
 })

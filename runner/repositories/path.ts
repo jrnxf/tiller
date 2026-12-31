@@ -931,7 +931,7 @@ function repositoryWays(path: string): string[] | null {
  * link that a link leads to, and the path past a missing name. `dangling`
  * holds each link whose target is not all there, or each link of a loop.
  */
-function follow(path: string): { ways: string[]; dangling: string[] } {
+export function follow(path: string): { ways: string[]; dangling: string[] } {
   const ways = [spelled(path)]
   const left = path.split(sep).filter((part) => part !== "")
   // Each link whose target the walk is still in, with the count of the

@@ -8,7 +8,7 @@
 // an earlier one left. Each message that came is a line of `received.jsonl`.
 // The Codex turns that it reported open and not yet completed are in
 // `open-turns.json`, written before the line that changes them goes out.
-// The `TMPDIR` of each process is a line of `env.jsonl`.
+// The `TMPDIR` and the folder of each process are a line of `env.jsonl`.
 import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
@@ -95,16 +95,23 @@ console.log("runs")
 await Bun.sleep(60_000)
 `
 
-/** The `TMPDIR` of each process that the fake Codex of the folder ran. */
-export function tempsOf(folder: string): (string | null)[] {
+type Started = { TMPDIR: string | null; cwd: string }
+
+/** How each process of the fake Codex of the folder started. */
+export function startsOf(folder: string): Started[] {
   try {
     return readFileSync(join(folder, "env.jsonl"), "utf8")
       .split("\n")
       .filter(Boolean)
-      .map((line) => (JSON.parse(line) as { TMPDIR: string | null }).TMPDIR)
+      .map((line) => JSON.parse(line) as Started)
   } catch {
     return []
   }
+}
+
+/** The `TMPDIR` of each process that the fake Codex of the folder ran. */
+export function tempsOf(folder: string): (string | null)[] {
+  return startsOf(folder).map((one) => one.TMPDIR)
 }
 
 /**
@@ -161,7 +168,10 @@ if (import.meta.main) {
   const folder = dirname(script)
   appendFileSync(
     join(folder, "env.jsonl"),
-    JSON.stringify({ TMPDIR: process.env.TMPDIR ?? null }) + "\n",
+    JSON.stringify({
+      TMPDIR: process.env.TMPDIR ?? null,
+      cwd: process.cwd(),
+    }) + "\n",
   )
   const usedPath = join(folder, "used")
   const steps = readFileSync(script, "utf8")
@@ -183,12 +193,13 @@ if (import.meta.main) {
     const step = steps[index]
     if (!step) process.exit(2)
     appendFileSync(usedPath, `${index}\n`)
-    const config = (
-      message as { params?: { config?: Record<string, unknown> } }
-    ).params?.config
-    const clash = step.ownerStdio?.find(
-      (name) => config?.[`mcp_servers.${name}`] !== undefined,
-    )
+    const servers =
+      (
+        message as {
+          params?: { config?: { mcp_servers?: Record<string, ServerConfig> } }
+        }
+      ).params?.config?.mcp_servers ?? {}
+    const clash = step.ownerStdio?.find((name) => servers[name] !== undefined)
     if (clash !== undefined) {
       const text = `failed to load configuration: url is not supported for stdio\nin \`mcp_servers.${clash}\`\n`
       print({ id, error: { code: -32600, message: text } }, folder)
@@ -196,9 +207,10 @@ if (import.meta.main) {
     }
     for (const one of step.send ?? []) print(one, folder)
     if (step.callTool !== undefined) {
-      const server = (Object.values(config ?? {}).find((entry) =>
-        String((entry as ServerConfig).url).endsWith("/thread"),
-      ) ?? {}) as ServerConfig
+      const server =
+        Object.values(servers).find((one) =>
+          String(one.url).endsWith("/thread"),
+        ) ?? {}
       await callTool(
         folder,
         {
