@@ -367,10 +367,11 @@ export function useReviewScroll({
             : nearestFile(before.order, after.order, path)
         const now = next === null ? undefined : boxes.current.get(next)
         if (now === undefined) return
+        // With no diff yet, a renamed file keeps the place of the old one.
         const far =
           line !== null
             ? line + owed
-            : next === path
+            : next === path || (follows && next === goes)
               ? now.getBoundingClientRect().top - start + owed
               : now.getBoundingClientRect().top - top
         const old = scroller.scrollTop
