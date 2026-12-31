@@ -1030,10 +1030,10 @@ test("the owner cannot allow a tool of an MCP server in Codex", async () => {
   )
   await driver.start("turn-1", draft("d1", "Send the report."))
   const { ask, answer: reply } = await record.card("wants to use")
-  expect(ask.question).toBe(
-    "Codex wants to use `send` of the MCP server `mail`.",
-  )
+  expect(ask.question).toBe("Codex wants to use send (mail)")
   expect(ask.fields).toEqual([
+    { label: "Server", value: "mail" },
+    { label: "Tool", value: "send" },
     { label: "to", value: "team@example.com", raw: true },
     { label: "list", value: JSON.stringify(sent.list, null, 2), raw: true },
   ])

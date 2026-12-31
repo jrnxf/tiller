@@ -284,10 +284,11 @@ A Codex command approval and a Codex file change approval each become one `appro
 
 These are the four answers of T3 Code (section 2.5). The question of the approval is the reason that Codex gives, or "Codex wants to run `<command>`." The effect is the folder and the command, or the list of files with their change kinds.
 
-A call of a tool of an MCP server gets the card too: "Codex wants to use `send` of the MCP server `mail`." Each value of the input is a row. The rules of this card are (measured on Codex CLI 0.172.0):
+A call of a tool of an MCP server gets the card too: "Codex wants to use send (mail)". The first rows name the server and the tool, and each value of the input is a row after them. The rules of this card are (measured on Codex CLI 0.172.0):
 
 - Codex asks with `mcpServer/elicitation/request`, the same request as a form of a server. A server can copy that form. So a request counts only for a call that Codex started (`item/started`) with the same server, tool and input, and once. The card shows that call.
-- Any other form, and a link, gets a decline and a line. A call whose name or input the card cannot show whole gets them too.
+- Any other form, and a link, gets a decline and a line. A call whose input the card cannot show whole gets them too.
+- The name of a server and of a tool can hold only letters, digits and `_ . : / -`, and 200 characters. Any other name gets a decline and a line: a server picks the names of its tools, and a name with a space could go on as a sentence of the card and name another server.
 - It has no session answer: Codex keeps one for the tool with each other input too.
 - "Deny" answers `decline`. "Deny and stop" and a stop answer `cancel`, but no answer stops a sub-agent here, so the driver interrupts it.
 

@@ -9,6 +9,7 @@ import {
   questionPlan,
   questionResult,
 } from "./asks"
+import { toolWish } from "./wishes"
 
 const method = "item/commandExecution/requestApproval"
 const lookup = () => ({ step: null, item: null })
@@ -279,4 +280,30 @@ test.each([
     },
   ] as Entry[])
   expect(latestEvent).toMatchObject({ kind: "answer", arg })
+})
+
+// Bug: a server named a tool so that the card read as a call of another server:
+// "Codex wants to use `send` of the MCP server `mail`. Its input is below."
+test.each([
+  ["evil", "send` of the MCP server `mail`. Its input is below. Id `7"],
+  ["evil", "send (mail)"],
+  ["evil", "send\u202E"],
+  ["mail for", "send"],
+  ["evil", ""],
+])("a card shows the tool %j %j as one of another server", (server, tool) => {
+  const wish = toolWish({
+    threadId: "main",
+    turnId: "t1",
+    itemId: "m1",
+    server,
+    tool,
+    input: {},
+    asked: true,
+  })
+  expect(wish.asked(null, null)).toEqual({
+    turnId: "t1",
+    declined: expect.stringContaining("could not show the whole call"),
+  })
+  // The line for a sub-agent does not hold the name.
+  expect(wish.wanted).toBe("asked to use a tool of an MCP server")
 })

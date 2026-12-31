@@ -6,15 +6,7 @@
 import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 
-import {
-  join,
-  partsOf,
-  rawField,
-  short,
-  shown,
-  shownCall,
-  textOf,
-} from "../shown"
+import { join, rawField, shown, shownCall } from "../shown"
 import {
   approvalOptions,
   type Asked,
@@ -59,6 +51,13 @@ const toolRequest = z.looseObject({
   }),
   requestedSchema: z.looseObject({ properties: z.strictObject({}) }),
 })
+
+/**
+ * The names of a server and a tool that a card can show. A server picks the
+ * names of its tools: with a space or a mark, one could go on as a sentence of
+ * the card and name another server.
+ */
+const PLAIN_NAME = /^[A-Za-z0-9_.:/-]{1,200}$/
 
 const TOOL_LINE =
   "A request came through Codex to use a tool of an MCP server. The runner declined: it could not show the whole call."
@@ -150,16 +149,15 @@ const TOOL_ANSWERS: Record<Decision, string> = {
 /** The card for one call of a tool of an MCP server. */
 export function toolWish(call: ToolCall): Wish {
   const { turnId, itemId, server, tool, input } = call
-  const named = join("`", short(tool), "` of the MCP server `", short(server))
-  const whole = [tool, server].every(
-    (name) => textOf(short(name)) === textOf(partsOf(name)),
-  )
+  const plain = PLAIN_NAME.test(server) && PLAIN_NAME.test(tool)
   const options = approvalOptions(null)
   const keys = Object.entries(input)
   return {
     turnId,
     itemId,
-    wanted: `asked to use ${textOf(named)}\``,
+    wanted: plain
+      ? `asked to use ${tool} (${server})`
+      : "asked to use a tool of an MCP server",
     answer: (decision) => ({
       action: TOOL_ANSWERS[decision],
       content: decision === "accept" ? {} : null,
@@ -168,12 +166,15 @@ export function toolWish(call: ToolCall): Wish {
     asked(step, agent) {
       const card = shownCall(
         {
-          question: join(asker(agent), " wants to use ", named, "`."),
+          question: join(asker(agent), ` wants to use ${tool} (${server})`),
           effect: [],
-          fields:
-            keys.length === 0
+          fields: [
+            { label: "Server", value: [server] },
+            { label: "Tool", value: [tool] },
+            ...(keys.length === 0
               ? [{ label: "Input", value: ["None"] }]
-              : keys.map(([key, value]) => rawField(key, value)),
+              : keys.map(([key, value]) => rawField(key, value))),
+          ],
           options: options.map(({ label }) => [label]),
         },
         input,
@@ -182,7 +183,7 @@ export function toolWish(call: ToolCall): Wish {
       const cut = card.fields.some(
         ({ label, raw }) => label === "Cut" && raw !== true,
       )
-      if (!whole || cut) return { turnId, declined: TOOL_LINE }
+      if (!plain || cut) return { turnId, declined: TOOL_LINE }
       return {
         turnId,
         ask: {

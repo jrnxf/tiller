@@ -221,10 +221,10 @@ type SubjectPlace =
   | "head"
 
 // The rows of the runner about the ask itself: why it comes, how long a
-// grant lasts, what the card cut or does not show, the name of the tool, and
-// the whole text of a long title or answer ("Option 2"). An agent can make
+// grant lasts, what the card cut or does not show, the names of the tool and
+// its server, and the whole text of a long title or answer ("Option 2"). An agent can make
 // these long, and what the call does comes after them.
-const ASIDES = /^(?:Why|Session|Cut|Not shown|Tool|Title|Option \d+)$/
+const ASIDES = /^(?:Why|Session|Cut|Not shown|Server|Tool|Title|Option \d+)$/
 
 /**
  * What must be in view for ⌘↵. The command has rows above it that the agent
