@@ -210,7 +210,6 @@ test("a Codex card for a command hides the permissions that come with it", () =>
   })
   const declined = expect.stringContaining("could not show all of them")
   expect(ask({ ...wanted, camera: true })).toMatchObject({ declined })
-  expect(ask(wanted, { kind: "writeStdin" })).toMatchObject({ declined })
 })
 
 // Bug: Codex keeps a grant for the text of the folder. After "Always allow"
@@ -306,4 +305,43 @@ test.each([
   })
   // The line for a sub-agent does not hold the name.
   expect(wish.wanted).toBe("asked to use a tool of an MCP server")
+})
+
+// Bug: input to a command that runs with more permissions was declined with
+// "it could not show all of them", which was not true.
+test("Codex cannot send input to a command with more permissions", () => {
+  const ask = (item: unknown, more = {}) =>
+    approvalAsk(
+      method,
+      {
+        turnId: "t2",
+        itemId: "c1",
+        kind: "writeStdin",
+        command: "write_stdin --session-id 7 'yes\n'",
+        additionalPermissions: { fileSystem: { write: ["/var/cache"] } },
+        ...more,
+      },
+      () => ({ step: 3, item }),
+      null,
+    )
+  const shell = { command: "/bin/zsh -lc 'npm init'" }
+  expect(ask(shell)).toMatchObject({
+    ask: {
+      fields: [
+        { label: "Read and write", value: "/var/cache" },
+        { label: "Input", value: "write_stdin --session-id 7 'yes\n'" },
+        { label: "Command", value: "npm init" },
+      ],
+    },
+    // The command writes there, so each lasting answer ends.
+    writes: "access",
+  })
+  const lost = (missing: string) => ({
+    declined: expect.stringContaining(`could not show ${missing}.`),
+  })
+  expect(ask(null)).toMatchObject(lost("which command it is"))
+  expect(ask(shell, { command: null })).toMatchObject(lost("the input"))
+  expect(ask(shell, { additionalPermissions: { camera: 1 } })).toMatchObject(
+    lost("all permissions of that command"),
+  )
 })

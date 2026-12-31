@@ -230,8 +230,12 @@ type Proc = {
    * them. One can outlive its turn.
    */
   work: WorkLog
-  /** The file changes of the sub-agents that are open, by `itemKey`. */
-  changes: Map<string, unknown>
+  /**
+   * The items that an approval can name, while they are open, by `itemKey`: the
+   * file changes of the sub-agents, and each command. A command can take input
+   * in a later turn.
+   */
+  items: Map<string, unknown>
   /** The calls of the tools of MCP servers that run. */
   calls: ReturnType<typeof toolCalls>
   /** The approvals of sub-agents that wait, by the id of the request. */
@@ -1394,9 +1398,14 @@ export function makeCodexDriver(
     // The owner can allow a write in that time.
     const own = holds && p.lasting ? config.cwd : null
     if (ask.answered) return
+    const lookup = (itemId: string) => {
+      const { step, item } = map.lookup(itemId)
+      const early = p.items.get(itemKey(p.threadId ?? "", itemId))
+      return { step, item: item ?? early ?? null }
+    }
     const asked =
       wish === null
-        ? approvalAsk(method, params, map.lookup, own, null, p.grants !== null)
+        ? approvalAsk(method, params, lookup, own, null, p.grants !== null)
         : wish.asked(map.lookup(wish.itemId).step, null)
     // Codex can name the turn in that time, and it can be another one.
     if (asked === null || turnFor(p, turnId) !== turn) {
@@ -1599,7 +1608,7 @@ export function makeCodexDriver(
     // The item can end while the name is on its way.
     const lookup = (itemId: string) => ({
       step: null,
-      item: p.changes.get(itemKey(agent, itemId)) ?? null,
+      item: p.items.get(itemKey(agent, itemId)) ?? null,
     })
     const askedBy = (named: AskingAgent) =>
       wish === null
@@ -1671,13 +1680,17 @@ export function makeCodexDriver(
   }
 
   // The approval of a file change names only its item, which holds the files.
-  function keepChange(p: Proc, method: string, params: unknown) {
+  // The one of an input names the item of the command that takes it.
+  function keepItem(p: Proc, method: string, params: unknown) {
     const one = itemNotice.safeParse(params)
-    if (!one.success || one.data.threadId === p.threadId) return
+    if (!one.success) return
     const { threadId: from, item } = one.data
-    if (item.type !== "fileChange") return
-    if (method === "item/started") p.changes.set(itemKey(from, item.id), item)
-    else p.changes.delete(itemKey(from, item.id))
+    const kept =
+      item.type === "commandExecution" ||
+      (item.type === "fileChange" && from !== p.threadId)
+    if (!kept) return
+    if (method === "item/started") p.items.set(itemKey(from, item.id), item)
+    else p.items.delete(itemKey(from, item.id))
   }
 
   /**
@@ -1804,7 +1817,7 @@ export function makeCodexDriver(
       return true
     }
     if (method === "item/started" || method === "item/completed") {
-      keepChange(p, method, params)
+      keepItem(p, method, params)
       p.calls.note(method, params)
     }
     const work = p.work.note(method, params, p.threadId)
@@ -1945,7 +1958,7 @@ export function makeCodexDriver(
       threadId: null,
       served: servedKey(config.threadTools),
       work: makeWorkLog(),
-      changes: new Map(),
+      items: new Map(),
       calls: toolCalls(),
       agentAsks: new Map(),
       model: "",

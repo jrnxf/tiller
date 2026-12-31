@@ -8,13 +8,10 @@ import { z } from "zod"
 
 import { grantLabel, wholeName } from "../grant"
 import {
-  capped,
-  EFFECT_MAX,
   flat,
   join,
   line,
   lines,
-  partsOf,
   short,
   shown as shownTexts,
   textOf,
@@ -213,6 +210,9 @@ const fileChanges = z.looseObject({
   ),
 })
 
+/** The command that takes the input of a `writeStdin` approval. */
+const runningCommand = z.looseObject({ command: z.string() })
+
 /** The texts of a Codex card, in pieces. */
 type CodexTexts = Omit<ShownTexts, "options"> & {
   /** The label of the session answer, or null when the card has none. */
@@ -372,42 +372,50 @@ export function approvalAsk(
         : null
     // Codex gives them to the command with an allow, so the card says each one.
     const extra = more ? permissionFields(more) : []
-    if (extra === null || (extra.length > 0 && kind === "writeStdin")) {
-      return { turnId, declined: UNSHOWN_PERMISSIONS }
-    }
     if (kind === "writeStdin") {
+      // The request names the shell only by its item, and sends the input as
+      // the command (measured on Codex CLI 0.172.0).
+      const found = lookup(itemId)
+      const shell = runningCommand.safeParse(found.item)
       const sent = one.data.stdin ?? command
+      const lost = (missing: string) => ({
+        turnId,
+        declined: `Codex asked to send input to a running command. The runner declined: it could not show ${missing}.`,
+      })
+      if (!shell.success) return lost("which command it is")
+      if (sent === null) return lost("the input")
+      if (extra === null) return lost("all permissions of that command")
       const texts = shown({
         question: join(who, " wants to send input to a running command."),
-        effect: lines([
-          cwd ? flat(`In ${cwd}`) : null,
-          sent === null
-            ? ["Codex did not show the input."]
-            : capped(join("Input: ", partsOf(sent)), EFFECT_MAX),
-        ]),
-        fields: whyField(reason),
+        effect: cwd ? flat(`In ${cwd}`) : [],
+        // Rows of their own, so no line of a value can pass for another one.
+        fields: [
+          ...extra,
+          { label: "Input", value: line(sent) },
+          { label: "Command", value: line(innerCommand(shell.data.command)) },
+          ...whyField(reason),
+        ],
         // Codex names no session grant for input.
         session: null,
       })
       return {
         turnId,
         ask: {
-          step: lookup(itemId).step,
+          step: found.step,
           toolName: "Bash",
           toolUseId: itemId,
-          input: {
-            ...(sent === null ? {} : { stdin: sent }),
-            ...(cwd ? { cwd } : {}),
-          },
+          input: { stdin: sent, ...(cwd ? { cwd } : {}) },
           reason: null,
           ...texts,
           body: null,
           calls: 1,
         },
-        writes: null,
+        // The input makes the command go on with its permissions.
+        writes: extra.some(({ label }) => label === WRITES) ? "access" : null,
         keys: [],
       }
     }
+    if (extra === null) return { turnId, declined: UNSHOWN_PERMISSIONS }
     if (!commandKinds.has(kind)) {
       return { turnId, declined: unknownKindLine(kind) }
     }
