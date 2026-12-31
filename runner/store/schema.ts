@@ -552,13 +552,21 @@ export const pushClaims = sqliteTable("push_claims", {
   sent: integer("sent", { mode: "boolean" }),
 })
 
+/**
+ * What a push tells: the fact of a thread, or a run of a reminder. `thread` of
+ * a reminder is the one that has its line, or null.
+ */
+export type PushFact =
+  | { thread: string; key: string }
+  | { reminder: string; thread: string | null }
+
 /** The pushes to one device that wait for their next try. */
 export const pushRetries = sqliteTable("push_retries", {
   id: text("id").primaryKey(),
   device: text("device").notNull(),
   notice: text("notice", { mode: "json" }).$type<PushNotice>().notNull(),
-  /** The thread and the key of the fact that the push tells, or null. */
-  fact: text("fact", { mode: "json" }).$type<{ thread: string; key: string }>(),
+  /** What the push tells, or null when it is news in any case. */
+  fact: text("fact", { mode: "json" }).$type<PushFact>(),
   /** How many tries failed. 0: it waits until its owner counts as away. */
   tries: integer("tries").notNull(),
   /** The time of the first try, in ms. It can be to come. */

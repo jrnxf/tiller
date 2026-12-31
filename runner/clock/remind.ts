@@ -95,6 +95,26 @@ export function takeReminder(
   work.changed.push(row.automationId)
 }
 
+/** A reminder that fired, for a push of it that waits (`Clock.reminded`). */
+export type Reminded = { at: Date; line: number | null }
+
+export function reminded(store: ClockStore, run: string): Reminded | null {
+  const row = store.automationRuns.get(run)
+  const automation = row && store.automations.get(row.automationId)
+  if (row === null || automation === null) return null
+  const at = row.startedAt ?? row.dueAt
+  if (
+    automation.deletedAt !== null ||
+    automation.updatedAt > at ||
+    store.automationRuns.hasNewer(row)
+  ) {
+    return null
+  }
+  const receipt = row.thread === null ? null : store.receipt(row.thread, run)
+  const line = receipt?.state === "accepted" ? receipt.seq : undefined
+  return { at, line: line ?? null }
+}
+
 /** The owner deleted the automation, so its reminder goes to nobody. */
 export function dropReminder({ store }: Work, id: string): void {
   store.automationRuns.set(id, { tells: null })

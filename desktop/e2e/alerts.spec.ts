@@ -212,9 +212,18 @@ test("a reminder alerts once, and the runner hears that it showed", async () => 
   })
 })
 
+/** What the window said once it knew more of a reminder that came in front. */
+function ends(run: string): string[] {
+  return runner.requests.flatMap(({ path, body }) => {
+    if (path !== `/v1/alerts/${run}`) return []
+    const { state } = JSON.parse(body) as { state: string }
+    return state === "seen" || state === "away" ? [state] : []
+  })
+}
+
 // "I left the Mac with tiller in front, a reminder came, and my phone stayed
 // quiet." The runner sends no push for a reminder that the window reports as
-// `front`.
+// `front`, until the window says that the owner is away.
 test("a reminder on a Mac that the owner left does not count as seen", async () => {
   const cdp = await page.context().newCDPSession(page)
   await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true })
@@ -223,12 +232,25 @@ test("a reminder on a Mac that the owner left does not count as seen", async () 
   await mac(119, "unlocked")
   // The window waits 1s for the shell and then says "not here", so a slow
   // machine asks again.
-  await expect(async () => {
-    const before = fronts("here").length
-    remind("here")
-    await expect.poll(() => fronts("here").length).toBeGreaterThan(before)
-    expect(fronts("here").at(-1)).toBe(true)
-  }).toPass()
+  const inFront = (run: string) =>
+    expect(async () => {
+      const before = fronts(run).length
+      remind(run)
+      await expect.poll(() => fronts(run).length).toBeGreaterThan(before)
+      expect(fronts(run).at(-1)).toBe(true)
+    }).toPass()
+  await inFront("here")
+  // No input came since. An input ends the wait, and so does a reload with
+  // the owner away.
+  await mac(0, "unlocked")
+  await expect.poll(() => ends("here")).toEqual(["seen"])
+  await mac(119, "unlocked")
+  await inFront("gone")
+  await page.reload()
+  await expect.poll(() => reminders.size).toBe(1)
+  expect(ends("gone")).toEqual([])
+  await mac(120, "unlocked")
+  await expect.poll(() => ends("gone")).toEqual(["away"])
   await mac(0, "locked")
   remind("locked")
   await expect.poll(() => fronts("locked")).toEqual([false])
@@ -243,7 +265,7 @@ test("a reminder on a Mac that the owner left does not count as seen", async () 
   remind("left")
   await expect.poll(() => fronts("left")).toEqual([false, false])
   // The Mac shows each one, also while nobody is there.
-  expect(await alerts()).toHaveLength(4)
+  expect(await alerts()).toHaveLength(5)
 
   await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false })
   await cdp.detach()

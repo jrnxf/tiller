@@ -548,6 +548,62 @@ test("a phone gets a reminder unless the owner has the app in front", async () =
   await waitFor(() => shown.length === 2, "the second alert")
 })
 
+// "I left the Mac, a reminder came a minute later, and my phone never got it",
+// and "my phone buzzed for the one that I read at my Mac, or deleted". A Mac
+// counts its owner as there for 2 minutes with no input.
+test("a reminder waits while an owner in front makes no input, then goes once", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  h.sent.length = 0
+  const windows = async (ms: number) => {
+    const says = () => ({ state: "shown", front: true, quiet: { ms } })
+    await appWindow(h, "mac", says)
+    await appWindow(h, "laptop", says)
+  }
+  const waits = (count: number) =>
+    waitFor(() => h.core().push.retries().length === count, "the waits")
+  /** A reminder that waits, with what a computer then says of its owner. */
+  const due = async () => {
+    const outcome = await dueReminder(h)
+    await waits(1)
+    const fact = h.core().push.retries()[0]?.fact
+    const run = fact && "reminder" in fact ? fact.reminder : ""
+    const say = (machine: string, state: "seen" | "away") =>
+      h.socket("POST", `/v1/alerts/${run}`, { machine, state })
+    return { outcome, say }
+  }
+
+  await windows(1000)
+  await due()
+  expect(h.sent).toEqual([])
+  await h.restart()
+  await waitFor(() => h.sent.length > 0, "the push after the restart")
+  expect(await ended(h)).toEqual(["phone: Call the bank"])
+  h.sent.length = 0
+
+  await windows(60_000)
+  const back = await due()
+  await back.say("laptop", "seen")
+  await waits(0)
+
+  const deleted = await due()
+  const { api } = h.core().clock
+  const list = await api.list()
+  for (const { id } of list.ok ? list.value : []) await api.remove(id)
+  await deleted.say("mac", "away")
+  await deleted.say("laptop", "away")
+  await waits(0)
+
+  const locked = await due()
+  await locked.say("mac", "away")
+  await waits(1)
+  expect(await ended(h)).toEqual([])
+  await locked.say("laptop", "away")
+  await waitFor(() => h.sent.length > 0, "the push of the locked computers")
+  expect(await ended(h)).toEqual(["phone: Call the bank"])
+  expect(await locked.outcome()).toBe("ran")
+})
+
 // "macOS blocks the alerts of tiller, and the history says that my reminder
 // was sent." Then the owner allows them.
 test("a reminder that the system refused reached nobody, until it shows", async () => {

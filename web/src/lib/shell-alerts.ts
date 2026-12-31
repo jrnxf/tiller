@@ -241,7 +241,8 @@ export function startShellAlerts(
     place: async () => {
       // The thread that the window shows when the alert comes.
       const openThread = threadOfPath(router.state.location.pathname)
-      return { front: await ownerInFront(shell), openThread }
+      const front = (await ownerInFront(shell)) !== null
+      return { front, openThread }
     },
     settings: windowSettings,
     followOwner: (hear) => followOwner(shell, hear),

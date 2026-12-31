@@ -36,7 +36,9 @@ function justHere(): Owner | null {
 }
 
 /** The owner at the Mac, null when they are away, or undefined: no answer. */
-async function askOwner(shell: OwnerShell): Promise<Owner | null | undefined> {
+export async function askOwner(
+  shell: OwnerShell,
+): Promise<Owner | null | undefined> {
   const at = Date.now()
   let timer: number | undefined
   const late = new Promise<undefined>((resolve) => {
@@ -60,12 +62,13 @@ async function askOwner(shell: OwnerShell): Promise<Owner | null | undefined> {
 }
 
 /**
- * The owner has the window in front and is at the Mac. With no answer of the
- * shell they are not: an alert too many is better than one that is lost.
+ * The owner, when they have the window in front and are at the Mac. With no
+ * answer of the shell they are not: an alert too many is better than one that
+ * is lost.
  */
-export async function ownerInFront(shell: OwnerShell): Promise<boolean> {
-  if (!document.hasFocus()) return false
-  return Boolean(await askOwner(shell))
+export async function ownerInFront(shell: OwnerShell): Promise<Owner | null> {
+  if (!document.hasFocus()) return null
+  return (await askOwner(shell)) ?? null
 }
 
 /**

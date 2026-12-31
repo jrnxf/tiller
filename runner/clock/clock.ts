@@ -16,7 +16,14 @@ import { makeClockApi, type ClockApi } from "./api"
 import { settleEvents, takeEvents } from "./events"
 import { failDue, fireDue, stepBack } from "./fire"
 import { takeRead, wantedReads, type GitHubRead } from "./reads"
-import { dropReminder, reminderNews, takeReminder, type Taken } from "./remind"
+import {
+  dropReminder,
+  reminded,
+  type Reminded,
+  reminderNews,
+  takeReminder,
+  type Taken,
+} from "./remind"
 import { giveUp, isTooLate, takeSend, trackRun } from "./track"
 
 import type {
@@ -77,6 +84,12 @@ export type Clock = {
    * whether the listener could show a reminder to the owner now.
    */
   onNews(listener: NewsListener, reaches?: () => boolean): () => void
+  /**
+   * When a reminder fired, and the `seq` of its line in the thread, or null
+   * before it is there. Null when it is no news now: the owner changed, paused
+   * or deleted the automation since, or it fired again.
+   */
+  reminded(run: string): Reminded | null
   /** Whether a reminder that is due now could reach the owner. */
   reaches(): boolean
   /** Gives each reminder that nobody saw again now: a new way opened. */
@@ -461,6 +474,7 @@ export function startClock({
         listeners.delete(listener)
       }
     },
+    reminded: (run) => reminded(store, run),
     reaches: () => [...listeners.values()].some((reaches) => reaches()),
     tellAgain,
     tick,
