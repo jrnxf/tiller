@@ -4,6 +4,10 @@ import { partsAt, type OpenApprovalCard } from "@jrnxf/tiller/chat/client"
 
 import type { TextPart } from "@jrnxf/tiller/chat/protocol"
 
+/** The card and its content: an approval can come again with another command. */
+export const markOf = (card: Pick<OpenApprovalCard, "id" | "seq">) =>
+  `${card.id} ${card.seq}`
+
 /** The answer of `approval.answer`: one of the two of today, or an option. */
 export type ApprovalAnswer = "approve" | "deny" | { option: string }
 
@@ -24,6 +28,8 @@ export type AnswerButton = {
   /** The label in pieces, with each hidden character apart. */
   labelParts?: readonly TextPart[]
   answer: ApprovalAnswer
+  /** It lets the call run, so it takes no press right after the card changed. */
+  allows: boolean
   primary: boolean
   /** The key that presses it. A lasting grant has none. */
   shortcut?: "approve" | "deny"
@@ -41,6 +47,7 @@ export function approvalButtons(card: OpenApprovalCard): AnswerButton[] {
         key: "approve",
         label: "Approve",
         answer: "approve",
+        allows: true,
         primary: true,
         shortcut: "approve",
       },
@@ -48,6 +55,7 @@ export function approvalButtons(card: OpenApprovalCard): AnswerButton[] {
         key: "deny",
         label: "Deny",
         answer: "deny",
+        allows: false,
         primary: false,
         shortcut: "deny",
       },
@@ -63,6 +71,7 @@ export function approvalButtons(card: OpenApprovalCard): AnswerButton[] {
       label: option.label,
       ...(labelParts === undefined ? {} : { labelParts }),
       answer: { option: option.id },
+      allows: option.kind !== "reject_once" && option.kind !== "reject_always",
       primary: option === lead,
       ...(option === lead ? { shortcut: "approve" as const } : {}),
       ...(option === no ? { shortcut: "deny" as const } : {}),

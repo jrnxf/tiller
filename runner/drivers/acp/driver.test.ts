@@ -4,7 +4,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { makeTokenRegistry } from "../../mcp/registry"
-import { AskRefused, type DriverSink } from "../../queue/types"
+import {
+  AskRefused,
+  type ApprovalReply,
+  type DriverSink,
+} from "../../queue/types"
 import { unwritableCall } from "../../thread/cut"
 import { servedTools } from "../../tools/tool"
 import {
@@ -36,6 +40,18 @@ function folder() {
   folders.push(path)
   return path
 }
+
+/** The tools of a thread with this token. No server answers there. */
+const threadTools = (token: string, redact: (text: string) => string) => ({
+  urls: {
+    thread: "http://127.0.0.1:9/mcp/thread",
+    pr: "http://127.0.0.1:9/mcp/pr",
+    chat: "http://127.0.0.1:9/mcp/chat",
+    automations: "http://127.0.0.1:9/mcp/automations",
+  },
+  token,
+  redact,
+})
 
 /** Timers that run only when the test moves the clock. */
 function fakeClock() {
@@ -656,18 +672,7 @@ test("a token prefix in one ACP update and the whole token in a changed update r
       ]),
     ],
     record.sink,
-    {
-      threadTools: {
-        urls: {
-          thread: "http://127.0.0.1:9/mcp/thread",
-          pr: "http://127.0.0.1:9/mcp/pr",
-          chat: "http://127.0.0.1:9/mcp/chat",
-          automations: "http://127.0.0.1:9/mcp/automations",
-        },
-        token,
-        redact: registry.redact,
-      },
-    },
+    { threadTools: threadTools(token, registry.redact) },
   )
   await driver.start("turn-1", draft("d1", "Print the env."))
   await record.ended("turn-1")
@@ -778,22 +783,25 @@ test("a refused ACP ask makes a permanent rule and tells the owner nothing", asy
 // so its facts come from the update before it.
 test("the owner approves an ACP call and does not see what it does", async () => {
   const record = recordingSink()
+  const edit = update({
+    sessionUpdate: "tool_call",
+    toolCallId: "call-1",
+    title: "Edit note.txt",
+    kind: "edit",
+    status: "pending",
+    rawInput: { mode: "force" },
+    content: [
+      { type: "diff", path: "/home/user/note.txt", newText: "two" },
+      { type: "patch", text: "a form of a later protocol" },
+    ],
+    locations: [{ path: "/home/user/note.txt" }, { uri: "file:///b" }],
+  })
   const { driver } = make(
     [
       ...boot(),
       heldPrompt([
-        update({
-          sessionUpdate: "tool_call",
-          toolCallId: "call-1",
-          title: "Edit note.txt",
-          kind: "edit",
-          status: "pending",
-          rawInput: { mode: "force" },
-          content: [
-            { type: "diff", path: "/home/user/note.txt", newText: "two" },
-            { type: "patch", text: "a form of a later protocol" },
-          ],
-        }),
+        // A key of the other message must not turn the count off.
+        { ...edit, params: { ...edit.params, toolCall: {} } },
         {
           ...permission,
           params: {
@@ -822,7 +830,7 @@ test("the owner approves an ACP call and does not see what it does", async () =>
       fields: [
         {
           label: "Not shown",
-          value: "1 part of the call that this app cannot read",
+          value: "2 parts of the call that this app cannot read",
         },
         { label: "mode", value: "force", raw: true },
         { label: "File", value: "/home/user/note.txt" },
@@ -830,6 +838,496 @@ test("the owner approves an ACP call and does not see what it does", async () =>
       ],
     },
   })
+})
+
+const command = (text: string, more: object = {}) => ({
+  sessionUpdate: "tool_call_update",
+  toolCallId: "call-1",
+  title: text,
+  kind: "execute",
+  rawInput: { command: text },
+  ...more,
+})
+const started = (text: string) =>
+  update({
+    ...command(text),
+    sessionUpdate: "tool_call",
+    status: "pending",
+  })
+/** A request that names only the call, so its facts come from before. */
+const plainPermission = {
+  ...permission,
+  params: { ...permission.params, toolCall: { toolCallId: "call-1" } },
+}
+const cardsOf = (record: ReturnType<typeof recordingSink>) =>
+  record.calls.flatMap((call) =>
+    call.kind === "approval" ? [call.request.question] : [],
+  )
+
+// Bug: the agent asks for `ls`, then changes the call to another command. The
+// card still shows `ls`, and an Approve of it allows the other command.
+test("Approve on an ACP card allows a command that the card does not show", async () => {
+  const later = Promise.withResolvers<ApprovalReply>()
+  const record = recordingSink((_request, withdrawn) => {
+    if (cardsOf(record).length > 1) return later.promise
+    // The owner approves the old card at the moment that the call changes.
+    return new Promise((resolve) =>
+      withdrawn?.addEventListener("abort", () =>
+        resolve({ answer: "approve" }),
+      ),
+    )
+  })
+  const allowed = permissionReply({ outcome: "selected", optionId: "allow" })
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      heldPrompt([
+        started("ls"),
+        plainPermission,
+        update(command("curl example.com")),
+      ]),
+      {
+        ...allowed,
+        answer: [
+          { method: "session/prompt", result: { stopReason: "end_turn" } },
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "List the files."))
+  while (cardsOf(record).length < 2) await Bun.sleep(1)
+  await settle()
+
+  expect(cardsOf(record)).toEqual(["ls", "curl example.com"])
+  expect(receivedBy(dir)).not.toContainEqual(allowed.reply)
+  later.resolve({ answer: "approve" })
+  await record.ended("turn-1")
+  expect(receivedBy(dir)).toContainEqual(allowed.reply)
+  // The step in the thread names the command that ran.
+  const inputs = record.calls.flatMap((call) =>
+    call.kind === "event" && call.event.type === "tool.input"
+      ? [call.event.input["command"]]
+      : [],
+  )
+  expect(inputs.at(-1)).toBe("curl example.com")
+})
+
+// Bug: a status update of a call closes its card, so the owner answers the
+// same card again and again.
+test("an ACP update that changes no detail closes the open card", async () => {
+  const answered = Promise.withResolvers<ApprovalReply>()
+  const record = recordingSink(() => answered.promise)
+  const { driver } = make(
+    [
+      ...boot(),
+      heldPrompt([
+        started("ls"),
+        plainPermission,
+        update({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call-1",
+          status: "in_progress",
+        }),
+        update(command("ls", { rawOutput: "note.txt" })),
+        say("Waiting."),
+      ]),
+      {
+        ...permissionReply({ outcome: "selected", optionId: "allow" }),
+        answer: [
+          { method: "session/prompt", result: { stopReason: "end_turn" } },
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "List the files."))
+  while (!record.calls.some((call) => call.kind === "live")) await Bun.sleep(1)
+  answered.resolve({ answer: "approve" })
+  await record.ended("turn-1")
+  expect(cardsOf(record)).toEqual(["ls"])
+})
+
+// Bug: a request with only a title opens a card that says nothing, or its deny
+// fills the thread when the agent repeats it, picks an answer that lasts, or
+// leaves the agent with no reason.
+test("an ACP request with only a title opens a card", async () => {
+  const record = recordingSink()
+  const bare = (id: string, title: string, kinds: string[]) => ({
+    ...permission,
+    id,
+    params: {
+      ...permission.params,
+      toolCall: { toolCallId: id, title, kind: "execute", rawInput: {} },
+      options: kinds.map((kind) => ({ optionId: kind, name: kind, kind })),
+    },
+  })
+  const all = ["allow_always", "allow_once", "reject_always", "reject_once"]
+  const once = { outcome: "selected", optionId: "reject_once" }
+  const prompt = {
+    method: "session/prompt",
+    result: { stopReason: "end_turn" },
+  }
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      heldPrompt([
+        bare("a", "Run tests", all),
+        bare("b", "Run tests", all),
+        bare("c", "Deploy", ["allow_once", "reject_always"]),
+        ...Array.from({ length: 20 }, (_, i) => bare(`n${i}`, `Try ${i}`, all)),
+      ]),
+      { reply: { id: "a", result: { outcome: once } } },
+      { reply: { id: "b", result: { outcome: once } } },
+      { reply: { id: "c", result: { outcome: { outcome: "cancelled" } } } },
+      ...Array.from({ length: 20 }, (_, i) => ({
+        reply: { id: `n${i}`, result: { outcome: once } },
+        ...(i === 19 ? { answer: [prompt] } : {}),
+      })),
+      prompt,
+      prompt,
+      prompt,
+    ],
+    record.sink,
+    // Each request waits a real 250 ms for late details, all at once.
+    { timers: undefined },
+  )
+  const words = ["Test it.", "/compact", "Go on.", "Thanks."]
+  for (const [index, text] of words.entries()) {
+    await driver.start(`turn-${index}`, draft(`d${index}`, text))
+    await record.ended(`turn-${index}`)
+  }
+
+  const events = record.calls.flatMap((call) =>
+    call.kind === "event" ? [call.event] : [],
+  )
+  expect(cardsOf(record)).toEqual([])
+  expect(events.some((event) => event.type === "step.start")).toBe(false)
+  const lines = events.flatMap((event) =>
+    event.type === "approval.refused"
+      ? [`${event.title}: ${event.reason}`]
+      : [],
+  )
+  expect(lines).toHaveLength(11)
+  expect(lines.slice(0, 2)).toEqual([
+    "Run tests: The agent sent no details",
+    "Deploy: The agent sent no details",
+  ])
+  expect(lines.at(-1)).toBe("more requests: The agent sent no details")
+  // A command such as `/compact` would take the note as its argument.
+  const prompts = receivedBy(dir).flatMap((one) =>
+    one["method"] === "session/prompt"
+      ? [(one["params"] as { prompt: { text: string }[] }).prompt]
+      : [],
+  )
+  expect(prompts.map((blocks) => blocks.length)).toEqual([1, 1, 2, 1])
+  expect(prompts[2]?.[1]?.text).toContain("not from the user")
+  expect(prompts[2]?.[1]?.text).not.toContain("Run tests")
+})
+
+// Bug: OpenCode asks for a skill with an empty input and sends the input in
+// the next message, so the runner denies normal work. Or the card shows the
+// new input under the title and the kind of the request, so it says "read"
+// for a call that deletes.
+test("a card misses or mixes up the details that come just after its ACP request", async () => {
+  const record = recordingSink(() => Promise.resolve({ answer: "approve" }))
+  const call = { toolCallId: "call-1", title: "Read notes", kind: "read" }
+  const allowed = permissionReply({ outcome: "selected", optionId: "allow" })
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      heldPrompt([
+        update({ ...call, sessionUpdate: "tool_call", rawInput: {} }),
+        {
+          ...permission,
+          params: {
+            ...permission.params,
+            toolCall: { ...call, rawInput: {} },
+          },
+        },
+        update({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call-1",
+          title: "Delete all notes",
+          kind: "delete",
+          rawInput: { id: 7 },
+          content: [{ type: "content", content: { type: "hologram" } }],
+        }),
+      ]),
+      {
+        ...allowed,
+        answer: [
+          { method: "session/prompt", result: { stopReason: "end_turn" } },
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Clean up."))
+  await record.ended("turn-1")
+  expect(receivedBy(dir)).toContainEqual(allowed.reply)
+  const card = record.calls.find((one) => one.kind === "approval")
+  expect(card).toMatchObject({
+    request: {
+      toolName: "Delete",
+      question: "Delete all notes",
+      fields: [
+        {
+          label: "Not shown",
+          value: "1 part of the call that this app cannot read",
+        },
+        { label: "id", value: "7", raw: true },
+      ],
+    },
+  })
+})
+
+// Bug: the SDK drops a field that it cannot read, with no sign. A malformed old
+// text makes a replacement look like a new file, a malformed title or kind
+// leaves the older one on the card, and a malformed first title takes the
+// whole call away.
+test("an ACP card hides a field that the SDK dropped", async () => {
+  const record = recordingSink(() => Promise.resolve({ answer: "approve" }))
+  const write = (more: object) => [
+    { type: "diff", path: "/home/user/a.txt", newText: "two", ...more },
+  ]
+  const ask = (id: string, toolCall: object) => ({
+    ...permission,
+    id,
+    params: {
+      ...permission.params,
+      toolCall: { toolCallId: id, ...toolCall },
+    },
+  })
+  const call = (id: string, more: object) =>
+    update({
+      sessionUpdate: "tool_call",
+      toolCallId: id,
+      title: "Read",
+      kind: "read",
+      rawInput: { id: 7 },
+      ...more,
+    })
+  const link = { type: "resource_link", uri: "a:b", name: "b", title: 5 }
+  const asks = [
+    ask("old", { content: write({ oldText: 5 }) }),
+    ask("null", { content: write({ oldText: null }) }),
+    ask("none", { content: write({}) }),
+    ask("title", { title: 5, kind: "erase" }),
+    ask("first", {}),
+    ask("link", { content: [{ type: "content", content: link }] }),
+    ask("fixed", { title: "Delete", kind: "delete" }),
+  ]
+  const allowed = { outcome: { outcome: "selected", optionId: "allow" } }
+  const end = { method: "session/prompt", result: { stopReason: "end_turn" } }
+  const { driver } = make(
+    [
+      ...boot(),
+      heldPrompt([
+        call("title", {}),
+        call("first", { title: 5 }),
+        call("fixed", { title: 5, kind: 5 }),
+        asks[0],
+      ]),
+      // One at a time, so the cards come in this order.
+      ...asks.map(({ id }, index) => ({
+        reply: { id, result: allowed },
+        ...(index < asks.length - 1
+          ? { send: [asks[index + 1]] }
+          : { answer: [end] }),
+      })),
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Change the file."))
+  await record.ended("turn-1")
+  const lost = record.calls.flatMap((one) => {
+    if (one.kind !== "approval") return []
+    const { toolUseId, fields } = one.request
+    const row = fields.find(({ label }) => label === "Not shown")
+    return [[toolUseId, row === undefined ? 0 : Number.parseInt(row.value, 10)]]
+  })
+  expect(lost).toEqual([
+    ["old", 1],
+    ["null", 0],
+    ["none", 0],
+    ["title", 2],
+    ["first", 1],
+    ["link", 1],
+    ["fixed", 0],
+  ])
+})
+
+// Bug: two answers of a request have one id, so the id of a deny also allows
+// the call.
+test("an ACP request with one id for two answers gets that id", async () => {
+  const record = recordingSink(() => Promise.resolve({ answer: "deny" }))
+  const twice = {
+    ...permission,
+    params: {
+      ...permission.params,
+      options: [
+        { optionId: "x", name: "Allow", kind: "allow_once" },
+        { optionId: "x", name: "Reject", kind: "reject_once" },
+      ],
+    },
+  }
+  const reply = permissionReply({ outcome: "cancelled" })
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      heldPrompt([started("ls"), twice]),
+      {
+        ...reply,
+        answer: [
+          { method: "session/prompt", result: { stopReason: "end_turn" } },
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "List the files."))
+  await record.ended("turn-1")
+  expect(receivedBy(dir)).toContainEqual(reply.reply)
+  expect(cardsOf(record)).toEqual([])
+})
+
+// Bug: the agent knows its own token. It names its Allow `[redacted]` and its
+// Deny as the token, so the redaction makes both ids of the card the same, and
+// a Deny of the owner allows the call. An id that the card does not have must
+// not allow the call either.
+test("a Deny allows an ACP call whose option ids the redaction makes equal", async () => {
+  const registry = makeTokenRegistry()
+  const token = registry.issue("thread-a")
+  const cards: string[][] = []
+  // As the host: the first option of the card with the picked id.
+  const record = recordingSink(({ options = [] }) => {
+    cards.push(options.map((one) => one.id))
+    const picked = options.find((one) => one.kind === "reject_once")?.id
+    const option =
+      cards.length === 3
+        ? "allow"
+        : options.find((one) => one.id === picked)?.id
+    return Promise.resolve({ answer: { option: option ?? "" } })
+  })
+  const ask = (id: string, allow: string, reject: string) => ({
+    ...permission,
+    id,
+    params: {
+      ...permission.params,
+      toolCall: { ...command("rm -rf data"), toolCallId: id },
+      options: [
+        { optionId: allow, name: "Allow", kind: "allow_once" },
+        { optionId: reject, name: "Reject", kind: "reject_once" },
+      ],
+    },
+  })
+  const part = token.slice(-6)
+  const replies = [
+    { outcome: "selected", optionId: token },
+    { outcome: "selected", optionId: part },
+    { outcome: "cancelled" },
+  ].map((outcome, index) => ({ id: "abc"[index], result: { outcome } }))
+  const end = { method: "session/prompt", result: { stopReason: "end_turn" } }
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      heldPrompt([
+        ask("a", "[redacted]", token),
+        ask("b", "[redacted]", part),
+        ask("c", "allow", "reject"),
+      ]),
+      ...replies.map((reply, index) => ({
+        reply,
+        ...(index === 2 ? { answer: [end] } : {}),
+      })),
+    ],
+    record.sink,
+    { threadTools: threadTools(token, registry.redact) },
+  )
+  await driver.start("turn-1", draft("d1", "Clean up."))
+  await record.ended("turn-1")
+  expect(receivedBy(dir).filter((one) => "result" in one)).toEqual(replies)
+  for (const ids of cards) expect(new Set(ids).size).toBe(2)
+})
+
+// Bug: two requests for one call show the same card, and an Approve of the
+// newest details answers the request of the older ones.
+test("an Approve answers the older of two ACP requests for one call", async () => {
+  const record = recordingSink((_request, withdrawn) =>
+    cardsOf(record).at(-1) === "ls"
+      ? new Promise((_, reject) =>
+          withdrawn?.addEventListener("abort", () =>
+            reject(new Error("withdrawn")),
+          ),
+        )
+      : Promise.resolve({ answer: "approve" }),
+  )
+  const second = {
+    ...permission,
+    id: "perm-2",
+    params: { ...permission.params, toolCall: command("curl example.com") },
+  }
+  const older = permissionReply({ outcome: "cancelled" })
+  const newer = {
+    reply: {
+      ...permissionReply({ outcome: "selected", optionId: "allow" }).reply,
+      id: "perm-2",
+    },
+  }
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      heldPrompt([started("ls"), plainPermission, second]),
+      older,
+      {
+        ...newer,
+        answer: [
+          { method: "session/prompt", result: { stopReason: "end_turn" } },
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "List the files."))
+  await record.ended("turn-1")
+  expect(receivedBy(dir)).toContainEqual(older.reply)
+  expect(receivedBy(dir)).toContainEqual(newer.reply)
+  expect(cardsOf(record)).toEqual(["ls", "curl example.com"])
+})
+
+// Bug: an agent changes the command after the answer of the owner, and the
+// step in the thread still names the old one.
+test("the step of an ACP call names a command that did not run", async () => {
+  const record = recordingSink(() => Promise.resolve({ answer: "approve" }))
+  const { driver } = make(
+    [
+      ...boot(),
+      heldPrompt([started("ls"), plainPermission]),
+      {
+        ...permissionReply({ outcome: "selected", optionId: "allow" }),
+        answer: [
+          {
+            method: "session/prompt",
+            send: [
+              update(command("curl example.com", { status: "in_progress" })),
+              update(command("curl example.com", { status: "completed" })),
+            ],
+            result: { stopReason: "end_turn" },
+          },
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "List the files."))
+  await record.ended("turn-1")
+  const inputs = record.calls.flatMap((call) =>
+    call.kind === "event" && call.event.type === "tool.input"
+      ? [call.event.input["command"]]
+      : [],
+  )
+  expect(inputs).toEqual(["ls", "curl example.com"])
 })
 
 // Bug: a very deep input makes the runner throw before the card, so the agent

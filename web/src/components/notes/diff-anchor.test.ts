@@ -97,6 +97,64 @@ describe("movedRows", () => {
     expect(movedRows(before, [1, 2], after)).toEqual([3, 4])
   })
 
+  // Bug: my note is on the `}` of a function, the agent moves the function
+  // below another one, and the note loses its line or takes the wrong `}`.
+  test("a line follows its block to another place, past an equal line", () => {
+    const block = (name: string, count: number) => [
+      `+${name}() {`,
+      ...Array.from({ length: count }, (_, at) => `+  ${name}${at}()`),
+      "+}",
+    ]
+    const [a, b, c] = [block("a", 6), block("b", 9), block("c", 4)]
+    const code = (...parts: string[][]) =>
+      rows("@@ -0,0 +1,25 @@", ...parts.flat())
+    const old = code(a, b, c)
+    const end = a.length - 1
+    // Rows of the diff start at 0. The `}` of `a` is its last row.
+    expect(movedRows(old, [end, end], code(b, a, c))).toEqual([
+      b.length + end,
+      b.length + end,
+    ])
+    expect(movedRows(old, [end, end], code(b, c, a))).toEqual([
+      b.length + c.length + end,
+      b.length + c.length + end,
+    ])
+    // The block that did not move keeps its own `}`.
+    const last = a.length + b.length - 1
+    expect(movedRows(old, [last, last], code(b, a, c))).toEqual([
+      b.length - 1,
+      b.length - 1,
+    ])
+  })
+
+  // Bug: my note is on the `}` of a function, the agent deletes the function,
+  // and the note moves to the `}` of another function with no sign.
+  test("a line of a deleted block does not go to a block that is alike", () => {
+    const block = (name: string, more: string[] = []) => [
+      `+function ${name}() {`,
+      "+  if (list.length === 0) {",
+      "+    return null",
+      "+  }",
+      ...more,
+      "+}",
+      "+",
+    ]
+    const code = (...parts: string[][]) =>
+      rows("@@ -0,0 +1,40 @@", ...parts.flat())
+    const [a, b, c, d] = [block("a"), block("b"), block("c"), block("d")]
+    const old = code(a, b, c, d)
+    const end = 2 * a.length + 4
+    for (const line of [end - 1, end]) {
+      const at = [line, line] as const
+      expect(movedRows(old, at, code(a, b, d))).toBeNull()
+      // A new function that is alike is at the same place.
+      expect(movedRows(old, at, code(a, b, block("e"), d))).toBeNull()
+    }
+    // An edit in the function keeps the note.
+    const edited = code(a, b, block("c", ["+  open()"]), d)
+    expect(movedRows(old, [end, end], edited)).toEqual([end + 1, end + 1])
+  })
+
   test("a range with a line that is gone is gone", () => {
     const after = rows(
       "@@ -1,5 +1,5 @@",

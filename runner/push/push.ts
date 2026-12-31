@@ -577,8 +577,8 @@ export function startPush(options: PushOptions): Push {
    * send that a stop cuts off has no end: nobody knows whether it came, and
    * the next start sends it again.
    *
-   * The open apps come first. As with a thread, the phone stays quiet when the
-   * owner has the window in front.
+   * The open apps come first. The phone stays quiet when the owner is at a
+   * computer with the window in front.
    */
   async function remind(news: Reminder): Promise<Taken> {
     const { over, push, run } = news

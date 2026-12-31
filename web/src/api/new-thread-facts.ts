@@ -18,6 +18,7 @@ import { planLimitsAt } from "./limits"
 import { HOME, otherMachines, useOtherMachines } from "./other-machines"
 import { ownMachine } from "./own-machine"
 import {
+  machineClient,
   otherClient,
   protocolInfoQuery,
   protocolProvidersQuery,
@@ -282,13 +283,16 @@ export function useRunnerFacts({
   }
 }
 
-/** What another machine of this device says of a new thread. */
+/**
+ * What a machine says of a new thread. The home answers only at its door: the
+ * Mac app reads the parts of its runner from other paths.
+ */
 export const machineFactsQuery = (key: string) =>
   queryOptions({
     queryKey: ["machine", key, "new-thread"],
     queryFn: async ({ signal }) => {
       askedAt.set(key, Date.now())
-      return (await otherClient(key)?.newThreadFacts(signal)) ?? null
+      return (await (await machineClient(key))?.newThreadFacts(signal)) ?? null
     },
     staleTime: 5000,
     retry: false,

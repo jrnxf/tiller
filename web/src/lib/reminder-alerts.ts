@@ -29,6 +29,12 @@ const SHOWN = "reminder-alerts-shown"
 /** A runner asks again for 24h. No owner has so many reminders in a day. */
 const KEPT = 500
 
+/** How long the shell has to say that the owner is here. */
+const HERE_MS = 1_000
+
+/** A run whose alert showed, and whether the owner was here then. */
+type Shown = { run: string; front: boolean }
+
 type Send = ReturnType<typeof runnerRequest>
 
 /** The id of this computer: every window of the app reads the same one. */
@@ -40,16 +46,34 @@ function machineId(): string {
   return id
 }
 
-/** The owner has the window in front. */
-const front = () => document.hasFocus()
+/**
+ * The owner has the window in front and is at the Mac. With no answer of the
+ * shell they are not: a push too many is better than a reminder that is lost.
+ */
+async function ownerInFront(
+  shell: Pick<ShellApi, "isOwnerHere">,
+): Promise<boolean> {
+  if (!document.hasFocus()) return false
+  let timer: number | undefined
+  const late = new Promise<boolean>((resolve) => {
+    timer = window.setTimeout(() => resolve(false), HERE_MS)
+  })
+  try {
+    return await Promise.race([shell.isOwnerHere(), late])
+  } catch {
+    return false
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
 
 /** Follows the reminders until the returned function runs. */
 export function startReminderAlerts(
-  shell: Pick<ShellApi, "notify">,
+  shell: Pick<ShellApi, "notify" | "isOwnerHere">,
 ): () => void {
   const machine = machineId()
-  /** The runs whose alert showed. The storage can be blocked, so also here. */
-  let shown = recall<string[]>(SHOWN) ?? []
+  /** The alerts that showed. The storage can be blocked, so also here. */
+  let shown = recall<Shown[]>(SHOWN) ?? []
 
   async function take(send: Send, reminder: ReminderAlert): Promise<void> {
     const report = async (body: AlertReport) => {
@@ -63,29 +87,33 @@ export function startReminderAlerts(
       )
       return alertAnswerSchema.parse(await response.json())
     }
-    // It showed, and the runner did not hear of it.
-    if (shown.includes(reminder.run)) {
-      await report({ state: "shown", machine, front: front() })
+    // It showed, and the runner did not hear of it. The owner can have come
+    // back since, so what counts is where they were then.
+    const before = shown.find((one) => one.run === reminder.run)
+    if (before !== undefined) {
+      await report({ state: "shown", machine, front: before.front })
       return
     }
     if (!(await report({ state: "claim", machine })).show) return
     const { automation, run, thread, title, body } = reminder
-    const inFront = front()
-    const showed = await shell
-      .notify({
-        title,
-        line: body,
-        run,
-        ...(thread === null ? { automation } : { thread }),
-      })
-      .catch(() => false)
+    const [front, showed] = await Promise.all([
+      ownerInFront(shell),
+      shell
+        .notify({
+          title,
+          line: body,
+          run,
+          ...(thread === null ? { automation } : { thread }),
+        })
+        .catch(() => false),
+    ])
     if (showed) {
-      shown = [...shown, run].slice(-KEPT)
+      shown = [...shown, { run, front }].slice(-KEPT)
       remember(SHOWN, shown)
     }
     await report(
       showed
-        ? { state: "shown", machine, front: inFront }
+        ? { state: "shown", machine, front }
         : { state: "failed", machine },
     )
   }

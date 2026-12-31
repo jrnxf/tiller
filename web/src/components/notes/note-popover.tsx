@@ -35,6 +35,12 @@ export type NotePopoverProps = {
   /** Why the note cannot be added now. It stands in the place of the copy. */
   blocked?: string | null
   /**
+   * What the owner must know of the target now. It takes the place of the
+   * copy, so the field does not move under the words. With this prop, also a
+   * blank copy has its row.
+   */
+  over?: string | null
+  /**
    * The selection that the field opens with. Null for a field that comes by
    * itself: it takes no focus. With no prop, the words go on at their end.
    */
@@ -73,6 +79,7 @@ export function NotePopover({
   text: given = "",
   onText,
   blocked = null,
+  over,
   caret,
   positionMethod,
   within,
@@ -90,6 +97,8 @@ export function NotePopover({
   const field = fieldRef ?? ownField
   const popup = React.useRef<HTMLDivElement>(null)
   const line = copy.trim().split("\n", 1)[0] ?? ""
+  const hasOver = over !== undefined && over !== null
+  const keepsRow = over !== undefined && blocked === null
   const action = mode === "add" ? "Add note" : "Save"
   return (
     <Popover.Root
@@ -157,10 +166,15 @@ export function NotePopover({
                 {blocked}
               </p>
             )}
-            {line !== "" && (
+            {hasOver && (
+              <p role="status" data-slot="note-over" className="text-xs">
+                {over}
+              </p>
+            )}
+            {!hasOver && (line !== "" || keepsRow) && (
               <p
                 data-slot="note-popover-copy"
-                className="truncate border-l-2 border-note-line pl-2 text-xs text-muted-foreground"
+                className="min-h-lh truncate border-l-2 border-note-line pl-2 text-xs text-muted-foreground"
               >
                 {line}
               </p>

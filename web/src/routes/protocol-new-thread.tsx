@@ -59,6 +59,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 import {
   CircleXIcon,
+  FolderOpenIcon,
   LaptopIcon,
   GitPullRequestIcon,
   MessageCircleIcon,
@@ -71,6 +72,7 @@ import * as React from "react"
 import { isMedia } from "@/api/attachments"
 import { showFolderBranch, useFolderBranch } from "@/api/folder-branch"
 import { usePlanLimitsRead } from "@/api/limits"
+import { useAddsAtDoor } from "@/api/machine-folders"
 import {
   useDoorFacts,
   useRunnerFacts,
@@ -90,6 +92,7 @@ import {
   GitCommandApproval,
   useGitCommandReview,
 } from "@/components/git-command-approval"
+import { AddAtDoorDialog, AddOnMacLine } from "@/components/machine-folders"
 import { depart } from "@/components/new-thread/send-motion"
 import { SidebarButton } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
@@ -699,6 +702,9 @@ function PhoneNewThreadSkeleton() {
   )
 }
 
+/** The chip that adds a folder, as the row of the menu names it. */
+const CHOOSE_LABEL = "Choose a folder…"
+
 /** The label over the repository chips of the phone page (round 12). */
 const SECTION =
   // oxlint-disable-next-line shadcn/no-arbitrary-values -- 12.5px, the section label of the round 12 phone, between two steps of the scale
@@ -944,10 +950,11 @@ function NewThreadPage({
     facts: RunnerFacts
     /**
      * The thread starts on a Mac that this page is not on: the runner whose
-     * door serves the page, or one that the owner added. Only the socket of
-     * that machine trusts a folder and approves a script (runner rule 9). The
-     * owner trusts a folder of an added machine in Settings, Repositories, so no
-     * dialog opens here.
+     * door serves the page, or one that the owner added. No trust dialog and no
+     * script dialog opens here: only the socket of that machine answers them
+     * (runner rule 9). The owner trusts a folder of an added machine in Settings,
+     * Repositories. A browser can add a folder with its trust in one step
+     * (`AddAtDoorDialog`), while the runner that serves it lets it.
      */
     remote?: boolean
   }) {
@@ -1780,6 +1787,29 @@ function NewThreadPage({
     setError(null)
   }
 
+  // A browser types the path of a folder. The runner that serves the page takes
+  // it only while the owner lets paired devices add one.
+  const addsAtDoor = useAddsAtDoor(machine)
+  const [adding, setAdding] = React.useState(false)
+  const added = React.useRef(false)
+  const addOpener = React.useRef<HTMLButtonElement>(null)
+  const openAdd = () => {
+    added.current = false
+    setAdding(true)
+  }
+  const addDialog = (
+    <AddAtDoorDialog
+      open={adding}
+      onOpenChange={setAdding}
+      onAdded={({ folder: at, repository }) => {
+        added.current = true
+        setWentBack(false)
+        setPicked(itemOf(at, repository ?? undefined))
+      }}
+      finalFocus={() => (added.current ? field.current : addOpener.current)}
+    />
+  )
+
   async function choose() {
     if (chooseFolder === null) return
     let folder: string | null = null
@@ -1800,6 +1830,10 @@ function NewThreadPage({
   // a sheet for the list of each pick. It has no folder dialog and no
   // trust dialog: a new folder and its trust start on the Mac.
   const first = listed[0]
+  // The label of each chip under "Repository", also the one of the add.
+  const chipLabels = [NO_FOLDER, ...listed].map((one) => one.label)
+  if (addsAtDoor === true) chipLabels.push(CHOOSE_LABEL)
+  const chipText = chipLabels.join("\n")
   // A runner that is down says nothing of the list, so the last shape stays.
   // The trust line under the chips. The skeleton keeps the row, so the chips
   // do not jump.
@@ -1826,11 +1860,11 @@ function NewThreadPage({
         : {
             macs: macs.includes("\n") ? macs.split("\n") : [],
             away: awayLineText,
-            chips: [NO_FOLDER, ...listed].map((one) => one.label),
+            chips: chipText.split("\n"),
             line: firstLine,
             limit: limitText,
           },
-    [phone, missing, draft, macs, awayLineText, listed, firstLine, limitText],
+    [phone, missing, draft, macs, awayLineText, chipText, firstLine, limitText],
   )
   useSavedPhoneShape(phoneShape)
   const composerSlot = React.useRef<HTMLDivElement>(null)
@@ -2048,7 +2082,8 @@ function NewThreadPage({
             {awayLine !== null && <MacRow line={awayLine} />}
           </div>
           {listed.length === 0 && !settled ? null : listed.length === 0 &&
-            noFolder !== null ? (
+            noFolder !== null &&
+            addsAtDoor !== true ? (
             <p
               data-slot="new-thread-no-repository"
               className="m-auto max-w-64 text-center text-sm text-muted-foreground"
@@ -2061,42 +2096,62 @@ function NewThreadPage({
           ) : (
             <>
               <h2 className={SECTION}>Repository</h2>
-              <RadioGroup
-                value={item?.folder ?? null}
-                aria-label="Repository"
-                data-slot="new-thread-repositories"
-                className="flex flex-wrap gap-1.5"
-                onValueChange={(folder) => {
-                  const choice = choices.find((one) => one.folder === folder)
-                  if (choice === undefined) return
-                  setWentBack(false)
-                  setPicked(choice)
-                  setPickedMode(null)
-                }}
-              >
-                {choices.map((choice) => (
-                  <Radio.Root
-                    key={choice.folder}
-                    value={choice.folder}
-                    nativeButton
-                    disabled={choice.none === true && noFolder !== null}
-                    render={<button type="button" aria-label={choice.label} />}
-                    title={choice.none === true ? undefined : choice.folder}
+              <div className="flex flex-wrap gap-1.5">
+                <RadioGroup
+                  value={item?.folder ?? null}
+                  aria-label="Repository"
+                  data-slot="new-thread-repositories"
+                  // The chip of the add wraps with the others, and is no radio.
+                  className="contents"
+                  onValueChange={(folder) => {
+                    const choice = choices.find((one) => one.folder === folder)
+                    if (choice === undefined) return
+                    setWentBack(false)
+                    setPicked(choice)
+                    setPickedMode(null)
+                  }}
+                >
+                  {choices.map((choice) => (
+                    <Radio.Root
+                      key={choice.folder}
+                      value={choice.folder}
+                      nativeButton
+                      disabled={choice.none === true && noFolder !== null}
+                      render={
+                        <button type="button" aria-label={choice.label} />
+                      }
+                      title={choice.none === true ? undefined : choice.folder}
+                      className={PICK_CHIP}
+                    >
+                      {choice.none === true ? (
+                        <NoFolderMark />
+                      ) : (
+                        <RepoMark
+                          label={choice.label}
+                          repository={choice.repository}
+                          className="size-4"
+                        />
+                      )}
+                      <span className="truncate">{choice.label}</span>
+                    </Radio.Root>
+                  ))}
+                </RadioGroup>
+                {addsAtDoor === true && (
+                  <button
+                    ref={addOpener}
+                    type="button"
+                    data-slot="new-thread-choose-folder"
                     className={PICK_CHIP}
+                    onClick={openAdd}
                   >
-                    {choice.none === true ? (
-                      <NoFolderMark />
-                    ) : (
-                      <RepoMark
-                        label={choice.label}
-                        repository={choice.repository}
-                        className="size-4"
-                      />
-                    )}
-                    <span className="truncate">{choice.label}</span>
-                  </Radio.Root>
-                ))}
-              </RadioGroup>
+                    <FolderOpenIcon
+                      aria-hidden
+                      className="size-4 text-muted-foreground"
+                    />
+                    {CHOOSE_LABEL}
+                  </button>
+                )}
+              </div>
               {phoneBranch !== null && (
                 <>
                   <h2 className={cn(SECTION, "mt-2")}>Branch</h2>
@@ -2106,6 +2161,7 @@ function NewThreadPage({
               {phoneLine !== null && <MacRow line={phoneLine} />}
             </>
           )}
+          {machine === HOME && <AddOnMacLine className="mt-3 text-sm" />}
         </div>
         <div
           ref={composerSlot}
@@ -2126,6 +2182,7 @@ function NewThreadPage({
             error={errorLine}
           />
         </div>
+        {addDialog}
       </div>
     )
   }
@@ -2177,7 +2234,15 @@ function NewThreadPage({
                   setPicked(next)
                   setPickedMode(null)
                 }}
-                onChoose={chooseFolder === null ? null : () => void choose()}
+                onChoose={
+                  addsAtDoor === true
+                    ? openAdd
+                    : chooseFolder === null
+                      ? null
+                      : () => void choose()
+                }
+                chooseOff={addsAtDoor === false}
+                trigger={addOpener}
               />
               <ChipRule />
               {(remote || facts.runners.length > 1) && (
@@ -2215,6 +2280,7 @@ function NewThreadPage({
           </div>
         </div>
       </div>
+      {addDialog}
       <TrustDialog
         folder={asking === null ? null : (item?.folder ?? null)}
         setup={setup?.setup ?? null}

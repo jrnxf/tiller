@@ -30,6 +30,22 @@ const NOW_MS = 15_000
 /** The same, for a machine that the thread list lost. */
 const AWAY_MS = 3000
 
+const sourceAt = (key: string) =>
+  appThreadList()
+    .snapshot()
+    .sources.find(({ config }) => config.key === key)
+
+/** A client for one write that must land now or not at all. */
+function limitedClient(
+  key: string,
+  send: (request: Request) => Promise<Response>,
+): ProtocolClient {
+  const away = sourceAt(key)?.connection === "retrying"
+  // The end of the time ends the request too, so it does not land later.
+  const signal = AbortSignal.timeout(away ? AWAY_MS : NOW_MS)
+  return makeProtocolClient((request) => send(new Request(request, { signal })))
+}
+
 /**
  * Sends a command that is true only now: a Stop, an answer to a card, a pick,
  * a git step. Hours late, it would act on something else. So it never waits,
@@ -40,17 +56,9 @@ async function sendNow(
   send: (request: Request) => Promise<Response>,
   command: Command,
 ): Promise<CommandAnswer> {
-  const source = appThreadList()
-    .snapshot()
-    .sources.find(({ config }) => config.key === key)
-  const ms = source?.connection === "retrying" ? AWAY_MS : NOW_MS
-  // The end of the time ends the request too, so it does not land later.
-  const signal = AbortSignal.timeout(ms)
+  const source = sourceAt(key)
   try {
-    const client = makeProtocolClient((request) =>
-      send(new Request(request, { signal })),
-    )
-    return await sendOnce(client, command)
+    return await sendOnce(limitedClient(key, send), command)
   } catch (error) {
     if (error instanceof ProtocolError || error instanceof NoAnswer) throw error
     const name = source?.info?.name ?? "The machine"
@@ -80,6 +88,9 @@ function doorClient(
         ? sendLater(key, outbox, command)
         : sendNow(key, send, command)
     },
+    addRepository: (folder, trust) =>
+      limitedClient(key, send).addRepository(folder, trust),
+    removeRepository: (id) => limitedClient(key, send).removeRepository(id),
     providers: async () => (await client.newThreadFacts())?.providers ?? [],
     repositories: async () =>
       (await client.newThreadFacts())?.repositories ?? null,

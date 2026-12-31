@@ -1,6 +1,7 @@
 // The card of an approval: the whole request, and one answer for it.
 import {
   modeName,
+  partsAt,
   toolNameOf,
   type OpenApprovalCard,
   type ThreadTurn,
@@ -17,9 +18,10 @@ import {
   MessageSquarePlus,
   Shield,
 } from "lucide-react-native"
-import { useMemo } from "react"
+import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Alert, StyleSheet, TextInput, View } from "react-native"
 
+import { askMark } from "../home/guard"
 import { Icon } from "../ui/icon"
 import { Press } from "../ui/press"
 import { font, Text } from "../ui/text"
@@ -38,29 +40,47 @@ import { DiffBox } from "./detail"
 import { CodeSpans } from "./lines"
 import { Markdown } from "./markdown"
 import { PickMenu } from "./pick-menu"
+import { ShownText } from "./shown-text"
+
+import type { TextPart } from "@jrnxf/tiller/chat/protocol"
+
+type Parts = readonly TextPart[] | undefined
+type Fact = { label: string; value: string; raw?: boolean; parts?: Parts }
 
 /** The command of a request, as the machine shows it, and its other words. */
-function requestText({ fields = [], effect }: OpenApprovalCard) {
-  const field = fields.find(
+function requestText({ fields = [], effect, parts }: OpenApprovalCard): {
+  command: { text: string; parts?: Parts } | null
+  rest: { text: string; parts?: Parts }
+  facts: Fact[]
+} {
+  const all = fields.map((field, at): Fact => ({
+    ...field,
+    parts: partsAt(parts?.fields, at, fields.length),
+  }))
+  const field = all.find(
     ({ label, raw }) => label === "Command" && raw !== true,
   )
-  const lines = effect.split("\n")
-  const start = lines.findIndex((line) => line.startsWith("$ "))
-  if (field !== undefined) {
+  const facts = all.filter((one) => one !== field)
+  const given =
+    field === undefined ? null : { text: field.value, parts: field.parts }
+  // The pieces do not follow the lines, so an effect that holds a hidden
+  // character stays in one piece.
+  if (parts?.effect?.some((part) => typeof part !== "string") === true) {
     return {
-      command: field.value,
-      rest: start === -1 ? effect : lines.slice(0, start).join("\n"),
-      facts: fields.filter((one) => one !== field),
+      command: given,
+      rest: { text: effect, parts: parts.effect },
+      facts,
     }
   }
+  const lines = effect.split("\n")
+  const start = lines.findIndex((line) => line.startsWith("$ "))
+  if (start === -1) return { command: given, rest: { text: effect }, facts }
   return {
-    command: start === -1 ? null : lines.slice(start).join("\n").slice(2),
-    rest: start === -1 ? effect : lines.slice(0, start).join("\n"),
-    facts: fields,
+    command: given ?? { text: lines.slice(start).join("\n").slice(2) },
+    rest: { text: lines.slice(0, start).join("\n") },
+    facts,
   }
 }
-
-type Fact = { label: string; value: string; raw?: boolean }
 
 function factsOf(
   { pullRequest, changes, toolName }: OpenApprovalCard,
@@ -124,26 +144,22 @@ type Given = { choice: Choice; note: string }
 export function ApprovalCard({
   card: asked,
   turn,
-  since,
 }: {
   card: OpenApprovalCard
   turn: ThreadTurn | null
-  since: number
 }) {
   if (asked.plan !== undefined) {
-    return <PlanCard card={asked} plan={asked.plan} since={since} />
+    return <PlanCard card={asked} plan={asked.plan} />
   }
-  return <CallCard card={asked} turn={turn} since={since} />
+  return <CallCard card={asked} turn={turn} />
 }
 
 function CallCard({
   card: asked,
   turn,
-  since,
 }: {
   card: OpenApprovalCard
   turn: ThreadTurn | null
-  since: number
 }) {
   const [note, setNote] = useKept<string | null>(`note:${asked.id}`, null)
   const choices = approvalButtons(asked)
@@ -166,16 +182,27 @@ function CallCard({
     approval: asked.id,
     answer: "approve",
   } as const
-  const { isOut, failed, isMine, send } = useAnswer(plain, since)
+  const { isOut, failed, isMine, send } = useAnswer(plain, asked.seq)
+  const mark = askMark(asked)
+  /** What the card asks while the dialog of a lasting grant is open. */
+  const now = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    now.current = mark
+    return () => {
+      now.current = null
+    }
+  }, [mark])
   const give = (given: Given) => {
     const go = () => send(commandOf(given), isNo(asked, given.choice))
     if (kindOf(asked, given.choice) !== "allow_always") return go()
-    askAlways(given.choice.label, go)
+    askAlways(given.choice.label, asked.grant, () => {
+      if (now.current === mark) go()
+    })
   }
   const words = note ?? ""
 
   return (
-    <CardBox asks={`${asked.id} ${choices.map(({ key }) => key).join()}`}>
+    <CardBox asks={`${mark} ${choices.map(({ key }) => key).join()}`}>
       <View style={dimmed(isOut)}>
         <View style={card.kind}>
           <Icon as={Shield} size={14} tone="attn" />
@@ -184,7 +211,15 @@ function CallCard({
           </Text>
         </View>
         <Text look="body" style={[card.title, styles.question]}>
-          <CodeSpans text={asked.question} />
+          {asked.parts?.question === undefined ? (
+            <CodeSpans text={asked.question} />
+          ) : (
+            <ShownText
+              text={asked.question}
+              parts={asked.parts.question}
+              size={12}
+            />
+          )}
         </Text>
         {diff === null ? null : (
           <View style={styles.box}>
@@ -194,19 +229,20 @@ function CallCard({
         {command === null ? null : (
           <View style={[styles.box, styles.command]}>
             <Text look="command" style={styles.commandText} selectable>
-              {command}
+              <ShownText text={command.text} parts={command.parts} />
             </Text>
           </View>
         )}
-        {rest.trim() === "" || diff !== null ? null : (
+        {rest.text.trim() === "" ||
+        (diff !== null && rest.parts === undefined) ? null : (
           <Text look="note" tone="softFg" style={styles.rest}>
-            {rest.trim()}
+            <ShownText text={rest.text.trim()} parts={rest.parts} />
           </Text>
         )}
         {factsOf(
           asked,
           facts.filter(({ value }) => !inDiff.includes(value)),
-        ).map(({ label, value, raw }, at) => (
+        ).map(({ label, value, raw, parts }, at) => (
           <View key={`${at}:${label}`} style={styles.fact}>
             <Text
               look="step"
@@ -216,7 +252,7 @@ function CallCard({
               {label}
             </Text>
             <Text look="step" style={styles.factValue}>
-              {value}
+              <ShownText text={value} parts={parts} />
             </Text>
           </View>
         ))}
@@ -235,6 +271,9 @@ function CallCard({
         )}
       </View>
       <CardError>{failed}</CardError>
+      {asked.grant?.folder === undefined ? null : (
+        <GrantFolder folder={asked.grant.folder} />
+      )}
       <View style={card.buttons}>
         {[no, lead].map((choice) =>
           choice === null ? null : (
@@ -246,7 +285,16 @@ function CallCard({
               busy={isMine(commandOf({ choice, note: words }))}
               disabled={isOut && !isMine(commandOf({ choice, note: words }))}
               onAnswer={give}
-            />
+            >
+              {choice.labelParts === undefined ? undefined : (
+                <ShownText
+                  text={choice.label}
+                  parts={choice.labelParts}
+                  size={12}
+                  filled={choice.primary}
+                />
+              )}
+            </AnswerButton>
           ),
         )}
       </View>
@@ -276,6 +324,11 @@ function CallCard({
           </Press>
         ) : null}
       </View>
+      {asked.grant === undefined ? null : (
+        <Text look="meta" tone="mutedFg" style={styles.grant}>
+          {asked.grant.ends}
+        </Text>
+      )}
     </CardBox>
   )
 }
@@ -292,11 +345,51 @@ function kindOf(
   return options.find(({ id }) => id === answer.option)?.kind ?? null
 }
 
-/** A grant that lasts asks once more, and says how far it goes. */
-function askAlways(label: string, go: () => void) {
+/**
+ * The folder that the command runs in. A lasting grant holds for that folder.
+ * A long path loses its middle, and a press shows it whole.
+ */
+function GrantFolder({ folder }: { folder: string }) {
+  const [isWhole, setWhole] = useState(false)
+  return (
+    <Press
+      testID="grant-folder"
+      accessibilityLabel={`Runs in ${folder}`}
+      onPress={() => setWhole(!isWhole)}
+      style={styles.folder}
+    >
+      <Text look="step" tone="mutedFg">
+        Runs in
+      </Text>
+      <Text
+        look="step"
+        numberOfLines={isWhole ? undefined : 1}
+        ellipsizeMode="middle"
+        style={styles.folderPath}
+      >
+        {folder}
+      </Text>
+    </Press>
+  )
+}
+
+/**
+ * A grant that lasts asks once more. Only the machine knows how far it goes:
+ * each agent has its own rule, so the words come with the request.
+ */
+function askAlways(
+  label: string,
+  grant: OpenApprovalCard["grant"],
+  go: () => void,
+) {
   Alert.alert(
     `${label.replace(/`([^`]*)`/g, "“$1”")}?`,
-    "In this thread and this folder, the agent then runs it without asking. It ends with the thread, or when tiller restarts.",
+    grant === undefined
+      ? "The agent decides how far this goes and when it ends."
+      : [
+          ...(grant.folder === undefined ? [] : [`Runs in ${grant.folder}`]),
+          grant.ends,
+        ].join("\n\n"),
     [
       { text: "Cancel", style: "cancel" },
       { text: "Always allow", onPress: go },
@@ -324,7 +417,14 @@ function MoreChoice({
       {...press}
     >
       <Text look="step" tone="softFg" style={styles.medium}>
-        <CodeSpans text={value.choice.label} />
+        {value.choice.labelParts === undefined ? (
+          <CodeSpans text={value.choice.label} />
+        ) : (
+          <ShownText
+            text={value.choice.label}
+            parts={value.choice.labelParts}
+          />
+        )}
       </Text>
     </Press>
   )
@@ -332,24 +432,23 @@ function MoreChoice({
 
 /** The agent finished a plan: build it in a mode, or go on with the plan. */
 function PlanCard({
-  card: { id },
+  card: asked,
   plan,
-  since,
 }: {
   card: OpenApprovalCard
   plan: NonNullable<OpenApprovalCard["plan"]>
-  since: number
 }) {
+  const { id, seq } = asked
   const [picked, setPicked] = useKept<string | null>(`build:${id}`, null)
   const build = plan.builds.find((one) => one.id === picked) ?? plan.builds[0]
   const commandOf = (option: string) =>
     ({ type: "approval.answer", approval: id, answer: { option } }) as const
   const { isOut, failed, isMine, send } = useAnswer(
     commandOf(plan.keep.id),
-    since,
+    seq,
   )
   return (
-    <CardBox asks={id}>
+    <CardBox asks={`${askMark(asked)}`}>
       <View style={dimmed(isOut)}>
         <View style={card.kind}>
           <Icon as={ListChecks} size={14} tone="fg" />
@@ -463,6 +562,16 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   medium: { fontFamily: font.medium },
+  folder: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 4,
+    marginBottom: -8,
+  },
+  folderPath: { flex: 1, fontFamily: font.mono },
+  grant: { marginTop: 8 },
   plan: { marginTop: 8, marginBottom: 4 },
   mode: {
     flexDirection: "row",

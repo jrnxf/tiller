@@ -252,9 +252,9 @@ export function redactedSink(
       turns.delete(turn)
       sink.ended(turn, cleanStored(outcome))
     },
-    approval(turn, request) {
+    approval(turn, request, withdrawn) {
       flush(turn)
-      return sink.approval(turn, cleanStored(request))
+      return sink.approval(turn, cleanStored(request), withdrawn)
     },
     question(turn, request) {
       flush(turn)

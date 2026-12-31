@@ -16,6 +16,7 @@ import { externalCalls } from "./external"
 import { folderCalls } from "./folder"
 import { loginCalls } from "./login"
 import { menusCalls } from "./menus"
+import { ownerCalls } from "./owner"
 import { remoteCalls } from "./remote"
 import { runnerCalls } from "./runner"
 import { shortcutCalls } from "./shortcut"
@@ -30,6 +31,7 @@ const api: ShellApi = {
   ...themeCalls,
   ...folderCalls,
   ...alertsCalls,
+  ...ownerCalls,
   ...runnerCalls,
   ...updateCalls,
   ...menusCalls,

@@ -43,6 +43,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 
 import { useSlowNow } from "../home/clock"
+import { askMark } from "../home/guard"
 import { homeMachine, type HomeMachine, type ThreadItem } from "../home/rows"
 import { machines, threads } from "../machines"
 import { readsOf } from "../machines/client"
@@ -266,7 +267,7 @@ function OpenThread({
     () => primedLogs.of(open.key, id) !== null,
   )
 
-  const cardId = card?.id ?? null
+  const asks = askMark(card)
   const rows = useMemo((): Row[] => {
     const last = items.at(-1)
     return [
@@ -305,7 +306,7 @@ function OpenThread({
   }, [scrollMessageToEnd])
 
   // A card under the finger moves with the text above it and the keyboard.
-  useEffect(() => still.moved(cardId), [still, cardId])
+  useEffect(() => still.moved(asks), [still, asks])
   useEffect(() => {
     const events = (["keyboardWillShow", "keyboardWillHide"] as const).map(
       (name) => KeyboardEvents.addListener(name, () => still.moved()),
@@ -459,12 +460,7 @@ function OpenThread({
         return (
           <View style={styles.card}>
             {row.card.kind === "approval" ? (
-              <ApprovalCard
-                key={row.card.id}
-                card={row.card}
-                turn={lastTurn}
-                since={since}
-              />
+              <ApprovalCard key={row.card.id} card={row.card} turn={lastTurn} />
             ) : (
               <QuestionCard key={row.card.id} card={row.card} since={since} />
             )}

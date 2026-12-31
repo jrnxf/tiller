@@ -818,10 +818,17 @@ CREATE TRIGGER search_rows_delete AFTER DELETE ON search_rows BEGIN
 END;
 `
 
-// Version 33: the subscription of the phone app of each device (phone app spec
-// 5.5). To go back to version 32: `DROP TABLE apple_push_subscriptions;` and
-// `PRAGMA user_version = 32;`. Each phone then has no alert until its app opens.
+// Version 33: "Paired devices may add folders" (runner spec 5.11), off at
+// first. To go back to version 32: `ALTER TABLE settings DROP COLUMN
+// paired_devices_add_folders;` and `PRAGMA user_version = 32;`.
 const VERSION_33 = `
+ALTER TABLE settings ADD COLUMN paired_devices_add_folders INTEGER NOT NULL DEFAULT 0;
+`
+
+// Version 34: the subscription of the phone app of each device (phone app spec
+// 5.5). To go back to version 33: `DROP TABLE apple_push_subscriptions;` and
+// `PRAGMA user_version = 33;`. Each phone then has no alert until its app opens.
+const VERSION_34 = `
 CREATE TABLE IF NOT EXISTS apple_push_subscriptions (
   device TEXT PRIMARY KEY,
   token TEXT NOT NULL UNIQUE,
@@ -872,6 +879,7 @@ export const STEPS: readonly Step[][] = [
   [VERSION_31],
   [VERSION_32],
   [VERSION_33],
+  [VERSION_34],
 ]
 
 /** The schema version that this code reads and writes: the last step. */

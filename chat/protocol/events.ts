@@ -429,6 +429,20 @@ export type ApprovalOption = {
   mode?: string
 }
 
+/**
+ * How far the lasting answer of an approval reaches, in words of the runner.
+ * No text of the agent is in it.
+ */
+export type ApprovalGrant = {
+  /** The sentence that says when the answer ends. */
+  ends: string
+  /**
+   * The folder that the answer holds for, when it is not the folder of the
+   * thread. The path is whole and has no hidden character.
+   */
+  folder?: string
+}
+
 /** The size of the changes of a card. */
 export type ChangeSummary = { files: number; added: number; removed: number }
 
@@ -496,6 +510,8 @@ export type ApprovalEvent = {
    * today (approve and deny) stand.
    */
   options?: ApprovalOption[]
+  /** The reach of the `allow_always` option. Absent when nothing knows it. */
+  grant?: ApprovalGrant
   /**
    * The texts of the card in pieces, with each hidden character apart.
    * Absent in an older event, and when no text holds one.
@@ -518,6 +534,19 @@ export type ApprovalUpdateEvent = {
    * answer by `state`.
    */
   option?: string | null
+}
+
+/**
+ * The runner denied a permission request of the agent by itself, and the
+ * owner saw no card: an ACP agent sent only a title. The runner writes one
+ * for each title in a turn, however often the agent asks.
+ */
+export type ApprovalRefusedEvent = {
+  type: "approval.refused"
+  /** What the agent called the request, on one line. */
+  title: string
+  /** Why, as "The agent sent no details". */
+  reason: string
 }
 
 /**
@@ -668,6 +697,7 @@ export type StoredEventBody =
   | ApprovalRequestEvent
   | ApprovalEvent
   | ApprovalUpdateEvent
+  | ApprovalRefusedEvent
   | QuestionEvent
   | QuestionUpdateEvent
   | StepUsageEvent

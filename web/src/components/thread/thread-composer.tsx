@@ -1225,7 +1225,9 @@ export function ThreadComposer({
                   run: editQueued,
                   pending: editing,
                 }}
-                inFlow={docked}
+                // A card stands over the composer while it waits. A queue that
+                // lay over the end of the thread covered its buttons.
+                inFlow={docked || openCard !== null}
                 remove={{
                   run: (id) => void remove(id),
                   pending: removing,
