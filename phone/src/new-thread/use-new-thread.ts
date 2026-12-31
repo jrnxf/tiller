@@ -303,7 +303,10 @@ export function useNewThread() {
   }
 
   /** The place that the row shows. It reads the branch when no one said it. */
-  async function placeNow(to: OpenMachine): Promise<SendPlace | null> {
+  async function placeNow(
+    to: OpenMachine,
+    words: string,
+  ): Promise<SendPlace | null> {
     if (folder === null) return { branch: null, pick }
     const isPicked = state.branch?.isPicked === true || picks.worktree === true
     if (branch !== undefined) return chipPlace(branch, pick, isPicked)
@@ -311,7 +314,7 @@ export function useNewThread() {
     setReading(true)
     try {
       const now = await readBranch(to, folder)
-      if (newThread.state() === before && drafts.read(WORDS).text === kept) {
+      if (newThread.state() === before && drafts.read(WORDS).text === words) {
         return chipPlace(now, branchPickOf(now, wants), isPicked)
       }
       newThread.fail("The message changed before it went. Send it again.")
@@ -327,7 +330,8 @@ export function useNewThread() {
   async function send() {
     if (!canSend || open === null || provider === undefined) return
     haptic("snap")
-    const place = await placeNow(open)
+    const words = drafts.read(WORDS).text
+    const place = await placeNow(open, words)
     if (place === null) return
     // The settings of a worktree can name another default model.
     const there =
@@ -343,7 +347,7 @@ export function useNewThread() {
       model === null ? undefined : picks.efforts[provider.id],
     ).effort?.value
     sentHere.current = true
-    setOpening(kept)
+    setOpening(words)
     const answer = await newThread.send(open, name, {
       runner: open.runner,
       place: placeOf(item),
@@ -353,7 +357,7 @@ export function useNewThread() {
       model: model ?? there.defaultModel,
       ...(effort ? { effort } : {}),
       mode,
-      text: kept,
+      text: words,
     })
     if (answer?.is === "started") return finish(open, answer.command)
     setOpening(null)

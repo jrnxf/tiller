@@ -42,7 +42,7 @@ export function Composer({
   /** The room under the box while the keyboard is down. */
   bottom: number
 }) {
-  const { text, setText, error, controls, mode, model, ways, isEmpty } = compose
+  const { text, error, controls, mode, model, ways, isEmpty } = compose
   const limit = useLimitText(reads, provider)
   const pick = (option: string, value: string) =>
     void compose.pick(option, value)
@@ -60,10 +60,7 @@ export function Composer({
           placeholderTextColor={color.mutedFg}
           multiline
           value={text}
-          onChangeText={(next) => {
-            setText(next)
-            if (error !== null) compose.setError(null)
-          }}
+          onChangeText={compose.type}
           style={composer.field}
         />
         {line === null ? null : (

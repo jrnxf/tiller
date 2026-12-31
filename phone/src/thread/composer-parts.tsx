@@ -150,6 +150,7 @@ export function SendCircle({
   label: string
   isOff: boolean
   isBusy?: boolean
+  /** Reads the words from the store: they can be newer than the last draw. */
   onPress: () => void
 }) {
   return (
@@ -158,7 +159,9 @@ export function SendCircle({
       accessibilityLabel={label}
       accessibilityState={{ disabled: isOff || isBusy, busy: isBusy }}
       disabled={isOff || isBusy}
-      onPress={onPress}
+      // iOS corrects the last word right after the press. The message takes the
+      // corrected word, as in Messages.
+      onPress={() => setTimeout(onPress, 0)}
       hitSlop={goSlop}
       style={[composer.go, isOff && composer.goOff]}
     >

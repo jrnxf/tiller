@@ -168,6 +168,16 @@ export function useCompose({
   const isEmpty = text.trim() === ""
   /** When the words left the field. Stop then takes the place of Send. */
   const leftAt = useRef(-Infinity)
+  /** When a send closed the keyboard. */
+  const closedAt = useRef(-Infinity)
+
+  function type(next: string) {
+    // As the keyboard goes, iOS corrects the last word and puts it back in the
+    // empty field. No one types with a keyboard that goes.
+    if (Date.now() - closedAt.current < STILL_MS) return
+    setText(next)
+    setError(null)
+  }
 
   function submit(how: SendHow) {
     // The store and not the last draw: a second press finds an empty field.
@@ -179,6 +189,7 @@ export function useCompose({
       if (asking(words.trim())) {
         setText("")
         leftAt.current = Date.now()
+        closedAt.current = leftAt.current
       } else onSend()
       return
     }
@@ -190,6 +201,7 @@ export function useCompose({
     }
     setText("")
     leftAt.current = Date.now()
+    closedAt.current = leftAt.current
     setError(null)
     haptic("snap")
     void dispatch({
@@ -346,7 +358,7 @@ export function useCompose({
 
   return {
     text,
-    setText,
+    type,
     isEmpty,
     error,
     setError,
