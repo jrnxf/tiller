@@ -5,12 +5,34 @@
 // could say `approve` where the owner says `prompt`, and the tool of the owner
 // then ran with no question (measured on Codex CLI 0.172.0). These entries win
 // over both files. A limit goes along only when the owner sets it, so a folder
-// can still turn a tool off.
+// can still turn a tool off. A mode of the owner wins. Where the owner names
+// none, a folder can ask more often, but not less.
 
 import type { McpServers } from "./schema"
 
 /** How Codex asks for a tool when no config names a mode. */
 const DEFAULT_APPROVAL_MODE = "auto"
+
+/**
+ * The modes that a folder can pick. Each one asks for each call that `auto`
+ * asks for (measured with each set of tool hints). `approve` never asks.
+ */
+const askingModes = new Set<unknown>([
+  DEFAULT_APPROVAL_MODE,
+  "writes",
+  "prompt",
+])
+const asking = (mode: unknown) => (askingModes.has(mode) ? mode : undefined)
+
+/**
+ * The entry for a mode: the one of the owner, or else the one of the folder
+ * when it can pick it, or else `rest`. No entry when neither names one, as a
+ * plugin can name a mode for its own server.
+ */
+function modeEntry(key: string, mine: unknown, theirs: unknown, rest: unknown) {
+  if ((mine ?? theirs ?? undefined) === undefined) return {}
+  return { [key]: mine ?? asking(theirs) ?? rest }
+}
 
 /** The value of a key in a table of any shape. */
 export function at(table: unknown, key: string): unknown {
@@ -28,22 +50,27 @@ const keysOf = (table: unknown): string[] =>
  * The entries of the MCP servers of the owner. Codex merges the tables key by
  * key, so each tool that a table of `folders` names gets the mode of the owner
  * too. An entry holds no other value of the owner. A server that only the
- * folder defines gets no entry.
+ * folder defines gets no entry. `loaded` is the table that Codex loads: only
+ * that one can pick a mode.
  */
 export function approvalConfig(
   owner: McpServers,
   folders: readonly unknown[],
+  loaded: unknown,
 ): McpServers {
   return Object.fromEntries(
     Object.entries(owner).map(([name, server]) => {
-      const mode = server.default_tools_approval_mode ?? DEFAULT_APPROVAL_MODE
+      const theirs = at(loaded, name)
+      const all = "default_tools_approval_mode"
+      const mode = server[all]
+      const rest = asking(at(theirs, all)) ?? DEFAULT_APPROVAL_MODE
       const tools = [server, ...folders.map((own) => at(own, name))].flatMap(
         (own) => keysOf(at(own, "tools")),
       )
       return [
         name,
         {
-          default_tools_approval_mode: mode,
+          ...modeEntry(all, mode, at(theirs, all), rest),
           ...(server.enabled === false && { enabled: false }),
           ...(server.enabled_tools && { enabled_tools: server.enabled_tools }),
           ...(server.disabled_tools && {
@@ -52,7 +79,12 @@ export function approvalConfig(
           tools: Object.fromEntries(
             tools.map((tool) => [
               tool,
-              { approval_mode: server.tools?.[tool]?.approval_mode ?? mode },
+              modeEntry(
+                "approval_mode",
+                server.tools?.[tool]?.approval_mode ?? mode,
+                at(at(at(theirs, "tools"), tool), "approval_mode"),
+                rest,
+              ),
             ]),
           ),
         },
@@ -63,8 +95,8 @@ export function approvalConfig(
 
 /**
  * The `plugins` entries for each plugin that the folder names. A plugin comes
- * from the Codex folder of the owner, so each of its servers takes the modes
- * of the owner, also when the owner names none.
+ * from the Codex folder of the owner, so each of its servers follows the rule
+ * for a server of the owner, also when the owner names no mode for it.
  */
 function pluginConfig(owner: unknown, folder: unknown) {
   return Object.fromEntries(
@@ -82,7 +114,7 @@ function pluginConfig(owner: unknown, folder: unknown) {
         plugin,
         {
           ...(at(at(owner, plugin), "enabled") === false && { enabled: false }),
-          mcp_servers: approvalConfig(servers, [theirs]),
+          mcp_servers: approvalConfig(servers, [theirs], theirs),
         },
       ]
     }),
@@ -110,38 +142,48 @@ function appConfig(owner: unknown, folder: unknown, reviewer: string) {
       const theirs = at(folder, app)
       const given = (key: string) =>
         at(mine, key) ?? at(at(owner, "_default"), key)
-      const mode = given("default_tools_approval_mode") ?? DEFAULT_APPROVAL_MODE
+      const all = "default_tools_approval_mode"
+      const mode = given(all)
+      const rest =
+        asking(at(theirs, all)) ??
+        asking(at(at(folder, "_default"), all)) ??
+        DEFAULT_APPROVAL_MODE
       const by = given("approvals_reviewer") ?? reviewer
       const off = switches.filter((key) => given(key) === false)
       const entries = (
         table: string,
-        entry: (one: unknown) => Record<string, unknown>,
+        entry: (one: unknown, own: unknown) => Record<string, unknown>,
       ) =>
         Object.fromEntries(
           keysOf(at(theirs, table)).map((name) => {
             const one = at(at(mine, table), name)
             const answers = at(one, "approvals_reviewer") ?? by
-            return [name, { ...entry(one), approvals_reviewer: answers }]
+            const own = at(at(theirs, table), name)
+            return [name, { ...entry(one, own), approvals_reviewer: answers }]
           }),
         )
       return [
         app,
         {
-          default_tools_approval_mode: mode,
+          ...modeEntry(all, mode, at(theirs, all), rest),
           approvals_reviewer: by,
           ...Object.fromEntries(off.map((key) => [key, false])),
           ...(app !== "_default" && {
             // `enabled` of a tool wins over each switch of its app.
-            tools: entries("tools", (tool) => ({
-              approval_mode: at(tool, "approval_mode") ?? mode,
+            tools: entries("tools", (tool, own) => ({
+              ...modeEntry(
+                "approval_mode",
+                at(tool, "approval_mode") ?? mode,
+                at(own, "approval_mode"),
+                rest,
+              ),
               ...((at(tool, "enabled") ?? off.length === 0) === false && {
                 enabled: false,
               }),
             })),
-            links: entries("links", (link) => ({
-              default_tools_approval_mode:
-                at(link, "default_tools_approval_mode") ?? mode,
-            })),
+            links: entries("links", (link, own) =>
+              modeEntry(all, at(link, all) ?? mode, at(own, all), rest),
+            ),
           }),
         },
       ]

@@ -1663,6 +1663,81 @@ test("a folder removes a question of an app or a plugin of the owner", async () 
   })
 })
 
+// Bug: the owner names no approval mode, and a folder that asks for each call
+// of a tool lost its question: the runner sent `auto` over it. A plugin can
+// name a mode for its own server too, and no config says which.
+test("the runner takes away a question that only the folder asks", async () => {
+  const record = recordingSink()
+  const cwd = folder()
+  const all = "default_tools_approval_mode"
+  const theirs = {
+    [all]: "prompt",
+    tools: {
+      add: { approval_mode: "approve" },
+      list: { approval_mode: "writes" },
+    },
+  }
+  const { driver, dir } = make(
+    [
+      ...boot(
+        "start",
+        {
+          mcp_servers: {
+            notes: { command: "notes" },
+            set: { command: "set", [all]: "auto" },
+          },
+        },
+        {
+          mcp_servers: { notes: theirs, set: { [all]: "prompt" } },
+          plugins: {
+            "mail@shop": {
+              mcp_servers: { mail: theirs, own: { enabled: true } },
+            },
+          },
+          apps: {
+            _default: { [all]: "prompt" },
+            mail: {
+              tools: { send: { approval_mode: "approve" }, read: {} },
+              links: { one: { [all]: "writes" } },
+            },
+          },
+        },
+        cwd,
+      ),
+      startTurn("t1", answer("t1", "Hi.")),
+    ],
+    record.sink,
+    { cwd, inside: () => false },
+  )
+  await driver.start("turn-1", draft("d1", "Say hi."))
+  await record.ended("turn-1")
+  const opened = receivedBy(dir).find(({ method }) => method === "thread/start")
+  const kept = {
+    [all]: "prompt",
+    tools: {
+      add: { approval_mode: "prompt" },
+      list: { approval_mode: "writes" },
+    },
+  }
+  const user = { approvals_reviewer: "user" }
+  const sent = "params.config"
+  expect(opened).toHaveProperty(`${sent}.mcp_servers`, {
+    notes: kept,
+    set: { [all]: "auto", tools: {} },
+  })
+  expect(opened).toHaveProperty(`${sent}.plugins`, {
+    "mail@shop": { mcp_servers: { mail: kept, own: { tools: {} } } },
+  })
+  expect(opened).toHaveProperty(`${sent}.apps`, {
+    _default: { [all]: "prompt", ...user },
+    mail: {
+      tools: { send: { approval_mode: "prompt", ...user }, read: user },
+      links: { one: { [all]: "writes", ...user } },
+      ...user,
+    },
+  })
+})
+
 // Bug: with a config file that Codex cannot read, each turn ended with "Codex
 // config/read failed (-32603)." and named no file. The message of Codex can
 // quote a value of the file, and that value can be a secret.

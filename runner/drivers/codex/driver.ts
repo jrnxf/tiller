@@ -1564,6 +1564,7 @@ export function makeCodexDriver(
       // Both are read at each process start, as Codex reads its config.
       const untrusted =
         (config.inside?.() ?? true) || ownerUntrusts(config.cwd, env)
+      const loaded = untrusted ? undefined : folder.nearest
       const common = {
         cwd: config.cwd,
         ...(model === "" ? {} : { model }),
@@ -1581,16 +1582,16 @@ export function makeCodexDriver(
           // key, and Codex takes the keys of `config` in no fixed order.
           mcp_servers: {
             ...joined(
-              approvalConfig(started.access.servers, folder.servers),
+              approvalConfig(
+                started.access.servers,
+                folder.servers,
+                at(loaded, "mcp_servers"),
+              ),
               cwdConfig(started.access.servers, folder, !untrusted, config.cwd),
             ),
             ...mcpConfig(config.threadTools),
           },
-          ...toolConfig(
-            started.access.all,
-            untrusted ? undefined : folder.nearest,
-            started.access.reviewer,
-          ),
+          ...toolConfig(started.access.all, loaded, started.access.reviewer),
           ...trustConfig(config.cwd, untrusted),
         },
       }
