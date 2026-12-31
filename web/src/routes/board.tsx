@@ -211,6 +211,8 @@ export function BoardScreen() {
         <DropdownMenu>
           <DropdownMenuTrigger
             data-slot="board-repository"
+            // 28px, with taps in 44px on a touch screen.
+            className="relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2.25"
             render={<PromptInputButton size="pick" />}
           >
             {repo === ALL ? "All repositories" : repo}
