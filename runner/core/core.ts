@@ -77,6 +77,7 @@ import {
 } from "../watch/watch"
 import { makeWork } from "../work/work"
 import { workingIn, type WorkingThread } from "../worktrees/folder-branch"
+import { isIn } from "../worktrees/folder-lane"
 import { defaultWorktreeRoot } from "../worktrees/place"
 import { makeChildren, type Children } from "./children"
 import { makeThreadList, type ListFollow } from "./list"
@@ -1040,6 +1041,24 @@ export function startRunner(options: RunnerOptions): Runner {
     ]
   }
 
+  /** See `hostsIn` of the host: each open thread there but `except`. */
+  async function hostsIn(
+    folder: string,
+    except: string,
+  ): Promise<ThreadHost[]> {
+    const ids = store
+      .threads()
+      .filter(
+        ({ id, place }) => id !== except && isIn(folder, place.folder ?? ""),
+      )
+      .map(({ id }) => id)
+    // A thread that failed opens again, and its cut turn can go on.
+    await Promise.all(ids.map((id) => reopening.get(id)?.opened))
+    const found = ids.flatMap((id) => hosts.get(id) ?? [])
+    await Promise.all(found.map((host) => host.recovered()))
+    return found
+  }
+
   function makeHost(thread: string): ThreadHost {
     const host = makeThreadHost({
       ...(watch ? { pullRequest: watch.command } : {}),
@@ -1104,6 +1123,7 @@ export function startRunner(options: RunnerOptions): Runner {
           console.error("runner: no thread title: the store failed"),
         )
       },
+      hostsIn: (folder) => hostsIn(folder, thread),
       working: (folder) => workingIn(checkoutOf(folder), workNow()),
       // "" for a thread with no title, undefined for no thread: a link to
       // a thread that is gone gets its own reference block.

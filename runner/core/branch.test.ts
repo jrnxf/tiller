@@ -466,6 +466,107 @@ test("a delete of the first thread takes the worktree of its branch", async () =
   expect(existsSync(folder)).toBe(false)
 })
 
+test("a delete of the first thread during its setup leaves the branch a half-made folder", async () => {
+  // The first run stands still, and the next one ends.
+  const { it, first, second, folder } = await shared(
+    "if [ ! -e began ]; then touch began; exec sleep 60; fi; touch ready",
+  )
+  const until = async (ok: () => boolean) => {
+    const deadline = Date.now() + 10_000
+    while (!ok()) {
+      if (Date.now() > deadline) throw new Error("It did not come.")
+      await Bun.sleep(5)
+    }
+  }
+  await until(() => existsSync(join(folder, "began")))
+  await it.core.command({
+    id: crypto.randomUUID(),
+    thread: first,
+    type: "thread.delete",
+  })
+  await until(() => it.summary(second)?.worktree?.setup === "done")
+  expect(existsSync(join(folder, "ready"))).toBe(true)
+})
+
+test("an archive takes the worktree under a turn of an archived branch", async () => {
+  const { it, first, second, folder } = await shared()
+  await it.update(second, { archived: true })
+  // The owner asks for a retry, and an agent sends a message.
+  const agent = {
+    id: crypto.randomUUID(),
+    thread: second,
+    type: "message.send",
+    draft: { id: crypto.randomUUID(), text: "hold" },
+    how: "auto",
+    from: { thread: first },
+  } as Command
+  for (const command of [
+    agent,
+    { id: crypto.randomUUID(), thread: second, type: "turn.retry" } as Command,
+  ]) {
+    expect(await it.core.command(command)).toMatchObject({
+      state: "refused",
+      reason: {
+        code: REFUSAL.worktreeGone,
+        message: expect.stringContaining("Unarchive the thread"),
+      },
+    })
+  }
+  expect(it.summary(second)?.state).toBe("idle")
+  // A message that waited since before the archive starts its turn there.
+  await it.update(second, { archived: false })
+  it.core.changeSettings({ paused: true })
+  await it.send(second, "hold")
+  await it.update(second, { archived: true })
+  it.core.changeSettings({ paused: false })
+  await it.drivers.get(second)?.held()
+  expect(await it.update(first, { archived: true })).toMatchObject({
+    reason: { code: REFUSAL.turnRunning },
+  })
+  expect(readFileSync(join(folder, "draft.txt"), "utf8")).toBe("draft\n")
+  it.drivers.get(second)?.release()
+  await it.ended(second, 2)
+  await it.update(first, { archived: true })
+  expect(existsSync(folder)).toBe(false)
+})
+
+test("an archive takes the worktree under a turn of a child in the same folder", async () => {
+  const { it, first, second, folder } = await shared()
+  const child = crypto.randomUUID()
+  await it.core.command({
+    id: crypto.randomUUID(),
+    thread: child,
+    type: "thread.create",
+    runner: it.core.id,
+    place: it.summary(first)?.place ?? {},
+    provider: "fake",
+    model: "m",
+    permissionMode: "default",
+    parent: first,
+    message: { id: crypto.randomUUID(), text: "hold" },
+  } as Command)
+  await it.drivers.get(child)?.held()
+  await it.update(second, { archived: true })
+  expect(await it.update(first, { archived: true })).toMatchObject({
+    state: "refused",
+    reason: { code: REFUSAL.turnRunning },
+  })
+  expect(existsSync(folder)).toBe(true)
+  it.drivers.get(child)?.release()
+  await it.ended(child, 1)
+  const archive = it.update(first, { archived: true })
+  // A turn that starts while git removes the folder waits, then does not run.
+  await Bun.sleep(30)
+  await it.send(child, "hold")
+  expect((await archive).state).toBe("accepted")
+  expect(existsSync(folder)).toBe(false)
+  while (it.log(child).at(-1)?.event.type !== "result") await Bun.sleep(2)
+  expect(it.log(child).at(-1)?.event).toMatchObject({
+    status: "error",
+    errors: [expect.stringContaining(folder)],
+  })
+})
+
 test("a refused branch leaves a session of the agent with no thread", async () => {
   const { it, first, folder } = await shared()
   it.forks.length = 0
