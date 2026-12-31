@@ -832,7 +832,10 @@ test("an archive or a delete leaves a locked worktree behind", async () => {
   const gone = await worktreeThread(h, main)
   rmSync(gone.folder, { recursive: true, force: true })
   expect((await h.core.command(archive(gone.thread))).state).toBe("accepted")
-  await until(() => !listed().includes(gone.folder), "git forgets it")
+  // git drops the folder with its last worktree. A list at that moment fails.
+  const records = join(main, ".git", "worktrees")
+  await until(() => !existsSync(records), "git forgets it")
+  expect(listed()).not.toContain(gone.folder)
 })
 
 test("tiller drops a lock that the owner put on the worktree of a thread", async () => {
