@@ -321,8 +321,11 @@ export function startPush(options: PushOptions): Push {
     const row = targets().find((one) => one.device === device)
     if (row === undefined) return
     // The fact can be over, and the device can have its switch off.
-    if (fact !== null && pushOf(fact.thread, [row])?.push.key !== fact.key) {
-      return
+    if (fact !== null) {
+      const found = pushOf(fact.thread, [row])
+      if (found?.push.key !== fact.key) return
+      // The owner came back to the computer and saw it.
+      if (found.read) return
     }
     track(sendTo(row, { notice, fact }, tries, at))
   }
@@ -335,7 +338,14 @@ export function startPush(options: PushOptions): Push {
   function pushOf(
     thread: string,
     rows: readonly PushSubscriptionRow[],
-  ): { push: ThreadPush; seq: number; seenSeq: number; endAt: number } | null {
+  ): {
+    push: ThreadPush
+    seq: number
+    seenSeq: number
+    /** The owner saw each card and each result. */
+    read: boolean
+    endAt: number
+  } | null {
     const summary = core.thread(thread)
     if (summary === null) return null
     const end = threadEndOf(summary, now())
@@ -363,7 +373,13 @@ export function startPush(options: PushOptions): Push {
     })
     return push === null
       ? null
-      : { push, seq: log.seq, seenSeq, endAt: end?.at ?? 0 }
+      : {
+          push,
+          seq: log.seq,
+          seenSeq,
+          read: log.entries.every((entry) => entry.seq <= seenSeq),
+          endAt: end?.at ?? 0,
+        }
   }
 
   function check(thread: string): void {

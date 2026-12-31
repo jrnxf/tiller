@@ -300,6 +300,21 @@ test("a push that waits for its next try outlives a restart", async () => {
   expect(h.sent).toEqual(["laptop: Failed"])
 })
 
+// "I came back to my computer and read the question, and then my phone buzzed
+// for it." The first try had no network.
+test("a push that waits for its next try stops when the owner reads the thread", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  h.answers.set("phone", { state: "failed", message: "offline", again: true })
+  const read = await h.thread("Read")
+  await waitFor(() => h.sent.length > 0, "the first try")
+  h.core().markSeen(read, h.core().thread(read)?.seq ?? 0)
+  h.answers.delete("phone")
+  h.sent.length = 0
+  await Bun.sleep(600)
+  expect(h.sent).toEqual([])
+})
+
 // "My daily report did not start for three days, and my phone said nothing."
 test("a run that cannot start pushes, also when its thread failed before", async () => {
   const h = await setup()
