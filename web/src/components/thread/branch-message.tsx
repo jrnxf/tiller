@@ -4,6 +4,7 @@
 import {
   primeThreadLog,
   type ThreadList,
+  type ThreadLog,
   type ThreadTurn,
 } from "@jrnxf/tiller/chat/client"
 import { useRouter } from "@tanstack/react-router"
@@ -29,7 +30,10 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { onLongPress } from "@/lib/long-press"
 
-import type { ThreadBranch } from "@jrnxf/tiller/chat/protocol"
+import type {
+  ThreadBranch,
+  ThreadUpdateEvent,
+} from "@jrnxf/tiller/chat/protocol"
 
 import type { ProtocolClient } from "@/api/protocol-client"
 
@@ -92,56 +96,57 @@ function fail(description: string, again: (() => void) | null): null {
   return null
 }
 
-/** The machine says in this time what a branch holds. */
-const LOOK_MS = 1500
+/** The longest wait for the log of a branch that can be in use, in ms. */
+const LOOK_MS = 10_000
 
 /**
- * Whether the owner works in the branch of a command whose answer got lost.
- * The message must not come between, so the next press makes a new branch.
+ * Whether the owner used the branch before the answer came: a message there,
+ * or an archive. `made` is the `seq` of the last entry that the runner wrote
+ * with the branch.
+ */
+function inUse({ entries, state }: ThreadLog, made: number): boolean {
+  const since = entries.filter(({ seq }) => seq > made)
+  const archived = since.findLast(
+    ({ event }) =>
+      event.type === "thread.update" &&
+      (event as ThreadUpdateEvent).archived !== undefined,
+  )?.event as ThreadUpdateEvent | undefined
+  return (
+    since.some(({ turn }) => turn !== null) ||
+    (state?.queued.length ?? 0) > 0 ||
+    archived?.archived === true
+  )
+}
+
+/**
+ * Whether own words stand in the field of a branch whose answer got lost. The
+ * message must not come between, so a press in the menu makes a new branch.
+ */
+function hasDraft(thread: string): boolean {
+  const { text, notes } = appDrafts.read(thread)
+  return text.trim() !== "" || notes.length > 0
+}
+
+type Branch = {
+  thread: string
+  /** Its log, or null when it did not come in time. */
+  log: ThreadLog | null
+}
+
+/**
+ * Makes the thread. Gives null after a toast that says why there is none.
  * `again`: a press of "Try again" ends the first press, so own words in the
  * field do not count, and the message comes before them.
  */
-async function inUse(
-  client: ProtocolClient,
-  thread: string,
-  again: boolean,
-): Promise<boolean> {
-  const draft = appDrafts.read(thread)
-  if (!again && (draft.text.trim() !== "" || draft.notes.length > 0)) {
-    return true
-  }
-  const late = new Promise<never>((_resolve, reject) => {
-    setTimeout(() => reject(new Error("No answer.")), LOOK_MS)
-  })
-  const look = async () => {
-    for (const list of ["exclude", "only"] as const) {
-      const row = (await client.threads(list)).find(({ id }) => id === thread)
-      // The copied entries do not move a branch, so the time of its last work
-      // is the time of its start until the owner sends a message there.
-      if (row !== undefined) {
-        return (
-          row.archived || row.turn !== undefined || row.lastAt !== row.firstAt
-        )
-      }
-    }
-    return false
-  }
-  // With no answer, the same command goes again: that never makes two.
-  return Promise.race([look(), late]).catch(() => false)
-}
-
-/** Makes the thread. Gives its id, or null after a toast that says why not. */
 async function makeBranch(
   client: ProtocolClient,
   key: string,
   { source, entry }: Pick<ThreadBranch, "source" | "entry">,
   { again, retry }: { again: boolean; retry: () => void },
-): Promise<string | null> {
-  let kept = branches.get(key)?.command
-  if (kept !== undefined) {
-    setBranch(key, { command: kept, busy: true })
-    if (await inUse(client, kept.thread, again)) kept = undefined
-  }
+): Promise<Branch | null> {
+  const last = branches.get(key)?.command
+  const kept =
+    last === undefined || (!again && hasDraft(last.thread)) ? null : last
   const command = kept ?? {
     type: "thread.branch",
     id: crypto.randomUUID(),
@@ -149,10 +154,26 @@ async function makeBranch(
     source,
     entry,
   }
+  const { thread } = command
   setBranch(key, { command, busy: true })
   try {
     const answer = await client.command(command)
-    if (answer.state === "accepted") return command.thread
+    if (answer.state === "accepted") {
+      // The log up to `live`, so the thread draws in its first frame.
+      const log = await primeThreadLog(
+        client.thread(thread),
+        kept === null ? PRIME_TIMEOUT_MS : LOOK_MS,
+      )
+      if (log === null && kept !== null) {
+        // It can hold the message already: the next press asks again.
+        setBranch(key, { command, busy: false })
+        return fail("The machine did not answer. Try again.", retry)
+      }
+      if (log === null || !inUse(log, answer.seq ?? entry - 1))
+        return { thread, log }
+      branches.delete(key)
+      return await makeBranch(client, key, { source, entry }, { again, retry })
+    }
     // The runner keeps a refusal for its command, so the next press sends a
     // new one.
     setBranch(key, null)
@@ -201,20 +222,19 @@ export function useBranchMessage(
   async function run(entry: number, again = false) {
     if (branches.get(key)?.busy === true) return
     const page = router.state.location.pathname
-    const thread = await makeBranch(
+    const made = await makeBranch(
       client,
       key,
       { source, entry },
       { again, retry: () => void run(entry, true) },
     )
-    if (thread === null) return
+    if (made === null) return
+    const { thread, log } = made
     if (handOffMessage(thread, message)) {
       // The owner is in the branch already, and sees the message come.
       setBranch(key, null)
       return
     }
-    // The log up to `live`, so the thread draws in its first frame.
-    const log = await primeThreadLog(client.thread(thread), PRIME_TIMEOUT_MS)
     if (log !== null) handOffPrimedLog(thread, log)
     setBranch(key, null)
     const runner = machine === HOME ? undefined : runnerOf(list, machine)

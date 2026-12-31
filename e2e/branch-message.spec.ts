@@ -140,6 +140,10 @@ test("a branch that is open already keeps the words that stand there", async ({
   // The caret and the undo are those of the owner.
   await field.pressSequentially("u")
   await expect.poll(words).toBe("Print the times\n\nIn colour")
+  for (let i = 0; i < 3; i++) await field.press("ControlOrMeta+z")
+  await expect.poll(words).toMatch(/^Print the times\n*$/)
+  for (let i = 0; i < 3; i++) await field.press("ControlOrMeta+Shift+z")
+  await expect.poll(words).toBe("Print the times\n\nIn colour")
   await page.reload()
   await expect.poll(words).toBe("Print the times\n\nIn colour")
 
