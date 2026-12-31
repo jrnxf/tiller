@@ -1189,7 +1189,7 @@ async function recordPrTools(): Promise<void> {
       bootedAt: async () => 0,
       end: async () => {},
     },
-    github: makeGithubClient(),
+    github: makeGithubClient({ dataFolder: folder }),
     makeDriver({ sink }) {
       const fake = makeFakeDriver({
         sink,

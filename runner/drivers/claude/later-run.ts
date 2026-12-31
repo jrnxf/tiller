@@ -43,6 +43,7 @@ import {
   submodulePaths,
   systemConfig,
 } from "../../github/git"
+import { ownerGhFolder } from "../../github/login"
 import { defaultAgentsFolder, defaultLogFolder } from "../../launchd/paths"
 import { globAbove, rulePath } from "./rule-path"
 
@@ -254,6 +255,12 @@ export function denyLaterRun(home = homedir(), env: Env = process.env) {
   files.push(join(home, ".gitconfig"))
   files.push(...absolute([env.GIT_CONFIG_GLOBAL, env.GIT_CONFIG_SYSTEM]))
   folders.push(...configHomes.map((folder) => join(folder, "git")))
+
+  // The config of `gh`: an alias or a pager runs a command in the shell of
+  // the owner. An agent can still read it, so its own `gh` works, but it
+  // cannot sign in or switch the account.
+  folders.push(...configHomes.map((folder) => join(folder, "gh")))
+  folders.push(ownerGhFolder(home, env))
 
   for (const path of [...files, ...folders].map((path) => resolvePath(path))) {
     if (globAbove(path)) throw new LaterRunPathRefused(path)

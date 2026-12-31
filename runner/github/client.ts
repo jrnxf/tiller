@@ -1,13 +1,15 @@
 // The GitHub client of the runner (tools for threads spec 5.1 and 5.9). It
 // runs the `gh` of a trusted folder of the owner's shell `PATH`, with only
 // those folders on its `PATH` (`ownerTool`, `trustedPath`). `gh` holds the
-// owner's sign-in: the runner never reads a GitHub token (rule 7).
+// owner's sign-in. The runner reads a GitHub token only to hand it to `gh`
+// (`ghLogin`): it never stores, logs or shows one.
 //
 // Each call:
 // - gives `gh` its arguments as a list, with no shell;
 // - checks each value from an agent, a link or a folder against a strict
 //   pattern first, and passes it as the value of a flag (`-f name=value`),
 //   so it can never become a flag;
+// - gives `gh` a new config folder, so no setting of the owner's `gh` counts;
 // - has a time limit, after which the process group of `gh` is killed;
 // - keeps the output of `gh auth status` out of each log: it holds a masked
 //   token line, so the check reads only the exit code.
@@ -19,12 +21,15 @@ import {
 } from "@jrnxf/tiller/chat/protocol"
 
 import { ownerTool, refusedReason, trustedPath } from "../system/tools"
+import { GitError } from "./git"
 import {
   RunAborted,
   runLimited,
   TimeLimitReached,
   type LimitedRun,
 } from "./limited"
+import { ghLogin } from "./login"
+import { inScratch } from "./scratch"
 
 import type {
   GithubSignIn,
@@ -451,6 +456,8 @@ export type GithubClient = {
 }
 
 export type GithubClientOptions = {
+  /** The data folder of the runner, for the config folder of each call. */
+  dataFolder: string
   /** The `gh` program. A test gives a fake one. */
   gh?: string
   /** The time limit of each call, in ms. */
@@ -1187,9 +1194,7 @@ type RunMore = {
   signal?: AbortSignal
 }
 
-export function makeGithubClient(
-  options: GithubClientOptions = {},
-): GithubClient {
+export function makeGithubClient(options: GithubClientOptions): GithubClient {
   const gh = () => options.gh ?? ownerTool("gh")
   const limitMs = options.limitMs ?? GH_LIMIT_MS
   const longLimitMs = options.longLimitMs ?? GH_LONG_LIMIT_MS
@@ -1205,29 +1210,39 @@ export function makeGithubClient(
     more: RunMore = {},
   ): Promise<GhRun> {
     try {
-      return await runLimited([gh(), ...args], {
-        limitMs: more.long === true ? longLimitMs : limitMs,
-        output,
-        ...(more.input === undefined ? {} : { input: more.input }),
-        ...(more.tailBytes === undefined ? {} : { tailBytes: more.tailBytes }),
-        ...(more.signal === undefined ? {} : { signal: more.signal }),
-        env: {
-          ...process.env,
-          ...options.env,
-          // A program that gh runs, such as git, comes from a trusted folder.
-          PATH: trustedPath(),
-          // No prompt, no colour, no update check.
-          GH_PROMPT_DISABLED: "1",
-          GH_NO_UPDATE_NOTIFIER: "1",
-          NO_COLOR: "1",
-          CLICOLOR: "0",
-        },
-      })
+      const program = gh()
+      const env = { ...process.env, ...options.env }
+      return await inScratch(options.dataFolder, (dir) =>
+        runLimited([program, ...args], {
+          limitMs: more.long === true ? longLimitMs : limitMs,
+          output,
+          ...(more.input === undefined ? {} : { input: more.input }),
+          ...(more.tailBytes === undefined
+            ? {}
+            : { tailBytes: more.tailBytes }),
+          ...(more.signal === undefined ? {} : { signal: more.signal }),
+          env: {
+            ...env,
+            ...ghLogin(dir, env),
+            // A program that gh runs, such as git, comes from a trusted folder.
+            PATH: trustedPath(),
+            // No prompt, no colour, no update check.
+            GH_PROMPT_DISABLED: "1",
+            GH_NO_UPDATE_NOTIFIER: "1",
+            NO_COLOR: "1",
+            CLICOLOR: "0",
+          },
+        }),
+      )
     } catch (error) {
       // At the limit, the group of `gh` is dead, with each child of it.
       if (error instanceof TimeLimitReached) throw new GithubError("timeout")
       if (error instanceof RunAborted) {
         throw new GithubError("failed", "The calling turn ended.")
+      }
+      // The data folder took no config folder for the call.
+      if (error instanceof GitError) {
+        throw new GithubError("failed", error.message)
       }
       throw new GithubError("missing")
     }
