@@ -878,6 +878,8 @@ describe("a subagent in the sandbox", () => {
         ...child,
         uuid: `${child.uuid}-${parent}`,
         parent_tool_use_id: parent,
+        // A subagent that this run did not start.
+        agent_id: "agent_not_of_run",
         message: {
           ...child.message,
           content: child.message.content.map((c) =>
@@ -1146,6 +1148,61 @@ describe("a subagent in the sandbox", () => {
       const last = { ...notification(message), task_id } as SDKMessage
       expect(agents([last])).toEqual([[]])
     }
+  })
+
+  // Bug: a message in a later turn started a subagent again, and none of its
+  // steps showed, as they name the Agent call of the earlier turn.
+  test("a subagent that a later turn starts again has its steps under the message", () => {
+    const frames = load("sandbox-builtins")
+    const task_id = "agent_1"
+    const message = "toolu_message"
+    // The frames of the subagent carry its task id (claude 2.1.353).
+    const child = frames.flatMap((m) =>
+      "parent_tool_use_id" in m && m.parent_tool_use_id === agentCall
+        ? [{ ...m, agent_id: task_id } as SDKMessage]
+        : [],
+    )
+    const call = frames.flatMap((m) =>
+      m.type === "assistant" &&
+      m.message.content.some((c) => c.type === "tool_use" && c.id === agentCall)
+        ? [
+            {
+              ...m,
+              message: {
+                ...m.message,
+                content: [
+                  {
+                    type: "tool_use",
+                    id: message,
+                    name: "SendMessage",
+                    input: { to: task_id, message: "Look again." },
+                  },
+                ],
+              },
+            } as SDKMessage,
+          ]
+        : [],
+    )
+    const again = {
+      type: "system",
+      subtype: "task_started",
+      task_type: "local_agent",
+      task_id,
+      tool_use_id: message,
+      is_backgrounded: true,
+    } as SDKMessage
+    const later = createEventMapper({ now: () => 0 })
+    const steps = starts(
+      [...call, again, ...child].flatMap((m) => later.map(m)),
+    ).flatMap((e) =>
+      e.kind === "tool" && e.toolUseId !== message
+        ? [[e.toolName, e.parentToolUseId]]
+        : [],
+    )
+    expect(steps).toEqual([
+      ["Glob", message],
+      ["Bash", message],
+    ])
   })
 
   // Bug: a background Agent call that failed (a denial or bad input) starts
