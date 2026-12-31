@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto"
 import {
   CLAIM_KEEP_MS,
   PUSH_MAX_AGE_MS,
+  cutCardText,
   entryKey,
   threadEndOf,
   type ThreadPush,
@@ -363,14 +364,29 @@ export function startPush(options: PushOptions): Push {
     // It can have a new subscription, or none, by now.
     const row = targets().find((one) => one.device === device)
     if (row === undefined) return
+    const body = bodyNow({ notice, fact }, row)
+    if (body === null) return
+    track(sendTo(row, { notice: { ...notice, body }, fact }, tries, at))
+  }
+
+  /** What a push that waited says now, or null when its fact is over. */
+  function bodyNow(
+    { notice, fact }: Send,
+    row: PushSubscriptionRow,
+  ): string | null {
+    if (fact === null) return notice.body
     // The fact can be over, and the device can have its switch off.
-    if (fact !== null) {
-      const found = pushOf(fact.thread, [row])
-      if (found?.push.key !== fact.key) return
+    const found = pushOf(fact.thread, [row])
+    if (found?.push.key === fact.key) {
       // The owner came back to the computer and saw it.
-      if (found.read) return
+      return found.read ? null : notice.body
     }
-    track(sendTo(row, { notice, fact }, tries, at))
+    const summary = core.thread(fact.thread)
+    const log = core.push.log(fact.thread)
+    if (summary === null || log === null) return null
+    const { id: logId, seq, entries } = log
+    const seenSeq = summary.seenSeq ?? 0
+    return cutCardText({ summary, logId, seq, seenSeq, entries }, fact.key)
   }
 
   function sendAll(rows: readonly PushSubscriptionRow[], what: Send): void {

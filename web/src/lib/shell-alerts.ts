@@ -12,6 +12,7 @@ import {
   type ThreadList,
   type ThreadListSnapshot,
 } from "@jrnxf/tiller/chat/client"
+import { needsYouOf as needsYouOfSummary } from "@jrnxf/tiller/chat/protocol"
 
 import { appThreadList } from "../api/thread-sources"
 import { followOwner, ownerInFront, type Owner } from "./owner-here"
@@ -80,30 +81,41 @@ type LateAlert = {
   seenSeq: number
 }
 
+/** Whether the alert says that the thread needs the owner, not "Done". */
+function isAsk({ alert, state }: LateAlert): boolean {
+  return alert.kind === "needs-you" || state !== "idle"
+}
+
 /** In the storage, so a restart of the app keeps them. */
 const LATE = "shell-alerts-late"
 
-/** How long a late alert waits for a source that does not answer. */
-const LATE_KEEP_MS = 10 * 60 * 1000
+/** How long a late alert waits for a source that is down: as long as a push. */
+const LATE_KEEP_MS = 24 * 60 * 60 * 1000
 
-/** The thread of a list that its source gave now, not of the saved copy. */
+/**
+ * The thread as its source has it now: not of the saved copy, and not while the
+ * source is down. A restart of the runner cancels a card, so the row from
+ * before it can ask what nobody can answer any more.
+ */
 function rowOf(snapshot: ThreadListSnapshot, thread: string) {
   const row = snapshot.threads.find(({ summary }) => summary.id === thread)
   const source = snapshot.sources.find(
     ({ config }) => config.key === row?.source,
   )
-  return source?.loaded === true && !source.saved ? row : undefined
+  return source?.connection === "open" && !source.saved ? row : undefined
 }
 
-/** Whether the thread still asks: nobody answered it or read it elsewhere. */
+/** Whether the news of an alert is over: answered, or read elsewhere. */
 function isOver(late: LateAlert, snapshot: ThreadListSnapshot): boolean {
   const summary = rowOf(snapshot, late.alert.thread)?.summary
   if (summary === undefined) return Date.now() - late.at > LATE_KEEP_MS
   const seenSeq = summary.seenSeq ?? 0
-  return (
-    summary.state !== late.state ||
-    (seenSeq > late.seenSeq && seenSeq >= late.seq)
-  )
+  // The seen mark of the source counts, not the one of this window. An ask can
+  // change its state and stay: a restart of the runner cuts a turn that waits.
+  const ended = isAsk(late)
+    ? !needsYouOfSummary(summary, { seenSeq, now: Date.now() })
+    : summary.state !== late.state
+  return ended || (seenSeq > late.seenSeq && seenSeq >= late.seq)
 }
 
 type AlertShell = Pick<ShellApi, "notify" | "setNeedsYou" | "onGo">
@@ -157,8 +169,9 @@ export function followAlerts(
       if (isOver(one, snapshot)) continue
       const row = rowOf(snapshot, one.alert.thread)
       if (row === undefined) waits.push(one)
-      // A later card of the same wait can be the open one now.
-      else if (one.state === "waiting") {
+      // The words of now: a later card can be the open one, or a restart of the
+      // runner cancelled the card.
+      else if (isAsk(one)) {
         notify({ ...one.alert, line: needsYouLine(snapshot, row) })
       } else notify(one.alert)
     }
@@ -180,7 +193,9 @@ export function followAlerts(
         continue
       }
       if (!shouldAlert(alert, { ...place, front: false }, settings)) continue
-      const summary = rowOf(snapshot, alert.thread)?.summary
+      const summary = snapshot.threads.find(
+        (one) => one.summary.id === alert.thread,
+      )?.summary
       if (summary === undefined) continue
       const { state, seq, seenSeq = 0 } = summary
       setLate([...others, { alert, at, state, seq, seenSeq }])

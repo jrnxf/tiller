@@ -5,6 +5,7 @@ export const PUSH_TEXT = {
   failed: "Failed",
   done: "Done",
   refused: "Your message was refused",
+  cut: "The runner restarted while this turn waited for you.",
 } as const
 
 // The shape of a tool name that may show on the lock screen: Bash, pr.open,

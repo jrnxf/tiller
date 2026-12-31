@@ -280,3 +280,49 @@ export function threadPushOf(input: ThreadPushInput): ThreadPush | null {
   const done = push(result, PUSH_TEXT.done)
   return done !== null && endsSilently(input) ? { ...done, silent: true } : done
 }
+
+/**
+ * What a push of a card says after a restart of the runner cancelled the card,
+ * for one that waited and did not go out. The turn is cut, and the thread still
+ * waits for the owner. Null when the card did not end so, or the owner saw it.
+ *
+ * `threadPushOf` gives no push for a cut turn: the push of its card went out
+ * before. Of more than one such card, the last one speaks.
+ */
+export function cutCardText(
+  {
+    summary,
+    logId,
+    seq,
+    seenSeq,
+    entries,
+  }: Pick<ThreadPushInput, "summary" | "logId" | "seq" | "seenSeq" | "entries">,
+  key: string,
+): string | null {
+  if (
+    seq !== summary.seq ||
+    !summary.needsYou ||
+    summary.state !== "idle" ||
+    summary.lastResult?.subtype !== "runner_restart_approval"
+  ) {
+    return null
+  }
+  const cancelled = new Set<unknown>()
+  for (const { event } of entries) {
+    if (event.type !== "approval.update" && event.type !== "question.update") {
+      continue
+    }
+    const { id, state } = event as { id?: unknown; state?: unknown }
+    if (state === "cancelled") cancelled.add(id)
+  }
+  const card = entries.findLast(
+    ({ event }) =>
+      (event.type === "approval" || event.type === "question") &&
+      cancelled.has((event as { id?: unknown }).id),
+  )
+  return card !== undefined &&
+    card.seq > seenSeq &&
+    entryKey(logId, card.seq) === key
+    ? PUSH_TEXT.cut
+    : null
+}

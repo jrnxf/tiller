@@ -847,8 +847,8 @@ test("an open window holds the alert back only while the owner reads it", async 
 })
 
 // "I left the Mac, the open thread asked a minute later, and my phone never said
-// so", "it never said so because the runner restarted", and "my phone buzzed for
-// what I read on my other computer".
+// so", "it never said so because the runner restarted, which also closed its
+// question", and "my phone buzzed for what I read on my other computer".
 test("an alert waits while an owner makes no input, then goes once", async () => {
   const h = await setup()
   await h.phone("phone")
@@ -863,11 +863,19 @@ test("an alert waits while an owner makes no input, then goes once", async () =>
   const waits = (count: number) =>
     waitFor(() => h.core().push.retries().length === count, "the waits")
 
+  await openThread(h, "Told")
+  await waitFor(() => h.sent.length === 1, "the push with no hold")
   await openThread(h, "fail", (thread) => quiet(thread, 1000))
-  await waits(1)
-  expect(h.sent).toEqual([])
+  await openThread(h, "Cut", (thread) => quiet(thread, 1000))
+  await waits(2)
+  expect(h.sent.splice(0)).toEqual(["phone: Wants to run Told"])
   await h.restart()
-  await waitFor(() => h.sent.length > 0, "the push of the thread left open")
+  await waitFor(() => h.sent.length > 1, "the pushes of the threads left open")
+  // The restart cancelled each card, and only one was told.
+  expect(h.sent.splice(0).toSorted()).toEqual([
+    "phone: Failed",
+    "phone: The runner restarted while this turn waited for you.",
+  ])
 
   const read = await openThread(h, "Read", (thread) => quiet(thread, 60_000))
   await waits(1)
@@ -883,8 +891,8 @@ test("an alert waits while an owner makes no input, then goes once", async () =>
   await quiet(locked, 0)
   await waits(1)
   await quiet(locked, 0, "other mac")
-  await waitFor(() => h.sent.length > 1, "the push of the locked Mac")
-  expect(h.sent).toEqual(["phone: Failed", "phone: Wants to run Bash"])
+  await waitFor(() => h.sent.length > 0, "the push of the locked Mac")
+  expect(h.sent).toEqual(["phone: Wants to run Bash"])
 })
 
 // "A stolen phone makes the runner call my router."
