@@ -76,7 +76,9 @@ afterEach(async () => {
 })
 
 function folder() {
-  const path = mkdtempSync(join(tmpdir(), "codex-driver-"))
+  // The temp folder of a Mac is behind a link, and a link gets no lasting
+  // answer.
+  const path = realpathSync(mkdtempSync(join(tmpdir(), "codex-driver-")))
   folders.push(path)
   return path
 }
