@@ -10,7 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
-import { StyleSheet } from "react-native"
+import { StyleSheet, View } from "react-native"
 import { LinearTransition, useReducedMotion } from "react-native-reanimated"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 
@@ -30,7 +30,7 @@ import { HomeSkeleton } from "../home/skeleton"
 import { StageContext, useStageOf, type ShownItem } from "../home/stage"
 import { threads } from "../machines"
 import { useMachines, useMachineViews } from "../machines/use-machines"
-import { motion } from "../ui/theme"
+import { color, motion } from "../ui/theme"
 
 import type { LegendListRef, ViewToken } from "@legendapp/list/react-native"
 import type { NativeScrollEvent } from "react-native"
@@ -163,6 +163,7 @@ export function Home() {
   const { items, stage } = useStageOf(latest, query.trim())
   const { top } = useSafeAreaInsets()
   const isWaiting = items.some(({ kind }) => kind === "skeleton")
+  const [isPlaced, setPlaced] = useState(false)
   const { list, moved, scrolled } = useEnd(isWaiting, isSearch)
   const { isScrolling, scrolls } = useScrolls()
   const shown = useRef(items)
@@ -224,7 +225,7 @@ export function Home() {
         case "none":
           return <None item={item} />
         case "skeleton":
-          return <HomeSkeleton />
+          return null
       }
     },
     [openMachines, openThread],
@@ -272,6 +273,8 @@ export function Home() {
         // A list that starts with its rows places each one before it shows.
         key={isWaiting ? "skeleton" : "threads"}
         ref={list}
+        // The list shows its rows in the frame after this event.
+        onLoad={() => requestAnimationFrame(() => setPlaced(!isWaiting))}
         data={items}
         renderItem={renderItem}
         keyExtractor={({ key }) => key}
@@ -279,6 +282,7 @@ export function Home() {
         estimatedItemSize={64}
         itemsAreEqual={isSame}
         recycleItems
+        drawDistance={700}
         maintainVisibleContentPosition={{ data: isDown, size: true }}
         itemLayoutAnimation={still || isScrolling ? undefined : move}
         onItemSizeChanged={({ itemKey }) => stage.guard.resized(itemKey)}
@@ -306,6 +310,14 @@ export function Home() {
         style={styles.screen}
         testID="threads"
       />
+      {isWaiting || !isPlaced ? (
+        <View
+          style={[styles.skeleton, { top: top + TITLE }]}
+          pointerEvents="none"
+        >
+          <HomeSkeleton />
+        </View>
+      ) : null}
     </StageContext>
   )
 }
@@ -313,4 +325,5 @@ export function Home() {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   list: { paddingBottom: 24 },
+  skeleton: { ...StyleSheet.absoluteFill, backgroundColor: color.bg },
 })
