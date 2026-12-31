@@ -949,6 +949,12 @@ function answerLines(
       if (closed === null) return []
       return [closed.kind === "question" ? closed : { ...closed, at }]
     }
+    // The runner denied it with no card, so the row says all there is.
+    if (event.type === "approval.refused") {
+      const title = String(field(event, "title") ?? "")
+      const reason = String(field(event, "reason") ?? "")
+      return [{ kind: "denied", text: `Denied: ${title} · ${reason}`, at }]
+    }
     if (!isApprovalEvent(event)) return []
     const answer = updates.get(event.id)
     if (answer === undefined) return []

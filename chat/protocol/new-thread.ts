@@ -17,6 +17,11 @@ export const newThreadFactsSchema = z.looseObject({
    * the Mac, so `setup.steps` is empty.
    */
   repositories: z.array(repositorySchema),
+  /**
+   * "Paired devices may add folders" is on, so the door takes a new folder
+   * (runner spec 5.11). An older runner leaves it out, and takes none.
+   */
+  addFolders: z.boolean().optional(),
 })
 export type NewThreadFacts = z.infer<typeof newThreadFactsSchema>
 

@@ -26,7 +26,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
-import { useApprovalKeys, type Subject } from "./approval-keys"
+import { useAllowDelay, useApprovalKeys, type Subject } from "./approval-keys"
 import { ChildMark } from "./child-mark"
 import { QuestionCardView, type QuestionAnswer } from "./question-card"
 import { useThreadActions } from "./thread-actions"
@@ -216,21 +216,23 @@ type SubjectPlace =
   | "head"
 
 // The rows of the runner about the ask itself: why it comes, how long a
-// grant lasts, and what the card cut.
-const ASIDES = new Set(["Why", "Session", "Cut"])
+// grant lasts, what the card cut or does not show, the name of the tool, and
+// the whole text of a long title or answer ("Option 2"). An agent can make
+// these long, and what the call does comes after them.
+const ASIDES = /^(?:Why|Session|Cut|Not shown|Tool|Title|Option \d+)$/
 
 /**
  * What must be in view for ⌘↵. The command has rows above it that the agent
  * can make long (the network hosts), so it goes before the first row.
  */
-function subjectOf(card: OpenApprovalCard): SubjectPlace {
+export function subjectOf(card: OpenApprovalCard): SubjectPlace {
   const fields = card.fields ?? []
   const command = fields.findIndex(
     (field) => field.raw !== true && field.label === "Command",
   )
   if (command !== -1) return command
   const first = fields.findIndex(
-    (field) => field.raw === true || !ASIDES.has(field.label),
+    (field) => field.raw === true || !ASIDES.test(field.label),
   )
   if (first !== -1) return first
   if ((card.pullRequest ?? null) !== null) return "pull request"
@@ -337,6 +339,9 @@ function ApprovalFacts({
 const touchArea =
   "relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:top-1/2 pointer-coarse:after:h-[calc(100%+2px)] pointer-coarse:after:min-h-11 pointer-coarse:after:-translate-y-1/2"
 
+/** The card and its content: an approval can come again with another command. */
+const markOf = (card: OpenApprovalCard) => `${card.id} ${card.seq}`
+
 /** One answer of a card: its key, its label, and if it leads. */
 type AnswerButton = {
   key: string
@@ -344,6 +349,8 @@ type AnswerButton = {
   /** The label in pieces, with each hidden character apart. */
   labelParts?: readonly TextPart[]
   answer: ApprovalAnswer
+  /** It lets the call run, so it waits for `ALLOW_DELAY_MS`. */
+  allows: boolean
   primary: boolean
   /** The key that presses it. A lasting grant has none. */
   shortcut?: "approve" | "deny"
@@ -361,6 +368,7 @@ export function approvalButtons(card: OpenApprovalCard): AnswerButton[] {
         key: "approve",
         label: "Approve",
         answer: "approve",
+        allows: true,
         primary: true,
         shortcut: "approve",
       },
@@ -368,6 +376,7 @@ export function approvalButtons(card: OpenApprovalCard): AnswerButton[] {
         key: "deny",
         label: "Deny",
         answer: "deny",
+        allows: false,
         primary: false,
         shortcut: "deny",
       },
@@ -383,6 +392,7 @@ export function approvalButtons(card: OpenApprovalCard): AnswerButton[] {
       label: option.label,
       ...(labelParts === undefined ? {} : { labelParts }),
       answer: { option: option.id },
+      allows: option.kind !== "reject_once" && option.kind !== "reject_always",
       primary: option === lead,
       ...(option === lead ? { shortcut: "approve" as const } : {}),
       ...(option === no ? { shortcut: "deny" as const } : {}),
@@ -551,9 +561,10 @@ export function ApprovalCardView({
     ref: subjectRef,
     starts: place === "effect" ? EFFECT_START : TEXT_START,
   }
+  const mark = markOf(card)
+  const allowed = useAllowDelay(mark)
   const live = useApprovalKeys({
-    // The same approval can come again with another command.
-    mark: `${card.id} ${card.seq}`,
+    mark,
     on: !phone,
     composer: useThreadActions()?.field,
     card: cardRef,
@@ -574,6 +585,9 @@ export function ApprovalCardView({
       error={error}
       actions={
         <>
+          {card.grant?.folder !== undefined && (
+            <GrantFolder folder={card.grant.folder} />
+          )}
           {approvalButtons(card).map((button) => (
             <Button
               key={button.key}
@@ -592,7 +606,8 @@ export function ApprovalCardView({
                     ref: button.shortcut === "approve" ? approveRef : denyRef,
                     "aria-keyshortcuts": keyAria(keyRow(button.shortcut).chord),
                   })}
-              onClick={() => {
+              onClick={(event) => {
+                if (button.allows && !allowed(event)) return
                 const text = note.trim()
                 onAnswer(button.key, button.answer, text === "" ? null : text)
               }}
@@ -630,6 +645,7 @@ export function ApprovalCardView({
           )}
         </>
       }
+      after={card.grant && <GrantLine>{card.grant.ends}</GrantLine>}
     >
       <CardHead>
         <ShieldIcon aria-hidden />
@@ -668,6 +684,63 @@ export function ApprovalCardView({
   )
 }
 
+/** A line about "Always allow". */
+function GrantLine({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="text-xs leading-5 wrap-anywhere text-muted-foreground">
+      {children}
+    </p>
+  )
+}
+
+/**
+ * The characters at the end of a folder that a narrow line keeps. The
+ * `path-start` utility leaves room for as many.
+ */
+const FOLDER_END = 8
+
+/**
+ * The folder that "Always allow" holds for. It is in the row of the buttons,
+ * so it stays in view with them, and it takes one line there: a long path
+ * loses its middle, so the command keeps its room on a short screen. A press
+ * shows the path whole. On a touch screen the line takes back half of the gap
+ * of the rows there.
+ */
+function GrantFolder({ folder }: { folder: string }) {
+  const [whole, setWhole] = React.useState(false)
+  const letters = [...folder]
+  return (
+    <div className="flex min-w-0 basis-full gap-1 text-xs leading-5 text-muted-foreground pointer-coarse:-mb-2.5">
+      <span className="shrink-0">Runs in</span>
+      {/* The path has its own look, so no name of a folder reads as a
+          sentence of the card. The touch area grows only up, away from the
+          buttons. */}
+      <button
+        type="button"
+        dir="ltr"
+        aria-expanded={whole}
+        onClick={() => setWhole(!whole)}
+        className="relative flex min-w-0 cursor-pointer rounded-sm text-left font-mono whitespace-pre text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-top-3 pointer-coarse:before:bottom-0"
+      >
+        {whole ? (
+          <span className="min-w-0 wrap-anywhere whitespace-pre-wrap">
+            {folder}
+          </span>
+        ) : (
+          <>
+            <span className="path-start">
+              {letters.slice(0, -FOLDER_END).join("")}
+            </span>
+            <span className="shrink-0">
+              {letters.slice(-FOLDER_END).join("")}
+            </span>
+          </>
+        )}
+      </button>
+    </div>
+  )
+}
+
 /**
  * The frame of a card that waits for an answer: its text scrolls, and its
  * buttons stay at the end.
@@ -675,6 +748,7 @@ export function ApprovalCardView({
 function CardShell({
   actions,
   actionsRef,
+  after,
   error,
   children,
   ...props
@@ -682,6 +756,8 @@ function CardShell({
   actions: React.ReactNode
   /** Gets the row of the buttons. */
   actionsRef?: React.RefObject<HTMLDivElement | null>
+  /** Text under the buttons. It scrolls, so a short card keeps its room. */
+  after?: React.ReactNode
   /** Why the last answer did not count. */
   error: string | null
 }) {
@@ -741,12 +817,15 @@ function CardShell({
             data-slot="approval-actions"
             // The buttons stay at the end of the card while its text scrolls,
             // with room for their ring under them. A fade above them shows
-            // that more text is under them. On a touch screen two rows of
+            // that more text is under them. It is half as high on a short
+            // screen, where the command can end right above the row. On a
+            // touch screen two rows of
             // buttons stand 20px apart, so their touch areas do not overlap.
-            className="sticky bottom-0 -mb-1 flex flex-wrap items-center gap-1.5 bg-card pt-1 pb-1 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-linear-to-t before:from-card before:opacity-0 group-data-overflow-y-end/approval:before:opacity-100 pointer-coarse:gap-y-5 pointer-coarse:pb-2.5 pointer-coarse:last:-mb-2.5"
+            className="sticky bottom-0 -mb-1 flex flex-wrap items-center gap-1.5 bg-card pt-1 pb-1 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-linear-to-t before:from-card before:opacity-0 group-data-overflow-y-end/approval:before:opacity-100 pointer-coarse:gap-y-5 pointer-coarse:pb-2.5 pointer-coarse:last:-mb-2.5 [@media(max-height:30rem)]:before:h-2"
           >
             {actions}
           </div>
+          {after}
           {error !== null && (
             <p
               ref={errorRef}
@@ -781,6 +860,7 @@ function PlanCardView({
   error: string | null
 }) {
   const [picked, setPicked] = React.useState<string | null>(null)
+  const allowed = useAllowDelay(markOf(card))
   const busy = pending !== null
   const build =
     plan.builds.find((option) => option.id === picked) ?? plan.builds[0]
@@ -800,7 +880,9 @@ function PlanCardView({
             size="xs"
             className={touchArea}
             disabled={busy}
-            onClick={() => answer(build)}
+            onClick={(event) => {
+              if (allowed(event)) answer(build)
+            }}
           >
             {pending === build.id && (
               <Spinner aria-label="Sending" className="size-3.5" />

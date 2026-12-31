@@ -101,6 +101,24 @@ function rowMover(
   }
 }
 
+/** Gives the row at an index or the nearest one that stays: `nearestRow`. */
+function rowFinder(
+  before: readonly DiffLine[],
+  after: readonly DiffLine[],
+  line = rowMover(before, after, sameLine),
+) {
+  // Each mover reads the whole diff, and most changes never need this one.
+  let text: typeof line | null = null
+  return (index: number, within = 200) =>
+    nearest(line, before.length, index, within) ??
+    nearest(
+      (text ??= rowMover(before, after, sameText)),
+      before.length,
+      index,
+      within,
+    )
+}
+
 /**
  * The row at `index` or the nearest one that stays, with its new place. The
  * next rows win over the ones before. With no such row, a row with the same
@@ -112,15 +130,17 @@ export function nearestRow(
   index: number,
   within = 200,
 ): { from: number; to: number } | null {
-  return (
-    nearest(rowMover(before, after, sameLine), before.length, index, within) ??
-    nearest(rowMover(before, after, sameText), before.length, index, within)
-  )
+  return rowFinder(before, after)(index, within)
 }
 
+/** A run of rows asks for the nearest row that stays at each so many rows. */
+const PLACE_STEP = 25
+
 /**
- * The new places of a run of rows: of each row that stays, and of the
- * nearest one that stays to the first and to the last row.
+ * The new places of a run of rows: of each row that stays, and of the rows
+ * that take the place of the others. The page holds the nearest row that
+ * stays, so those are as far from it as before. With no such row the page
+ * does not scroll, so they have the same index.
  */
 export function newPlaces(
   before: readonly DiffLine[],
@@ -129,14 +149,17 @@ export function newPlaces(
   last: number,
 ): number[] {
   const move = rowMover(before, after, sameLine)
+  const find = rowFinder(before, after, move)
   const out: number[] = []
   for (let row = first; row <= last; row += 1) {
     const to = move(row)
     if (to !== null) out.push(to)
-  }
-  for (const edge of [first, last]) {
-    const near = nearestRow(before, after, edge)
+    if (to !== null || ((row - first) % PLACE_STEP !== 0 && row !== last))
+      continue
+    const near = find(row)
     if (near !== null) out.push(near.to)
+    const at = near === null ? row : near.to + row - near.from
+    out.push(Math.max(0, Math.min(at, after.length - 1)))
   }
   return out
 }

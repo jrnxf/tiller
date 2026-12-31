@@ -4,6 +4,7 @@ import { expect, test } from "bun:test"
 import { AskRefused } from "../../queue/types"
 import { cutEvent } from "../../thread/cut"
 import { approvalAsk } from "./asks"
+import { NOTHING_LOST } from "./map"
 
 import type { PermissionOption, ToolCallUpdate } from "@agentclientprotocol/sdk"
 
@@ -17,7 +18,7 @@ const allow: PermissionOption = {
 const cardOf = (call: Omit<ToolCallUpdate, "toolCallId">, offered = [allow]) =>
   approvalAsk(
     "Fake agent",
-    { step: 1, call: { toolCallId: "call-1", ...call }, lost: 0 },
+    { step: 1, call: { toolCallId: "call-1", ...call }, lost: NOTHING_LOST },
     offered,
   )
 
@@ -80,6 +81,43 @@ test.each<
       ["With", "two"],
     ],
   ],
+  // Each value is in a diff, but no diff holds this change.
+  [
+    "change that is no diff of the call",
+    {
+      title: "Edit 2 files",
+      rawInput: { file_path: "/a", old_string: "old", new_string: "new" },
+      content: [
+        { type: "diff", path: "/a", oldText: "", newText: "new" },
+        { type: "diff", path: "/b", oldText: "old", newText: "new" },
+      ],
+    },
+    "Edit 2 files",
+    [
+      ["file_path", "/a"],
+      ["old_string", "old"],
+      ["new_string", "new"],
+      ["File 1", "/a"],
+      ["Write 1", "new"],
+      ["File 2", "/b"],
+      ["Replace 2", "old"],
+      ["With 2", "new"],
+    ],
+  ],
+  [
+    "call with two paths",
+    {
+      title: "Move",
+      rawInput: { path: "/a", file_path: "/b" },
+      locations: [{ path: "/a" }, { path: "/b" }],
+    },
+    "Move",
+    [
+      ["Paths", "/a\n/b"],
+      ["path", "/a"],
+      ["file_path", "/b"],
+    ],
+  ],
   [
     "two changes",
     {
@@ -120,6 +158,39 @@ test.each<
     ],
   ],
   [
+    "resource and a link",
+    {
+      title: "Send the plan",
+      content: [
+        {
+          type: "content",
+          content: {
+            type: "resource",
+            resource: { uri: "file:///home/user/plan.md", text: "Step 1" },
+          },
+        },
+        {
+          type: "content",
+          content: {
+            type: "resource_link",
+            name: "plan",
+            uri: "https://example.com/a",
+            title: "The plan",
+            description: "Goes to all",
+          },
+        },
+      ],
+    },
+    "Send the plan",
+    [
+      ["Address", "file:///home/user/plan.md"],
+      ["Details", "Step 1"],
+      ["Link", "https://example.com/a"],
+      ["Link title", "The plan"],
+      ["Link description", "Goes to all"],
+    ],
+  ],
+  [
     "input that is a text",
     { title: "Run it", rawInput: "rm -rf ~/work" },
     "Run it",
@@ -148,13 +219,38 @@ test("an ACP call hides a part of itself", () => {
   expect(card).toMatchObject({
     question: "Delete ⟨U+202E⟩txt",
     fields: [{ label: "File", value: "/a⟨U+000A⟩/b" }],
-    options: [{ label: "Allow" }, { id: "all", label: "No⟨U+200B⟩" }],
+    options: [
+      { label: "Allow" },
+      { id: "1", label: "No⟨U+200B⟩ · Always allow" },
+    ],
     parts: {
       question: ["Delete ", { hidden: 0x202e }, "txt"],
       fields: [["/a", { hidden: 0xa }, "/b"]],
-      options: [["Allow"], ["No", { hidden: 0x200b }]],
+      options: [["Allow"], ["No", { hidden: 0x200b }, " · Always allow"]],
     },
   })
+})
+
+// Bug: a button says one thing and does another: a lasting answer that reads
+// as a once-answer, or an allow that reads as a deny.
+test.each<[string, PermissionOption["kind"], string]>([
+  ["Allow", "allow_once", "Allow"],
+  ["Yes, proceed", "allow_once", "Yes, proceed"],
+  ["Reject", "reject_once", "Reject"],
+  ["No, do not allow", "reject_once", "No, do not allow"],
+  ["Allow Always", "allow_always", "Allow Always"],
+  ["Always allow git", "allow_always", "Always allow git"],
+  ["Allow", "allow_always", "Allow · Always allow"],
+  ["Allow this session", "allow_always", "Allow this session · Always allow"],
+  ["Not always allow", "allow_always", "Not always allow · Always allow"],
+  ["Reject", "reject_always", "Reject · Always deny"],
+  ["Always allow", "allow_once", "Always allow · Allow once"],
+  ["Cancel", "allow_once", "Cancel · Allow once"],
+  ["Close", "allow_once", "Close · Allow once"],
+  ["Allow", "reject_once", "Allow · Deny once"],
+])("an ACP option %s of the kind %s hides its kind", (name, kind, label) => {
+  const card = cardOf({ title: "Run" }, [{ optionId: "one", name, kind }])
+  expect(card.options?.[0]).toMatchObject({ label, kind })
 })
 
 // Bug: the end of a long title or of a long "always allow" answer is gone, and
@@ -194,4 +290,22 @@ test("a long ACP call loses a part in silence", () => {
     optionId: `option ${index}`,
   }))
   expect(() => cardOf({ title: "Edit" }, many)).toThrow(AskRefused)
+})
+
+// Bug: a long input holds the runner for half a second, and the spaces of its
+// indentation push most of it out of the card.
+test("a 1 MB ACP input takes long to show, and loses room to spaces", () => {
+  const values = Array.from({ length: 500_000 }, () => 1)
+  const call = { title: "Run", rawInput: { values } }
+  const start = performance.now()
+  const card = cardOf(call)
+  expect(performance.now() - start).toBeLessThan(200)
+  expect(card.fields[0]?.label).toBe("Cut")
+  expect(card.fields[1]?.value).toStartWith("[1,1,1,")
+
+  // It fits the card, but not with its indentation.
+  const most = values.slice(0, 15_000)
+  expect(cardOf({ title: "Run", rawInput: { values: most } }).fields).toEqual([
+    { label: "values", value: JSON.stringify(most), raw: true },
+  ])
 })

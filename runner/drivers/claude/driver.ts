@@ -67,6 +67,7 @@ import {
   KEEP_PLANNING_DENY,
   OWNER_PLAN_DENY,
   questionItemsSchema,
+  type ApprovalGrant,
   type ApprovalOption,
   type JsonObject,
   type QuestionItem,
@@ -95,8 +96,9 @@ import { AskRefused, stoppedResult } from "../../queue/types"
 import { unwritableCall, writable } from "../../thread/cut"
 import { callerRank } from "../../tools/modes"
 import { servedTools, TOOL_SERVERS } from "../../tools/tool"
-import { grantLabel, grantName } from "../grant"
-import { scrubSecrets } from "../scrub"
+import { grantLabel, grantName, grantReach, realFolder } from "../grant"
+import { liveOutputSink, realTimers } from "../live-output"
+import { hideSecrets, scrubSecrets, secretForms, secretsOf } from "../scrub"
 import { short, textOf } from "../shown"
 import { claudeCard } from "./asks"
 import { claudeModelOptions, claudeModes, isClaudeMode } from "./choices"
@@ -752,6 +754,14 @@ const QUIET_FACTS = new Set([
   "requestId",
 ])
 
+/**
+ * When a grant ends. The set of the grants belongs to the driver, which lives
+ * as long as the thread in one process of the runner. A new session, a stop,
+ * another model or mode, and the archive keep it.
+ */
+export const GRANT_ENDS =
+  "Always allow ends with this thread, or when the runner restarts."
+
 const off = (value: unknown) => value === undefined || value === false
 
 /**
@@ -766,7 +776,8 @@ function grantOf(
   input: Record<string, unknown>,
   options: Parameters<CanUseTool>[2],
   place: CallPlace | undefined,
-): { name: string; key: string } | null {
+  own: string,
+): { name: string; key: string; reach: ApprovalGrant } | null {
   const { command } = input
   if (ask.toolName !== "Bash" || typeof command !== "string") return null
   // No grant answers in plan mode, where the owner wants no work.
@@ -785,7 +796,10 @@ function grantOf(
     ask.fields?.some((field) => field.value === command) === true
   if (!quiet || !shown) return null
   const name = grantName(command)
-  return name === null ? null : { name, key: JSON.stringify([place.cwd, name]) }
+  const reach = grantReach(GRANT_ENDS, place.cwd, own)
+  if (name === null || reach === null) return null
+  const key = JSON.stringify([realFolder(place.cwd), name])
+  return { name, key, reach }
 }
 
 /** The answer that keeps the grant. */
@@ -925,7 +939,10 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   // Scrub before the sink can persist SDK text, including tool inputs,
   // approval cards, errors and the live deltas. The query may outlive its
   // own registration.
-  const sink = redactedSink(config.sink, threadTools)
+  const sink = liveOutputSink(
+    redactedSink(config.sink, threadTools),
+    realTimers,
+  )
 
   const query = config.query ?? sdkQuery
   const now = config.now ?? Date.now
@@ -1141,12 +1158,13 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
         )
         const place = places.get(options.toolUseID)
         places.delete(options.toolUseID)
-        const grant = grantOf(ask, input, options, place)
+        const grant = grantOf(ask, input, options, place, config.cwd)
         if (grant !== null) {
           if (grants.has(grant.key)) {
             return permission({ answer: "approve" }, input, options.toolUseID)
           }
           ask.options = grantOptions(grant.name)
+          ask.grant = grant.reach
         }
         if (exitsPlan) ask.options = planOptions(q)
         // An interrupt aborts the signal of an open question (measured on
@@ -1645,7 +1663,10 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
       const words = message?.summary.trim() ?? ""
       return {
         ...facts,
-        output: words === "" ? null : scrubSecrets(words, process.env),
+        output:
+          words === ""
+            ? null
+            : hideSecrets(words, secretForms(secretsOf(process.env))),
       }
     }
     // The notice of some ends names no file.

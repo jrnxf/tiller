@@ -290,6 +290,25 @@ driverContract("the Claude driver", (scenario, sink, context) => {
 const textOf = (message: SDKUserMessage | undefined) => message?.message.content
 
 describe("the Claude driver", () => {
+  // Bug: a command prints a key of the environment, and the thread keeps it.
+  test("the output of a tool holds no secret of the environment", async () => {
+    process.env["CLAUDE_TEST_TOKEN"] = "eggs, milk, bread"
+    try {
+      const record = recordingSink()
+      const { driver } = make([{ messages: toolCall }], record.sink)
+      await driver.start("turn-1", { id: "d1", text: "Read the note." })
+      await record.ended("turn-1")
+      const outputs = record.calls.flatMap((call) =>
+        call.kind === "event" && call.event.type === "tool.result"
+          ? [call.event.output]
+          : [],
+      )
+      expect(outputs).toEqual(["Note groceries: [redacted]."])
+    } finally {
+      delete process.env["CLAUDE_TEST_TOKEN"]
+    }
+  })
+
   // Bug: a steer during a tool call waits for the next turn, so the model
   // ends the turn without it.
   // The recording steer-tool: Claude Code reads the steer back after the
@@ -427,16 +446,10 @@ describe("the Claude driver", () => {
           ? { option: "always" }
           : "deny",
       }))
-      const { fake, driver } = make([heldTool], record.sink)
+      const settings: ClaudeThreadOptions = {}
+      const { fake, driver } = make([heldTool, heldTool], record.sink, settings)
       await driver.start("turn-1", { id: "d1", text: "Push it." })
       await fake.held()
-      const options = fake.calls[0]?.options
-      const canUseTool = options?.canUseTool
-      const hook = options?.hooks?.PreToolUse?.find(
-        (one) => one.matcher === "^Bash$",
-      )?.hooks[0]
-      if (canUseTool === undefined || hook === undefined)
-        throw new Error("The query has no canUseTool or no Bash hook.")
       const { signal } = new AbortController()
       let calls = 0
       /** Runs one call: the buttons of its card, or null with no card. */
@@ -444,6 +457,13 @@ describe("the Claude driver", () => {
         calls += 1
         const id = `toolu_${calls}`
         const tool_input = { command, description: "Push", ...input }
+        const options = fake.calls.at(-1)?.options
+        const canUseTool = options?.canUseTool
+        const hook = options?.hooks?.PreToolUse?.find(
+          (one) => one.matcher === "^Bash$",
+        )?.hooks[0]
+        if (canUseTool === undefined || hook === undefined)
+          throw new Error("The query has no canUseTool or no Bash hook.")
         await hook(
           {
             hook_event_name: "PreToolUse",
@@ -467,6 +487,10 @@ describe("the Claude driver", () => {
           decisionReason: "This command requires approval",
           ...facts,
         })
+        // What runs is what the card showed.
+        if (result?.behavior === "allow") {
+          expect(result.updatedInput).toEqual(tool_input)
+        }
         const card = record.calls
           .slice(before)
           .find((call) => call.kind === "approval")
@@ -480,7 +504,7 @@ describe("the Claude driver", () => {
         fake.release()
         await record.ended("turn-1")
       }
-      return { run, end }
+      return { run, end, fake, driver, settings }
     }
 
     const buttons = ["Approve", "Always allow `git push` here", "Deny"]
@@ -489,10 +513,15 @@ describe("the Claude driver", () => {
       buttons,
     )
     expect(await first.run({ command: "git push origin next" })).toBeNull()
+    expect(await first.run({ command: "git push 2>&1" })).toBeNull()
 
     // Each of these asks again, with no lasting answer.
     const others: Call[] = [
       { command: "git push && rm -rf build" },
+      { command: "git push 2>&1 | sh" },
+      { command: "git push 2>&1; rm -rf build" },
+      { command: "git push 2>&1 > log" },
+      { command: "git push --force 2>&1" },
       { command: "git push", mode: "plan" },
       { command: "git push", input: { dangerouslyDisableSandbox: true } },
       { command: "git push", input: { run_in_background: true } },
@@ -508,13 +537,25 @@ describe("the Claude driver", () => {
     expect(await first.run({ command: "git push", cwd: "/repo/sub" })).toEqual(
       buttons,
     )
-    await first.end()
+
+    // The card says that the grant ends with the thread: a stop, another
+    // model and a new session of the agent keep it.
+    await first.driver.stop("turn-1")
+    first.settings.model = "claude-haiku-4-5"
+    await first.driver.start(
+      "turn-2",
+      { id: "d2", text: "Push again." },
+      { session: "fresh" },
+    )
+    await first.fake.held()
+    expect(first.fake.calls).toHaveLength(2)
+    expect(await first.run({ command: "git push origin main" })).toBeNull()
+    await first.driver.stop("turn-2")
 
     // A restart makes a new driver, and the grant is in no file.
     const second = await thread()
-    expect(await second.run({ command: "git push origin main" })).toEqual(
-      buttons,
-    )
+    expect(await second.run({ command: "git push 2>&1" })).toEqual(buttons)
+    expect(await second.run({ command: "git push origin main" })).toBeNull()
     await second.end()
   })
 

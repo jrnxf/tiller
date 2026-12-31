@@ -277,6 +277,11 @@ export type ShellApi = {
       | { settings: string }
     ),
   ): Promise<boolean>
+  /**
+   * The owner used this Mac in the last 2 minutes, and its screen is not
+   * locked. A window can have the focus while nobody is there.
+   */
+  isOwnerHere(): Promise<boolean>
   /** Sets the Dock badge to the count, with no badge at 0. */
   setNeedsYou(needsYou: NeedsYou): Promise<void>
   /** The main process asks the window to open a path. */

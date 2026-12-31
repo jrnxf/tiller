@@ -260,19 +260,17 @@ test("a stream stays open for a thread that no longer waits", async () => {
   expect(list.tails().size).toBe(0)
 })
 
-// Bug: a double click on Approve sent two answers of one approval.
-test("an approval is answered twice from a double click", async () => {
+// Bug: a double click on a choice sent two answers of one question.
+test("a question is answered twice from a double click", async () => {
   const gate = createCommandGate()
-  const approve = rowCommandKey("t1", {
-    type: "approval.answer",
-    approval: "a1",
-    answer: "approve",
-  })
-  const deny = rowCommandKey("t1", {
-    type: "approval.answer",
-    approval: "a1",
-    answer: "deny",
-  })
+  const choice = (label: string) =>
+    rowCommandKey("t1", {
+      type: "question.answer",
+      question: "q1",
+      answer: { answers: [{ labels: [label] }] },
+    })
+  const now = choice("Run it now")
+  const later = choice("Wait for tonight")
   let sent = 0
   let receipt = () => undefined as void
   const send = () => {
@@ -281,13 +279,13 @@ test("an approval is answered twice from a double click", async () => {
       receipt = resolve
     })
   }
-  const first = gate.once(approve, send)
-  expect(gate.once(approve, send)).toBeNull()
-  expect(gate.once(deny, send)).toBeNull()
+  const first = gate.once(now, send)
+  expect(gate.once(now, send)).toBeNull()
+  expect(gate.once(later, send)).toBeNull()
   expect(sent).toBe(1)
   receipt()
   await first
-  expect(gate.once(approve, send)).not.toBeNull()
+  expect(gate.once(now, send)).not.toBeNull()
   expect(sent).toBe(2)
 })
 
