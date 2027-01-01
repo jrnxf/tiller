@@ -161,21 +161,17 @@ export function Fold({
         onPress={onToggle}
         style={styles.fold}
       >
-        {said === null ? null : (
-          <Text look="step" tone="mutedFg">
-            {said.words}
-            {said.time === "" ? null : (
-              <Text look="meta" tone="mutedFg" style={styles.count}>
-                {`  ${said.time}`}
-              </Text>
-            )}
-          </Text>
-        )}
-        {more.map((part, at) => (
-          <Text key={part} look="step" tone="mutedFg">
-            {said !== null || at > 0 ? `· ${part}` : part}
-          </Text>
-        ))}
+        <Text look="step" tone="mutedFg" style={styles.words}>
+          {said?.words}
+          {said === null || said.time === "" ? null : (
+            <Text look="meta" tone="mutedFg" style={styles.count}>
+              {`  ${said.time}`}
+            </Text>
+          )}
+          {more.map((part, at) =>
+            said !== null || at > 0 ? ` · ${part}` : part,
+          )}
+        </Text>
         {fold?.live && !isOpen ? (
           <PulseLeaf isStill={isWaiting} />
         ) : canOpen ? (
@@ -288,6 +284,7 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
     gap: 6,
   },
+  words: { flexShrink: 1 },
   count: { fontVariant: ["tabular-nums"] },
   note: { paddingVertical: 4 },
 })
