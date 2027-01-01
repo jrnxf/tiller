@@ -544,6 +544,48 @@ test("a stop waits behind a message that Codex never accepts", async () => {
   expect((await record.ended("turn-1")).unread).toEqual(["d2"])
 })
 
+// Bug: each message to a Codex that hangs held the thread for 1s, so a stop
+// after eight messages waited 8s before it began.
+test("a stop waits 1s for each message that Codex does not answer", async () => {
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const ids = ["d2", "d3", "d4", "d5"]
+  const { driver, clock } = make(
+    [
+      ...boot(),
+      startTurn("t1", heldCommand("t1")),
+      ...ids.map(() => ({ method: "turn/steer" })),
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "tool.input") held()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await still
+  // The runner gives the driver one command of a thread at a time.
+  const all = (async () => {
+    for (const id of ids) await driver.steer("turn-1", draft(id, id))
+    await driver.stop("turn-1")
+  })()
+  // A timer with no time left still needs a step of the clock.
+  const settle = async () => {
+    for (let n = 0; n < 20; n += 1) {
+      await Bun.sleep(0)
+      clock.advance(0)
+    }
+  }
+  clock.advance(1_000)
+  await settle()
+  clock.advance(5_000)
+  await all
+  expect((await record.ended("turn-1")).unread).toEqual(ids)
+})
+
 // Bug: Codex refuses a message in a turn that runs on. It stayed in the turn
 // until the end, so the owner could not remove it, and a later message of the
 // queue could go first. The end of the turn must not name it again.

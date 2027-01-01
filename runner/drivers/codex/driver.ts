@@ -119,7 +119,8 @@ import type { ThreadSettings } from "../../thread/host"
 
 const defaultStopGraceMs = 5_000
 const defaultStartupMs = 60_000
-// How long a steer waits for the answer of Codex.
+// How long the steers of a turn wait for the answers of Codex, all together.
+// A time with no steer that is this long makes the wait full again.
 const steerAnswerMs = 1_000
 /** The longest time for the leftovers of a turn when Codex must end too. */
 const leftoverMs = 1_000
@@ -349,6 +350,8 @@ type Turn = {
   early: { method: string; params: unknown }[]
   /** The steers that the agent has not read, by draft id. */
   unread: Set<string>
+  /** What is left of the wait that the steers share, and when one ended. */
+  steerWait: { leftMs: number; endedAt: number }
   /** Codex sent the first message of the turn back with no id. Null before. */
   noIds: boolean | null
   /** The notes on an answer that the agent has not read, by id. */
@@ -387,6 +390,7 @@ const newTurn = (id: string, options: CodexOptions): Turn => ({
   requested: false,
   early: [],
   unread: new Set(),
+  steerWait: { leftMs: steerAnswerMs, endedAt: 0 },
   noIds: null,
   notes: new Map(),
   lines: [],
@@ -2416,12 +2420,19 @@ export function makeCodexDriver(
       }
       // A message that Codex refuses goes back to the queue at once. The
       // runner runs one command of the thread at a time, so a long wait for a
-      // Codex that hangs would hold a stop back. One with no answer in time
-      // stays unread until the turn ends.
+      // Codex that hangs would hold a stop back. Messages that come close
+      // together share one wait, so their number does not change the longest
+      // time. One with no answer in time stays unread until the turn ends.
       turn.unread.add(message.id)
       const to = { threadId: p.threadId, turnId: codexTurn }
+      const wait = turn.steerWait
+      const begun = now()
+      if (begun - wait.endedAt >= steerAnswerMs) wait.leftMs = steerAnswerMs
       const late = Promise.withResolvers<void>()
-      const timer = timers.set(() => late.resolve(), steerAnswerMs)
+      const timer = timers.set(() => {
+        wait.leftMs = 0
+        late.resolve()
+      }, wait.leftMs)
       let waits = true
       try {
         await Promise.race([
@@ -2438,6 +2449,9 @@ export function makeCodexDriver(
       } finally {
         waits = false
         timers.clear(timer)
+        wait.endedAt = now()
+        const used = Math.max(0, wait.endedAt - begun)
+        wait.leftMs = Math.max(0, wait.leftMs - used)
       }
     },
     // It resolves when the turn has ended. The process stays for the next
