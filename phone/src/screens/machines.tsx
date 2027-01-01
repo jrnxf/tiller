@@ -145,7 +145,7 @@ function AlertsRow({ machine }: { machine: MachineView }) {
   const note = isOff
     ? "Alerts are off for tiller in iOS Settings."
     : why === "no-key"
-      ? `${name} cannot send alerts yet. Set them up on ${name}: Settings, then Phone.`
+      ? `${name} cannot send alerts yet. On a Mac, set them up in Settings, then Phone. On a machine with no screen, run tiller-runner apple-key.`
       : why === "refused"
         ? `${name} did not take this phone for alerts. Update tiller on ${name}.`
         : null
