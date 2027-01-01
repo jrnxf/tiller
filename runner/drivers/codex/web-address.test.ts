@@ -106,3 +106,12 @@ test.each<[string, NodeJS.ProcessEnv, string | null, boolean]>([
   if (file !== null) writeFileSync(join(home, ".env"), file)
   expect(callsPlainly(env, home)).toBe(plain)
 })
+
+// Bug: a named pipe at `.env` in the folder of Codex stopped the whole runner,
+// as a plain read of it waits for a writer.
+test("a named pipe of variables lets Codex call a web address plainly", () => {
+  const home = mkdtempSync(join(tmpdir(), "codex-env-"))
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+  expect(Bun.spawnSync(["mkfifo", join(home, ".env")]).exitCode).toBe(0)
+  expect(callsPlainly({}, home)).toBe(false)
+})

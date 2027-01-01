@@ -6,12 +6,12 @@
 // the certificate. Each thing that this file cannot tell counts as a no.
 import { createSocket } from "node:dgram"
 import { lookup } from "node:dns/promises"
-import { readFileSync } from "node:fs"
 import { BlockList, isIP } from "node:net"
 import { hostname, networkInterfaces } from "node:os"
 import { join } from "node:path"
 
 import { at } from "./owner-limits"
+import { readRegular } from "./read-regular"
 
 /**
  * The variables that send a call through a proxy or name other root
@@ -34,7 +34,10 @@ export function callsPlainly(env: NodeJS.ProcessEnv, home: string): boolean {
     if (Boolean(value) && REROUTES.test(name)) return false
   }
   try {
-    return !REROUTES_TEXT.test(readFileSync(join(home, ".env"), "utf8"))
+    // Codex does not read a file that is not a regular one. A writer can still
+    // put one in its place before Codex starts.
+    const text = readRegular(join(home, ".env"))
+    return text !== null && !REROUTES_TEXT.test(text)
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT"
   }
