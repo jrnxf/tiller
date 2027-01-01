@@ -285,8 +285,16 @@ const STARTER_ICONS: Record<Starter["kind"], React.ReactNode> = {
  */
 function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
   const snapshot = useThreadListSnapshot()
-  // The ages read in minutes, so the cards draw again once a minute.
-  const minute = useClockValue((now) => Math.floor(now / 60_000) * 60_000)
+  // The ages read in minutes, so the cards draw again once a minute. A card of
+  // a limit ends at the reset, so they draw again then too.
+  const shownAt = useClockValue((now) =>
+    Math.max(
+      Math.floor(now / 60_000) * 60_000,
+      ...snapshot.threads
+        .map(({ summary }) => (summary.limit?.resetsAt ?? 0) * 1000)
+        .filter((reset) => reset <= now),
+    ),
+  )
   const starters = React.useMemo(
     () =>
       item === null
@@ -296,14 +304,14 @@ function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
             {
               marks: snapshot.marks,
               openCards: snapshot.openCards,
-              now: minute,
+              now: shownAt,
             },
             (summary) =>
               item.repository === undefined
                 ? projectFolder(summary.place) === item.folder
                 : summary.place.repository === item.repository,
           ),
-    [item, snapshot.threads, snapshot.marks, snapshot.openCards, minute],
+    [item, snapshot.threads, snapshot.marks, snapshot.openCards, shownAt],
   )
   if (starters.length === 0) return null
   return (
