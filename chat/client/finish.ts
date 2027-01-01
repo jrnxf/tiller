@@ -2,6 +2,8 @@
 // of the owner label. "Landed" says that the work is safe, so it holds only
 // for work that a pull request merged or that a remote has. A thread with
 // something left, or with facts that nobody read, is only done.
+import { landedOf } from "../protocol/landed"
+
 import type { PullRequestView, ThreadGitWork } from "../protocol"
 
 export type Finish = {
@@ -52,8 +54,10 @@ export function finishOf({
   pullRequests?: readonly PullRequestView[] | undefined
 }): Finish {
   const merged = mergedText(pullRequests)
+  // One rule with the needs-you mark of the runner (`landedOf`).
+  const landed = landedOf({ gitWork, pullRequests })
   const done = (text: string, more: Partial<Finish> = {}): Finish => ({
-    landed: false,
+    landed,
     reading: false,
     left: null,
     text,
@@ -69,12 +73,10 @@ export function finishOf({
   }
   const { pushed } = gitWork
   if (left !== null) return done(left, { left })
-  if (merged !== null) return done(merged, { landed: true })
+  if (merged !== null) return done(merged)
   if (pushed > 0) {
     // Nothing is left, so it does not matter whose of two threads it was.
-    return done(`Pushed · ${count(pushed, "commit")}${folderOf(gitWork)}`, {
-      landed: true,
-    })
+    return done(`Pushed · ${count(pushed, "commit")}${folderOf(gitWork)}`)
   }
   if (gitWork.plan === true) return done("Plan only")
   return done(gitWork.state === "no-git" ? "Not in git" : "No changes")

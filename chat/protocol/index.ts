@@ -63,6 +63,7 @@ export * from "./quiet-run"
 export * from "./summary-facts"
 
 // Thread protocol issue 11: the "needs you" mark.
+export * from "./landed"
 export * from "./needs-you"
 
 // Thread sections issue 01: the section of a thread in the list.

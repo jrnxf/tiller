@@ -45,11 +45,12 @@ export { limitHolds, pullRequestStatus }
 // file gives their types again, so each caller keeps its import.
 export type { CardAnswer, LastResult, LimitStop }
 
-/** What `ownerOf` reads of the last result: no turn and no time. */
+/** What `ownerOf` reads of the last result: no turn. */
 export type OwnerResult = Pick<
   LastResult,
   "status" | "subtype" | "cancelled" | "cause"
->
+> &
+  Partial<Pick<LastResult, "at" | "cutAt">>
 
 /**
  * What `ownerOf` reads. Each field but the state is optional: a row with no
@@ -67,7 +68,7 @@ export type OwnerInput = {
   limit?: LimitStop | null
   /** An answer that this app does not know reads as no answer. */
   lastCardAnswer?: SummaryCardAnswer | null
-  /** The pull requests of the thread. A closed or merged one is left out. */
+  /** The pull requests of the thread, also a closed or merged one. */
   pullRequests?: readonly PullRequestView[]
   /** What the thread left in its folder. Absent: nobody knows. */
   gitWork?: ThreadGitWork
@@ -378,6 +379,7 @@ function summaryPartOf(input: OwnerInput) {
     limit: input.limit ?? null,
     lastCardAnswer: input.lastCardAnswer ?? null,
     pullRequests: input.pullRequests ?? [],
+    ...(input.gitWork === undefined ? {} : { gitWork: input.gitWork }),
   }
 }
 
