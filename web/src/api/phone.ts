@@ -8,12 +8,14 @@ import {
   DEVICES_EVENT,
   doorCheckSchema,
   doorSchema,
+  doorServeSchema,
   doorTailscaleSchema,
   pairingStatusSchema,
   runnerDeviceListSchema,
   runnerPairingSchema,
   type Door,
   type DoorPatch,
+  type DoorServe,
   type RunnerDeviceRow,
 } from "@jrnxf/tiller/chat/protocol"
 import {
@@ -64,6 +66,7 @@ async function ask(
 }
 
 const doorKey = ["phone", "door"] as const
+const tailscaleKey = ["phone", "tailscale"] as const
 export const phonesKey = ["phone", "devices"] as const
 
 /** `GET /v1/door`. The runner tries a port that is taken again on its own. */
@@ -90,8 +93,13 @@ export function useChangeDoor() {
 /**
  * `POST /v1/door/check`: does the public address reach this runner? The key
  * holds what can change the answer, so a new address is checked at once.
+ * `waiting`: the screen goes on when the address answers, so it asks again on
+ * its own. Tailscale can need some time for the certificate of a new address.
  */
-export function doorCheckQuery(door: Door | undefined, serving: boolean) {
+export function doorCheckQuery(
+  door: Door | undefined,
+  { serving, waiting }: { serving: boolean; waiting: boolean },
+) {
   return queryOptions({
     queryKey: ["phone", "check", door?.origin, door?.port, serving],
     queryFn: async ({ signal }) =>
@@ -100,16 +108,19 @@ export function doorCheckQuery(door: Door | undefined, serving: boolean) {
     // A failure is an answer here: the row shows it with "Check again".
     retry: false,
     refetchOnWindowFocus: false,
+    refetchInterval: (query) =>
+      waiting && query.state.data?.result !== "ok" ? 3_000 : false,
   })
 }
 
 /**
- * `GET /v1/door/tailscale`. The owner runs its command in a terminal, which
- * tells the window nothing, so the screen reads again until it serves.
+ * `GET /v1/door/tailscale`. The owner signs in, connects it or changes its
+ * rules in another program, which tells the window nothing, so the screen
+ * reads again.
  */
 export function tailscaleQuery(door: Door | undefined) {
   return queryOptions({
-    queryKey: ["phone", "tailscale", door?.port],
+    queryKey: [...tailscaleKey, door?.port],
     queryFn: async ({ signal }) =>
       doorTailscaleSchema.parse(
         await ask("GET", "/v1/door/tailscale", { signal }),
@@ -117,6 +128,31 @@ export function tailscaleQuery(door: Door | undefined) {
     enabled: door !== undefined,
     refetchInterval: (query) =>
       query.state.data?.state === "serving" ? 30_000 : 5_000,
+  })
+}
+
+/**
+ * `POST /v1/door/tailscale`: the runner makes or removes the rule of Tailscale
+ * that leads to the door. A `problem` in the answer says why it did not.
+ */
+export function useServeTailscale() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (on: boolean): Promise<DoorServe> => {
+      // A read that runs now could land after the write, with the old values.
+      await Promise.all(
+        [doorKey, tailscaleKey].map((queryKey) =>
+          client.cancelQueries({ queryKey }),
+        ),
+      )
+      return doorServeSchema.parse(
+        await ask("POST", "/v1/door/tailscale", { body: { on } }),
+      )
+    },
+    onSuccess: ({ door, tailscale }) => {
+      client.setQueryData(doorKey, door)
+      client.setQueryData([...tailscaleKey, door.port], tailscale)
+    },
   })
 }
 

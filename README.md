@@ -69,8 +69,9 @@ To use your own HTTPS server in place of Tailscale, see [Your own HTTPS address]
 ### 3. Turn on the phone access
 
 1. In tiller, open Settings, then Phone.
-2. Run the command that the Tailscale part shows. It is `tailscale serve --bg 7717`, or a form of it that fits your Mac.
-3. Turn on "Phone access". The app shows a code to scan.
+2. Turn on "Phone access". tiller asks Tailscale to forward one HTTPS address to your Mac, and changes nothing else that Tailscale serves. Then the app shows a code to scan.
+
+The first time, Tailscale can ask you to turn on Serve for your network. The app then shows a button that opens the page for it. To end the forward, turn off the switch under "Tailscale".
 
 ### 4. Scan the code on the phone
 
@@ -96,14 +97,14 @@ The Mac app adds a Linux machine or a Mac with Apple silicon that you reach over
 
 Its threads then show in the app. To start one in a folder of that machine, open Settings, then Repositories, and choose "Add…" under "Folders on" its name. Type the full path and trust it. New thread then offers it. An automation on it starts also while your Mac sleeps, so a machine that is always on is a good place for one.
 
-To open that machine on your phone too, give it an HTTPS address of its own. Then run these commands on it. The binary is in `~/.tiller/runner/versions/<version>/`.
+To open that machine on your phone too, give it an HTTPS address of its own. With Tailscale on that machine, these commands do it. The binary is in `~/.tiller/runner/versions/<version>/`.
 
 ```sh
-./tiller-runner phone on --origin https://build.example.com
+./tiller-runner phone on
 ./tiller-runner pair
 ```
 
-`phone on` checks the address. With Tailscale on that machine, it also prints the `tailscale serve` command to run. `pair` prints a link. On the phone, open Settings, then Machines, and paste the link.
+`phone on` lets Tailscale forward an address to the machine, and then checks it. On Linux, Tailscale can refuse the change. The command then prints the line to run with `sudo`. Run it, then run `phone on` again. For an address of your own HTTPS server, run `./tiller-runner phone on --origin https://build.example.com`. `pair` prints a link. On the phone, open Settings, then Machines, and paste the link.
 
 ## Documentation
 
