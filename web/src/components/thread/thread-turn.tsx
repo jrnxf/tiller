@@ -54,7 +54,7 @@ import * as React from "react"
 
 import { useBranchMessage } from "./branch-message"
 import { ChildChatCard } from "./child-chat"
-import { ChildMark, childStateOf } from "./child-mark"
+import { ChildMark, useChildState } from "./child-mark"
 import { holdLive, type LiveHold } from "./live-hold"
 import { LiveStepRow, useOpenOutput } from "./live-output"
 import { EndRoom, LiveSubagents, useSubagentRows } from "./live-subagents"
@@ -859,6 +859,22 @@ function DeviceLine({ message }: { message: { from?: unknown } }) {
   )
 }
 
+/** One child of a wait line: its mark and its title. */
+function WaitChild({ child }: { child: ThreadRow | null }) {
+  const state = useChildState(child)
+  return (
+    <span
+      data-slot="thread-wait-child"
+      className="inline-flex min-w-0 items-center gap-1.5"
+    >
+      <ChildMark state={state} />
+      <span className="truncate">
+        {plainTitle(child?.title) ?? "A child thread"}
+      </span>
+    </span>
+  )
+}
+
 /**
  * The wait line of a `thread.wait` step (spec 5.6): one row with a live
  * mark for each child, in the rhythm of a step row.
@@ -882,21 +898,9 @@ function WaitLine({
       <HourglassIcon aria-hidden className="size-3.5 shrink-0" />
       <span className="flex min-w-0 items-center gap-2.5">
         <span className="shrink-0">{live ? "Waits for" : "Waited for"}</span>
-        {wait.threads.map((id) => {
-          const child = summaries.get(id) ?? null
-          return (
-            <span
-              key={id}
-              data-slot="thread-wait-child"
-              className="inline-flex min-w-0 items-center gap-1.5"
-            >
-              <ChildMark state={child === null ? null : childStateOf(child)} />
-              <span className="truncate">
-                {plainTitle(child?.title) ?? "A child thread"}
-              </span>
-            </span>
-          )
-        })}
+        {wait.threads.map((id) => (
+          <WaitChild key={id} child={summaries.get(id) ?? null} />
+        ))}
       </span>
     </div>
   )

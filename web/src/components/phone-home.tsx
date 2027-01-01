@@ -139,6 +139,7 @@ const kindIcon: Record<PhoneCardKind, LucideIcon> = {
   "Check failed": CircleXIcon,
   Failed: CircleXIcon,
   Cut: RotateCcwIcon,
+  Limit: ClockIcon,
   Waits: ClockIcon,
 }
 

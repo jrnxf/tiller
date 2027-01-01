@@ -1335,7 +1335,7 @@ describe("threadTurns", () => {
       ],
       "retry",
       true,
-      "done",
+      "limit",
     ])
     expect(at(resetsAt * 1000)).toEqual([[], "retry", false, "failed"])
   })
@@ -1665,6 +1665,24 @@ describe("threadTurns", () => {
       "idle",
     )
     expect(stop.status).toMatchObject({ kind: "stopped" })
+    const limit = withCard(
+      [
+        {
+          turn: "a",
+          at: 1 * s,
+          body: {
+            type: "rate_limit.sample",
+            window: "five_hour",
+            utilization: 1,
+            resetsAt: 60,
+            status: "rejected",
+          },
+        },
+        { turn: "a", at: 1 * s, body: failed({ errors: ["Limit."] }) },
+      ],
+      "idle",
+    )
+    expect(limit.status).toMatchObject({ kind: "limit" })
 
     // Bug: a turn that failed before the owner stopped it said "You stopped
     // this turn." and did not show its error.

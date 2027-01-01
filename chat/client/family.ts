@@ -83,7 +83,7 @@ function stateOf(
   if (state === "failed") return "failed"
   if (state === "waiting" || needsYou.has(summary.id)) return "needs"
   if (state === "running") return "working"
-  return state === "ended" || restOf(summary.lastResult) !== "done"
+  return state === "ended" || restOf(summary, now) !== "done"
     ? "stopped"
     : "finished"
 }
@@ -111,7 +111,7 @@ function threadOf(
     startedAt: summary.firstAt ?? null,
     endedAt,
     thread: summary.id,
-    ask: summary.state === "waiting" ? latestLineOf(summary) : "",
+    ask: summary.state === "waiting" ? latestLineOf(summary, now) : "",
     pullRequests: summary.pullRequests,
     place: summary.place,
     subagents: list.map((each) => ({

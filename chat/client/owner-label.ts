@@ -330,29 +330,43 @@ export function wasStopped(
   return result?.cancelled === true && result.cause !== "send_now"
 }
 
-/** How a thread at rest reads: its last turn is done, stopped or cut. */
-export type TurnRest = "done" | "stopped" | "cut"
+/** How a thread at rest reads: its last turn is done, stopped or cut, or a limit holds it. */
+export type TurnRest = "done" | "stopped" | "cut" | "limit"
 
 /**
- * How the last turn left a thread that is `idle`, by its `result`. Each place
- * that says "Done" reads it, so the list, the header, a card and an alert
- * agree: a turn that a restart cut and that waits for the owner is no success.
+ * How the last turn left a thread that is `idle`, by its `result` and its
+ * limit at `now`. Each place that says "Done" reads it, so the list, the
+ * header, a card and an alert agree: a turn that a restart cut and that waits
+ * for the owner, and a turn that a usage limit stopped, are no success. A
+ * limit that holds goes before a stop, as in `needsYouCaseOf`.
  */
 export function restOf(
-  result:
-    | Pick<LastResult, "subtype" | "cancelled" | "cause">
-    | null
-    | undefined,
+  {
+    lastResult,
+    limit,
+  }: {
+    lastResult?:
+      | Pick<LastResult, "subtype" | "cancelled" | "cause">
+      | null
+      | undefined
+    limit?: Pick<LimitStop, "resetsAt"> | null | undefined
+  },
+  now: number,
 ): TurnRest {
-  if (wasStopped(result)) return "stopped"
-  return result != null && CUT_WAITS.has(result.subtype) ? "cut" : "done"
+  const stopped = wasStopped(lastResult)
+  if (!stopped && lastResult != null && CUT_WAITS.has(lastResult.subtype)) {
+    return "cut"
+  }
+  if (limit != null && limitHolds(limit, now)) return "limit"
+  return stopped ? "stopped" : "done"
 }
 
-/** The word of each rest. "Cut" is the word of the Board for such a card. */
+/** The word of each rest. "Cut" and "Limit" are the words of the Board. */
 export const REST_WORDS = {
   done: "Done",
   stopped: "Stopped",
   cut: "Cut",
+  limit: "Limit",
 } as const satisfies Record<TurnRest, string>
 
 /** The summary part of the input, as the "needs you" mark reads it. */

@@ -1583,7 +1583,7 @@ function ChildThreads({
       <SectionLabel count={threads.length}>Child threads</SectionLabel>
       {threads.map((child) => {
         const turn = childStopTurn(child)
-        const state = childStateOf(child)
+        const state = childStateOf(child, now)
         return (
           <div
             key={child.id}

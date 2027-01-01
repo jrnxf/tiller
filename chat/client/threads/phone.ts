@@ -72,6 +72,7 @@ export type PhoneCardKind =
   | "Check failed"
   | "Failed"
   | typeof REST_WORDS.cut
+  | typeof REST_WORDS.limit
   | "Waits"
 
 /** The kind of the card of a thread that needs you, from its owner label. */
@@ -90,6 +91,8 @@ export function phoneCardKind(owner: OwnerLabel): PhoneCardKind {
     // The rule of `restOf`, which the full list and the header read.
     case "cut-turn":
       return REST_WORDS.cut
+    case "limit":
+      return REST_WORDS.limit
     default:
       return "Waits"
   }
