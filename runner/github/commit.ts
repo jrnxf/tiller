@@ -67,15 +67,15 @@ function failed(message: string): Refusal {
 
 /**
  * Why a ticked path cannot go to git, or null. A path comes from the top of
- * the work tree, as the changes list it: never absolute, never an option,
- * and with no `..`, `.` or empty part.
+ * the work tree, as the changes list it: never absolute, and with no `..`,
+ * `.` or empty part. A name can start with `-`, so each git call takes the
+ * names on stdin or after `--`.
  */
 export function pathProblem(path: string): string | null {
   const outside = path.startsWith("/") || path.includes("\0")
   const parts = path.split("/")
   if (
     outside ||
-    path.startsWith("-") ||
     parts.some((part) => part === "" || part === "." || part === "..")
   ) {
     return `A ticked path is outside the work tree: ${shown(path)}.`
