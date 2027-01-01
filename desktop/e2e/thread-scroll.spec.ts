@@ -323,9 +323,10 @@ test("a thread opens at the message the owner left at the top", async () => {
     .click()
   await page.waitForURL(`app://app/threads/${SHORT}`)
   await expect(view.locator("[data-message-id]")).toHaveCount(1)
-  // It opened at its end, so it wrote its mark then.
+  // It opened at its end, so it marked itself as seen. That write waits up
+  // to 2s (protocol 5.16).
+  await expect.poll(() => seenWrites(LONG)).toEqual([12])
   const seenBefore = seenWrites(LONG)
-  expect(seenBefore).toEqual([12])
   const long = runner.threads.find((thread) => thread.id === LONG)
   if (long !== undefined) runner.write({ ...long, seq: long.seq + 4 })
   await page

@@ -463,9 +463,9 @@ test("the badge stays after the last approval is answered", async () => {
     process.platform !== "darwin",
     "Only macOS has a Dock. The unit test of the main process covers the badge on Linux.",
   )
-  // No thread waits.
+  // No thread waits. A turn that a restart cut waits too, also while idle.
   for (const summary of runner.threads) {
-    runner.write({ ...summary, state: "idle" })
+    runner.write({ ...summary, state: "idle", lastResult: null })
   }
   await expect.poll(badge).toBe("")
 

@@ -5,7 +5,10 @@
 // - `tiller-runner pair [--origin <url>]` makes a pairing for a device. The
 //   code goes to the terminal of the owner and nowhere else: no log.
 // - `tiller-runner phone on|off|status` turns the door on or off, and says
-//   whether its public address reaches this runner.
+//   whether its public address reaches this runner. `phone on` with no address
+//   lets Tailscale give one: the runner makes the rule of Tailscale Serve. It
+//   makes the rule again when the stored address lost it. An address that the
+//   owner gave before stays.
 // - `tiller-runner device list|remove <id>` lists the paired devices, and ends
 //   the access of one. The socket never gives a credential, so none can show.
 // - `tiller-runner home …` names the one other machine whose page may read this
@@ -13,12 +16,14 @@
 //   one may read (no server spec 5.7). The Mac app does both for a machine that
 //   it adds, with `home --json`.
 import {
+  type Door,
   type DoorMachines,
   doorCheckSchema,
   doorMachinePutSchema,
   doorMachinesSchema,
   doorPatchSchema,
   doorSchema,
+  doorServeSchema,
   doorTailscaleSchema,
   homePatchSchema,
   homeSchema,
@@ -59,12 +64,19 @@ const UNKNOWN_ANSWER =
  */
 const ANSWER_MS = 15_000
 
+/**
+ * The runner reads Tailscale, asks the address, reads again, changes the rule
+ * and reads it. Each step has a limit, and 50s is their sum.
+ */
+const SERVE_ANSWER_MS = 60_000
+
 /** The JSON answer of the runner, or the sentence that says what failed. */
 async function ask(
   socket: string,
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
+  answerMs = ANSWER_MS,
 ): Promise<{ value: unknown } | string> {
   let response: Response
   try {
@@ -76,10 +88,12 @@ async function ask(
         [PROTOCOL_VERSION_HEADER]: String(PROTOCOL_VERSION),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(ANSWER_MS),
+      signal: AbortSignal.timeout(answerMs),
     })
-  } catch {
-    return `No runner answers at ${socket}. Start the runner first.`
+  } catch (error) {
+    return error instanceof Error && error.name === "TimeoutError"
+      ? `The runner did not answer in ${answerMs / 1000}s. Try again.`
+      : `No runner answers at ${socket}. Start the runner first.`
   }
   const value: unknown = await response.json().catch(() => null)
   if (response.ok) return { value }
@@ -160,6 +174,48 @@ function readPhoneArgs(
   return body
 }
 
+/** Turns the access on at the address of Tailscale, or prints why it cannot. */
+async function phoneOnTailscale(
+  port: number | undefined,
+  socket: string,
+  print: (line: string) => void,
+): Promise<Door | null> {
+  if (port !== undefined) {
+    const moved = await ask(socket, "PATCH", "/v1/door", { port })
+    if (typeof moved === "string") {
+      print(moved)
+      return null
+    }
+  }
+  const answer = await ask(
+    socket,
+    "POST",
+    "/v1/door/tailscale",
+    { on: true },
+    SERVE_ANSWER_MS,
+  )
+  const served =
+    typeof answer === "string" ? null : doorServeSchema.safeParse(answer.value)
+  if (!served?.success) {
+    print(typeof answer === "string" ? answer : UNKNOWN_ANSWER)
+    return null
+  }
+  const { door, tailscale, problem } = served.data
+  if (problem === null) {
+    print(`Tailscale serves this runner at ${tailscale.origin}.`)
+    return door
+  }
+  print(
+    [
+      problem.message,
+      ...(problem.link === null ? [] : [`  Link: ${problem.link}`]),
+      ...(problem.command === null ? [] : [`  Run: ${problem.command}`]),
+      "To use an address of your own: tiller-runner phone on --origin https://<host>",
+    ].join("\n"),
+  )
+  return null
+}
+
 export async function runPhone(
   args: readonly string[],
   deps: Deps,
@@ -177,20 +233,31 @@ export async function runPhone(
     )
     return 2
   }
-  const answer =
-    body === "status"
-      ? await ask(deps.socket, "GET", "/v1/door")
-      : await ask(deps.socket, "PATCH", "/v1/door", body)
-  if (typeof answer === "string") {
-    print(answer)
-    return 1
+  const readDoor = async (method: "GET" | "PATCH"): Promise<Door | null> => {
+    const answer = await ask(
+      deps.socket,
+      method,
+      "/v1/door",
+      method === "GET" ? undefined : body,
+    )
+    const door =
+      typeof answer === "string" ? null : doorSchema.safeParse(answer.value)
+    if (door?.success) return door.data
+    print(typeof answer === "string" ? answer : UNKNOWN_ANSWER)
+    return null
   }
-  const door = doorSchema.safeParse(answer.value)
-  if (!door.success) {
-    print(UNKNOWN_ANSWER)
-    return 1
-  }
-  const { on, origin, port, state } = door.data
+  let door: Door | null
+  if (body === "status") door = await readDoor("GET")
+  else if (body.on && body.origin === undefined) {
+    const now = await readDoor("GET")
+    if (now === null) return 1
+    door =
+      now.origin === null
+        ? await phoneOnTailscale(body.port, deps.socket, print)
+        : await readDoor("PATCH")
+  } else door = await readDoor("PATCH")
+  if (door === null) return 1
+  const { on, origin, port, state } = door
   if (!on) {
     print("Phone access is off.")
     return 0
@@ -223,9 +290,20 @@ export async function runPhone(
   const said = await ask(deps.socket, "GET", "/v1/door/tailscale")
   const tailscale =
     typeof said === "string" ? null : doorTailscaleSchema.safeParse(said.value)
-  if (tailscale?.success && tailscale.data.command !== null) {
+  if (!tailscale?.success) return 0
+  const { data } = tailscale
+  const turnsOn =
+    body !== "status" && body.on === true && body.origin === undefined
+  if (turnsOn && data.state === "ready" && data.origin === origin) {
+    // The stored address is the one of Tailscale, and its rule is gone.
+    const served = await phoneOnTailscale(undefined, deps.socket, print)
+    return served === null ? 1 : runPhone(["status"], deps)
+  }
+  if (data.command !== null) {
+    print(`Tailscale can serve it at ${data.origin}. Run: ${data.command}`)
+  } else if (data.state === "serving" && data.origin === origin) {
     print(
-      `Tailscale can serve it at ${tailscale.data.origin}. Run: ${tailscale.data.command}`,
+      "Tailscale gets the certificate of an address at its first use. Check again with: tiller-runner phone status",
     )
   }
   return 0

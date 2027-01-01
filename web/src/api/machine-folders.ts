@@ -10,6 +10,7 @@ import {
   trustedFolders,
 } from "@jrnxf/tiller/chat/client"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useId } from "react"
 
 import { atDoor } from "../lib/shell"
 import { machineFactsQuery } from "./new-thread-facts"
@@ -81,9 +82,14 @@ function useMachineWrite<Input, Answer>(
   machine: string,
   name: string,
   write: (client: ProtocolClient, input: Input) => Promise<Answer>,
+  mutationKey?: readonly unknown[],
 ) {
   const queries = useQueryClient()
   return useMutation({
+    ...(mutationKey && { mutationKey }),
+    // The machine is often this one, so a device with no network tries too. A
+    // write that waits for the network holds its form with no end.
+    networkMode: "always",
     mutationFn: async (input: Input) => {
       const noAnswer = `${name} did not answer. Try again when it is back.`
       const client = await machineClient(machine)
@@ -117,11 +123,23 @@ function useMachineWrite<Input, Answer>(
   })
 }
 
-/** Adds a folder of the machine by its path, with the mark. */
-export const useTrustMachineFolder = (machine: string, name: string) =>
-  useMachineWrite(machine, name, (client, folder: string) =>
-    client.addRepository(folder, true),
+/**
+ * Adds a folder of the machine by its path, with the mark. `runs` says at the
+ * call if the add of this form runs. `isPending` says it only after the next
+ * render, and a key pressed before that render reads the old value.
+ */
+export function useTrustMachineFolder(machine: string, name: string) {
+  const queries = useQueryClient()
+  // One key for each form: the add of a form that is gone holds no other form.
+  const mutationKey = ["trust-machine-folder", useId()]
+  const trust = useMachineWrite(
+    machine,
+    name,
+    (client, folder: string) => client.addRepository(folder, true),
+    mutationKey,
   )
+  return { trust, runs: () => queries.isMutating({ mutationKey }) > 0 }
+}
 
 /** Takes a folder off the list of the machine, with its mark. */
 export const useRemoveMachineFolder = (machine: string, name: string) =>
