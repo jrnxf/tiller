@@ -5,6 +5,8 @@
 import { quotedName } from "@jrnxf/tiller/chat/protocol"
 import { z } from "zod"
 
+import { privateText } from "../repositories/private-folders"
+
 import type { DeviceRefusal } from "../repositories/list"
 
 /** The longest path that the door reads, as the limit of Linux. */
@@ -75,8 +77,7 @@ const TEXTS: Record<
   },
   private: {
     code: "folder_private",
-    text: (path) =>
-      `${path} can hold keys or the data of an app, so a paired device cannot add it.`,
+    text: privateText,
   },
   check: {
     code: "folder_too_wide",

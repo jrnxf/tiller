@@ -1,6 +1,6 @@
 // Reads the log of a thread into the facts that the restart rule needs
 // (runner issue 04, item 4). Pure, like the rule.
-import type { Entry } from "@jrnxf/tiller/chat/protocol"
+import { isCutWork, type Entry } from "@jrnxf/tiller/chat/protocol"
 
 import type { CutTurn, LogFacts } from "./rule"
 
@@ -13,6 +13,7 @@ type TurnSeen = {
   unreadApproval: boolean
   /** The ids of its questions, in the order of the log. */
   questions: string[]
+  lastWork: number | null
 }
 
 /**
@@ -57,9 +58,11 @@ export function readLog(entries: readonly Entry[]): LogFacts {
         approvals: [],
         unreadApproval: false,
         questions: [],
+        lastWork: null,
       }
       turns.set(entry.turn, seen)
     }
+    if (isCutWork(entry)) seen.lastWork = entry.at
     if (event.type === "result") seen.hasResult = true
     if (event.type === "run.cancel") seen.cancelled = true
     if (event.type === "approval") {
@@ -85,6 +88,7 @@ export function readLog(entries: readonly Entry[]): LogFacts {
       pendingApprovals: seen.approvals.filter((id) => !answered.has(id)),
       unreadApproval: seen.unreadApproval,
       pendingQuestions: seen.questions.filter((id) => !closed.has(id)),
+      lastWork: seen.lastWork,
     })
   }
   return { cut, hasRunStart }

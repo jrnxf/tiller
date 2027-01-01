@@ -3,8 +3,10 @@
 // so the thread panel, the phone rows and the rows of the shell never
 // disagree (spec rule 5). Later screens import it and copy no table.
 import {
+  CUT_WAITS,
   limitHolds,
   needsYouCaseOf,
+  plainTitle,
   pullRequestStatus,
   summaryFactsOf,
   summaryTurnFailed,
@@ -44,7 +46,10 @@ export { limitHolds, pullRequestStatus }
 export type { CardAnswer, LastResult, LimitStop }
 
 /** What `ownerOf` reads of the last result: no turn and no time. */
-export type OwnerResult = Pick<LastResult, "status" | "subtype" | "cancelled">
+export type OwnerResult = Pick<
+  LastResult,
+  "status" | "subtype" | "cancelled" | "cause"
+>
 
 /**
  * What `ownerOf` reads. Each field but the state is optional: a row with no
@@ -288,7 +293,7 @@ function cardActions(card: OpenCard): OwnerAction[] {
     const one = card.questions.length <= 1
     return card.choices.map((choice, index) => ({
       kind: "answer",
-      label: choice,
+      label: plainTitle(choice) ?? choice,
       primary: index === 0,
       command: one
         ? {
@@ -313,6 +318,56 @@ function needsYou(
 }
 
 // --- The function -----------------------------------------------------------
+
+/**
+ * The owner stopped the last turn, by its `result`. "Send now" cuts a turn
+ * too, but its message starts the next one, so it is no stop (protocol spec
+ * 5.19).
+ */
+export function wasStopped(
+  result: Pick<LastResult, "cancelled" | "cause"> | null | undefined,
+): boolean {
+  return result?.cancelled === true && result.cause !== "send_now"
+}
+
+/** How a thread at rest reads: its last turn is done, stopped or cut, or a limit holds it. */
+export type TurnRest = "done" | "stopped" | "cut" | "limit"
+
+/**
+ * How the last turn left a thread that is `idle`, by its `result` and its
+ * limit at `now`. Each place that says "Done" reads it, so the list, the
+ * header, a card and an alert agree: a turn that a restart cut and that waits
+ * for the owner, and a turn that a usage limit stopped, are no success. A
+ * limit that holds goes before a stop, as in `needsYouCaseOf`.
+ */
+export function restOf(
+  {
+    lastResult,
+    limit,
+  }: {
+    lastResult?:
+      | Pick<LastResult, "subtype" | "cancelled" | "cause">
+      | null
+      | undefined
+    limit?: Pick<LimitStop, "resetsAt"> | null | undefined
+  },
+  now: number,
+): TurnRest {
+  const stopped = wasStopped(lastResult)
+  if (!stopped && lastResult != null && CUT_WAITS.has(lastResult.subtype)) {
+    return "cut"
+  }
+  if (limit != null && limitHolds(limit, now)) return "limit"
+  return stopped ? "stopped" : "done"
+}
+
+/** The word of each rest. "Cut" and "Limit" are the words of the Board. */
+export const REST_WORDS = {
+  done: "Done",
+  stopped: "Stopped",
+  cut: "Cut",
+  limit: "Limit",
+} as const satisfies Record<TurnRest, string>
 
 /** The summary part of the input, as the "needs you" mark reads it. */
 function summaryPartOf(input: OwnerInput) {
@@ -365,7 +420,11 @@ export function ownerOf(input: OwnerInput): OwnerLabel {
     return textParts === undefined ? label : { ...label, textParts }
   }
   if (state === "waiting" && card?.kind === "question") {
-    return needsYou(card.question, cardActions(card), "question")
+    return needsYou(
+      plainTitle(card.question) ?? "",
+      cardActions(card),
+      "question",
+    )
   }
   const need = needsYouCaseOf(summaryPartOf(input), {
     seenSeq: input.seenSeq ?? 0,
@@ -479,6 +538,15 @@ export function ownerOf(input: OwnerInput): OwnerLabel {
     }
   }
   const finish = finishOf(input)
+  if (!finish.landed && state === "idle" && wasStopped(result)) {
+    return {
+      who: "none",
+      label: "Stopped",
+      text: finish.text,
+      actions: [],
+      case: "stopped",
+    }
+  }
   return {
     who: "none",
     label: finish.landed ? "Landed" : "Done",

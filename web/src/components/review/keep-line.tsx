@@ -20,16 +20,20 @@ export type Shown = {
 type Props = Shown & {
   /** Finds the line at the top. Gives what puts it back, or null. */
   hold: (before: Shown, after: Shown) => (() => void) | null
+  /** Changes when the rows take another shape: the layout, wrap, width. */
+  shape: string
+  /** The same for another shape of the same rows. */
+  holdShape: (shown: Shown) => (() => void) | null
   children: React.ReactNode
 }
 
 // Only a class gets a call between the render and the change of the page.
 export class KeepLine extends React.Component<Props> {
   override getSnapshotBeforeUpdate(before: Props) {
-    const { order, reads, hold } = this.props
-    return before.order === order && before.reads === reads
-      ? null
-      : hold(before, this.props)
+    const { order, reads, hold, shape, holdShape } = this.props
+    if (before.order !== order || before.reads !== reads)
+      return hold(before, this.props)
+    return before.shape === shape ? null : holdShape(before)
   }
 
   override componentDidUpdate(

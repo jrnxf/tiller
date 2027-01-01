@@ -321,7 +321,7 @@ The hub pushes for runner threads with the Web Push of today. The push of host r
 
 | What changed | Push text | Setting |
 |---|---|---|
-| `needsYou` became true: an approval | Title, then "Wants to run <tool name>", or "Wants approval" when the name does not have the shape of a tool name | "Push to the phone" |
+| `needsYou` became true: an approval | Title, then the title of the card, such as "Wants to run <tool name>", or "Wants approval" when the name does not have the shape of a tool name | "Push to the phone" |
 | `needsYou` became true: a question | Title, then "Asks a question" | "Push to the phone" |
 | `needsYou` became true with the state `failed` and no open card newer than the last result: a failed turn (a cut turn with no session to resume counts as one), or a host stop, also one that a failed restart check made (a failed turn or a host stop pushes even when a card from before the last result is still open). A cut turn that waits and a limit stop do not fail the turn, and a failed check that no agent fixes leaves the thread `idle`, so none of the three pushes. The runner sets `needsYou` for them since thread-protocol issue 11, but the push rule does not read them yet. A provider that is gone sends no push: the summary carries its `reason`, and the lists show the failed state | Title, then "Failed" | "Push to the phone" |
 | A turn ended with `result` and no card waits. Not for a child thread, a quiet run of an automation (automations spec 5.7), a turn that the owner stopped, or an end that the owner saw. None while a subagent or a child thread still runs (see "The end of a thread" below) | Title, then "Done" | "Push when a thread ends": off by default |
@@ -341,6 +341,7 @@ The hub pushes for runner threads with the Web Push of today. The push of host r
 - The switch holds the time that it went on. A thread that ended before then sends no push.
 - A child thread sends none: it reports to its parent. The parent sends none while a child has a turn, or while a subagent runs in the background (a task of the kind `agent`), because the end of either one starts a turn of the parent, and that turn sends "Done". The hub claims the first end, so it does not go in the moment between the two. A shell in the background holds nothing back: a dev server never ends.
 - A queued message starts in the same write as the end of the turn before it, so the thread is never idle between them, and only the last turn sends "Done". With new runs paused, the thread rests until the owner acts, so each end sends one.
+- A turn that opened only for the card of a sub-agent of Codex sends none: the sub-agent still works (more drivers spec 5.5).
 - An archived thread sends none. The hub claims the end, so it does not go when the thread leaves the archive.
 - An end at or under the seen mark sends none. So a Mac that was away and connects again sends no "Done" for what the owner read on it.
 - A snooze is a mark of one device, and a new turn ends it, so the hub looks at no snooze.

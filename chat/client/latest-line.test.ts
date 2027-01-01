@@ -11,13 +11,18 @@ import {
   type Entry,
   type JsonObject,
 } from "../protocol"
-import { latestLineOf } from "./latest-line"
-import { callVerb } from "./thread-turns"
-import { latestEventOf } from "./threads/band"
+import { latestLineOf as lineAt, type LatestLineInput } from "./latest-line"
+import { initialThreadLog, type ThreadLog } from "./thread-log"
+import { callVerb, threadStatus, threadTurns } from "./thread-turns"
+import { bandLabelOf, latestEventOf } from "./threads/band"
 import { gapSummary } from "./threads/summaries.fixtures"
+import { toolNameOf } from "./tool-verbs"
 import { callArgument } from "./turns"
 
 import type { StreamStep } from "./run-stream"
+
+/** The line with no limit in the summary, so the time changes nothing. */
+const latestLineOf = (summary: LatestLineInput) => lineAt(summary, 0)
 
 function call(toolName: string, input: JsonObject): Entry[] {
   return [
@@ -48,12 +53,23 @@ test("a row and the step line of its thread name one call in two ways", () => {
       { description: "Find the form", subagent_type: "Explore" },
       "Agent Explore Find the form",
     ],
-    ["pr.open", { title: "Fix the login test" }, "pr.open Fix the login test"],
+    // Bug: a tool of the runner showed its name in code, "automations.remind".
+    ["pr.open", { title: "Fix the login test" }, "Open PR Fix the login test"],
+    [
+      "mcp__weather__get_forecast",
+      { city: "Oslo" },
+      "Weather: get forecast Oslo",
+    ],
   ]
   for (const [toolName, input, line] of calls) {
     const { latestEvent } = summaryFactsOf(call(toolName, input))
-    expect(latestLineOf(latestEvent)).toBe(line)
-    const step = { kind: "tool", toolName, input } as StreamStep
+    expect(latestLineOf({ latestEvent })).toBe(line)
+    // The run view of a thread holds the name of the definition.
+    const step = {
+      kind: "tool",
+      toolName: toolNameOf(toolName),
+      input,
+    } as StreamStep
     expect(`${callVerb(step, null)} ${callArgument(step)}`).toBe(line)
   }
 
@@ -106,12 +122,12 @@ test("a long command has another verb in its row than in its thread", () => {
       input: { command },
     } as unknown as StreamStep
     expect(callVerb(step, folder)).toBe(verb)
-    expect(latestLineOf(latestEvent).split(" ")[0]).toBe(verb)
+    expect(latestLineOf({ latestEvent }).split(" ")[0]).toBe(verb)
   }
   const [, , , [split = ""] = []] = commands
-  expect(
-    latestLineOf(summaryFactsOf(call("Bash", { command: split })).latestEvent),
-  ).toBe("Run bun test login")
+  expect(latestLineOf(summaryFactsOf(call("Bash", { command: split })))).toBe(
+    "Run bun test login",
+  )
 })
 
 // The runner classifies each command at each load, and a pattern takes time in
@@ -150,8 +166,7 @@ test("a row still asks for a call that has its answer", () => {
     turn: "turn-1",
     event: { type: "approval.update", id, state, note: null },
   })
-  const line = (...entries: Entry[]) =>
-    latestLineOf(summaryFactsOf(entries).latestEvent)
+  const line = (...entries: Entry[]) => latestLineOf(summaryFactsOf(entries))
   const deploy = ask(1, "a", "bun run deploy")
   const push = ask(2, "b", "git push")
   expect(line(deploy)).toBe("Asks to run bun run deploy")
@@ -225,8 +240,7 @@ test("the answer of a card hides a question that still waits", () => {
   }
   const update = (type: string, id: string, state: string): Entry =>
     ({ seq: 3, at: 3_000, event: { type, id, state } }) as Entry
-  const line = (...entries: Entry[]) =>
-    latestLineOf(summaryFactsOf(entries).latestEvent)
+  const line = (...entries: Entry[]) => latestLineOf(summaryFactsOf(entries))
   const denied = update("approval.update", "a", "denied")
   const answered = update("question.update", "q", "answered")
 
@@ -235,6 +249,87 @@ test("the answer of a card hides a question that still waits", () => {
   expect(line(question, answered, asked, denied)).toBe("Denied: run git push")
   // The other way around, the row goes to the command that still waits.
   expect(line(asked, question, answered)).toBe("Asks to run git push")
+})
+
+// Bug: a card of Codex with no command in its call named another value of the
+// call in the row: the text that Codex wants to type, which can be a password,
+// and the folder in place of the host.
+test("a row shows the input of a running command, or a folder as a command", () => {
+  const lines = (input: ApprovalEvent["input"]) => {
+    const ask: Entry = {
+      seq: 1,
+      at: 1_000,
+      turn: "turn-1",
+      event: {
+        type: "approval",
+        id: "a",
+        toolName: "Bash",
+        toolUseId: "t1",
+        input,
+        // The question ends with no "?", so the row names the call.
+        question: "Codex asks.",
+      },
+    }
+    return [null, "denied", "approved"].map((state) => {
+      const answer = {
+        seq: 2,
+        at: 2_000,
+        turn: "turn-1",
+        event: { type: "approval.update", id: "a", state, note: null },
+      } as Entry
+      const { latestEvent } = summaryFactsOf(
+        state === null ? [ask] : [ask, answer],
+      )
+      expect(JSON.stringify(latestEvent)).not.toMatch(/hunter2|home/)
+      return latestLineOf({ latestEvent })
+    })
+  }
+  const cwd = "/home/user/app"
+  expect(lines({ stdin: "hunter2\n", cwd })).toEqual([
+    "Asks to send input to a running command",
+    "Denied: send input to a running command",
+    "Send input to a running command",
+  ])
+  expect(lines({ cwd, host: "example.com" })).toEqual([
+    "Asks for network access to example.com",
+    "Denied: network access to example.com",
+    "Network access to example.com",
+  ])
+  expect(lines({ cwd })).toEqual([
+    "Asks to run a command",
+    "Denied: run a command",
+    "Run a command",
+  ])
+})
+
+// Bug: the agent made two calls at once. The first one waited on its card, and
+// the row named the second one, "Read git log", so nobody saw what waits.
+test("a second call hides the card that waits", () => {
+  const ask: Entry = {
+    seq: 1,
+    at: 1_000,
+    turn: "turn-1",
+    event: {
+      type: "approval",
+      id: "a",
+      toolName: "Bash",
+      toolUseId: "t1",
+      input: { command: "git push" },
+    },
+  }
+  const [other] = call("Bash", { command: "git log" })
+  if (other === undefined) throw new Error("No call.")
+  const answer: Entry = {
+    seq: 3,
+    at: 3_000,
+    turn: "turn-1",
+    event: { type: "approval.update", id: "a", state: "approved", note: null },
+  }
+  const line = (...entries: Entry[]) => latestLineOf(summaryFactsOf(entries))
+  expect(line(ask, other)).toBe("Asks to run git push")
+  expect(line(ask, other, answer)).toBe("Run git push")
+  // The turn goes on, and so does the row.
+  expect(line(ask, other, answer, other)).toBe("Read git log")
 })
 
 // Bug: the runner put the whole first line on the summary, so one message
@@ -262,7 +357,7 @@ test("an unknown kind of latest event blanks the row", () => {
   )
   // A copy of the summary keeps the kind (rule 7).
   expect(summary.latestEvent).toEqual({ kind: "poll", options: ["a", "b"] })
-  expect(latestEventOf(summary)).toEqual({
+  expect(latestEventOf(summary, 0)).toEqual({
     text: "Fix the login test",
     isTitle: true,
   })
@@ -294,11 +389,111 @@ test("a done turn shows the start of the last reply of the agent", () => {
     },
     { seq: 4, at: 4_000, turn, event: { type: "result", status, subtype } },
   ]
-  const line = (entries: Entry[]) =>
-    latestLineOf(summaryFactsOf(entries).latestEvent)
+  const line = (entries: Entry[]) => latestLineOf(summaryFactsOf(entries))
   expect(line(end("success", "success"))).toBe("Fixed.")
   // A turn that did not end well keeps the line of its end.
   expect(line(end("error", "error_during_execution"))).toBe("Failed")
+})
+
+// Bug: the row said "Failed" for a turn that the owner stopped, while its
+// thread said "You stopped this turn.", and the full list said "Done" with a
+// green check beside it.
+test("a turn that the owner stopped reads as failed or as done", () => {
+  const turn = "turn-1"
+  const end: Entry = {
+    seq: 2,
+    at: 2_000,
+    turn,
+    event: {
+      type: "result",
+      status: "error",
+      subtype: "error_during_execution",
+    },
+  }
+  const stop: Entry = {
+    seq: 1,
+    at: 1_000,
+    turn,
+    event: { type: "run.cancel", from: "running", step: null, cause: "stop" },
+  }
+  const shown = (state: "idle" | "failed", ...entries: Entry[]) => {
+    const { latestEvent, lastResult } = summaryFactsOf(entries)
+    const row = gapSummary({ state, latestEvent, lastResult })
+    return [bandLabelOf(row, 3_000).word, latestEventOf(row, 3_000).text]
+  }
+  expect(shown("idle", stop, end)).toEqual([
+    "Stopped",
+    "You stopped this turn.",
+  ])
+  expect(shown("failed", end)).toEqual(["Failed", "Failed"])
+})
+
+// Bug: a restart of the runner cut a turn while its card waited, and the list
+// and the header of the thread said "Done", in the list with a green check.
+test("a turn that a restart cut while a card waited reads as done", () => {
+  const cut: Entry = {
+    seq: 1,
+    at: 1_000,
+    turn: "turn-1",
+    event: {
+      type: "result",
+      status: "error",
+      subtype: "runner_restart_approval",
+      terminalReason: "runner_restart",
+    },
+  }
+  const { lastResult } = summaryFactsOf([cut])
+  const row = gapSummary({ state: "idle", lastResult })
+  expect(bandLabelOf(row, 3_000).word).toBe("Cut")
+  const log = { ...initialThreadLog(), entries: [cut] as ThreadLog["entries"] }
+  const turns = threadTurns({ log, now: 3_000 })
+  expect(threadStatus(log, turns)).toEqual({ kind: "cut" })
+})
+
+// Bug: the owner sent a message with Send now while a turn worked or waited on
+// a card. The end of the cut turn comes into the log after the message, so the
+// row said "Failed" until the next turn wrote something.
+test("the end of a cut turn replaces the message that cut it", () => {
+  const at = (seq: number, turn: string, event: Entry["event"]): Entry => ({
+    seq,
+    at: seq * 1_000,
+    turn,
+    event,
+  })
+  const card = at(2, "turn-1", {
+    type: "approval",
+    id: "card-1",
+    toolName: "Bash",
+    toolUseId: "t1",
+    input: { command: "bun run deploy" },
+  })
+  const cut = at(3, "turn-1", {
+    type: "run.cancel",
+    from: "running",
+    step: null,
+    cause: "send_now",
+  })
+  const message = at(4, "turn-2", {
+    type: "user.message",
+    text: "Check the port",
+  })
+  const end = at(6, "turn-1", {
+    type: "result",
+    status: "error",
+    subtype: "error_during_execution",
+  })
+  const line = (...entries: Entry[]) => latestLineOf(summaryFactsOf(entries))
+  const works = at(1, "turn-1", { type: "user.message", text: "Deploy" })
+  expect(line(works, cut, message, end)).toBe("Check the port")
+  const waits = [works, card, cut, message]
+  const answered = at(5, "turn-1", {
+    type: "approval.update",
+    id: "card-1",
+    state: "cancelled",
+    note: null,
+  })
+  expect(line(...waits, answered)).toBe("Check the port")
+  expect(line(...waits, answered, end)).toBe("Check the port")
 })
 
 // Bug: a turn cut with no result left its text, so the next turn that
@@ -327,7 +522,7 @@ test("a done turn shows the reply of another turn", () => {
       event: { type: "result", status: "success", subtype: "success" },
     },
   ])
-  expect(latestLineOf(latestEvent)).toBe("Done")
+  expect(latestLineOf({ latestEvent })).toBe("Done")
 })
 
 /** The latest line of a thread whose last entry is one text step. */
@@ -340,7 +535,7 @@ function replyLine(text: string): string {
       event: { type: "step.end", step: 1, kind: "text", text },
     },
   ])
-  return latestLineOf(latestEvent)
+  return latestLineOf({ latestEvent })
 }
 
 // Bug: a done row showed the raw markdown of the first line of the reply.
@@ -401,7 +596,7 @@ test("a done turn whose reply opens with code shows the language", () => {
       event: { type: "result", status: "success", subtype: "success" },
     },
   ])
-  expect(latestLineOf(latestEvent)).toBe("Done")
+  expect(latestLineOf({ latestEvent })).toBe("Done")
 })
 
 // Bug: a message, a question or a reply that opened with a code fence showed
@@ -418,7 +613,7 @@ test("a text that opens with code shows the fence", () => {
       event: { type: "user.message", text: `${code}Why does this fail?` },
     },
   ])
-  expect(latestLineOf(message)).toBe("Why does this fail?")
+  expect(latestLineOf({ latestEvent: message })).toBe("Why does this fail?")
   const { latestEvent: question } = summaryFactsOf([
     {
       seq: 1,
@@ -441,7 +636,7 @@ test("a text that opens with code shows the fence", () => {
       },
     },
   ])
-  expect(latestLineOf(question)).toBe("Keep this line?")
+  expect(latestLineOf({ latestEvent: question })).toBe("Keep this line?")
 })
 
 // Bug: the marks of one long line took seconds to drop, on each entry and at

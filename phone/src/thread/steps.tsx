@@ -227,7 +227,7 @@ export function StepsInOrder({
   const places = new Set([
     ...steps.map(({ step }) => step.step),
     ...notes.map(({ step }) => step),
-    ...[...turn.shown, ...turn.steers, ...turn.clears]
+    ...[...turn.shown, ...turn.steers, ...turn.answers, ...turn.clears]
       .filter((one) => one.after === null || one.after !== answerStep)
       .flatMap(({ afterStep }) => afterStep ?? []),
   ])

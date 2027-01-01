@@ -31,7 +31,7 @@ export type TurnEndFacts = {
   cancelled: boolean
   /** The last answer of the owner to a card of the turn is a deny. */
   denied: boolean
-  /** A `rate_limit.sample` with the status `rejected` came in the turn before its `result`. */
+  /** A usage limit stopped the turn (`limit` of `TurnFold`). */
   limited: boolean
 }
 
@@ -71,7 +71,11 @@ export type TurnFold = {
    * that the agent did not use (`not_used`) changes nothing.
    */
   answer: { approval: string; state: "approved" | "denied" } | null
-  /** The last `rate_limit.sample` with the status `rejected` before the first `result`. */
+  /**
+   * The limit that stopped the turn: the last `rate_limit.sample` with the
+   * status `rejected` before the first `result`. Null after a `success`: a
+   * turn can use the last of a window and still finish its work.
+   */
   limit: RateLimitSampleEvent | null
 }
 
@@ -86,7 +90,8 @@ export const EMPTY_TURN_FOLD: TurnFold = Object.freeze({
 /**
  * One step of the fold: the fold of a turn after one more of its events, in
  * the order of the log. The first `result` ends the turn: a limit sample
- * after it does not stop the turn, also when the result is `deferred`. It
+ * after it does not stop the turn, also when the result is `deferred`. A
+ * `success` drops the limit: nothing stopped that turn. A turn that failed before its stop or its deny (`failedFirst`) loses both. It
  * returns the same fold for an event that changes nothing.
  */
 export function foldTurnEvent(
@@ -95,8 +100,15 @@ export function foldTurnEvent(
 ): TurnFold {
   switch (event.type) {
     case "result": {
-      const { status, subtype } = event as ResultEvent
-      return { ...fold, result: { status, subtype } }
+      const { status, subtype, failedFirst } = event as ResultEvent
+      const ended = {
+        ...fold,
+        result: { status, subtype },
+        limit: status === "success" ? null : fold.limit,
+      }
+      return failedFirst === true
+        ? { ...ended, cancelled: false, answer: null }
+        : ended
     }
     case "run.cancel":
       return fold.cancelled ? fold : { ...fold, cancelled: true }

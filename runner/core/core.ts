@@ -12,6 +12,7 @@ import {
   placeOf,
   REFUSAL,
   repositoryKey,
+  isSessionCommand,
   isSettled,
   isSnoozeHeld,
   type HistoryPage,
@@ -52,6 +53,7 @@ import { threadFolders, writerOf } from "../repositories/thread-folders"
 import { startSettleLoop } from "../settle/loop"
 import { openStore, type Store, type StoredSettings } from "../store/store"
 import { machineReader } from "../system/machine"
+import { makeBranch } from "../thread/branch"
 import { follow, type Follow, type FollowSource } from "../thread/follow"
 import {
   HostStopped,
@@ -75,6 +77,7 @@ import {
 } from "../watch/watch"
 import { makeWork } from "../work/work"
 import { workingIn, type WorkingThread } from "../worktrees/folder-branch"
+import { isIn } from "../worktrees/folder-lane"
 import { defaultWorktreeRoot } from "../worktrees/place"
 import { makeChildren, type Children } from "./children"
 import { makeThreadList, type ListFollow } from "./list"
@@ -95,6 +98,7 @@ import type {
   SearchQuery,
   RunnerSettingsPatch,
   SlashCommand,
+  ThreadBranch,
   ThreadPlace,
   ThreadState,
   ThreadSummary,
@@ -110,6 +114,7 @@ import type {
   DriverModes,
 } from "../queue/types"
 import type { EventRows } from "../store/events"
+import type { StoppedRun } from "../store/last-stop"
 import type { LiveRows } from "../store/live"
 import type { PushRows } from "../store/push"
 import type {
@@ -225,6 +230,12 @@ export type RunnerOptions = {
  * the failure.
  */
 export const REOPEN_HOLD_MS = EXIT_TIMEOUT_S * 1_000
+
+/**
+ * How long a stop of the runner waits for a branch in work: as long as for a
+ * driver, and less than `EXIT_TIMEOUT_S`.
+ */
+const BRANCH_STOP_MS = 20_000
 
 export type Runner = {
   /** The id of the runner, from the store (runner spec 5.2). */
@@ -531,6 +542,7 @@ export function startRunner(options: RunnerOptions): Runner {
   const releaseLimits = planLimits.keepIn(store.planLimits)
   clearScratch(options.folder)
   const repositories = makeRepositories(store, {
+    data: options.folder,
     // Claude Code reads the trust of a folder at the start of a session, so
     // a turn that runs keeps the hooks it read. Stop it (runner spec 5.11).
     onMarkGone: () => stopUntrustedTurns(),
@@ -555,6 +567,8 @@ export function startRunner(options: RunnerOptions): Runner {
   const keepAwake = options.keepAwake ?? makeKeepAwake()
   keepAwake.setSetting?.(store.settings().keepAwake)
   const clock = options.now ?? Date.now
+  const startedAt = clock()
+  const lastStop = takeLastStop()
   const attachments = makeAttachmentStore({
     folder: options.folder,
     rows: store.attachments,
@@ -626,11 +640,12 @@ export function startRunner(options: RunnerOptions): Runner {
 
   // A queued turn can replace its predecessor in the same commit, with
   // no idle state between them. Keep the mode that the driver started in.
-  function syncTurn(host: ThreadHost) {
+  /** Gives true when a turn of the thread started or ended. */
+  function syncTurn(host: ThreadHost): boolean {
     const thread = host.thread
     const id = host.closed || host.deleting ? null : host.turn()
     const previous = turns.get(thread)
-    if ((previous?.id ?? null) === id) return
+    if ((previous?.id ?? null) === id) return false
     turns.delete(thread)
     previous?.abort.abort()
     if (id === null) work.turnEnded(thread, previous?.mode === PLAN_MODE)
@@ -643,6 +658,7 @@ export function startRunner(options: RunnerOptions): Runner {
         abort: new AbortController(),
       })
     }
+    return true
   }
 
   // What each thread left in its folder (`gitWork` of the summary).
@@ -706,6 +722,44 @@ export function startRunner(options: RunnerOptions): Runner {
   const followers = new Map<string, Set<FollowSource>>()
   let watch: Watch | null = null
 
+  /** The checkout of each folder: a summary goes out many times in a turn. */
+  const checkouts = new Map<string, string>()
+
+  /**
+   * The place of a thread as the list gets it, with the checkout that holds
+   * its folder. A worktree of the runner names its main checkout already.
+   */
+  function shownPlace({ checkout: _, ...place }: ThreadPlace): ThreadPlace {
+    const { folder } = place
+    if (folder === undefined || place.worktree !== undefined) return place
+    let top = checkouts.get(folder)
+    if (top === undefined) {
+      top = checkoutOf(folder)
+      checkouts.set(folder, top)
+    }
+    return top === folder ? place : { ...place, checkout: top }
+  }
+
+  /**
+   * Reads the checkout of the folder of a thread again, at the start and the
+   * end of a turn: a `git init` or a move can change it, and the list reads
+   * no file. Each other thread in the folder shows the change too.
+   */
+  function refreshCheckout(host: ThreadHost) {
+    const { folder } = host.facts().place
+    if (folder === undefined) return
+    const old = checkouts.get(folder)
+    if (old === undefined) return
+    const top = checkoutOf(folder)
+    if (top === old) return
+    checkouts.set(folder, top)
+    for (const other of hosts.values()) {
+      if (other !== host && other.facts().place.folder === folder) {
+        show(other.thread)
+      }
+    }
+  }
+
   /**
    * The summary of a thread now. A host that stopped shows as `failed`
    * until a new host takes the thread. Null before `thread.start` is in
@@ -737,11 +791,12 @@ export function startRunner(options: RunnerOptions): Runner {
       ...(facts.title === undefined ? {} : { title: facts.title }),
       state,
       needsYou: false,
-      place: facts.place,
+      place: shownPlace(facts.place),
       provider: facts.provider,
       model: facts.model,
       ...(facts.parent === undefined ? {} : { parent: facts.parent }),
       ...(facts.startedBy === undefined ? {} : { startedBy: facts.startedBy }),
+      ...(facts.branchOf === undefined ? {} : { branchOf: facts.branchOf }),
       ...(turn === null ? {} : { turn }),
       firstAt: facts.firstAt,
       // The push of a host stop reads its age from `lastAt`.
@@ -950,7 +1005,7 @@ export function startRunner(options: RunnerOptions): Runner {
       notify(thread)
       return
     }
-    syncTurn(host)
+    if (syncTurn(host)) refreshCheckout(host)
     const summary = summaryOf(host)
     wakeAtReset(thread, summary)
     if (summary !== null) list.set(thread, summary)
@@ -996,6 +1051,24 @@ export function startRunner(options: RunnerOptions): Runner {
         place: host.facts().place,
       })),
     ]
+  }
+
+  /** See `hostsIn` of the host: each open thread there but `except`. */
+  async function hostsIn(
+    folder: string,
+    except: string,
+  ): Promise<ThreadHost[]> {
+    const ids = store
+      .threads()
+      .filter(
+        ({ id, place }) => id !== except && isIn(folder, place.folder ?? ""),
+      )
+      .map(({ id }) => id)
+    // A thread that failed opens again, and its cut turn can go on.
+    await Promise.all(ids.map((id) => reopening.get(id)?.opened))
+    const found = ids.flatMap((id) => hosts.get(id) ?? [])
+    await Promise.all(found.map((host) => host.recovered()))
+    return found
   }
 
   function makeHost(thread: string): ThreadHost {
@@ -1044,7 +1117,9 @@ export function startRunner(options: RunnerOptions): Runner {
       now: clock,
       onChange() {
         countTurns()
-        if (hosts.get(thread) === host) show(thread)
+        if (hosts.get(thread) !== host) return
+        show(thread)
+        if (!stopped) children.changed(thread)
       },
       onTurnEnded(turn, result) {
         if (stopped || hosts.get(thread) !== host) return
@@ -1052,11 +1127,15 @@ export function startRunner(options: RunnerOptions): Runner {
       },
       // A title is never worth the runner: a failed read or write of the
       // store keeps the first message.
+      onWorktree: (sharers) => {
+        for (const one of sharers) hosts.get(one)?.worktreeChanged()
+      },
       onUntitled: (turn) => {
         writeTitle(thread, turn).catch(() =>
           console.error("runner: no thread title: the store failed"),
         )
       },
+      hostsIn: (folder) => hostsIn(folder, thread),
       working: (folder) => workingIn(checkoutOf(folder), workNow()),
       // "" for a thread with no title, undefined for no thread: a link to
       // a thread that is gone gets its own reference block.
@@ -1142,10 +1221,40 @@ export function startRunner(options: RunnerOptions): Runner {
     return entry.done
   }
 
+  /**
+   * The run before this one, when it ended with a normal stop. A value after
+   * this start comes from a clock that moved back, so it does not count.
+   */
+  function takeLastStop(): StoppedRun | null {
+    try {
+      const stop = store.lastStop.take()
+      return stop !== null && stop.stoppedAt <= startedAt ? stop : null
+    } catch (error) {
+      console.error(
+        "The runner could not read the time of its last stop:",
+        error,
+      )
+      return null
+    }
+  }
+
+  /** Keeps the time of this stop. A stop goes on when the write fails. */
+  function keepLastStop() {
+    try {
+      store.lastStop.set({ startedAt, stoppedAt: clock() })
+    } catch (error) {
+      console.error("The runner could not keep the time of its stop:", error)
+    }
+  }
+
   /** Makes the host of a thread in the store, and runs the restart rule. */
   function open(
     thread: string,
-    { resume = true, failedAt }: { resume?: boolean; failedAt?: number } = {},
+    {
+      resume = true,
+      failedAt,
+      stop = null,
+    }: { resume?: boolean; failedAt?: number; stop?: StoppedRun | null } = {},
   ): Promise<void> {
     const stoppedAt = performance.now()
     const host = makeHost(thread)
@@ -1176,6 +1285,7 @@ export function startRunner(options: RunnerOptions): Runner {
     return host
       .recover({
         resumeCutTurn: resume && resumesCutTurn(store.settings(), place),
+        stop,
       })
       .then(settle, settle)
   }
@@ -1232,8 +1342,12 @@ export function startRunner(options: RunnerOptions): Runner {
     const ask = Object.hasOwn(titles, provider) ? titles[provider] : undefined
     const log = stopped || ask === undefined ? null : store.log(thread)
     if (ask === undefined || log === null) return
-    const first = log.entries.find(({ event }) => event.type === "user.message")
-    const { text } = (first?.event ?? {}) as { text?: unknown }
+    const texts = log.entries.flatMap(({ event }) =>
+      event.type === "user.message" && "text" in event ? [event.text] : [],
+    )
+    const text = texts.find(
+      (one) => typeof one === "string" && !isSessionCommand(one),
+    )
     const ended = new AbortController()
     titleCalls.set(thread, ended)
     const title = await titleWriter.write(
@@ -1320,14 +1434,16 @@ export function startRunner(options: RunnerOptions): Runner {
     command: (one) => command(one),
     hasReceipt: (thread, one) =>
       store.receipts(thread).some((kept) => kept.command.id === one),
+    startsLater,
   })
   // Take this before any host opens: open() writes restart results for cut
   // turns and calls no onTurnEnded. The last seq of each log at this start:
   // the recover counts a result at or before it, by log order, not by time.
   const startSeqs = new Map(store.threads().map((row) => [row.id, row.lastSeq]))
-  const ready = Promise.all(store.threads().map((row) => open(row.id))).then(
-    () =>
-      sweepShellRecords(records, { keep: named, booted: processes.bootedAt }),
+  const ready = Promise.all(
+    store.threads().map((row) => open(row.id, { stop: lastStop })),
+  ).then(() =>
+    sweepShellRecords(records, { keep: named, booted: processes.bootedAt }),
   )
 
   // The sweep of the attachments, at the start and then each hour (spec
@@ -1413,6 +1529,13 @@ export function startRunner(options: RunnerOptions): Runner {
       if (stopped) throw new Error("The runner stopped.")
     }
     const thread = command.thread
+    // A second press or a retry of a branch waits for the first one. Then it
+    // finds the thread, and its receipt for the same command.
+    for (let first = branching.get(thread); first !== undefined;) {
+      await first.catch(() => undefined)
+      if (stopped) throw new Error("The runner stopped.")
+      first = branching.get(thread)
+    }
     const waiting = reopening.get(thread)
     if (waiting !== undefined) {
       await waiting.opened
@@ -1452,6 +1575,15 @@ export function startRunner(options: RunnerOptions): Runner {
     }
     const kept = keptReceipt(command)
     if (kept !== null) return kept
+    if (command.type === "thread.branch") {
+      const making = branch(command)
+      branching.set(thread, making)
+      try {
+        return await making
+      } finally {
+        branching.delete(thread)
+      }
+    }
     if (command.type !== "thread.create") return unknown(command)
     if (command.parent !== undefined && !live(command.parent)) {
       return {
@@ -1485,6 +1617,38 @@ export function startRunner(options: RunnerOptions): Runner {
     } finally {
       countTurns()
     }
+  }
+
+  /** The branches that are in work, by the id of the new thread. */
+  const branching = new Map<string, Promise<Receipt>>()
+
+  /** Makes a branch, and opens it as a start of the runner does. */
+  async function branch(command: ThreadBranch): Promise<Receipt> {
+    const receipt = await makeBranch(command, {
+      store,
+      sourceOf: (thread) => hosts.get(thread)?.branchSource() ?? null,
+      stopped: () => stopped,
+      unknown,
+    })
+    // A stop took the hosts already: the next start opens the thread.
+    if (receipt.state === "accepted" && !stopped) await open(command.thread)
+    return receipt
+  }
+
+  /**
+   * Waits for each branch in work, so the agent can remove a copy that got no
+   * thread. A limit ends the wait: the system kills a runner that stops for
+   * too long.
+   */
+  async function branchesDone(): Promise<void> {
+    if (branching.size === 0) return
+    const limit = Promise.withResolvers<"late">()
+    const timer = setTimeout(() => limit.resolve("late"), BRANCH_STOP_MS)
+    const all = Promise.allSettled(branching.values())
+    if ((await Promise.race([all, limit.promise])) === "late") {
+      console.error("The runner stopped before a branch of a thread ended.")
+    }
+    clearTimeout(timer)
   }
 
   /**
@@ -1570,6 +1734,10 @@ export function startRunner(options: RunnerOptions): Runner {
     () => (stopped || store.settings().paused ? undefined : pauseChanged()),
     () => undefined,
   )
+
+  function startsLater(thread: string): boolean {
+    return hosts.get(thread)?.startsLater() === true
+  }
 
   function modeOfThread(thread: string): ThreadMode | null {
     const host = hosts.get(thread)
@@ -1813,10 +1981,7 @@ export function startRunner(options: RunnerOptions): Runner {
       return { modes: own, models: models.get(thread) ?? [] }
     },
     modeOf: modeOfThread,
-    startsLater(thread) {
-      const host = hosts.get(thread)
-      return host !== undefined && host.startsLater()
-    },
+    startsLater,
     ask(thread, turn, request) {
       const host = hosts.get(thread)
       if (stopped || host === undefined || host.closed || host.deleting) {
@@ -1851,7 +2016,11 @@ export function startRunner(options: RunnerOptions): Runner {
         // parallel, so several threads fit in the `ExitTimeOut` of launchd.
         // The store closes only after each lane drained.
         try {
-          await Promise.all(open.map((host) => host.close()))
+          const closes = open.map((host) => host.close())
+          // Each host is closed now and writes no more entries. The write goes
+          // before the wait, so a stop that the system kills still has it.
+          keepLastStop()
+          await Promise.all([...closes, branchesDone()])
         } finally {
           keepAwake.stop()
           // A sweep in flight reads the store.

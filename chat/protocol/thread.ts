@@ -5,6 +5,7 @@
 import { z } from "zod"
 
 import {
+  branchOfSchema,
   sessionInfoSchema,
   sessionStateSchema,
   threadPlaceSchema,
@@ -212,7 +213,8 @@ export const LATEST_EVENT_KINDS = [
 
 /**
  * What a command does (`CallKind`), from the whole command: `arg` is its
- * first line, cut, and names another verb than the thread at times. Any text
+ * first line, cut, and names another verb than the thread at times. A card
+ * with no command has what it asks for (`bareAskOf`). Any text
  * passes, so a kind of a newer runner does not fail the summary. Only a call
  * of Bash has it: another tool says what it does by its name.
  */
@@ -295,6 +297,11 @@ export const lastResultSchema = z.looseObject({
   subtype: z.string(),
   /** The `at` of the entry of the result. */
   at: z.number(),
+  /**
+   * When the work of the turn ended, for a turn that a restart of the runner
+   * cut (`cutEndOf`). Its `at` is the time of the next start.
+   */
+  cutAt: z.number().optional(),
   /** The turn has a `run.cancel`: the owner stopped it, or "Send now" cut it. */
   cancelled: z.boolean().optional(),
   /** The cause of that cancel (spec 5.19). `causeOf` reads it. */
@@ -323,7 +330,10 @@ export type SummaryCardAnswer = z.infer<typeof cardAnswerSchema>
 /** A card answer as this version writes it. */
 export type CardAnswer = SummaryCardAnswer & { answer: "approve" | "deny" }
 
-/** The last `rate_limit.sample` with the status `rejected` in the turn of the last result. */
+/**
+ * The limit that stopped the turn of the last result: its last
+ * `rate_limit.sample` with the status `rejected`. A `success` has none.
+ */
 export const limitStopSchema = z.looseObject({
   /** The window name, such as "seven_day". Null when the sample names none. */
   window: z.string().nullable(),
@@ -478,6 +488,12 @@ export const threadSummarySchema = z.looseObject({
    * started leaves it out, and so does an older runner.
    */
   startedBy: startedBySchema.optional(),
+  /**
+   * The thread that this one is a branch of, from its `thread.start`. A view
+   * that holds only a tail of the log, and a row of the list, know it from
+   * here. An older runner leaves it out.
+   */
+  branchOf: branchOfSchema.optional(),
   /** The active turn to name in `turn.cancel`. Absent when idle. */
   turn: z.string().optional(),
   /** The `at` of the first entry of the log, or null for a log with no entry. */

@@ -1084,6 +1084,73 @@
   padding-left: 88px;
 }
 
+/* The bar of the review is a drag area too, without the room of the two
+   buttons of the drawer: the browser takes the areas in the order of the
+   page, and those buttons come first. Over the whole app, the bar holds the
+   traffic lights. */
+:root[data-shell] [data-slot="review-header"][data-full] {
+  padding-left: 88px;
+}
+:root[data-shell] [data-slot="review-header-bar"] {
+  -webkit-app-region: drag;
+}
+:root[data-shell]
+  :is(
+    [data-slot="review-drawer-acts"],
+    [data-slot="review-drawer-edge"],
+    [data-slot="review-header-bar"]
+      :is(a, button, input, [role]:not([role="img"]), [tabindex])
+  ),
+/* The browser does not follow a move, so no part is a drag area in one. */
+:root[data-shell]
+  :is([data-slot="review-drawer"], [data-slot="app-frame"])[data-moving]
+  :is(header, header *, [data-slot]) {
+  -webkit-app-region: no-drag;
+}
+
+/* The drawer of the review (review screen spec 3.1). Only `translate`
+   moves, and only after a press of the pointer. Each part goes the same
+   distance on the same curve, so the edge of the drawer pushes the app out.
+   A press in the middle of a move turns it back from where it is.
+   Each box that uses the width holds it (`DrawerSized`), and its children do
+   not take it over: a step of a drag then styles no row of a diff. */
+@property --drawer-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 720px;
+}
+[data-slot="review-drawer"] {
+  translate: calc(100vw - var(--drawer-width));
+  box-shadow: -1px 0 0 var(--border);
+}
+[data-slot="review-drawer"][data-place="full"] {
+  translate: 0;
+}
+[data-slot="review-drawer"][data-place="out"] {
+  translate: calc(100vw + 1px);
+}
+[data-slot="review-drawer-acts"][data-place="out"] {
+  translate: var(--drawer-width);
+}
+[data-slot="app-frame"][data-pushed] {
+  translate: calc(var(--drawer-width) - 100vw);
+}
+:is(
+  [data-slot="review-drawer"],
+  [data-slot="review-drawer-acts"],
+  [data-slot="app-frame"]
+)[data-moving] {
+  transition: translate 340ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+@starting-style {
+  [data-slot="review-drawer"][data-enters] {
+    translate: calc(100vw + 1px);
+  }
+  [data-slot="review-drawer-acts"][data-enters] {
+    translate: var(--drawer-width);
+  }
+}
+
 /* The last file of the review fills the view with the end under it (6rem),
    so its header can reach the top as each other one can. */
 [data-slot="review-files"] {

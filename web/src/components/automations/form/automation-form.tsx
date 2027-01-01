@@ -520,6 +520,7 @@ export function AutomationForm({
       id: "automation-form-cancel",
       title: edit ? "Your changes are gone" : "The automation is not saved",
       timeout: 8_000,
+      data: { undo: true },
       actionProps: {
         children: "Undo",
         onClick: () => {
@@ -555,6 +556,7 @@ export function AutomationForm({
       id: `automation-deleted-${id}`,
       title: `Deleted “${base.name}”`,
       timeout: 8_000,
+      data: { undo: true },
       actionProps: {
         children: "Undo",
         onClick: () => {
@@ -579,6 +581,7 @@ export function AutomationForm({
   // The save and the form of a gap are one act here: both check each field.
   const trySave = () => void save().catch(() => {})
   const field = useSentenceDraft({
+    placeName: names.place,
     defaults,
     limits: settings.limits,
     read: (text, signal) =>
@@ -658,6 +661,7 @@ export function AutomationForm({
       : previewOf(withHome(draft, values.home), defaults, {
           now: new Date(now),
           limits: settings.limits,
+          placeName: names.place,
         }).notes.flatMap((note) => {
           const at: FormField | null =
             note.field === "trigger" ? "schedule" : note.field

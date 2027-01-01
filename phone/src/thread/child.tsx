@@ -10,16 +10,20 @@ import {
   type ThreadStep,
 } from "@jrnxf/tiller/chat/client"
 import { plainTitle } from "@jrnxf/tiller/chat/protocol"
+import { childStateOf, type ChildState } from "@shared/thread/turn-words"
 import {
   ArrowUpRight,
   Check,
   ChevronDown,
   ChevronRight,
+  CircleStop,
   CircleX,
+  Clock,
   GitFork,
   Hourglass,
   Mail,
   Minus,
+  RotateCcw,
 } from "lucide-react-native"
 import { StyleSheet, View } from "react-native"
 
@@ -50,7 +54,11 @@ const preview = (text: string) =>
     .replace(/\s+/g, " ")
     .trim()
 
-export function ChildMark({ state }: { state: ThreadRow["state"] | null }) {
+/** The state of a child at the time of the page clock. Null for no summary yet. */
+const useChildState = (child: ThreadRow | null): ChildState | null =>
+  useClockValue((now) => (child === null ? null : childStateOf(child, now)))
+
+function ChildMark({ state }: { state: ChildState | null }) {
   switch (state) {
     case null:
     case "running":
@@ -59,6 +67,12 @@ export function ChildMark({ state }: { state: ThreadRow["state"] | null }) {
       return <WorkRing size={12} tone="attn" />
     case "failed":
       return <Icon as={CircleX} size={13} tone="fail" />
+    case "stopped":
+      return <Icon as={CircleStop} size={13} />
+    case "cut":
+      return <Icon as={RotateCcw} size={13} />
+    case "limit":
+      return <Icon as={Clock} size={13} />
     case "ended":
       return <Icon as={Minus} size={13} />
     case "idle":
@@ -154,6 +168,12 @@ export function ChildChatCard({
   const isLive =
     chat.newest &&
     (summary?.state === "running" || summary?.state === "waiting")
+  const isFailed =
+    !isLive &&
+    chat.messages.findLast((message) => message.by === "child")?.end ===
+      "failed"
+  // A child that runs again shows no end word beside its live mark.
+  const endWord = isLive ? null : endWordOf(last)
   const shown = isAll ? chat.messages : chat.messages.slice(-SHOWN)
   const hidden = chat.messages.length - shown.length
   return (
@@ -164,13 +184,13 @@ export function ChildChatCard({
           ? chat.messages.length === 1
             ? "1 message"
             : `${chat.messages.length} messages`
-          : `${last.failed ? "Failed. " : ""}${last.by === "parent" ? "Parent: " : ""}${preview(last.text)}`
+          : `${endWord === null ? "" : `${endWord}. `}${last.by === "parent" ? "Parent: " : ""}${preview(last.text)}`
       }
       thread={chat.thread}
       isOpen={isOpen}
       onPress={() => setOpen(!isOpen)}
       end={
-        isLive || last.failed ? (
+        isLive || isFailed ? (
           <ChildMark state={isLive ? (summary?.state ?? null) : "failed"} />
         ) : (
           <Text look="age" tone="mutedFg">
@@ -197,15 +217,26 @@ export function ChildChatCard({
   )
 }
 
+/** The word before a message that ended a turn with no success. */
+function endWordOf({ end }: ChildChatMessage): string | null {
+  if (end === "failed") return "Failed"
+  return end === "stopped" ? "Stopped" : null
+}
+
 function ChatMessage({ message }: { message: ChildChatMessage }) {
   const isParent = message.by === "parent"
+  const endWord = endWordOf(message)
   return (
     <View style={[styles.message, isParent ? styles.parent : styles.child]}>
-      {message.failed ? (
-        <Text look="step" tone="fail" style={styles.title}>
-          Failed
+      {endWord === null ? null : (
+        <Text
+          look="step"
+          tone={message.end === "failed" ? "fail" : "mutedFg"}
+          style={styles.title}
+        >
+          {endWord}
         </Text>
-      ) : null}
+      )}
       <Markdown size="note" text={message.text} />
     </View>
   )
@@ -226,19 +257,42 @@ export function ChildStepRow({ step }: { step: ThreadStep }) {
           {step.step.status === "running" ? "Waits for" : "Waited for"}
         </Text>
         {child.threads.map((id) => (
-          <View key={id} style={styles.waited}>
-            <ChildMark state={summaries.get(id)?.state ?? null} />
-            <Text look="step" tone="mutedFg" numberOfLines={1}>
-              {plainTitle(summaries.get(id)?.title) ?? "A child thread"}
-            </Text>
-          </View>
+          <WaitedChild key={id} summary={summaries.get(id) ?? null} />
         ))}
       </View>
     )
   }
-  const summary =
-    child.thread === null ? null : (summaries.get(child.thread) ?? null)
-  const state = child.failed ? "failed" : (summary?.state ?? null)
+  return (
+    <StartedChild
+      child={child}
+      summary={
+        child.thread === null ? null : (summaries.get(child.thread) ?? null)
+      }
+    />
+  )
+}
+
+function WaitedChild({ summary }: { summary: ThreadRow | null }) {
+  const state = useChildState(summary)
+  return (
+    <View style={styles.waited}>
+      <ChildMark state={state} />
+      <Text look="step" tone="mutedFg" numberOfLines={1}>
+        {plainTitle(summary?.title) ?? "A child thread"}
+      </Text>
+    </View>
+  )
+}
+
+function StartedChild({
+  child,
+  summary,
+}: {
+  child: Exclude<NonNullable<ThreadStep["child"]>, { kind: "wait" }>
+  summary: ThreadRow | null
+}) {
+  const childState = useChildState(summary)
+  const state = child.failed ? "failed" : childState
   return (
     <ChildBox
       title={plainTitle(summary?.title ?? child.title) ?? "A child thread"}
@@ -249,10 +303,13 @@ export function ChildStepRow({ step }: { step: ThreadStep }) {
   )
 }
 
-const stateWords: Record<ThreadRow["state"], string> = {
+const stateWords: Record<ChildState, string> = {
   running: "Runs",
   waiting: "Waits on you",
   failed: "Failed",
+  stopped: "Stopped",
+  cut: "Cut",
+  limit: "Limit",
   idle: "Done",
   ended: "Ended",
 }

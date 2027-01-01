@@ -113,6 +113,7 @@ function input(
     recoveries: 0,
     resumeCutTurn: true,
     hasDriverData: true,
+    stop: null,
     ...over,
   }
 }
@@ -305,6 +306,24 @@ describe("the restart rule", () => {
     )
     expect(subtypeOf(off, "t1")).toBe(RESTART_SUBTYPE.noSession)
   })
+})
+
+// Bug: a turn that a crash cut in an earlier run took the time of a later
+// stop, so its work held the time between the two runs.
+test("only a turn that worked in the run that stopped takes the time of the stop", () => {
+  // The last work of the turn is at 1.
+  const entries = log().message("t1").runStart("t1").entries
+  const stoppedAt = (stop: RestartInput["stop"]) =>
+    resultEventSchema.parse(
+      restartRule(input(entries, { stop })).writes[0]?.events.at(-1),
+    ).stoppedAt
+
+  expect(stoppedAt({ startedAt: 0, stoppedAt: 90 })).toBe(90)
+  // The run that stopped began after the last work of the turn.
+  expect(stoppedAt({ startedAt: 50, stoppedAt: 90 })).toBeUndefined()
+  // The clock moved back, so the stop is before the last work.
+  expect(stoppedAt({ startedAt: 0, stoppedAt: 0 })).toBeUndefined()
+  expect(stoppedAt(null)).toBeUndefined()
 })
 
 // The restart subtypes live in this rule, in the rule of a failed turn and

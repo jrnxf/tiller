@@ -246,7 +246,7 @@ function startTurn(
   const turn = crypto.randomUUID()
   const entry = store.append(
     thread.id,
-    { type: "user.message", text, ...extra },
+    { type: "user.message", text, branchable: true, ...extra },
     { turn },
   )
   store.setState(thread.id, {
@@ -607,6 +607,7 @@ function run(store: FakeStore, thread: FakeThread, command: Command): Receipt {
       return accepted(command, entry.seq)
     }
     case "thread.create":
+    case "thread.branch":
       // As `runner/thread/host.ts`: a create to a thread that exists.
       return refused(
         command,
@@ -736,6 +737,115 @@ function create(
   return { thread, receipt: accepted(command, entry.seq) }
 }
 
+/** Whether a turn ends in a part of the log. */
+const ends = (turn: string | undefined, list: readonly Entry[]) =>
+  list.some((e) => e.turn === turn && e.event.type === "result")
+
+/** How long the fake agent takes to copy its session, as Codex does. */
+const FORK_MS = 900
+
+/**
+ * `thread.branch`, as `runner/thread/branch.ts` takes it: a new thread with
+ * the entries before the message, and the end of a turn that ended after it.
+ * The first thread does not change.
+ */
+async function branch(
+  store: FakeStore,
+  command: Extract<Command, { type: "thread.branch" }>,
+): Promise<Receipt> {
+  const from = store.thread(command.source)
+  if (from === undefined) {
+    return refused(command, THREAD_UNKNOWN, "This runner holds no such thread.")
+  }
+  const entries = [...from.entries]
+  const at = entries.findIndex(({ seq }) => seq === command.entry)
+  const message = entries[at]
+  if (
+    message?.event.type !== "user.message" ||
+    message.event.branchable !== true
+  ) {
+    return refused(
+      command,
+      REFUSAL.branchUnavailable,
+      "No thread can branch from this message.",
+    )
+  }
+  const before = entries.slice(1, at)
+  const open = new Set(
+    before.flatMap(({ turn }) =>
+      turn === undefined || ends(turn, before) ? [] : [turn],
+    ),
+  )
+  const after = entries.slice(at + 1)
+  if ([...open].some((turn) => !ends(turn, after))) {
+    return refused(
+      command,
+      REFUSAL.turnRunning,
+      "The turn before this message has not ended yet. Branch when it ends.",
+    )
+  }
+  const { turn } = message
+  if (!entries.some((e) => e.turn === turn && e.event.type === "run.start")) {
+    return refused(
+      command,
+      REFUSAL.branchUnavailable,
+      "The agent did not take this message, so no thread can branch from it.",
+    )
+  }
+  const late = after.filter(({ turn }) => turn !== undefined && open.has(turn))
+  const copy = [...before, ...late]
+  await new Promise((done) => setTimeout(done, FORK_MS))
+  // The same command came again while the agent copied.
+  const kept = store.thread(command.thread)?.kept.get(command.id)
+  if (kept !== undefined) return kept.receipt
+  const summary = store.summaries().find(({ id }) => id === command.source)
+  if (summary === undefined) {
+    return refused(
+      command,
+      REFUSAL.branchUnavailable,
+      "The thread was deleted meanwhile.",
+    )
+  }
+  const { model, permissionMode } = settingsOf(from)
+  const made = store.create(
+    command.thread,
+    runnerState("idle", { model, permissionMode }),
+  )
+  store.append(made.id, {
+    ...entries[0]?.event,
+    type: "thread.start",
+    title: branchTitle(summary.title ?? ""),
+    model,
+    permissionMode,
+    parent: undefined,
+    branchOf: {
+      thread: command.source,
+      entry: command.entry,
+      copied: copy.length + 1,
+    },
+  })
+  for (const { event, turn, at: then } of copy) {
+    store.append(made.id, event, {
+      ...(turn === undefined ? {} : { turn }),
+      at: then,
+    })
+  }
+  store.setGaps(made.id, { seenSeq: made.entries.length })
+  const receipt = accepted(command, made.entries.length)
+  made.kept.set(command.id, { command, receipt })
+  return receipt
+}
+
+function branchTitle(title: string): string {
+  return title.endsWith(" (branch)") ? title : `${title} (branch)`
+}
+
+function settingsOf({ state }: FakeThread) {
+  const of = (id: string) =>
+    state.options.find((option) => option.id === id)?.value ?? ""
+  return { model: of("model"), permissionMode: of("permissionMode") }
+}
+
 /**
  * A command, as `runner/server/server.ts` and `runner/core/core.ts` take it:
  * the body checks first, then a refused `thread_unknown` receipt for a
@@ -794,6 +904,9 @@ async function commands(
     )
   }
   if (thread === undefined) {
+    if (command.type === "thread.branch") {
+      return Response.json(await branch(store, command))
+    }
     if (command.type !== "thread.create") {
       return Response.json(
         refused(command, THREAD_UNKNOWN, "This runner holds no such thread."),

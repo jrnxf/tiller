@@ -68,6 +68,12 @@ export async function startHiddenApp(
     )
   }
   try {
+    // The owner is at the Mac, so a thread in view counts as seen. No input
+    // reaches the screen of a check, so after 2 minutes they would be away.
+    await app.evaluate(({ powerMonitor }) => {
+      powerMonitor.getSystemIdleState = () => "active"
+      powerMonitor.getSystemIdleTime = () => 0
+    })
     await options.beforeWindow?.(app)
   } catch (error) {
     // The caller gets no handle to close, so the app must not outlive it.

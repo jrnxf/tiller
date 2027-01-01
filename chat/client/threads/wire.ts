@@ -19,6 +19,7 @@ import {
   type Receipt,
   type RunnerReason,
   type SearchAnswer,
+  type SeenBody,
   type SourceInfo,
   type ThreadSummary,
 } from "../../protocol"
@@ -273,20 +274,22 @@ export async function* listFrames(
 /**
  * `PUT /v1/threads/:thread/seen` with the seen mark. Only a source whose
  * config says it serves the seen path gets it (protocol 5.16). Gives the
- * mark that the source holds after, or null when its answer has none.
+ * mark that the source holds after, or null when its answer has none. With
+ * `quiet` it moves no mark: it says that the owner may not have seen it.
  */
 export async function writeSeen(
   fetch: Fetch,
   base: string,
   thread: string,
   seq: number,
+  quiet?: SeenBody["quiet"],
 ): Promise<number | null> {
   const response = await fetch(
     sourceUrl(base, `/v1/threads/${encodeURIComponent(thread)}/seen`),
     {
       method: "PUT",
       headers: headers({ "content-type": "application/json" }),
-      body: JSON.stringify({ seq }),
+      body: JSON.stringify({ seq, quiet }),
     },
   )
   if (!response.ok) throw await refusal(response)

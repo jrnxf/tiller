@@ -7,8 +7,14 @@
 import { nextTask } from "../next-task"
 import { sleep } from "../sleep"
 import { isGoneStatus } from "../status"
+import { repositoryLabel } from "../thread-turns"
 import { bandOf, type Band } from "./band"
-import { groupByPlace, type ThreadGroup } from "./groups"
+import {
+  folderNames,
+  groupByPlace,
+  namedPlace,
+  type ThreadGroup,
+} from "./groups"
 import { archivedThreads, isVisible, joinLists, type ListThread } from "./join"
 import { listStream, pageRows } from "./list-stream"
 import {
@@ -52,7 +58,7 @@ import {
   type RowCommand,
 } from "./wire"
 
-import type { SearchHit, SourceInfo } from "../../protocol"
+import type { SearchHit, SeenBody, SourceInfo } from "../../protocol"
 import type { OpenCard } from "../open-card"
 import type { ThreadRow } from "./gaps"
 
@@ -69,6 +75,11 @@ export type ThreadListSnapshot = {
   /** The threads of the list: not archived, not `ended`, newest first. */
   threads: readonly ListThread[]
   groups: readonly ThreadGroup[]
+  /**
+   * The names of the project folders that share their last part (`folderNames`).
+   * The places of the threads here hold them already.
+   */
+  folderNames: ReadonlyMap<string, string>
   /** The ids of the threads that need you. */
   needsYou: ReadonlySet<string>
   counts: ThreadCounts
@@ -152,12 +163,27 @@ export type ThreadList = {
    */
   followArchived(): () => void
   /**
+   * The end of a thread is in view of a window in front, and it is not known
+   * that its owner is there: the lists show the thread as seen, and no mark
+   * goes to its source. Gives the `seq` in view, or null with no such thread.
+   */
+  look(thread: string): number | null
+  /**
+   * Tells the source that the owner made no input since `seq` came, so the
+   * push of the thread waits for the mark (`quiet` of protocol 5.16).
+   */
+  holdPush(
+    thread: string,
+    seq: number,
+    quiet: NonNullable<SeenBody["quiet"]>,
+  ): Promise<void>
+  /**
    * The owner saw the end of a thread: its local seen mark moves to its
-   * last `seq` at once. A source with the seen path gets `PUT
+   * last `seq`, or to the `seq` that they saw, at once. A source with the seen path gets `PUT
    * /v1/threads/:thread/seen` too, at most once each 2s for each thread
    * (protocol 5.16), and not when its own mark is that high already.
    */
-  markSeen(thread: string): Promise<void>
+  markSeen(thread: string, seq?: number): Promise<void>
   /** Snoozes a thread with its children until a time in ms. */
   snooze(thread: string, until: number): Promise<void>
   /** Ends the snooze of a thread now ("Wake now"). */
@@ -338,6 +364,22 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
   }
   for (const config of configs) addSource(config)
   let marks = readMarks(storage)
+  /** What was in view with no input since (`LocalMarks.looked`). */
+  let looked: Readonly<Record<string, number>> = {}
+  /** The marks that a snapshot shows: a new object only when one changed. */
+  let shown: { marks: LocalMarks; looked: typeof looked; both: LocalMarks } = {
+    marks,
+    looked,
+    both: marks,
+  }
+
+  function shownMarks(): LocalMarks {
+    if (shown.marks !== marks || shown.looked !== looked) {
+      const none = Object.keys(looked).length === 0
+      shown = { marks, looked, both: none ? marks : { ...marks, looked } }
+    }
+    return shown.both
+  }
   /** The cards that the page reports for the threads it follows. */
   let pageCards: ReadonlyMap<string, OpenCard> = new Map()
   /**
@@ -391,6 +433,26 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
     return kept
   }
 
+  /** The rows with a name on their place, by the row that they come from. */
+  const namedRows = new WeakMap<ListThread, ListThread>()
+  function nameRows(
+    rows: readonly ListThread[],
+    names: ReadonlyMap<string, string>,
+  ): readonly ListThread[] {
+    if (names.size === 0) return rows
+    return rows.map((row) => {
+      const place = namedPlace(row.summary.place, names)
+      if (place.name === undefined) return row
+      const held = namedRows.get(row)
+      if (repositoryLabel(held?.summary.place) === place.name) {
+        return held ?? row
+      }
+      const named = { ...row, summary: { ...row.summary, place } }
+      namedRows.set(row, named)
+      return named
+    })
+  }
+
   /** The id of the runner of this Mac, or null. */
   function ownRunnerId(): string | null {
     const sources = [...states.values()]
@@ -408,9 +470,13 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       })),
       ownRunner,
     )
-    const all = keepRows(joined)
+    const rows = keepRows(joined)
+    const names = folderNames(
+      rows.filter(isVisible).map((row) => row.summary.place),
+    )
+    const all = nameRows(rows, names)
     const threads = all.filter(isVisible)
-    const archived = archivedThreads(
+    const archivedRows = archivedThreads(
       joinLists(
         configs.map((config) => ({
           source: config.key,
@@ -419,21 +485,37 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
         ownRunner,
       ),
     )
+    // The Archived view shows the two lists as one. An archived thread gives no
+    // other project a longer name.
+    const archived = nameRows(
+      archivedRows,
+      archivedRows.length === 0
+        ? names
+        : folderNames(
+            [...threads, ...archivedRows].map((row) => row.summary.place),
+          ),
+    )
     const openCards = new Map([
       ...heldCards,
       ...tailStreams.cards(),
       ...pageCards,
     ])
-    const needsYou = needsYouSet(threads, { marks, openCards, now: at })
+    const marksNow = shownMarks()
+    const needsYou = needsYouSet(threads, {
+      marks: marksNow,
+      openCards,
+      now: at,
+    })
     return {
       sources,
       ownRunner,
       all,
       threads,
       groups: groupByPlace(threads),
+      folderNames: names,
       needsYou,
-      counts: countsOf(threads, needsYou),
-      marks,
+      counts: countsOf(threads, { needsYou, now: at }),
+      marks: marksNow,
       openCards,
       archived,
       archivedLoaded:
@@ -1320,13 +1402,35 @@ export function createThreadList(options: ThreadListOptions): ThreadList {
       }
     },
 
-    async markSeen(thread) {
+    look(thread) {
+      const found = find(thread)
+      if (found === null) return null
+      const { seq } = found.list.summary
+      if (seenSeqOf(found.list.summary, shownMarks()) < seq) {
+        looked = { ...looked, [thread]: seq }
+        changed()
+      }
+      return seq
+    },
+
+    async holdPush(thread, seq, quiet) {
+      const found = find(thread)
+      if (found === null || found.config.seenPath !== true) return
+      if ((found.list.summary.seenSeq ?? 0) >= seq) return
+      await writeSeen(fetch, found.config.baseUrl, thread, seq, quiet)
+    },
+
+    async markSeen(thread, upTo) {
       const found = find(thread)
       if (found === null) return
       // The last `seq` of the list, not the last entry that the view drew.
       // The list frame can come a moment before the entry, so the mark can
       // pass an entry by that moment. The view draws it at once after.
-      const { seq } = found.list.summary
+      const seq = upTo ?? found.list.summary.seq
+      if ((looked[thread] ?? Infinity) <= seq) {
+        const { [thread]: _seen, ...others } = looked
+        looked = others
+      }
       saveSeen(thread, seq)
       // A mark that moved went out from `changed` already: this call only
       // waits behind the same 2s.

@@ -42,7 +42,11 @@ import { installCodex } from "../providers/codex"
 import { makeRepositories } from "../repositories/list"
 import { markableTempdir } from "../repositories/markable-temp"
 import { RESTART_SUBTYPE } from "../restart/rule"
-import { dropSectionColumns, dropSettleSettings } from "../store/older-store"
+import {
+  dropLastStop,
+  dropSectionColumns,
+  dropSettleSettings,
+} from "../store/older-store"
 import { openStore, STORE_FILE, type Store } from "../store/store"
 import { CHOICE_ROWS_MAX } from "../thread/choices"
 import { HOST_REFUSAL, makeThreadHost, PAUSED_REASON } from "../thread/host"
@@ -1689,7 +1693,7 @@ describe("the thread host", () => {
     const host = makeThreadHost({
       dataFolder: folder,
       store: failing,
-      repositories: makeRepositories(store),
+      repositories: makeRepositories(store, { data: folder }),
       thread,
       processes: fakeProcesses().table,
       makeDriver({ sink }) {
@@ -3099,6 +3103,129 @@ describe("the failed state", () => {
     await stateIs(h, "idle")
   })
 
+  // Bug: "Deny and stop" on a card of Codex ended the turn with an error and no
+  // `run.cancel`, so the list said "Failed" for a stop of the owner. The agent
+  // can also give its answer before it reads the stop.
+  test.each([
+    ["an error", failedResult],
+    ["a success", done],
+  ])(
+    "a stop by the answer of a card, with %s, reads as a failure",
+    async (_name, result) => {
+      const h = harness()
+      h.make = ({ sink }) => {
+        const answered: DriverSink = {
+          ...sink,
+          ended: (turn, outcome) =>
+            sink.ended(turn, { ...outcome, stoppedByAnswer: true }),
+        }
+        const made = makeFakeDriver({
+          sink: answered,
+          script: (r) => h.script(r),
+        })
+        h.drivers.push(made)
+        return made
+      }
+      h.script = endsWith(result)
+      const runner = await h.start()
+      await runner.command(create(h, "a"))
+      const end = await entryOf(h, (entry) => entry.event.type === "result")
+      expect(end.event).toMatchObject({ status: "error" })
+      await stateIs(h, "idle")
+      expect(runner.threads()[0]?.lastResult).toMatchObject({
+        cancelled: true,
+        cause: "stop",
+      })
+    },
+  )
+
+  // Bug: a turn of Codex failed (a usage limit) while the card of a sub-agent
+  // waited, so its end was held. The owner then pressed Deny on the card, and
+  // the list said that the deny ended the turn: no error showed.
+  test("a deny hides a failure that came first", async () => {
+    const h = harness()
+    h.script = endsWith({ ...failedResult, failedFirst: true }, [
+      { kind: "approval", request: ask },
+    ])
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    const asked = await entryOf(h, (e) => e.event.type === "approval")
+    await runner.command({
+      id: crypto.randomUUID(),
+      thread: h.thread,
+      type: "approval.answer",
+      approval: String(asked.event.id),
+      answer: "deny",
+    } as Command)
+    await stateIs(h, "failed")
+    expect(runner.threads()[0]?.lastCardAnswer).toBeNull()
+  })
+
+  // Bug: a stop of Codex also ended the server of an earlier turn, and the line
+  // that says so never reached the thread: it takes no event after `run.cancel`.
+  test("a line of the agent at a stop is lost", async () => {
+    const h = harness()
+    const line = {
+      type: "step.start" as const,
+      step: 9,
+      kind: "tool" as const,
+      toolName: "Codex",
+      toolUseId: "stop",
+    }
+    h.make = ({ sink }) => {
+      const made = makeFakeDriver({
+        sink: {
+          ...sink,
+          ended: (turn, outcome) =>
+            sink.ended(turn, { ...outcome, lines: [line] }),
+        },
+        script: holdTurn,
+      })
+      h.drivers.push(made)
+      return made
+    }
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    const turn = driver(h).requests[0]?.turn
+    if (turn === undefined) throw new Error("No turn.")
+    await runner.command({
+      id: crypto.randomUUID(),
+      thread: h.thread,
+      type: "turn.cancel",
+      turn,
+    })
+    await entryOf(h, (entry) => entry.event.type === "result")
+    const log = (await storedLog(h)).map(({ event }) => event)
+    const cancel = log.findIndex((event) => event.type === "run.cancel")
+    expect(log.slice(cancel + 1)).toMatchObject([line, { type: "result" }])
+  })
+
+  // Bug: the same failure, and the owner pressed the Stop button.
+  test("a stop hides a failure that came first", async () => {
+    const h = harness()
+    h.make = ({ sink }) => {
+      const result: ResultEvent = { ...failedResult, failedFirst: true }
+      const made = makeFakeDriver({
+        sink: { ...sink, ended: (turn) => sink.ended(turn, { result }) },
+        script: holdTurn,
+      })
+      h.drivers.push(made)
+      return made
+    }
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    await driver(h).held()
+    const { turn } = await entryOf(h, (e) => e.event.type === "run.start")
+    await runner.command({
+      id: crypto.randomUUID(),
+      thread: h.thread,
+      type: "turn.cancel",
+      turn,
+    } as Command)
+    await stateIs(h, "failed")
+    expect(runner.threads()[0]?.lastResult?.cancelled).toBeUndefined()
+  })
+
   test("a cut turn that waits stays idle", async () => {
     const h = harness()
     h.resumeCutTurn = false
@@ -3488,6 +3615,57 @@ describe("the clean stop", () => {
     expect(driver(h).requests.map((r) => r.kind)).toEqual(["resume"])
   })
 
+  // Bug: a normal restart during a long silent command showed the time of the
+  // command before it. And a stop time that stays in the store gives a later
+  // crash a wrong time.
+  test("the end of a cut turn holds the time of a clean stop, and never the time of an old one", async () => {
+    const minute = 60_000
+    const night = 600 * minute
+    const h = harness()
+    let now = 1_000_000
+    h.now = () => now
+    await cutTurn(h)
+    now += 5 * minute
+    const stoppedAt = now
+    await h.runner.stop()
+    now += night
+    await (
+      await h.start()
+    ).ready
+    await driver(h).held()
+
+    // The turn that resumed runs, and then the runner crashes.
+    now += minute
+    const runner = h.crash()
+    now += night
+    await runner.ready
+    const ends = (await storedLog(h)).filter((e) => e.event.type === "result")
+    expect(ends.map((e) => e.event.stoppedAt)).toEqual([stoppedAt, undefined])
+    expect(ends[0]?.at).toBe(stoppedAt + night)
+  })
+
+  test("a runner that cannot keep the time of its stop still stops and starts", async () => {
+    const h = harness()
+    const errors = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      await cutTurn(h)
+      await h.runner.stop()
+      const side = new Database(join(h.folder, STORE_FILE))
+      side.exec(
+        "CREATE TRIGGER refuse BEFORE UPDATE ON runner BEGIN SELECT RAISE(ABORT, 'refused'); END",
+      )
+      side.close()
+      await (
+        await h.start()
+      ).ready
+      await h.runner.stop()
+      expect(errors).toHaveBeenCalledTimes(2)
+    } finally {
+      errors.mockRestore()
+    }
+    expect(driver(h).requests.map((r) => r.kind)).toEqual(["resume", "stop"])
+  })
+
   test("a command in flight during a clean stop commits to a closed store", async () => {
     const h = harness()
     const stops = gate()
@@ -3533,7 +3711,7 @@ describe("the clean stop", () => {
     const host = makeThreadHost({
       dataFolder: folder,
       store,
-      repositories: makeRepositories(store),
+      repositories: makeRepositories(store, { data: folder }),
       thread,
       processes: fakeProcesses().table,
       makeDriver({ sink }) {
@@ -4334,7 +4512,7 @@ describe("the summary facts", () => {
       makeThreadHost({
         dataFolder: folder,
         store: from,
-        repositories: makeRepositories(store),
+        repositories: makeRepositories(store, { data: folder }),
         thread,
         processes: fakeProcesses().table,
         makeDriver: ({ sink }) => makeFakeDriver({ sink, script: holdTurn }),
@@ -4391,7 +4569,7 @@ describe("the summary facts", () => {
       makeThreadHost({
         dataFolder: folder,
         store: from,
-        repositories: makeRepositories(store),
+        repositories: makeRepositories(store, { data: folder }),
         thread,
         processes: fakeProcesses().table,
         makeDriver: ({ sink }) => makeFakeDriver({ sink, script: holdTurn }),
@@ -4464,6 +4642,7 @@ describe("the summary facts", () => {
     side.exec("DROP TABLE automation_runs")
     dropSectionColumns(side)
     dropSettleSettings(side)
+    dropLastStop(side)
     side.exec("PRAGMA user_version = 7")
     side.close()
 

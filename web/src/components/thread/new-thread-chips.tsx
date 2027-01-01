@@ -22,6 +22,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { usePlaceName } from "@/app/thread-list"
 import { ADD_ON_MAC, ADD_ON_MAC_WHY } from "@/components/machine-folders"
 import { RepoMark } from "@/components/repo-mark"
 import {
@@ -99,11 +100,26 @@ export function matches(item: MenuItem, query: string): boolean {
 }
 
 /**
+ * How well the name of a folder fits the search: 0 for the same name, 1 for a
+ * name that starts with the text, 2 for a name that holds it, and 3 for a
+ * match in the path alone. A repository has its label and its last part as
+ * names.
+ */
+function rankOf(item: RepositoryItem, text: string): number {
+  const label = item.label.toLowerCase()
+  const names = [label, label.slice(label.lastIndexOf("/") + 1)]
+  if (names.includes(text)) return 0
+  if (names.some((name) => name.startsWith(text))) return 1
+  return label.includes(text) ? 2 : 3
+}
+
+/**
  * "No project", the folders, then "Choose a folder", each in a group of its
  * own: a listbox holds options and groups only, so no separator. The first
  * row is on when the list opens and while the owner types. So "No project" is
  * not the first while it is off, and not while the search has text: Enter
- * then takes a folder that matches.
+ * then takes the folder whose name fits the text best. Folders that fit the
+ * same keep their order, the newest first.
  */
 export function menuGroups(
   items: readonly RepositoryItem[],
@@ -119,9 +135,16 @@ export function menuGroups(
     choose: boolean
   },
 ): MenuGroup[] {
-  const folders: MenuGroup = { value: "folders", items: [...items] }
+  const text = query.trim().toLowerCase()
+  const folders: MenuGroup = {
+    value: "folders",
+    items:
+      text === ""
+        ? [...items]
+        : items.toSorted((a, b) => rankOf(a, text) - rankOf(b, text)),
+  }
   return [
-    ...(noFolder && query.trim() === ""
+    ...(noFolder && text === ""
       ? [NONE_GROUP, folders]
       : [folders, NONE_GROUP]),
     ...(choose ? [CHOOSE_GROUP] : []),
@@ -216,6 +239,13 @@ export function RepositoryChip({
     [items, query, noFolder, choose],
   )
   const hints = React.useMemo(() => clashHints(items), [items])
+  const placeName = usePlaceName(items)
+  const label =
+    value === null
+      ? "Pick a folder"
+      : value.none === true
+        ? value.label
+        : (placeName(value) ?? value.label)
   const focus = usePickFocus(field)
   return (
     <Combobox<MenuItem>
@@ -264,9 +294,9 @@ export function RepositoryChip({
         ) : value.none === true ? (
           <SquareDashedIcon aria-hidden />
         ) : (
-          <RepoMark label={value.label} repository={value.repository} />
+          <RepoMark label={label} repository={value.repository} />
         )}
-        <span className="truncate">{value?.label ?? "Pick a folder"}</span>
+        <span className="truncate">{label}</span>
         <Chevron />
       </ComboboxTrigger>
       <ComboboxPopup

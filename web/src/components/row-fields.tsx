@@ -230,7 +230,8 @@ function has({ summary }: ListThread, field: RowField): boolean {
     case "branch":
       return summary.place.branch !== undefined
     case "latest":
-      return latestLineOf(summary.latestEvent).trim() !== ""
+      // The time changes the words of the line, not whether it has some.
+      return latestLineOf(summary, 0).trim() !== ""
     case "machine":
     case "time":
     case "agent":
@@ -333,6 +334,16 @@ export type FieldProps = {
   needs: boolean
   /** The fields in their full form. */
   full: RowSet["full"]
+}
+
+/** The latest event of a thread, in the words of its steps. */
+function LatestLine({ summary }: Pick<ListThread, "summary">) {
+  const line = useClockValue((now) => latestLineOf(summary, now))
+  return (
+    <span data-slot="row-latest" className="truncate">
+      {line}
+    </span>
+  )
 }
 
 /** The time of a row, or its state in words while it has one. */
@@ -441,11 +452,7 @@ function FieldValue({
     case "changes":
       return <Changes thread={thread} />
     case "latest":
-      return (
-        <span data-slot="row-latest" className="truncate">
-          {latestLineOf(summary.latestEvent)}
-        </span>
-      )
+      return <LatestLine summary={summary} />
     case "time":
       return (
         <>

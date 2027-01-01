@@ -36,9 +36,9 @@ test("the composer warns only about the limit of the provider of the thread", ()
         {
           window: "five_hour",
           label: "5h",
-          utilization: 0.92,
+          utilization: 1,
           resetsAt: inMinutes(42),
-          status: "allowed_warning",
+          status: "rejected",
         },
       ],
     },
@@ -49,18 +49,19 @@ test("the composer warns only about the limit of the provider of the thread", ()
         {
           window: "five_hour",
           label: "5h",
-          utilization: 0.5,
+          utilization: 0.96,
           resetsAt: inMinutes(180),
-          status: "allowed",
+          status: "allowed_warning",
         },
       ],
     },
   ]
 
+  // The owner asked for no line at a close window, only at a reached one.
   expect(limitLine(limits, "claude", now)).toBeNull()
   expect(limitLine(limits, "codex", now)).toEqual({
-    text: "Codex: 5h limit 92% used. Resets in 42m.",
-    reached: false,
+    text: "Codex: 5h limit reached. Resets in 42m.",
+    reached: true,
   })
   // The bug: "the composer still warns after the 5h window reset". The app
   // holds the last answer until the next read, so a window past its reset

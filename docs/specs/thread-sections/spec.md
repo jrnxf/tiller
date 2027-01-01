@@ -203,7 +203,7 @@ The section rule never reads local storage. The last task removes the mover and 
 - **The tree.** Children stay under their parent. The parent shows their count. The setting "Child threads" (4.11) says which children have a row. The device keeps the open parents.
 - **The virtual list.** A heading, a card and a tree are each one item. Settled shows its first 10 rows and one "Show more" item.
 - **Keys.** "Next thread" and "Previous thread" walk the rows in the order on screen. ⌘⌥E settles the open thread, and ⌘⌥Z snoozes it. In the full list, `E` and `S` do so for the marked row.
-- **Stable ids.** The commands `settle`, `unsettle` and `wake` of the full list, and `thread-settle`, `thread-unsettle`, `thread-snooze` and `thread-wake` of the open thread, in `web/src/lib/keys.ts`. The parts `section-snoozed` and `section-settled`.
+- **Stable ids.** The commands `settle`, `unsettle` and `wake` of the full list, and `thread-settle`, `thread-unsettle`, `thread-snooze` and `thread-wake` of the open thread, in `web/src/lib/keys.ts`. The parts `section-working`, `section-snoozed` and `section-settled`.
 - **Group order by drag.** Only the projects have one.
 
 **The row menu.** "Settle" replaces "Dismiss". A settled row offers "Un-settle". "Snooze until" gives four times ([desktop shell](../desktop-shell/spec.md), section 5.17), and "Wake now" stays. "Archive" stays. "Settle" is off while a turn runs, because the next entry would bring the thread back.
@@ -235,7 +235,7 @@ The panel opens at the right of the sidebar, so the list stays in view while the
 **Group by.** Project (default), None, State or Day.
 
 - Project keeps the drag order and the folds. Its rows are one step in: none, small (default) or large. A closed project shows its count and its most urgent mark. An open one shows no count.
-- State has the headings "Needs you", "Working", "New results" and "Earlier".
+- State lists the threads where the next step can be the owner's first, with no heading, as T3 Code does. "Working" sits at the bottom of the free space, over the opened Snoozed and Settled. In a list with no free space, it follows the last thread. Its heading folds it, and a folded Working still shows the open thread. The device keeps the fold, and it is open by default. With a pinned thread, the first part is under "Recent". The row marks a thread that needs the owner or has news.
 - Day has "Today", "This week" and "Older".
 - None has no heading. With a pinned thread, the others are under "Recent".
 

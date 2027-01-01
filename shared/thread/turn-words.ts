@@ -5,6 +5,8 @@ import {
   formatDuration,
   formatStepDuration,
   noticeFromOf,
+  restOf,
+  shownState,
   type ThreadLine,
   type ThreadRow,
   type ThreadStep,
@@ -80,11 +82,25 @@ export function stoppedMessage(
   return message === null || noticeFromOf(message) !== null ? null : message
 }
 
+/** The state of a child as its marks and words say it. */
+export type ChildState = ThreadRow["state"] | "stopped" | "cut" | "limit"
+
+/** A turn that the owner stopped, a restart cut or a limit stopped is no success. */
+export function childStateOf(child: ThreadRow, now: number): ChildState {
+  const state = shownState(child, now)
+  if (state !== "idle") return state
+  const rest = restOf(child, now)
+  return rest === "done" ? "idle" : rest
+}
+
 /** The words of the state of a child, for a screen reader. */
-export const childStateWords: Record<ThreadRow["state"], string> = {
+export const childStateWords: Record<ChildState, string> = {
   running: "runs",
   waiting: "waits on you",
   failed: "failed",
+  stopped: "stopped",
+  cut: "cut by a restart",
+  limit: "stopped by a usage limit",
   idle: "done",
   ended: "ended",
 }

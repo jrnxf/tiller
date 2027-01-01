@@ -19,7 +19,7 @@ The owner makes one in three ways:
 
 An automation has one of two weights:
 
-- A **reminder** tells the owner something. The service sends a push and adds one line to a thread. No model runs.
+- A **reminder** tells the owner something. The service sends an alert and adds one line to a thread. No model runs.
 - An **automation** runs an agent in a thread.
 
 Three flaws of a comparable tool drive the design. Each one must be impossible here:
@@ -107,7 +107,7 @@ One table in the service, `automations`.
 | `trigger` | json | Section 5.2 |
 | `state` | text: `active`, `paused`, `ended` | `ended` is a "once" automation that fired |
 | `next_at` | timestamptz, optional | The next due time. Empty while paused or ended |
-| `runner` | text, optional | The run place. Required for a run. For a reminder: the runner of the thread that gets the line, or empty for a push only |
+| `runner` | text, optional | The run place. Required for a run. For a reminder: the runner of the thread that gets the line, or empty for an alert only |
 | `place` | json, optional | A run: the repository or the folder (`threadPlaceSchema`) |
 | `result` | text: `new_thread`, `continue`, `fresh_session` | A run only. The default is `fresh_session` |
 | `thread` | uuid, optional | The one thread of `continue` and `fresh_session`, once it exists. For a reminder: the thread that gets the line |

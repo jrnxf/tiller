@@ -120,7 +120,8 @@ export function MoreButton({
       aria-label="Pull requests and details"
       aria-haspopup="dialog"
       data-slot="phone-more"
-      className="-mr-1 [&_svg:not([class*='size-'])]:size-5.5"
+      // 36px, and 44px for a finger, up to the edge of the screen.
+      className="relative -mr-1 pointer-coarse:after:absolute pointer-coarse:after:-inset-1.25 [&_svg:not([class*='size-'])]:size-5.5"
       onClick={onClick}
     >
       <EllipsisIcon />

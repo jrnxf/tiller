@@ -63,6 +63,7 @@ import type {
   ThinkingDeltaEvent,
   TokenCounts,
   ToolInputEvent,
+  ToolStartEvent,
   ToolOutputEvent,
   ToolResultEvent,
 } from "./events"
@@ -327,6 +328,12 @@ export const toolInputEventSchema = z.looseObject({
   input: jsonObjectSchema,
 })
 
+export const toolStartEventSchema = z.looseObject({
+  type: z.literal("tool.start"),
+  step: z.number(),
+  toolUseId: z.string(),
+})
+
 export const toolResultEventSchema = z.looseObject({
   type: z.literal("tool.result"),
   step: z.number().nullable(),
@@ -384,6 +391,8 @@ export const resultEventSchema = z.looseObject({
   stopReason: z.string().nullable(),
   terminalReason: z.string().nullable(),
   apiErrorStatus: z.number().nullable().optional(),
+  stoppedAt: z.number().optional(),
+  failedFirst: z.literal(true).optional(),
   totalCostUsd: z.number().nullable(),
   costIsEstimate: z.literal(true),
   usage: tokenCountsSchema,
@@ -673,6 +682,7 @@ export const storedEventSchemas = {
   "step.start": stepStartEventSchema,
   "step.end": stepEndEventSchema,
   "tool.input": toolInputEventSchema,
+  "tool.start": toolStartEventSchema,
   "tool.result": toolResultEventSchema,
   "approval.request": approvalRequestEventSchema,
   approval: approvalEventSchema,
@@ -708,6 +718,7 @@ export const storedEventBodySchema = z.union([
   stepStartEventSchema,
   stepEndEventSchema,
   toolInputEventSchema,
+  toolStartEventSchema,
   toolResultEventSchema,
   approvalRequestEventSchema,
   approvalEventSchema,
@@ -809,6 +820,8 @@ export const capabilitiesSchema = z.looseObject({
       maxFiles: z.number().optional(),
     }),
   ]),
+  // A value of a newer runner reads as unset.
+  branch: z.boolean().optional().catch(undefined),
 })
 
 export const sessionOptionSchema = z.looseObject({
@@ -926,6 +939,7 @@ export const userMessageEventSchema = z.looseObject({
   timeZone: deviceTimeZone,
   command: z.string().optional(),
   from: messageFromSchema.optional(),
+  branchable: z.boolean().optional().catch(undefined),
   ...setupFields,
 })
 
@@ -1055,8 +1069,29 @@ export const threadPlaceSchema = z.looseObject({
    * that the branch started from.
    */
   worktree: z.looseObject({ main: z.string(), base: z.string() }).optional(),
+  /**
+   * The top folder of the git checkout that holds `folder`, when `folder` is
+   * below it. The runner writes it in the summary only: it names the project,
+   * and no thread starts there.
+   */
+  checkout: z.string().optional(),
 })
 export type ThreadPlace = z.infer<typeof threadPlaceSchema>
+
+/** What a branch keeps of the thread that it was copied from. */
+export const branchOfSchema = z.looseObject({
+  /** The id of the thread that it was copied from. */
+  thread: z.uuid(),
+  /** The `seq` of the message there that the branch starts before. */
+  entry: z.number().int().positive(),
+  /**
+   * The last `seq` of the copy in this log. Each entry from 2 to it is old: it
+   * has its time of then, it is no news, and its cost counts in the first
+   * thread only.
+   */
+  copied: z.number().int().positive(),
+})
+export type BranchOf = z.infer<typeof branchOfSchema>
 
 /** The first entry of the log of a thread. */
 export const threadStartEventSchema = z.looseObject({
@@ -1073,6 +1108,12 @@ export const threadStartEventSchema = z.looseObject({
   permissionMode: z.string(),
   /** The id of the parent thread, for a child thread. */
   parent: z.uuid().optional(),
+  /**
+   * The thread started as a copy of another one (`thread.branch`). It is no
+   * child of that thread: a settle or a snooze of one does not reach the
+   * other.
+   */
+  branchOf: branchOfSchema.optional(),
 })
 export type ThreadStartEvent = z.infer<typeof threadStartEventSchema>
 
@@ -1462,6 +1503,7 @@ export type SchemaProofs = [
   Expect<Proof<StepStartEvent, typeof stepStartEventSchema>>,
   Expect<Proof<StepEndEvent, typeof stepEndEventSchema>>,
   Expect<Proof<ToolInputEvent, typeof toolInputEventSchema>>,
+  Expect<Proof<ToolStartEvent, typeof toolStartEventSchema>>,
   Expect<Proof<ToolResultEvent, typeof toolResultEventSchema>>,
   Expect<Proof<ApprovalRequestEvent, typeof approvalRequestEventSchema>>,
   Expect<Proof<StepUsageEvent, typeof stepUsageEventSchema>>,

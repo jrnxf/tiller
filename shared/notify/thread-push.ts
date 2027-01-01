@@ -73,6 +73,11 @@ export type ThreadPushInput = {
   childRuns: boolean
 }
 
+/** The key of a fact that has an entry: a card or a result. */
+export function entryKey(logId: string, seq: number): string {
+  return `entry:${logId}:${seq}`
+}
+
 /** The title of a push: the title of the thread, or "New thread". */
 export function pushTitle(summary: Pick<ThreadSummary, "title">): string {
   const title = summary.title?.trim() ?? ""
@@ -118,10 +123,13 @@ function openCardIn(entries: readonly Entry[]): OpenCard | null {
  * `lastResult` while the newest turn has none. A source with no facts
  * leaves it to the status of the last result.
  */
-function lastTurnFailedIn(summary: ThreadSummary, result: Entry): boolean {
+function lastTurnFailedIn(
+  summary: ThreadSummary,
+  result: Entry | undefined,
+): boolean {
   const last = summary.lastResult
   if (last === undefined) {
-    return (result.event as ResultEvent).status === "error"
+    return (result?.event as ResultEvent | undefined)?.status === "error"
   }
   return (
     last !== null &&
@@ -191,17 +199,29 @@ export function threadPushOf(input: ThreadPushInput): ThreadPush | null {
   const push = (entry: Entry, body: string): ThreadPush | null =>
     now - entry.at > PUSH_MAX_AGE_MS
       ? null
-      : { key: `entry:${input.logId}:${entry.seq}`, title, body }
+      : { key: entryKey(input.logId, entry.seq), title, body }
 
-  const result = entries.findLast((entry) => entry.event.type === "result")
+  const newest = entries.findLast((entry) => entry.event.type === "result")
+  // The turn of a card of a sub-agent can end after the turn that the summary
+  // names (`lastResult`), and tells nothing.
+  const last = summary.lastResult
+  const result =
+    last == null
+      ? newest
+      : entries.findLast(
+          (entry) =>
+            entry.event.type === "result" && (entry.turn ?? null) === last.turn,
+        )
   const card = openCardIn(entries)
   // A card older than the last result waits no more, even when no update
   // closed it. A card after the last result still pushes.
   const cardWaits =
-    card !== null && (result === undefined || card.entry.seq > result.seq)
+    card !== null && (newest === undefined || card.entry.seq > newest.seq)
   if (summary.needsYou && summary.state === "failed" && !cardWaits) {
-    if (result !== undefined && lastTurnFailedIn(summary, result)) {
-      return push(result, PUSH_TEXT.failed)
+    if (lastTurnFailedIn(summary, result)) {
+      // Many cards after the failure can push its entry out of the read. Its
+      // push went before them.
+      return result === undefined ? null : push(result, PUSH_TEXT.failed)
     }
     // A provider that is gone is a fact of the Mac, not of a turn: a runner
     // start marks each recent thread failed at once. The lists show the
@@ -263,4 +283,50 @@ export function threadPushOf(input: ThreadPushInput): ThreadPush | null {
   }
   const done = push(result, PUSH_TEXT.done)
   return done !== null && endsSilently(input) ? { ...done, silent: true } : done
+}
+
+/**
+ * What a push of a card says after a restart of the runner cancelled the card,
+ * for one that waited and did not go out. The turn is cut, and the thread still
+ * waits for the owner. Null when the card did not end so, or the owner saw it.
+ *
+ * `threadPushOf` gives no push for a cut turn: the push of its card went out
+ * before. Of more than one such card, the last one speaks.
+ */
+export function cutCardText(
+  {
+    summary,
+    logId,
+    seq,
+    seenSeq,
+    entries,
+  }: Pick<ThreadPushInput, "summary" | "logId" | "seq" | "seenSeq" | "entries">,
+  key: string,
+): string | null {
+  if (
+    seq !== summary.seq ||
+    !summary.needsYou ||
+    summary.state !== "idle" ||
+    summary.lastResult?.subtype !== "runner_restart_approval"
+  ) {
+    return null
+  }
+  const cancelled = new Set<unknown>()
+  for (const { event } of entries) {
+    if (event.type !== "approval.update" && event.type !== "question.update") {
+      continue
+    }
+    const { id, state } = event as { id?: unknown; state?: unknown }
+    if (state === "cancelled") cancelled.add(id)
+  }
+  const card = entries.findLast(
+    ({ event }) =>
+      (event.type === "approval" || event.type === "question") &&
+      cancelled.has((event as { id?: unknown }).id),
+  )
+  return card !== undefined &&
+    card.seq > seenSeq &&
+    entryKey(logId, card.seq) === key
+    ? PUSH_TEXT.cut
+    : null
 }

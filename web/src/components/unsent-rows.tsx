@@ -2,7 +2,6 @@
 // the owner left before the send. The group sits over the threads, in the
 // sidebar and in the phone list. Its rows have the layout of a thread row.
 import {
-  placeLabel,
   providerLabelOf,
   restAge,
   shortNameIn,
@@ -16,7 +15,7 @@ import * as React from "react"
 
 import { HOME, isOther, useOtherMachines } from "@/api/other-machines"
 import { unsentStore, useUnsentThreads } from "@/api/unsent-threads"
-import { useThreadListSnapshot } from "@/app/thread-list"
+import { usePlaceName, useThreadListSnapshot } from "@/app/thread-list"
 import { AgentMark } from "@/components/agent-mark"
 import { newThreadPage, newThreadTo } from "@/components/nav"
 import { PlaceLabel } from "@/components/place-chip"
@@ -77,6 +76,7 @@ function useDiscard() {
       title: "Draft discarded",
       description: titleOf(draft),
       timeout: 5_000,
+      data: { undo: true },
       actionProps: {
         children: "Undo",
         onClick: () => {
@@ -176,7 +176,7 @@ function Row({
     folder: folder?.folder || undefined,
     repository: folder?.repository,
   }
-  const label = placeLabel(place)
+  const label = usePlaceName()(place) ?? "No project"
   /** The keys go on from the row that takes its place. */
   const nextLink = () => {
     const node = row.current

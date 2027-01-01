@@ -62,10 +62,15 @@ export type RunStartEvent = {
   /**
    * Who started the turn, when it was not a message (runner spec 5.13).
    * `task`: Claude Code started it by itself at the end of a task in the
-   * background. A reader treats a value that it does not know as no origin.
+   * background. `approval`: the driver opened it for the card of a sub-agent
+   * that outlived its turn. A reader treats a value that it does not know as
+   * no origin.
    */
   origin?: string
 }
+
+/** The values of `origin` that the runner writes. */
+export type RunOrigin = "task" | "approval"
 
 /**
  * `reused` marks a step that a retry from the failed step copied from the
@@ -120,6 +125,16 @@ export type ToolInputEvent = {
   toolName: string
   toolUseId: string
   input: JsonObject
+}
+
+/**
+ * The agent began a call, which can wait after its input: Claude Code runs the
+ * commands of one message in turn. Only the Claude driver writes it.
+ */
+export type ToolStartEvent = {
+  type: "tool.start"
+  step: number
+  toolUseId: string
 }
 
 export type ToolResultEvent = {
@@ -194,6 +209,17 @@ export type ResultEvent = {
    */
   apiErrorStatus?: number | null
   /**
+   * When the runner stopped, in ms. Only on the `result` of a turn that a
+   * restart cut, and only after a normal stop: a crash stores no time.
+   */
+  stoppedAt?: number
+  /**
+   * The turn failed while a card of a sub-agent still waited, so it ended only
+   * after the owner answered the card or stopped the turn. The failure came
+   * first: neither a stop nor a deny explains this end.
+   */
+  failedFirst?: true
+  /**
    * The running total of the session, as the SDK reports it. Null for a
    * stream from the sandbox (M4 6.11): code there can forge it, so the
    * records of the model proxy give the cost of such a run.
@@ -214,9 +240,9 @@ export type ResultEvent = {
  * The count of the background subagents that run now changed. `claude`
  * 2.1.332 gives the result of the main turn while a background subagent
  * still runs, so the run page keeps its clock running while the count is
- * above 0. A background Agent call adds one, its task_notification takes it
- * away, and the end of the stream sets 0. The count stops at
- * MAX_LIVE_AGENTS. A run from before the event has none.
+ * above 0. The start of a background subagent adds one, its
+ * task_notification takes it away, and the end of the stream sets 0. The count
+ * stops at MAX_LIVE_AGENTS. A run from before the event has none.
  */
 export type BackgroundAgentsEvent = {
   type: "background.agents"
@@ -693,6 +719,7 @@ export type StoredEventBody =
   | StepStartEvent
   | StepEndEvent
   | ToolInputEvent
+  | ToolStartEvent
   | ToolResultEvent
   | ApprovalRequestEvent
   | ApprovalEvent

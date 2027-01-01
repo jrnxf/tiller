@@ -20,6 +20,8 @@ import {
   secretsOf,
 } from "./scrub"
 
+import type { StoredEventBody } from "@jrnxf/tiller/chat/protocol"
+
 import type { DriverSink } from "../queue/types"
 
 type Timers = {
@@ -72,7 +74,7 @@ type Call = {
    * so it can start inside a secret. Nothing of it shows until it has one.
    */
   gap: boolean
-  /** True while a line with no end gives no safe start, so all of it went. */
+  /** True while a line with no end gives no safe start, so none of it shows. */
   blind: boolean
   /** True when the start of the output is not in `text`. */
   cut: boolean
@@ -135,7 +137,8 @@ export function liveOutputSink(
       call.text = delta.cut === true ? LOST : ""
       call.cut = false
       call.gap = delta.cut === true
-      call.blind = false
+      // The agent has no more of this text, so to wait for more is no use.
+      call.blind = call.gap
     }
     call.raw += delta.text
     if (call.raw.length > 2 * RAW_CHARS) {
@@ -199,6 +202,11 @@ export function liveOutputSink(
     if (call.pause !== null) timers.clear(call.pause)
   }
 
+  const hidden = (event: StoredEventBody): StoredEventBody =>
+    event.type === "tool.result"
+      ? { ...event, output: hideSecrets(event.output, secretsNow()) }
+      : event
+
   return {
     ...sink,
     live(turn, delta) {
@@ -213,22 +221,21 @@ export function liveOutputSink(
           close(turn, call, event.type === "step.end")
         }
       }
-      sink.event(
-        turn,
-        event.type === "tool.result"
-          ? { ...event, output: hideSecrets(event.output, secretsNow()) }
-          : event,
-      )
+      sink.event(turn, hidden(event))
     },
     ended(turn, outcome) {
       for (const call of turns.get(turn)?.values() ?? []) {
         close(turn, call, true)
       }
       turns.delete(turn)
-      const { result } = outcome
+      const { result, lines } = outcome
       const secrets = secretsNow()
       const errors = result.errors.map((one) => hideSecrets(one, secrets))
-      sink.ended(turn, { ...outcome, result: { ...result, errors } })
+      sink.ended(turn, {
+        ...outcome,
+        result: { ...result, errors },
+        ...(lines === undefined ? {} : { lines: lines.map(hidden) }),
+      })
     },
   }
 }

@@ -1,10 +1,7 @@
 // The receipt under the sentence field (automations spec 5.15): what the
 // preview turns into after the create. The parts are those of the receipt of
 // a thread. The state is live, so a pause from the list shows here too.
-import {
-  repositoryLabel,
-  type AutomationReceipt,
-} from "@jrnxf/tiller/chat/client"
+import { type AutomationReceipt } from "@jrnxf/tiller/chat/client"
 import { Link } from "@tanstack/react-router"
 import {
   BellIcon,
@@ -39,6 +36,7 @@ import {
   whenWords,
   zoneOf,
 } from "@/api/receipt-view"
+import { usePlaceName } from "@/app/thread-list"
 import { Button } from "@/components/ui/button"
 import { useNearClock } from "@/lib/clock"
 import { cn } from "@/lib/utils"
@@ -72,6 +70,7 @@ export function CreatedReceipt({
   away: boolean
   onDismiss: () => void
 }) {
+  const placeName = usePlaceName()
   const { id, name, state, place } = automation
   const now = useNearClock(automation.next)
   const reminder = automation.kind === "reminder"
@@ -83,6 +82,7 @@ export function CreatedReceipt({
   const facts = factsOf(entryOf(made), made, {
     thread: undefined,
     runner: () => machine,
+    place: placeName,
   })
   const error = acts.errors.get(id)
   // Pause leaves with its answer, and Resume comes at another place. The focus
@@ -134,7 +134,7 @@ export function CreatedReceipt({
           name={name}
           kind={automation.kind}
           repository={place?.repository}
-          label={reminder ? null : repositoryLabel(place ?? undefined)}
+          label={reminder ? null : placeName(place)}
           state={
             paused ? (
               "Paused"

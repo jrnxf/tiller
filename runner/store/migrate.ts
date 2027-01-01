@@ -825,10 +825,22 @@ const VERSION_33 = `
 ALTER TABLE settings ADD COLUMN paired_devices_add_folders INTEGER NOT NULL DEFAULT 0;
 `
 
-// Version 34: the subscription of the phone app of each device (phone app spec
-// 5.5). To go back to version 33: `DROP TABLE apple_push_subscriptions;` and
-// `PRAGMA user_version = 33;`. Each phone then has no alert until its app opens.
+// Version 34: the start and the normal stop of the last run (runner spec
+// 5.5). To go back to version 33: `ALTER TABLE runner DROP COLUMN
+// run_started_at;`, `ALTER TABLE runner DROP COLUMN stopped_at;` and `PRAGMA
+// user_version = 33;`.
 const VERSION_34 = `
+ALTER TABLE runner ADD COLUMN run_started_at INTEGER;
+ALTER TABLE runner ADD COLUMN stopped_at INTEGER;
+`
+
+// Version 35: the subscription of the phone app of each device (phone app spec
+// 5.5). To go back to version 34: `DROP TABLE apple_push_subscriptions;` and
+// `PRAGMA user_version = 34;`. Each phone then has no alert until its app opens.
+// A step runs by its place in STEPS, so a dev store from an earlier build of
+// this branch, when this step was version 34, skipped the step of main that
+// took the number: delete it.
+const VERSION_35 = `
 CREATE TABLE IF NOT EXISTS apple_push_subscriptions (
   device TEXT PRIMARY KEY,
   token TEXT NOT NULL UNIQUE,
@@ -841,10 +853,10 @@ CREATE TABLE IF NOT EXISTS apple_push_subscriptions (
 ) STRICT;
 `
 
-// Version 35: the Live Activity of each phone (phone app spec 5.6). To go back
-// to version 34: `DROP TABLE live_activities;` and `PRAGMA user_version = 34;`.
+// Version 36: the Live Activity of each phone (phone app spec 5.6). To go back
+// to version 35: `DROP TABLE live_activities;` and `PRAGMA user_version = 35;`.
 // An open activity then turns grey on the phone, and iOS ends it.
-const VERSION_35 = `
+const VERSION_36 = `
 CREATE TABLE IF NOT EXISTS live_activities (
   device TEXT PRIMARY KEY,
   start_token TEXT NOT NULL UNIQUE,
@@ -900,6 +912,7 @@ export const STEPS: readonly Step[][] = [
   [VERSION_33],
   [VERSION_34],
   [VERSION_35],
+  [VERSION_36],
 ]
 
 /** The schema version that this code reads and writes: the last step. */

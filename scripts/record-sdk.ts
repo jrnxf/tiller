@@ -834,6 +834,7 @@ async function recordThreadList(): Promise<void> {
       log: () => null,
       command: refused,
       hasReceipt: () => false,
+      startsLater: () => false,
     }),
     caller: (thread) =>
       !turn.signal.aborted
@@ -1189,7 +1190,7 @@ async function recordPrTools(): Promise<void> {
       bootedAt: async () => 0,
       end: async () => {},
     },
-    github: makeGithubClient(),
+    github: makeGithubClient({ dataFolder: folder }),
     makeDriver({ sink }) {
       const fake = makeFakeDriver({
         sink,

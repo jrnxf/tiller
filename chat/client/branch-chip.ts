@@ -140,7 +140,7 @@ export function worktreeLine(
   if (branch?.noWorktree !== undefined)
     return "This repository has no main checkout."
   const from = fromOf(branch, pick)
-  return from === null ? "Its own copy" : `Its own copy, from ${from}`
+  return from === null ? "Its own copy." : `Its own copy, from ${from}.`
 }
 
 /** The small line of "This checkout". */

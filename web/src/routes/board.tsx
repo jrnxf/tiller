@@ -212,6 +212,8 @@ export function BoardScreen() {
         <DropdownMenu>
           <DropdownMenuTrigger
             data-slot="board-repository"
+            // 28px, with taps in 44px on a touch screen.
+            className="relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2.25"
             render={<PromptInputButton size="pick" />}
           >
             {repo === ALL ? "All repositories" : repo}
@@ -431,6 +433,13 @@ function SkeletonColumn({ column }: { column: BoardColumn }) {
 const cardBase =
   "group/card relative flex min-w-0 flex-col gap-1.75 rounded-(--r-xl) border bg-card px-2.75 py-2.5 transition-colors hover:border-border-strong"
 
+/**
+ * The buttons of a card. On a touch screen a button takes taps in 44px.
+ * Buttons that can wrap take half of the 6px between two lines each: 30px.
+ */
+const cardButtons =
+  "relative z-10 flex flex-wrap items-center gap-1.5 [&_[data-slot=owner-actions]>button]:relative [&_[data-slot=owner-actions]>button]:pointer-coarse:after:absolute [&_[data-slot=owner-actions]>button]:pointer-coarse:after:inset-x-0 [&_[data-slot=owner-actions]>button]:pointer-coarse:after:-inset-y-1 [&_[data-slot=owner-actions][data-lines=one]>button]:pointer-coarse:after:-inset-y-2.75"
+
 /** The repository line of a card, with a slot at its right. */
 function CardTop({
   thread,
@@ -576,7 +585,7 @@ function NeedCard({
           {band.owner.text}
         </p>
       )}
-      <div className="relative z-10 flex flex-wrap items-center gap-1.5">
+      <div className={cardButtons}>
         <OwnerButtons commands={commands} wrap />
       </div>
       <CardFoot card={card} manyPlaces={manyPlaces} />
@@ -647,7 +656,7 @@ function ReviewCard({
           ))}
       </div>
       {band.owner.actions.length > 0 && (
-        <div className="relative z-10 flex flex-wrap items-center gap-1.5">
+        <div className={cardButtons}>
           <OwnerButtons commands={commands} wrap />
         </div>
       )}

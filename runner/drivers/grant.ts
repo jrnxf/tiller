@@ -12,8 +12,8 @@ import { short, textOf } from "./shown"
 
 import type { ApprovalGrant } from "@jrnxf/tiller/chat/protocol"
 
-/** The longest command that a button names whole. */
-const NAME_MAX = 80
+/** The longest command, or tool with its server, that a button names whole. */
+export const NAME_MAX = 80
 
 // One word, up to the next space: bare, or in quotes with nothing in it
 // that a shell expands. Bare words take no `;`, `&`, `|`, `<`, `>`, `$`,
@@ -157,6 +157,26 @@ export function wholeName(command: string): string | null {
  */
 export function grantName(command: string): string | null {
   return shortName(mergedPush(command) ?? command) ?? wholeName(command)
+}
+
+/**
+ * Where a command that a grant can name pushes: `here` for a push in the
+ * folder of the call, `unknown` for one that can push another repository or
+ * run other hooks (`git -C ../b push`, `git push --recurse-submodules=…`), or
+ * that another program starts (`timeout 60 git push`), else null.
+ */
+export function pushPlace(command: string): "here" | "unknown" | null {
+  const found = namedWords(mergedPush(command) ?? command) ?? []
+  const words = found.map((word) => word.text)
+  const at = words.findIndex((word) => /(?:^|\/)git$/i.test(word))
+  if (at === -1) return null
+  const [verb = "", ...rest] = words.slice(at + 1)
+  if (verb !== "push") {
+    return verb.startsWith("-") && rest.includes("push") ? "unknown" : null
+  }
+  // Git takes a short form of an option, such as `--recurse`.
+  const recurses = rest.some((word) => word.startsWith("--recu"))
+  return at > 0 || recurses ? "unknown" : "here"
 }
 
 /** The button of a grant. It ends with the thread, or before it. */

@@ -2,7 +2,6 @@
 // it shows: under 780px the counts go, under 640px the words get short. The
 // phone has the headers of `phone.tsx`.
 import {
-  ArrowLeftIcon,
   CheckIcon,
   ExternalLinkIcon,
   ListTreeIcon,
@@ -13,7 +12,6 @@ import * as React from "react"
 import { Counts } from "./parts"
 import { WrapToggle } from "@/components/chat/wrap-toggle"
 import { DiffLayoutToggle } from "@/components/notes/diff-card"
-import { SidebarButton } from "@/components/page"
 import { ChoiceControl } from "@/components/settings-row"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
@@ -23,6 +21,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { keyAria, type KeyId, keyLabel, keyRow } from "@/lib/keys"
+import { useDrawer } from "@/lib/review-drawer"
 import { cn } from "@/lib/utils"
 
 import type { ChangesView } from "@jrnxf/tiller/chat/client"
@@ -79,7 +78,6 @@ export function IconButton({
 
 export type ReviewHeaderProps = {
   title: string
-  onClose: () => void
   /** The rail, or null when there is no file to list. */
   rail: { open: boolean; onToggle: (pointer: boolean) => void } | null
   /** The switch of the views, or null for a thread with one view. */
@@ -108,7 +106,6 @@ export type ReviewHeaderProps = {
 
 export function ReviewHeader({
   title,
-  onClose,
   rail,
   views,
   sum,
@@ -119,118 +116,125 @@ export function ReviewHeader({
   onRefresh,
   pullRequest,
 }: ReviewHeaderProps) {
+  const wide = useDrawer((drawer) => drawer.wide)
+  const fits = useDrawer((drawer) => drawer.fits)
   return (
-    <header className="@container/review flex h-13 shrink-0 items-center border-b">
-      <div className="flex h-full w-full min-w-0 items-center gap-2 px-3.5 @max-[640px]/review:px-3 @max-[460px]/review:gap-1">
-        {/* The window bar while the sidebar is hidden. */}
-        <SidebarButton />
-        <IconButton
-          label="Back to the thread"
-          shortcut="escape"
-          onClick={onClose}
-        >
-          <ArrowLeftIcon className={ICON} />
-        </IconButton>
-        <h1 className="flex min-w-0 items-baseline gap-2 text-sm @max-[460px]/review:sr-only">
-          <span className="font-semibold">Changes</span>
-          <span
-            className="min-w-0 truncate font-normal text-muted-foreground"
-            title={title}
-          >
-            {title}
-          </span>
-        </h1>
-        {(rail !== null || views !== null || sum !== null) && (
-          <span
-            aria-hidden
-            data-slot="review-divider"
-            className="mx-0.5 h-4 w-px shrink-0 bg-border @max-[640px]/review:hidden"
-          />
-        )}
-        {rail !== null && (
-          <IconButton
-            label={rail.open ? "Hide the files" : "Show the files"}
-            shortcut="review-rail"
-            aria-pressed={rail.open}
-            onClick={(event) => rail.onToggle(event.detail > 0)}
-          >
-            <ListTreeIcon className={ICON} />
-          </IconButton>
-        )}
-        {views !== null && (
-          <div className="shrink-0">
-            <ChoiceControl
-              label="Changes to show"
-              value={views.view}
-              choices={[
-                {
-                  value: "branch",
-                  label: "Branch",
-                  title: `Each change since the branch left ${views.base}`,
-                },
-                {
-                  value: "uncommitted",
-                  label: "Uncommitted",
-                  title: "The changes that are not committed",
-                },
-              ]}
-              onChange={views.onPick}
-            />
-          </div>
-        )}
-        {sum !== null && (
-          <span className="flex shrink-0 items-center gap-2 text-xs whitespace-nowrap text-muted-foreground num @max-[780px]/review:hidden">
-            <span title={sum.title}>
-              {sum.files + sum.more}{" "}
-              {sum.files + sum.more === 1 ? "file" : "files"}
-            </span>
-            {sum.more === 0 && (
-              <Counts
-                added={sum.added}
-                removed={sum.removed}
-                className="gap-1.25 font-sans meta-size"
-              />
-            )}
-          </span>
-        )}
-        <div className="ml-auto flex shrink-0 items-center gap-1.5 @max-[460px]/review:gap-0.5">
-          {seen !== null && (
+    // The end of the row is for the two buttons of the drawer.
+    <header
+      data-slot="review-header"
+      data-full={wide ? "" : undefined}
+      className={cn("flex h-13 shrink-0 border-b", fits ? "pr-17" : "pr-10")}
+    >
+      <div
+        data-slot="review-header-bar"
+        className="@container/review h-full min-w-0 flex-1"
+      >
+        <div className="flex h-full w-full min-w-0 items-center gap-2 px-3.5 @max-[640px]/review:px-3 @max-[460px]/review:gap-1">
+          <h1 className="flex min-w-0 items-baseline gap-2 text-sm @max-[460px]/review:sr-only">
+            <span className="font-semibold">Changes</span>
             <span
-              data-slot="review-seen"
-              title={`${seen.viewed} of ${seen.files} files viewed`}
-              className="mr-1 text-xs whitespace-nowrap text-muted-foreground num"
+              // Beside the chat, the bar of the chat has the title.
+              className={cn(
+                "min-w-0 truncate font-normal text-muted-foreground",
+                !wide && "sr-only",
+              )}
+              title={title}
             >
-              <span className="text-foreground">{seen.viewed}</span> of{" "}
-              {seen.files}
-              <span className="@max-[780px]/review:sr-only"> viewed</span>
+              {title}
+            </span>
+          </h1>
+          {(rail !== null || views !== null || sum !== null) && (
+            <span
+              aria-hidden
+              data-slot="review-divider"
+              className="mx-0.5 h-4 w-px shrink-0 bg-border @max-[640px]/review:hidden"
+            />
+          )}
+          {rail !== null && (
+            <IconButton
+              label={rail.open ? "Hide the files" : "Show the files"}
+              shortcut="review-rail"
+              aria-pressed={rail.open}
+              onClick={(event) => rail.onToggle(event.detail > 0)}
+            >
+              <ListTreeIcon className={ICON} />
+            </IconButton>
+          )}
+          {views !== null && (
+            <div className="shrink-0">
+              <ChoiceControl
+                label="Changes to show"
+                value={views.view}
+                choices={[
+                  {
+                    value: "branch",
+                    label: "Branch",
+                    title: `Each change since the branch left ${views.base}`,
+                  },
+                  {
+                    value: "uncommitted",
+                    label: "Uncommitted",
+                    title: "The changes that are not committed",
+                  },
+                ]}
+                onChange={views.onPick}
+              />
+            </div>
+          )}
+          {sum !== null && (
+            <span className="flex shrink-0 items-center gap-2 text-xs whitespace-nowrap text-muted-foreground num @max-[780px]/review:hidden">
+              <span title={sum.title}>
+                {sum.files + sum.more}{" "}
+                {sum.files + sum.more === 1 ? "file" : "files"}
+              </span>
+              {sum.more === 0 && (
+                <Counts
+                  added={sum.added}
+                  removed={sum.removed}
+                  className="gap-1.25 font-sans meta-size"
+                />
+              )}
             </span>
           )}
-          {/* A split needs 700px, so a narrow review has one layout. */}
-          <span className="contents @max-[640px]/review:hidden">
-            <DiffLayoutToggle noSplit={noSplit} />
-          </span>
-          <WrapToggle wrap={wrap} onChange={onWrap} />
-          <Refresh onRefresh={onRefresh} />
-          {pullRequest !== null && (
-            <Button
-              variant="ghost"
-              size="sm"
-              nativeButton={false}
-              render={
-                <a
-                  href={pullRequest}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label="Open PR"
-                />
-              }
-            >
-              <span>
-                <span className="@max-[780px]/review:hidden">Open </span>PR
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 @max-[460px]/review:gap-0.5">
+            {seen !== null && (
+              <span
+                data-slot="review-seen"
+                title={`${seen.viewed} of ${seen.files} files viewed`}
+                className="mr-1 text-xs whitespace-nowrap text-muted-foreground num"
+              >
+                <span className="text-foreground">{seen.viewed}</span> of{" "}
+                {seen.files}
+                <span className="@max-[780px]/review:sr-only"> viewed</span>
               </span>
-              <ExternalLinkIcon className="size-3 text-muted-foreground @max-[460px]/review:hidden" />
-            </Button>
-          )}
+            )}
+            {/* A split needs 700px, so a narrow review has one layout. */}
+            <span className="contents @max-[640px]/review:hidden">
+              <DiffLayoutToggle noSplit={noSplit} />
+            </span>
+            <WrapToggle wrap={wrap} onChange={onWrap} />
+            <Refresh onRefresh={onRefresh} />
+            {pullRequest !== null && (
+              <Button
+                variant="ghost"
+                size="sm"
+                nativeButton={false}
+                render={
+                  <a
+                    href={pullRequest}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Open PR"
+                  />
+                }
+              >
+                <span>
+                  <span className="@max-[780px]/review:hidden">Open </span>PR
+                </span>
+                <ExternalLinkIcon className="size-3 text-muted-foreground @max-[460px]/review:hidden" />
+              </Button>
+            )}
+          </div>
         </div>
       </div>
     </header>

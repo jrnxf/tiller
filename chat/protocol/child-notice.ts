@@ -7,14 +7,20 @@ import type { ResultEvent } from "./events"
 // The title is a JSON string, so a title that holds the words of a notice
 // does not end it early.
 const HEAD =
-  /^Child thread ("(?:[^"\\]|\\.)*") (finished|ended with no success \([^)]*\)): /
+  /^Child thread ("(?:[^"\\]|\\.)*") (finished|was stopped|ended with no success \([^)]*\)): /
+
+/** How the turn of the child ended. A stop is no failure. */
+export type ChildEnd = "finished" | "stopped" | "failed"
 
 export function childNoticeText(
   title: string,
   result: Pick<ResultEvent, "status" | "subtype">,
   text: string,
+  /** A cancel ended the turn: a stop, or "Send now". */
+  stopped = false,
 ): string {
   const name = JSON.stringify(title)
+  if (stopped) return `Child thread ${name} was stopped: ${text}`
   return result.status === "success"
     ? `Child thread ${name} finished: ${text}`
     : `Child thread ${name} ended with no success (${result.subtype}): ${text}`
@@ -27,14 +33,19 @@ export function childNoticeText(
  */
 export function parseChildNotice(
   text: string,
-): { title: string; text: string; failed: boolean } | null {
+): { title: string; text: string; end: ChildEnd } | null {
   const [head, title, end] = HEAD.exec(text) ?? []
   if (head === undefined || title === undefined) return null
   try {
     return {
       title: String(JSON.parse(title)),
       text: text.slice(head.length),
-      failed: end !== "finished",
+      end:
+        end === "finished"
+          ? "finished"
+          : end === "was stopped"
+            ? "stopped"
+            : "failed",
     }
   } catch {
     return null

@@ -14,6 +14,13 @@ export function dropSettleSettings(side: Database) {
   }
 }
 
+/** Takes the last stop of the runner (version 34) out. */
+export function dropLastStop(side: Database) {
+  for (const column of ["run_started_at", "stopped_at"]) {
+    side.exec(`ALTER TABLE runner DROP COLUMN ${column}`)
+  }
+}
+
 /**
  * Takes the columns of the thread sections (versions 26 and 27) out, and the
  * written title (version 30) of the same table.

@@ -182,6 +182,13 @@ export const keyTable = [
     action: "Open or close the review of the changes",
     places: ["thread", "review"],
   },
+  // A chord, not a letter: it works from the field of the chat too.
+  {
+    id: "review-expand",
+    chord: { key: "e", mod: true, shift: true },
+    action: "Expand or collapse the review of the changes",
+    places: ["thread", "review"],
+  },
   {
     id: "review-next-file",
     chord: { key: "j" },
@@ -246,6 +253,14 @@ export const keyTable = [
     chord: { key: "backspace", mod: true },
     action: "Deny, with an empty field",
     places: ["thread"],
+  },
+  // Linear, Notion and Gmail take back the act of an Undo toast with ⌘Z.
+  // `Toaster` binds it while such a toast shows.
+  {
+    id: "undo-toast",
+    chord: { key: "z", mod: true },
+    action: "Undo, while a toast offers it",
+    places: ["anywhere"],
   },
   // A letter in an open thread goes to its field, so the open thread has
   // chords. The shell binds them. ⌘⌥S is Automations.

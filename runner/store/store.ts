@@ -48,6 +48,7 @@ import { automationRunRows, type AutomationRunRows } from "./automation-runs"
 import { automationRows, type AutomationRows } from "./automations"
 import { eventReadRows, type EventReadRows } from "./event-reads"
 import { eventRows, type EventRows } from "./events"
+import { lastStopRow, type LastStop } from "./last-stop"
 import { liveRows, type LiveRows } from "./live"
 import { migrate } from "./migrate"
 import { planLimitRows, type PlanLimitRows } from "./plan-limits"
@@ -271,9 +272,25 @@ export type StepWrite = {
   holds?: readonly string[]
   /**
    * Changes the row of the worktree of the thread (runner issue 14): the
-   * snapshot and the time of the removal, after git is done.
+   * snapshot and the time of the removal, after git is done. The row of each
+   * thread that shares the worktree changes with it.
    */
   worktree?: WorktreeChange
+}
+
+/** All that the store writes for a new branch (`Store.branch`). */
+export type BranchWrite = {
+  thread: string
+  /** The thread that the entries come from. The branch holds its files too. */
+  from: string
+  create: NewThread & { worktree?: NewWorktree }
+  /** The whole log, with the `seq` and the `at` of each entry. */
+  entries: readonly StoredEntry<{ type: string }>[]
+  /** The data that the driver of the new thread starts with. */
+  driver: unknown
+  receipt: KeptCommand
+  /** The title of the row (`writeTitle`), or null. */
+  title: string | null
 }
 
 /** A change of the row of a worktree: a field that is left out stays. */
@@ -317,6 +334,8 @@ export type Store = {
    * keeps. Each later open of the same file gives the same id.
    */
   runnerId(): string
+  /** The last normal stop of the runner, for its next start. */
+  lastStop: LastStop
   /** The lane of a thread. Each call for one thread gives the same lane. */
   lane(thread: string): Lane
   /**
@@ -450,6 +469,12 @@ export type Store = {
   /** The time now, by the clock of the store (`StoreOptions.now`). */
   now(): number
   /**
+   * Writes a branch in one transaction (edit and branch spec 5): the thread,
+   * its log, which is old but for its first entry, and all that stands beside
+   * it. The seen mark covers the log. A failure leaves no thread.
+   */
+  branch(write: BranchWrite): void
+  /**
    * Removes each row of a thread in one transaction (`thread.delete`). The
    * receipt of the delete, when given, stays in the same transaction, so a
    * retry of the delete gets it, also after a restart (protocol rule 6).
@@ -471,8 +496,14 @@ export type Store = {
   /** The worktree of a thread, or null. */
   worktree(thread: string): StoredWorktree | null
   /**
+   * The other threads that work in the worktree of a thread: a branch and its
+   * first thread. Each one has a row of its own.
+   */
+  worktreeSharers(thread: string): string[]
+  /**
    * Changes the row of the worktree of a thread outside a step: the runner
-   * found its folder gone (runner issue 14).
+   * found its folder gone (runner issue 14). As `StepWrite.worktree`, it
+   * changes the row of each sharer too.
    */
   changeWorktree(thread: string, change: WorktreeChange): void
   /**
@@ -593,6 +624,23 @@ function writeSearchRows(
         .returning({ id: searchThreads.id, titleSeq: searchThreads.titleSeq })
         .get(),
     )
+  const insert = (some: typeof rows) => {
+    if (some.length === 0) return
+    // The id passes as a bigint: past 2^53 a number loses its low bits.
+    run(() =>
+      tx
+        .insert(searchRows)
+        .values(
+          some.map((row) => ({
+            id: sql<number>`${searchRowid(key.id, row.seq)}`,
+            text: row.text,
+          })),
+        )
+        .run(),
+    )
+  }
+  // Before the removals: a branch writes a steer and its drop in one step.
+  insert(rows)
   if (dropped.length > 0) {
     const steers = run(() =>
       tx
@@ -627,7 +675,7 @@ function writeSearchRows(
           .run(),
       )
     }
-    if (title.text !== "") rows.push(title)
+    if (title.text !== "") insert([title])
     const titleSeq = title.text === "" ? null : title.seq
     run(() =>
       tx
@@ -637,19 +685,76 @@ function writeSearchRows(
         .run(),
     )
   }
-  if (rows.length === 0) return
-  // The id passes as a bigint: past 2^53 a number loses its low bits.
+}
+
+/**
+ * The threads that work in the worktree of a thread, with the thread: a
+ * branch has the folder of its first thread (edit and branch spec 5). Their
+ * rows change together (`writeWorktree`), so the rows of one worktree agree
+ * on `removedAt`. A later worktree that took the folder and the branch name
+ * of a removed one does not.
+ */
+function holdersOf(orm: BunSQLiteDatabase | Tx, thread: string): string[] {
+  const own = run(() =>
+    orm.select().from(worktrees).where(eq(worktrees.thread, thread)).get(),
+  )
+  if (own === undefined) return []
+  const rows = run(() =>
+    orm
+      .select({ thread: worktrees.thread })
+      .from(worktrees)
+      .where(
+        and(
+          eq(worktrees.main, own.main),
+          eq(worktrees.folder, own.folder),
+          eq(worktrees.branch, own.branch),
+          own.removedAt === null
+            ? isNull(worktrees.removedAt)
+            : eq(worktrees.removedAt, own.removedAt),
+        ),
+      )
+      .all(),
+  )
+  return rows.map((row) => row.thread)
+}
+
+/** Changes the worktree of a thread, in the row of each thread that has it. */
+function writeWorktree(tx: Tx, thread: string, change: WorktreeChange): void {
+  const holders = holdersOf(tx, thread)
+  if (holders.length === 0) return
   run(() =>
     tx
-      .insert(searchRows)
-      .values(
-        rows.map((row) => ({
-          id: sql<number>`${searchRowid(key.id, row.seq)}`,
-          text: row.text,
-        })),
-      )
+      .update(worktrees)
+      .set(change)
+      .where(inArray(worktrees.thread, holders))
       .run(),
   )
+}
+
+/** The count of rows of one insert: SQLite takes 32,766 values in one. */
+const INSERT_ROWS = 1000
+
+function* chunksOf<T>(rows: readonly T[]): Generator<T[]> {
+  for (let at = 0; at < rows.length; at += INSERT_ROWS) {
+    yield rows.slice(at, at + INSERT_ROWS)
+  }
+}
+
+function writeEntries(
+  tx: Tx,
+  thread: string,
+  staged: readonly StoredEntry<{ type: string }>[],
+): void {
+  for (const some of chunksOf(staged)) {
+    const rows = some.map((entry) => ({
+      thread,
+      seq: entry.seq,
+      turn: entry.turn ?? null,
+      body: JSON.stringify(entry),
+    }))
+    run(() => tx.insert(entries).values(rows).run())
+    writeSearchRows(tx, thread, some)
+  }
 }
 
 /**
@@ -1098,25 +1203,9 @@ export function openStore(options: StoreOptions): Store {
           if (updated.length !== 1) {
             throw new Error(`The store holds no thread ${thread}.`)
           }
-          if (staged.length > 0) {
-            const rows = staged.map((entry) => ({
-              thread,
-              seq: entry.seq,
-              turn: entry.turn ?? null,
-              body: JSON.stringify(entry),
-            }))
-            run(() => tx.insert(entries).values(rows).run())
-            writeSearchRows(tx, thread, staged)
-          }
+          writeEntries(tx, thread, staged)
           if (step.worktree !== undefined) {
-            const change = step.worktree
-            run(() =>
-              tx
-                .update(worktrees)
-                .set(change)
-                .where(eq(worktrees.thread, thread))
-                .run(),
-            )
+            writeWorktree(tx, thread, step.worktree)
           }
           if (step.receipt) {
             const { command, receipt } = step.receipt
@@ -1310,6 +1399,7 @@ export function openStore(options: StoreOptions): Store {
 
   return {
     runnerId: () => id,
+    lastStop: lastStopRow(orm),
     attachments: files,
     planLimits: planLimitRows(orm),
     threadWork: threadWorkRows(orm),
@@ -1839,6 +1929,69 @@ export function openStore(options: StoreOptions): Store {
       return searchLog(orm, query)
     },
 
+    branch({ thread, from, create, entries: copy, driver: data, ...more }) {
+      const { logId, provider, place, worktree } = create
+      const last = copy.at(-1)?.seq ?? 0
+      orm.transaction(
+        (tx) => {
+          run(() =>
+            tx
+              .insert(threads)
+              .values({
+                id: thread,
+                logId,
+                provider,
+                place: JSON.stringify(place),
+                lastSeq: last,
+                // The owner branched from what they saw.
+                seenSeq: last,
+                writtenTitle: more.title,
+              })
+              .run(),
+          )
+          if (worktree !== undefined) {
+            run(() =>
+              tx
+                .insert(worktrees)
+                .values({ thread, ...worktree })
+                .run(),
+            )
+          }
+          writeEntries(tx, thread, copy)
+          const { command, receipt } = more.receipt
+          run(() =>
+            tx
+              .insert(receipts)
+              .values({
+                thread,
+                command: command.id,
+                body: JSON.stringify(command),
+                receipt: JSON.stringify(receipt),
+              })
+              .run(),
+          )
+          run(() =>
+            tx
+              .insert(driver)
+              .values({ thread, data: JSON.stringify(data) })
+              .run(),
+          )
+          const held = run(() =>
+            tx
+              .select({ hash: attachmentRefs.hash })
+              .from(attachmentRefs)
+              .where(eq(attachmentRefs.owner, from))
+              .all(),
+          )
+          for (const some of chunksOf(held)) {
+            const rows = some.map(({ hash }) => ({ owner: thread, hash }))
+            run(() => tx.insert(attachmentRefs).values(rows).run())
+          }
+        },
+        { behavior: "immediate" },
+      )
+    },
+
     deleteThread(thread, receipt) {
       let trashed = false
       orm.transaction(
@@ -1909,14 +2062,14 @@ export function openStore(options: StoreOptions): Store {
       return row ?? null
     },
 
+    worktreeSharers(thread) {
+      return holdersOf(orm, thread).filter((one) => one !== thread)
+    },
+
     changeWorktree(thread, change) {
-      run(() =>
-        orm
-          .update(worktrees)
-          .set(change)
-          .where(eq(worktrees.thread, thread))
-          .run(),
-      )
+      orm.transaction((tx) => writeWorktree(tx, thread, change), {
+        behavior: "immediate",
+      })
     },
 
     putRepository({ folder, repository, trust }) {

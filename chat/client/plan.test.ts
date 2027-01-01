@@ -118,6 +118,8 @@ function turn(
     clears: [],
     shown: [],
     sentAt: [],
+    branchAt: [],
+    copied: false,
     notices: [],
     calls: [],
     steps: steps.map((step) => ({
@@ -134,6 +136,8 @@ function turn(
     fold: null,
     liveStep: null,
     liveOpening: null,
+    subagents: [],
+    liveIdle: false,
     liveText: false,
     notes: [],
     answer: null,

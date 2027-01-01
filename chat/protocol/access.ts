@@ -335,7 +335,8 @@ export type DoorCheck = z.infer<typeof doorCheckSchema>
  * - failed: the command gave no answer that this runner knows.
  * - signed_out, stopped: Tailscale is not in use now.
  * - no_certificates: its network has no HTTPS certificates.
- * - ready: it can serve the door, and `command` starts that.
+ * - no_port: other services use each HTTPS port that the runner tries.
+ * - ready: it can serve the door, and does not do it now.
  * - serving: it serves the door at `origin`.
  */
 export const TAILSCALE_STATES = [
@@ -344,6 +345,7 @@ export const TAILSCALE_STATES = [
   "signed_out",
   "stopped",
   "no_certificates",
+  "no_port",
   "ready",
   "serving",
 ] as const
@@ -353,10 +355,36 @@ export const doorTailscaleSchema = z.object({
   state: z.enum(TAILSCALE_STATES),
   /** The origin that it gives the door, in `ready` and `serving`. */
   origin: z.string().nullable(),
-  /** What the owner runs in a terminal, in `ready`. The runner never runs it. */
+  /** What does the same in a terminal, in `ready`. */
   command: z.string().nullable(),
 })
 export type DoorTailscale = z.infer<typeof doorTailscaleSchema>
+
+/**
+ * The body of `POST /v1/door/tailscale` on the socket. With `on`, the runner
+ * makes the rule of Tailscale Serve that sends the requests of a device to the
+ * door. It then stores the address of the rule and turns the door on, unless
+ * the owner stored another address. Without it, the runner removes the rule,
+ * and the door that used its address goes off.
+ */
+export const doorServeBodySchema = z.object({ on: z.boolean() })
+
+/** The answer. A `problem` is an answer too: the rule did not change. */
+export const doorServeSchema = z.object({
+  door: doorSchema,
+  tailscale: doorTailscaleSchema,
+  problem: z
+    .object({
+      /** What is wrong, for the owner. */
+      message: z.string(),
+      /** The page of Tailscale that solves it. */
+      link: z.string().nullable(),
+      /** What the owner runs in a terminal, where the runner may not. */
+      command: z.string().nullable(),
+    })
+    .nullable(),
+})
+export type DoorServe = z.infer<typeof doorServeSchema>
 
 // --- Several machines of one owner --------------------------------------------
 // One machine is the home: its runner serves the page of the phone. The page

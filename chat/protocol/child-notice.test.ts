@@ -9,12 +9,15 @@ test("the app reads what the child said, whatever its title holds", () => {
   expect(parseChildNotice(childNoticeText(title, done, "Done.\n\nx"))).toEqual({
     title,
     text: "Done.\n\nx",
-    failed: false,
+    end: "finished",
   })
   expect(parseChildNotice(childNoticeText(title, failed, "Cut"))).toEqual({
     title,
     text: "Cut",
-    failed: true,
+    end: "failed",
   })
+  expect(
+    parseChildNotice(childNoticeText(title, failed, "Half", true)),
+  ).toEqual({ title, text: "Half", end: "stopped" })
   expect(parseChildNotice("Do I wait for it?")).toBeNull()
 })

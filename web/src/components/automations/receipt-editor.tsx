@@ -3,7 +3,7 @@
 // sends only what changed.
 //
 // It brings `cronstrue` and `croner`, so the card loads it at the first Edit.
-import { modeName, repositoryLabel } from "@jrnxf/tiller/chat/client"
+import { modeName } from "@jrnxf/tiller/chat/client"
 import {
   automationDraftAnswerSchema,
   isWiderMode,
@@ -51,6 +51,7 @@ import {
   type ScheduleParts,
 } from "@/api/schedule-parts"
 import { readSentence, useSentenceDraft } from "@/api/use-sentence-draft"
+import { usePlaceName } from "@/app/thread-list"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -182,10 +183,12 @@ export function ReceiptEditor({
     return base
   }
 
+  const placeName = usePlaceName()
   const { reader } = automations
   const provider = base.provider ?? reader.provider ?? ""
   const runner = base.runner ?? reader.runner ?? ""
   const field = useSentenceDraft({
+    placeName,
     defaults: {
       runner,
       runnerName: automations.runnerName(runner),
@@ -300,7 +303,7 @@ export function ReceiptEditor({
           icon={PencilIcon}
           name={base.name}
           repository={base.place?.repository}
-          label={repositoryLabel(base.place ?? undefined)}
+          label={placeName(base.place)}
           kind={base.kind}
           state="Editing"
         />

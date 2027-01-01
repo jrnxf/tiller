@@ -96,7 +96,11 @@ export function SidebarButton({ className }: { className?: string }) {
           aria-label="Back"
           data-slot="phone-back"
           onClick={back}
-          className={cn("-ml-1.5 shrink-0 md:hidden", className)}
+          className={cn(
+            // 28px, with taps in 44px.
+            "relative -ml-1.5 shrink-0 md:hidden pointer-coarse:after:absolute pointer-coarse:after:-inset-2.25",
+            className,
+          )}
         >
           <ChevronLeftIcon />
         </Button>

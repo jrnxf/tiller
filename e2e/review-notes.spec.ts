@@ -1,12 +1,13 @@
 // A note of the review reaches the agent (review screen spec 3.6, issue 05).
-// Value score: 72. It is why the review exists, and it crosses the diff of a
-// real folder, the draft, the composer that the review borrows from the
-// thread under it, the store of the runner and the prompt text. The lower
-// tests prove each part with a made note, so none of them sees a send that
-// the dock never hands over.
+// Value score: 74. It is why the review exists, and it crosses the diff of a
+// real folder, the draft, the composer that moves between the thread and the
+// review, the store of the runner and the prompt text. The lower tests prove
+// each part with a made note, so none of them sees a send that the dock never
+// hands over, or words that the move of the composer drops.
 //
-// The bug: I open the review from a changed file, write a note on a line and
-// send it, and the agent does not get the note.
+// The bug: I open the review from a changed file, write a note on a line and a
+// message in the chat, expand the review while I write, and send. The agent
+// does not get the note, or a part of my words is gone.
 
 import { expect, test } from "@playwright/test"
 import { appendFile, mkdir, rename, writeFile } from "node:fs/promises"
@@ -97,17 +98,43 @@ test("a note on a line of the review reaches the agent", async ({
   await expect(page.getByRole("textbox", { name: "Comment" })).toBeFocused()
   await page.keyboard.type("Add, do not subtract.")
   await page.keyboard.press("Enter")
-  await expect(review.getByText("1 note", { exact: true })).toBeVisible()
+
+  // The chat stands beside the review, and its composer holds the note. The
+  // review takes that composer along when it grows over the chat.
+  const chat = page.getByRole("region", { name: "Thread" })
+  const message = page.getByRole("textbox", { name: "Message" })
+  await message.click()
+  await page.keyboard.type("Look at ")
+  // With the pointer: a press that takes the focus sends the next letters to
+  // the keys of the review.
+  await page.getByRole("button", { name: "Expand the changes" }).click()
+  await page.keyboard.type("the sum.")
+  await expect(review.getByRole("textbox", { name: "Message" })).toHaveText(
+    "Look at the sum.",
+  )
   await review.getByRole("button", { name: "Send" }).click()
-  await expect(review.getByText("1 note", { exact: true })).toBeHidden()
 
   // The review stays open for the next note. The answer waits in the thread.
+  await expect(message).toBeHidden()
   await expect(review).toBeVisible()
   await page.keyboard.press("Escape")
+  await expect(chat.getByText("I read the note")).toBeVisible()
+  await expect(review).toBeVisible()
+
+  // Escape in the middle of a drag of the edge. The next drawer and the chat
+  // agree on the width, so Send is not under the drawer.
+  const edge = page.getByRole("separator", { name: "Width of the changes" })
+  await edge.hover()
+  await page.mouse.down()
+  await page.mouse.move(900, 300, { steps: 3 })
+  await page.keyboard.press("Escape")
   await expect(review).toBeHidden()
-  await expect(
-    page.getByRole("region", { name: "Thread" }).getByText("I read the note"),
-  ).toBeVisible()
+  await page.mouse.up()
+  await page.keyboard.press("ControlOrMeta+Shift+D")
+  await expect(review).toBeVisible()
+  await message.click()
+  await page.keyboard.type("Thanks")
+  await page.getByRole("button", { name: "Send" }).click({ trial: true })
 })
 
 // Value score: 70. The field is a part of the diff that the rename replaces.
@@ -164,5 +191,7 @@ test("a rename, a commit and an edit by the agent leave the note that I write al
   await page.keyboard.type(" Ok")
   await expect(comment).toHaveValue("Add, do not subtract. Ok")
   await page.keyboard.press("Enter")
-  await expect(review.getByText("1 note", { exact: true })).toBeVisible()
+  await expect(
+    review.getByRole("button", { name: "Line 2, 1 note" }),
+  ).toBeVisible()
 })

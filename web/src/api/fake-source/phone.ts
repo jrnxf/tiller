@@ -1,19 +1,20 @@
 // The phone access of the fake runner (no server issue 05): the door, the
 // check of its address, Tailscale, the pairings, the devices and the push key
 // of Apple, in the shapes of `runner/server/door.ts`, `access-paths.ts` and
-// `apple-key-path.ts`. The
-// fake opens no port. A code redeems itself after some seconds, as if a
-// phone scanned it.
+// `apple-key-path.ts`. The fake opens no port, and its Tailscale makes the rule
+// at once. A code redeems itself after some seconds, as if a phone scanned it.
 import {
   appleKeyPutSchema,
   appleRelayPutSchema,
   DEVICES_EVENT,
   DOOR_PORT,
   doorPatchSchema,
+  doorServeBodySchema,
   type AppleKeyState,
   type AppleKeyTest,
   type Door,
   type DoorCheck,
+  type DoorServe,
   type DoorTailscale,
   type PairingStatus,
   type RunnerDeviceRow,
@@ -26,10 +27,13 @@ import type { FakeStore } from "./store"
 const REDEEM_MS = 12_000
 const PAIRING_MS = 10 * 60_000
 const CHECK_MS = 700
+const SERVE_MS = 500
 const ORIGIN = "https://my-mac.example.ts.net"
 
 type FakePhone = {
   door: Door
+  /** Tailscale serves the door at `ORIGIN`. */
+  served: boolean
   devices: RunnerDeviceRow[]
   pairings: Map<string, PairingStatus>
   listeners: Set<() => void>
@@ -41,6 +45,7 @@ const held = new WeakMap<FakeStore, FakePhone>()
 function phoneOf(store: FakeStore): FakePhone {
   const made = held.get(store) ?? {
     door: { on: false, port: DOOR_PORT, origin: null, state: "off" },
+    served: false,
     devices: [],
     pairings: new Map(),
     listeners: new Set(),
@@ -80,10 +85,43 @@ async function changeDoor(
   return Response.json(phone.door)
 }
 
-async function check({ door }: FakePhone): Promise<Response> {
+const tailscaleOf = ({ door, served }: FakePhone): DoorTailscale =>
+  served
+    ? { state: "serving", origin: ORIGIN, command: null }
+    : {
+        state: "ready",
+        origin: ORIGIN,
+        command: `tailscale serve --bg ${door.port}`,
+      }
+
+async function serve(request: Request, phone: FakePhone): Promise<Response> {
+  const body = doorServeBodySchema.safeParse(
+    await request.json().catch(() => null),
+  )
+  if (!body.success) {
+    return problem(400, "body_invalid", "The body must be { on }.")
+  }
+  await new Promise((done) => setTimeout(done, SERVE_MS))
+  const { on } = body.data
+  phone.served = on
+  const { door } = phone
+  if (on && (door.origin === null || door.origin === ORIGIN)) {
+    phone.door = { ...door, origin: ORIGIN, on: true, state: "on" }
+  } else if (!on && door.origin === ORIGIN) {
+    phone.door = { ...door, origin: null, on: false, state: "off" }
+  }
+  const answer: DoorServe = {
+    door: phone.door,
+    tailscale: tailscaleOf(phone),
+    problem: null,
+  }
+  return Response.json(answer)
+}
+
+async function check({ door, served }: FakePhone): Promise<Response> {
   await new Promise((done) => setTimeout(done, CHECK_MS))
   const answer: DoorCheck =
-    door.origin === ORIGIN
+    served && door.origin === ORIGIN
       ? { result: "ok", message: `This runner answers at ${door.origin}.` }
       : { result: "no_answer", message: `No server answers at ${door.origin}.` }
   return Response.json(answer)
@@ -176,14 +214,10 @@ export const phoneModule: FakeModule = {
         return changeDoor(request, phone)
       case "POST /v1/door/check":
         return check(phone)
-      case "GET /v1/door/tailscale": {
-        const answer: DoorTailscale = {
-          state: "ready",
-          origin: ORIGIN,
-          command: `tailscale serve --bg ${phone.door.port}`,
-        }
-        return Response.json(answer)
-      }
+      case "GET /v1/door/tailscale":
+        return Response.json(tailscaleOf(phone))
+      case "POST /v1/door/tailscale":
+        return serve(request, phone)
       case "GET /v1/push/apple-key":
         return Response.json(phone.appleKey)
       case "PUT /v1/push/apple-key":

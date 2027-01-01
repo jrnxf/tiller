@@ -8,6 +8,8 @@ import {
   lastTurnFailed,
   ownerOf,
   pullRequestStatus,
+  REST_WORDS,
+  restOf,
   type OwnerLabel,
   type PullRequestView,
 } from "../owner-label"
@@ -57,20 +59,31 @@ function ageSince(at: number | null | undefined, now: number): string | null {
  */
 export type ThinStatus = { state: SessionState; text: string; ring: boolean }
 
-/** The bold label of part 1: "Working 4m", "Waiting 22m", "Done 3h", "Quiet 18m". */
+/**
+ * The bold label of part 1: "Working 4m", "Waiting 22m", "Done 3h",
+ * "Stopped 3h", "Cut 3h", "Limit 3h", "Quiet 18m".
+ */
 export type BandLabel = {
   state: SessionState
-  word: "Working" | "Waiting" | "Failed" | "Done" | "Quiet" | "Ended"
+  word:
+    | "Working"
+    | "Waiting"
+    | "Failed"
+    | "Done"
+    | "Stopped"
+    | "Cut"
+    | "Limit"
+    | "Quiet"
+    | "Ended"
   /** The age, or null when the summary has no time. */
   age: string | null
   text: string
 }
 
-const WORDS: Record<SessionState, BandLabel["word"]> = {
+const WORDS: Record<Exclude<SessionState, "idle">, BandLabel["word"]> = {
   running: "Working",
   waiting: "Waiting",
   failed: "Failed",
-  idle: "Done",
   ended: "Ended",
 }
 
@@ -172,7 +185,11 @@ export function thinStatusOf(
  */
 export function bandLabelOf(summary: ThreadRow, now: number): BandLabel {
   const state = shownState(summary, now)
-  const word = isQuiet(summary) ? "Quiet" : WORDS[state]
+  const word = isQuiet(summary)
+    ? "Quiet"
+    : state === "idle"
+      ? REST_WORDS[restOf(summary, now)]
+      : WORDS[state]
   const at = summary.stateSince ?? restedAt(summary)
   const age = state === "idle" ? restSince(at, now) : ageSince(at, now)
   return { state, word, age, text: joined(word, age) }
@@ -183,11 +200,14 @@ export function bandLabelOf(summary: ThreadRow, now: number): BandLabel {
  * summary in the words of the step lines (protocol spec 5.17). With none,
  * or a kind that this app does not know, the title on 2 lines.
  */
-export function latestEventOf(summary: ThreadRow): {
+export function latestEventOf(
+  summary: ThreadRow,
+  now: number,
+): {
   text: string
   isTitle: boolean
 } {
-  const latest = latestLineOf(summary.latestEvent).trim()
+  const latest = latestLineOf(summary, now).trim()
   return latest === ""
     ? { text: titleOf(summary), isTitle: true }
     : { text: latest, isTitle: false }
@@ -337,7 +357,7 @@ export function bandOf(input: BandInput): Band {
   return {
     status: thinStatusOf(summary, openCard, now),
     label: bandLabelOf(summary, now),
-    latest: latestEventOf(summary),
+    latest: latestEventOf(summary, now),
     work: workLinesOf(summary),
     owner: ownerOf(
       ownerInputOf(summary, { seenSeq: input.seenSeq, openCard, now }),

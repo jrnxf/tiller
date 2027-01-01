@@ -9,6 +9,7 @@ import * as React from "react"
 
 import { useFieldEmpty } from "./thread-actions"
 import { matchesKey } from "@/lib/keys"
+import { keysGoTo, useDrawer } from "@/lib/review-drawer"
 import { isLinkTarget, isTextTarget, openLayer } from "@/lib/shortcut"
 
 /**
@@ -162,7 +163,8 @@ function startShows({ ref, starts }: Subject, row: HTMLElement | null) {
 
 /**
  * Binds the keys of an open approval card. `mark` names the card and its
- * content. Gives, for each key, true while a press would answer the card.
+ * content. Gives, for each key, true while a press would answer the card, and
+ * `off` while the review beside the chat has the keys.
  */
 export function useApprovalKeys({
   mark,
@@ -184,8 +186,9 @@ export function useApprovalKeys({
   subject: Subject
   /** The row of the buttons, which covers the end of the text. */
   actions: React.RefObject<HTMLElement | null>
-}): { approve: boolean; deny: boolean } {
+}): { approve: boolean; deny: boolean; off: boolean } {
   const empty = useFieldEmpty()
+  const off = useDrawer(() => keysGoTo() === "review")
   const [approves, setApproves] = React.useState(false)
   const [denies, setDenies] = React.useState(false)
   const { ref: subjectRef, starts } = subject
@@ -228,6 +231,8 @@ export function useApprovalKeys({
           ? "deny"
           : null
       if (key === null || event.defaultPrevented) return
+      // A press for the review beside the chat approves nothing.
+      if (keysGoTo() === "review") return
       now()
       const target = event.target instanceof Node ? event.target : null
       const does = pressDoes(
@@ -277,5 +282,5 @@ export function useApprovalKeys({
     starts,
     actions,
   ])
-  return { approve: on && approves, deny: on && denies }
+  return { approve: on && approves, deny: on && denies, off }
 }

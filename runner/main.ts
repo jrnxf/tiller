@@ -9,7 +9,8 @@
 //   FakeTurn }`. The core then plays it with the fake driver instead of
 //   Claude Code, so a test needs no agent and no account. `"messages": [{
 //   "has": string, "turn": FakeTurn }]` gives another turn to a message that
-//   holds a text: the first one that fits plays.
+//   holds a text: the first one that fits plays. A thread can branch from its
+//   first message, and from each message whose turn has a `run.start`.
 // - TILLER_RUNNER_NAME: a name in place of the computer name, for tests.
 // - TILLER_RUNNER_APPLE_HOST: a server in the place of Apple for the alerts of
 //   the phone app, for `bun run dev:phone`. It gets no real push key, so only
@@ -76,6 +77,7 @@ import {
 import { makeFakeDriver, type FakeTurn } from "./drivers/fake"
 import { startEventLoop } from "./events/loop"
 import { makeGithubClient } from "./github/client"
+import { makeOwnerGhFolder } from "./github/login"
 import { runnerName } from "./identity"
 import { openRunnerLog, type RunnerLog } from "./launchd/log"
 import {
@@ -297,6 +299,7 @@ async function makeDriver(
   // The host checks the effort of a new Codex thread against the models of
   // the probe, so the probe starts with the runner.
   if (script === null && codexPath()) void codexProvider()
+  if (script === null) makeOwnerGhFolder()
   return ({
     provider,
     thread,
@@ -316,6 +319,9 @@ async function makeDriver(
       return makeFakeDriver({
         sink,
         script: (request) => fakeTurnOf(script, request),
+        // It keeps no session, so a name is a whole copy.
+        fork: async () => ({ sessionId: crypto.randomUUID() }),
+        dropFork: async () => {},
       })
     }
     if (provider === "codex") {
@@ -693,7 +699,7 @@ async function main() {
     sandbox,
   )
   const name = process.env.TILLER_RUNNER_NAME ?? (await runnerName())
-  const github = makeGithubClient()
+  const github = makeGithubClient({ dataFolder: folder })
   const core: Runner = startRunner({
     folder,
     makeDriver: driver,

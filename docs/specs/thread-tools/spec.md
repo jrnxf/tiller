@@ -137,7 +137,7 @@ The terms of [the protocol spec](../thread-protocol/spec.md) and [the runner spe
 4. **A child is a thread.** A child thread has its own log, queue, driver, approvals and restart rule, as any thread. The owner can open it, steer it and stop it.
 5. **No tool widens a mode.** A child runs in the mode of its parent or in a narrower one. A tool never sets `bypassPermissions` for a child of a parent that does not have it. A message to a thread with a wider mode than the caller's mode asks the owner first (section 5.10).
 6. **The owner merges.** The agent asks the owner before each merge. The handler of `pr.merge` asks the owner through the approval path of the runner before it merges, for each driver (Claude, Codex and ACP) in each mode that allows changes. Rule 6 covers the tool path, and shell approval covers an agent shell running as the owner that can still call `gh pr merge` directly.
-7. **The runner never reads a GitHub token.** It runs `gh`, and `gh` holds the sign-in. A push uses `git`, which signs in with the `gh` login of the runner user (runner spec 5.12). This follows decision 0013, decision 1: "Each driver runs the provider's own CLI with the sign-in that the CLI holds."
+7. **The runner never stores, logs or shows a GitHub token.** It runs `gh`, and `gh` holds the sign-in. The runner reads a plain-text token only to hand it to `gh`. A push uses `git`, which signs in with the `gh` login of the runner user (runner spec 5.12). This follows decision 0013, decision 1: "Each driver runs the provider's own CLI with the sign-in that the CLI holds."
 8. **Each act has one effect.** A command that a tool or the watch sends has an id that the runner makes from its cause. A second send after a restart gets the first receipt (protocol rule 6).
 
 ## 5. Design
@@ -215,7 +215,7 @@ allowedTools: ["mcp__thread__*", "mcp__pr__*"],
 |---|---|---|---|
 | `thread.start` | `title`, `prompt`, `model` (optional), `mode` (optional), `worktree` (optional), `base` (optional, only with `worktree`), `top` (optional), `folder` (optional, only with `top`) | Makes a child thread in the place of the caller, with `parent` set, and sends `prompt` as its first message. With `top`, it makes a top-level thread with no parent (section 5.14) | The id and the title of the thread, and `top` for a top-level one |
 | `thread.send` | `thread`, `text`, `how` (`auto` or `interrupt`, default `auto`) | Sends a message to a thread of this runner, with a notice mark (section 5.8). `interrupt` stops a turn, so it reaches only a child or a grandchild of the caller, as `thread.stop` does (decision 8) | The command receipt |
-| `thread.wait` | `threads` (1 to 6 ids), `timeoutSec` (default 600, at most 3600) | Waits until each thread is not `running`, or the time ends | For each thread: its state, the id of its last ended turn, and the final answer of that turn, cut to 4,000 characters |
+| `thread.wait` | `threads` (1 to 6 ids), `timeoutSec` (default 600, at most 3600) | Waits until each thread is not `running`, or the time ends | For each thread: its state, the id of its last ended turn, and the final answer of that turn, cut to 4,000 characters. A turn that opened only for the card of a sub-agent does not count (more drivers spec 5.5) |
 | `thread.read` | `thread`, `turns` (default 3, at most 20), `before` (optional cursor), `steps` (default false) | Reads a thread of this runner (section 5.10) | The title, the state, the place, the parent, and the turns |
 | `thread.stop` | `thread` | Cancels the turn of a child or a grandchild of the caller | The command receipt |
 | `thread.list` | `scope`: `children` (default) or `all` | Lists threads of this runner | Summaries: id, title, state, parent, archived, settled, the end of a snooze that holds (or null), last time, and the folder that the thread works in. Also the id of the caller, and the scope, so an empty list of children does not read as "no threads" |
@@ -258,11 +258,11 @@ allowedTools: ["mcp__thread__*", "mcp__pr__*"],
 
 **The approvals of a child.** An approval or a question of a child goes to the owner, in the child, as in any thread. It never goes to the parent. `thread.wait` returns when the child enters `waiting`, with that state, so the parent knows that the child waits for the owner.
 
-**When the child ends a turn.** If no `thread.wait` of the parent covers the child, the runner sends the parent a notice: "Child thread <title> finished: <first 2,000 characters of the answer>." It is a `message.send` with `how: auto`, so it starts a parent turn when the parent is idle, and it waits in the queue when the parent runs. Claude Code does the same for a background subagent (section 2.5). The command id is `notice:<child>:<turn>`, so a restart cannot send it twice (rule 8).
+**When the child ends a turn.** If no `thread.wait` of the parent covers the child, the runner sends the parent a notice: "Child thread <title> finished: <first 2,000 characters of the answer>." After a stop of the child, it says "was stopped" in the place of "finished". A "Send now" in the child sends no notice for the turn that it cuts: the child goes on, and the end of its next turn sends one. A turn that opened only for the card of a sub-agent of Codex sends none (more drivers spec 5.5). When the message of that "Send now" can start no turn (the agent does not start, or the owner removes the message), the runner sends the notice of the cut turn then. When the folder of the child is no longer trusted, the runner refuses the messages in its queue, and the parent gets one notice for the last of them. It is a `message.send` with `how: auto`, so it starts a parent turn when the parent is idle, and it waits in the queue when the parent runs. Claude Code does the same for a background subagent (section 2.5). The command id is `notice:<child>:<turn>`, so a restart cannot send it twice (rule 8). The start of the runner sends a notice that a crash lost, also when the crash came between a stop and the end of the stopped turn.
 
 **The chat with a child.** The screens show the notices of a child, and the messages that the parent sends to it with `thread.send`, as one chat card.
 
-- At rest the card is one row: the title of the child, the last message, its time, a link to the thread, and a dot while the child runs or after it failed. A last message of the parent starts with "Parent:".
+- At rest the card is one row: the title of the child, the last message, its time, a link to the thread, and a dot while the child runs or after it failed. "Stopped." or "Failed." starts the row only while the child does not run. A last message of the parent starts with "Parent:".
 - A click opens the messages in place, with the child on the left and the parent on the right. An open chat shows the last 6 messages, and "Show 4 earlier" shows the rest.
 - One card holds the notices of turns that follow each other, as long as the parent only writes text, thinks or sends messages to threads. Other work of the parent, or a message of the owner, ends the group. The next notice then starts a new card at its own place in the thread.
 - Two children in one group have one card each. The answer under the cards is the last answer of the parent. Its earlier answers are in a fold, "3 earlier notes".
@@ -371,7 +371,7 @@ The block is not stored in the `user.message`. So the screens show the owner's t
 **What the agent can read.** `thread.read` reads any thread of this runner, archived ones too. It gives:
 
 - The title, the state, the place, the provider, the model and the parent.
-- The last `turns` turns, oldest first. For each turn: the message of the owner or the notice, the final answer, the status of the `result`, and the pull requests that the turn linked.
+- The last `turns` turns, oldest first. For each turn: the message of the owner or the notice, the final answer, the status of the `result`, and the pull requests that the turn linked. A turn that opened only for the card of a sub-agent and ended well is left out, as it has no answer. While its card waits, it shows. A cursor can still name it.
 - With `steps: true`, each step of those turns as one line: the tool name and a short input, as the fold of the screens shows it.
 - A cursor for older turns.
 - At most 30,000 characters. A longer text is cut at the oldest turn, with a cursor.
@@ -483,7 +483,7 @@ The owner made each of these picks on 2026-12-21. "Who does this" names the prod
 
 | | Option | The data | Who does this |
 |---|---|---|---|
-| **Picked** | **The runner runs `gh`, with the owner's `gh` sign-in** | The owner's `gh` has `repo` (section 2.1). The runner never reads a token (rule 7). It works with no hub. The cost of a process for each read is not measured | Conductor, Claude Code desktop (section 2.5) |
+| **Picked** | **The runner runs `gh`, with the owner's `gh` sign-in** | The owner's `gh` has `repo` (section 2.1). The runner never stores a token (rule 7). It works with no hub. The cost of a process for each read is not measured | Conductor, Claude Code desktop (section 2.5) |
 | Lost | A token that the owner gives the app, kept in the Keychain | The app then holds a token, against decision 0013, decision 1. A second sign-in to keep up | Not seen in the products checked |
 | Lost | The GitHub App of the hub, with its webhook | No poll. It needs the hub copy and the sign-in specs first, so the Mac gets no pull request data in this build | The host of this repository (`platform/github/app.ts`) |
 

@@ -239,7 +239,7 @@ test("a limit that stopped the turn holds until its reset time", () => {
   try {
     expect(at(resetsAt - 1)).toEqual([
       "6h",
-      "Done 6h",
+      "Limit 6h",
       "5h limit · resets 6:00 PM",
       true,
     ])

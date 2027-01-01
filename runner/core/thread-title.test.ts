@@ -1,5 +1,6 @@
 // The title that the agent writes after the first turn (thread screens spec
 // 5.2), on the real core with a fake driver and a fake model.
+import { isSessionCommand } from "@jrnxf/tiller/chat/protocol"
 import { afterEach, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -87,7 +88,7 @@ function setUp(ask: Ask, titleLimitMs = 50) {
     nextTurnEnds(how: "success" | "error") {
       status = how
     },
-    async create() {
+    async create(text = FIRST) {
       await command({
         type: "thread.create",
         runner: "mac-1",
@@ -95,7 +96,7 @@ function setUp(ask: Ask, titleLimitMs = 50) {
         provider: "fake",
         model: "m",
         permissionMode: "default",
-        message: { id: crypto.randomUUID(), text: FIRST },
+        message: { id: crypto.randomUUID(), text },
       })
       await driver?.held()
     },
@@ -194,6 +195,43 @@ test("a first turn that failed asks for no title, and the next good one does", a
   await waitFor(() => t.calls() === 1, "the call")
   await waitFor(() => t.summary().title !== FIRST, "the title")
   expect(t.summary().title).toBe("Unknown error on push")
+})
+
+// The bug: a thread that starts with `/model haiku` has that for its title for
+// ever, or the agent writes a title about the change of the model.
+test("a session command first gives no title, and the first real message does", async () => {
+  const prompts: string[] = []
+  const t = setUp((input) => {
+    prompts.push(input.prompt)
+    return Promise.resolve({ title: "Unknown error on push" })
+  })
+  await t.create("/model haiku")
+  await t.endTurn()
+  expect(t.calls()).toBe(0)
+  await t.send(FIRST)
+  expect(t.summary().title).toBe(FIRST)
+  await t.endTurn()
+  await waitFor(() => t.summary().title !== FIRST, "the title")
+  expect(t.summary().title).toBe("Unknown error on push")
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain(FIRST)
+  expect(prompts[0]).not.toContain("/model")
+})
+
+// The bug: an own command that says what to do counts as `/clear` does, so the
+// thread loses its name.
+test("only a command that changes the session names no thread", () => {
+  for (const text of ["/clear", " /Model haiku ", "/compact keep the plan"]) {
+    expect(isSessionCommand(text)).toBe(true)
+  }
+  for (const text of [
+    "/review the login form",
+    "/model-check",
+    "/usage/log.txt is empty",
+    "/model haiku\nFix the login form",
+  ]) {
+    expect(isSessionCommand(text)).toBe(false)
+  }
 })
 
 // The bug: the agent process for a title runs on after I delete the thread,

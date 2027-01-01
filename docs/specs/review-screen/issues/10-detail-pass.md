@@ -1,6 +1,6 @@
 # The detail pass
 
-Status: part 1 built. Of part 2, the small faults of the list, the header and the shared parts are built (PR 1259), points 1 to 5, 7 and 18 (PR 1263), and the open note of a file that leaves the review (PR 1264). A rename with an open note, also with an edit in the same step (point 20), now keeps the line. Points 6, 19 and 21 to 25 stay. The rest waits for the drawer answer. See "What is left".
+Status: part 1 built. Of part 2, the small faults of the list, the header and the shared parts are built (PR 1259), points 1 to 5, 7 and 18 (PR 1263), and the open note of a file that leaves the review (PR 1264). A rename keeps the line of the reader, with an open note (point 20) and without one (point 25). Points 6, 19, 21 to 24 and 26 to 30 stay. [Issue 12](12-review-drawer.md) did the frame, its motion, its focus and its letter keys. See "What is left".
 
 Wave 5. Spec: [the review screen](../spec.md), sections 3.10, 3.11 and 7. Depends on: issues 05 to 09.
 
@@ -77,7 +77,16 @@ The points keep their numbers. Each value is the distance that the line moved, i
 | A rename, a commit and an edit at the top, with an open note | 22 to 2,730px | 0.5px | The same. |
 | The field of a note on a blank line, when its file leaves the list (1440px) | 24px | 0px | A blank line had no row for its copy, so the sentence added one. |
 | The note sheet of a phone at a rename | Slid in again, 235px | It stands | The new box opened a new sheet with its motion. |
+| 25. A rename of the file that the reader has open, with no note | 5,548px at 390px. At 1440px 2,686px unified and 2,296px split, and another file came into view | 0 to 0.5px | The list has the new path before its diff comes, so the page had no rows for a moment and the browser cut the scroll. On the desktop the view also stayed at the old place in the order. Now a file keeps its box through a rename, and the box keeps its last rows until the file has an answer to draw. |
 | No line near the view stays | Plain rows for 1 or 2 frames | None | The part of the diff in view was found from the lines that stay, and there were none. |
+
+Point 25 in more detail. The old rows stay while the new diff is on its way, and also when it fails: the file then says so, with "Try again". It takes no viewed mark until its own rows are here. The field of an open note no longer leaves the page in the step of a rename. The focus on a line stays. A selection of text stays too, but on the desktop the browser can lose it when the file goes to another place in the order. With 95 renames in one step the line moved 0.5px at most. One case is left: in split view, in Chromium and in WebKit on Linux, the line moves 20px when a new file comes at the old path and a changed row stands exactly at the top edge.
+
+Three more cases of a rename, from the review of PR 1293:
+
+- The agent copies the file, and deletes the old one 2 seconds later. For a moment each path has a box. The box with the open note or with the line of the reader stays, so the field keeps its focus and each letter. Else the box of the old path stays. With no note the line moved 5,548px at 390px, and now it does not move.
+- A deleted, folded file is the first one, and the agent writes its lines at a path far down. The view stays at the start, and the renamed file opens. A folded file shows no line, so the view follows it only after a jump to it. The view went from 0 to 10,352px, and now it stays at 0.
+- Three renames in a row, 300ms apart. The runner read the diff of the middle path after the agent moved the file on, so the answer said that the path has no change. That answer took the rows away. Now it waits for the next list. The line moved 6,548px at 390px in about half of the runs, and now 0px.
 
 Point 1 was 137px in the first check, and point 4 was 198px. Their exact files are not known, so the cases above were made again.
 
@@ -105,9 +114,17 @@ For the scroll and anchor code:
 22. When the agent copies a block to a place below it and changes the first one, a note goes to the wrong copy. It was so before this work.
 23. The words of a comment keep their order, also across a quote. A right-to-left sentence with a quote in a line with no mark of a comment, for example in a Python docstring, still splits at the quote. The review does not know the language of a file, so `//` in Python also starts a comment here.
 24. In `url(//x.co/שלום) } /* אב "גד" הו */` the `//` counts as the start of a comment (`code-text.tsx`, `STRING_OR_COMMENT`), so parts of the line change places. An idea, not tested: start no comment at a `//` right after a `(`.
-25. On a phone, a rename moves the line of a reader who writes no note: 5,548px at 390px, in a file of 200 lines with long lines. It was so before this work. A guess at the cause: with no open note, the page keeps no rows until the diff of the new path comes. An idea: keep the last rows of the open file, as for a note.
 
-After the drawer answer: look again at the frame, its motion, its focus, and which part takes a letter key while the drawer is collapsed.
+From the last review of PR 1293. A fourth point is fixed: a new file no longer takes the fold state of a file that went in the same step (417 of 160,000 random steps before).
+
+26. When the late answer of a renamed file gets no new list, its old rows stay with no message (`isLate` in `web/src/api/review.ts`). On a review that just opened, a skeleton stays, and "Viewed" can be pressed. It is not a small fix: the row needs a time after which it asks again or says why it waits.
+27. When the search for renames takes over 250ms (`LIST_LIMIT_MS` in `runner/thread/renames.ts`), the list names no pair. The line then moves 58.5px in the split view with no wrap. Before PR 1293 it moved 3,338px. A higher limit makes each list slower, so it needs a measure of large folders first.
+28. A swap of two files, and a delete of the old file while the owner reads the copy, still move the line. A slow swap: 41.5px at 1440px, 42px at 390px and 100px in the split view. The copy: about 41px, 82.5px at 390px with no wrap, and 100px in the split view.
+
+From the review of PR 1321:
+
+29. With the diff of 10,000 lines open and its middle in view, a drag of the edge of the drawer still costs 41 to 54ms of style work in each step (a frame is 17ms in the median and 28 to 32ms at p95). At the top of the open diff it is 21ms. With the diff still closed behind "Show diff" it is 3 to 4ms. A trace shows about 13 small passes of about 3ms in each step. They come from the code that holds the line at the top and sets the size of the blocks out of view (`use-review-scroll.ts`, `use-skip-out-of-view.ts`): it reads and writes in turn. A change there can break the hold of the line in WebKit, so it needs a piece of work of its own.
+30. An open @ menu of the composer closes when the composer moves between the chat and the review (a press of expand or collapse in the middle of a file name). The next Enter then sends the text as it is, with the half name. An idea, not tested: open the menu again after the move, when the caret still stands in the same word.
 
 ## Why
 

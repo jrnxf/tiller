@@ -157,6 +157,12 @@ export const runner = sqliteTable("runner", {
   id: text("id").notNull(),
   /** When the store made the id, in ms. */
   createdAt: integer("created_at").notNull(),
+  /**
+   * The last run, when it ended with a normal stop: its start and its stop,
+   * in ms. The next start takes both out, so a crash leaves null.
+   */
+  runStartedAt: integer("run_started_at"),
+  stoppedAt: integer("stopped_at"),
 })
 
 /**
@@ -595,16 +601,19 @@ export const pushClaims = sqliteTable("push_claims", {
   sent: integer("sent", { mode: "boolean" }),
 })
 
+/** What a push tells: the fact of a thread, or a run of a reminder. */
+export type PushFact = { thread: string; key: string } | { reminder: string }
+
 /** The pushes to one device that wait for their next try. */
 export const pushRetries = sqliteTable("push_retries", {
   id: text("id").primaryKey(),
   device: text("device").notNull(),
   notice: text("notice", { mode: "json" }).$type<PushNotice>().notNull(),
-  /** The thread and the key of the fact that the push tells, or null. */
-  fact: text("fact", { mode: "json" }).$type<{ thread: string; key: string }>(),
-  /** How many tries failed. */
+  /** What the push tells, or null when it is news in any case. */
+  fact: text("fact", { mode: "json" }).$type<PushFact>(),
+  /** How many tries failed. 0: it waits until its owner counts as away. */
   tries: integer("tries").notNull(),
-  /** The time of the first try, in ms. */
+  /** The time of the first try, in ms. It can be to come. */
   at: integer("at").notNull(),
 })
 

@@ -2,8 +2,12 @@
 // the other active threads, "Working", "Snoozed" and "Settled", in this
 // order. The shared rule of the sections gives the group, so the phone says
 // what the sidebar says. A child has a row of its own, in the group of its
-// parent. The card of "Needs you" names its kind and its actions.
+// parent. A child that is snoozed or settled under an open parent is not open
+// (`openThreadsOf`), and the phone has no tree to show it in, so its row goes
+// to "Snoozed" or "Settled". The card of "Needs you" names its kind and its actions.
+import { REST_WORDS } from "../owner-label"
 import { byNeed, needsRowsOf } from "./list-rows"
+import { isOver, isSnoozed } from "./needs-you"
 import { placedSectionsOf, threadsOfTree } from "./sections"
 
 import type { ThreadSection } from "../../protocol"
@@ -25,30 +29,79 @@ export function phoneGroupsOf(
   return mergedPhoneGroups([{ threads, needsYou }], now)
 }
 
+type PhoneList = {
+  threads: readonly ListThread[]
+  needsYou: ReadonlySet<string>
+}
+
+/** Rows that stand together in a group, with their place, the largest first. */
+type PlacedRows = { rows: ListThread[]; at: number }
+
+/** The rows of one list by section, each tree or child with its place. */
+function placedRowsOf(
+  { threads, needsYou }: PhoneList,
+  now: number,
+): Record<ThreadSection, PlacedRows[]> {
+  const sections = placedSectionsOf(threads, { needsYou, now })
+  const treesOf = (section: ThreadSection) =>
+    sections[section].map(({ node, at }) => ({ rows: threadsOfTree(node), at }))
+  const open = (section: "active" | "working") =>
+    treesOf(section).map(({ rows, at }) => ({
+      rows: rows.filter((row) => !isOver(row, now)),
+      at,
+    }))
+  // The children that are over under an open parent.
+  const alone = [...treesOf("active"), ...treesOf("working")]
+    .flatMap(({ rows }) => rows)
+    .filter((row) => isOver(row, now))
+  const placed = {
+    active: open("active"),
+    working: open("working"),
+    // The orders of `placedSectionsOf`: the next one to wake, the last settled.
+    snoozed: [
+      ...treesOf("snoozed"),
+      ...alone
+        .filter((row) => isSnoozed(row, now))
+        .map((row) => ({
+          rows: [row],
+          at: -(row.summary.snooze?.until ?? 0),
+        })),
+    ],
+    settled: [
+      ...treesOf("settled"),
+      ...alone
+        .filter((row) => !isSnoozed(row, now))
+        .map((row) => ({ rows: [row], at: row.summary.settled?.at ?? 0 })),
+    ],
+  }
+  // A thread that needs you shows in "Needs you" only.
+  const others = (list: PlacedRows[]) =>
+    list.map(({ rows, at }) => ({
+      rows: rows.filter(({ summary }) => !needsYou.has(summary.id)),
+      at,
+    }))
+  return {
+    active: others(placed.active),
+    working: others(placed.working),
+    snoozed: others(placed.snoozed),
+    settled: others(placed.settled),
+  }
+}
+
 /**
  * The groups of several lists in one order. Each list keeps its own ids, so
  * two machines can have a thread with the same id, and both show.
  */
 export function mergedPhoneGroups(
-  lists: readonly {
-    threads: readonly ListThread[]
-    needsYou: ReadonlySet<string>
-  }[],
+  lists: readonly PhoneList[],
   now: number,
 ): PhoneGroups {
-  const placed = lists.map(({ threads, needsYou }) => ({
-    needsYou,
-    sections: placedSectionsOf(threads, { needsYou, now }),
-  }))
+  const placed = lists.map((list) => placedRowsOf(list, now))
   const rows = (section: ThreadSection) =>
     placed
-      .flatMap(({ needsYou, sections }) =>
-        sections[section].map(({ node, at }) => ({ node, at, needsYou })),
-      )
+      .flatMap((sections) => sections[section])
       .toSorted((a, b) => b.at - a.at)
-      .flatMap(({ node, needsYou }) =>
-        threadsOfTree(node).filter(({ summary }) => !needsYou.has(summary.id)),
-      )
+      .flatMap((one) => one.rows)
   return {
     needsYou: lists
       .flatMap(({ threads, needsYou }) => needsRowsOf(threads, needsYou, now))
@@ -66,6 +119,8 @@ export type PhoneCardKind =
   | "Question"
   | "Check failed"
   | "Failed"
+  | typeof REST_WORDS.cut
+  | typeof REST_WORDS.limit
   | "Waits"
 
 /** The kind of the card of a thread that needs you, from its owner label. */
@@ -81,6 +136,11 @@ export function phoneCardKind(owner: OwnerLabel): PhoneCardKind {
     case "failed-unseen":
     case "failed":
       return "Failed"
+    // The rule of `restOf`, which the full list and the header read.
+    case "cut-turn":
+      return REST_WORDS.cut
+    case "limit":
+      return REST_WORDS.limit
     default:
       return "Waits"
   }

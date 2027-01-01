@@ -4,7 +4,13 @@ import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { isStored, type SessionState } from "../protocol"
+import {
+  isStored,
+  runnerLineId,
+  summaryFactsOf,
+  type Entry,
+  type SessionState,
+} from "../protocol"
 import { createEventMapper } from "../server"
 import { initialThreadLog, reduceThreadLog, type ThreadLog } from "./thread-log"
 import {
@@ -12,6 +18,7 @@ import {
   summaryStatus,
   threadStatus,
   answersRowAbove,
+  runningTurnOf,
   threadTurns,
   threadTitle,
 } from "./thread-turns"
@@ -211,6 +218,61 @@ describe("threadTurns", () => {
     expect(turn?.steps[0]?.ms).toBe(10 * s)
   })
 
+  // Bugs: a restart cut a turn while a background subagent worked, and the
+  // turn ended at the last step of the main agent: "Worked for 1s" after 8s.
+  // Then it ended at the restart: a runner that was off for a night gave
+  // "Worked for 10h".
+  test("the time of a cut turn counts its subagent and not the time the runner was off", () => {
+    const night = 10 * 3600 * s
+    const log = play([
+      { turn: "a", at: 0, body: message("Count the orders") },
+      { turn: "a", at: 0, body: runStart() },
+      ...bash("a", 1, "ls orders", 0, 1 * s),
+      {
+        turn: "a",
+        at: 1 * s,
+        body: { type: "background.agents", count: 1, ids: ["tool-1"] },
+      },
+      ...say("a", 2, "The subagent works.", 1 * s),
+      ...bash("a", 3, "wc -l orders", 8 * s).map((line) => ({
+        ...line,
+        body: { ...line.body, parentToolUseId: "tool-1" },
+      })),
+      // The runner writes these at its next start.
+      { turn: "a", at: night, body: { type: "steer.drop", id: "s1" } },
+      {
+        turn: "a",
+        at: night,
+        body: { ...result("error"), terminalReason: "runner_restart" },
+      },
+    ])
+    const [turn] = threadTurns({ log, now: night + 90 * s, clock })
+    expect(turn?.fold?.workMs).toBe(8 * s)
+    expect(turn?.endedAt).toBe(8 * s)
+  })
+
+  // Bug: a normal restart during a silent command of 5m gave "Worked for 1s".
+  test("the time of a cut turn goes on to the time of a normal stop", () => {
+    const night = 10 * 3600 * s
+    const log = play([
+      { turn: "a", at: 0, body: message("Build it") },
+      { turn: "a", at: 0, body: runStart() },
+      ...bash("a", 1, "make", 1 * s),
+      {
+        turn: "a",
+        at: night,
+        body: {
+          ...result("error"),
+          terminalReason: "runner_restart",
+          stoppedAt: 300 * s,
+        },
+      },
+    ])
+    const [turn] = threadTurns({ log, now: night + 90 * s, clock })
+    expect(turn?.fold?.workMs).toBe(300 * s)
+    expect(turn?.endedAt).toBe(300 * s)
+  })
+
   test("a running turn shows a live fold, its text in view and the call that runs", () => {
     const log = play([
       { turn: "a", at: 0, body: message("Run the tests") },
@@ -366,6 +428,78 @@ describe("threadTurns", () => {
     const [first, second] = turn?.steers.map((steer) => steer.place) ?? []
     expect(first).toBeLessThan(clear?.place ?? 0)
     expect(second).toBeGreaterThan(clear?.place ?? 0)
+  })
+
+  test("the live row shows the command that runs, not the one that waits", () => {
+    // Bug: Claude Code runs the commands of one message in turn, and the row
+    // named the last one, which had not started, with the time of its wait.
+    const starts = (step: number, at: number): Line => ({
+      turn: "a",
+      at,
+      body: { type: "tool.start", step, toolUseId: `tool-${step}` },
+    })
+    const [open, ends] = [
+      bash("a", 1, "bun run build", 2 * s),
+      bash("a", 1, "bun run build", 2 * s, 20 * s).slice(2),
+    ]
+    const both: Line[] = [
+      { turn: "a", at: 0, body: message("Build and test it.") },
+      { turn: "a", at: 0, body: runStart() },
+      ...open,
+      ...bash("a", 2, "bun test", 2 * s),
+      starts(1, 2 * s),
+    ]
+    const row = (lines: Line[], now: number) =>
+      threadTurns({ log: play(lines), now, clock })[0]?.liveStep
+    expect(row(both, 12 * s)).toMatchObject({
+      argument: "bun run build",
+      ms: 10 * s,
+    })
+    expect(row([...both, ...ends, starts(2, 20 * s)], 25 * s)).toMatchObject({
+      argument: "bun test",
+      ms: 5 * s,
+    })
+    // Two that run at once: the newest.
+    expect(row([...both, starts(2, 3 * s)], 12 * s)).toMatchObject({
+      argument: "bun test",
+    })
+  })
+
+  // The owner's bug: "Denied" stood over the text that came before the card.
+  test("an answered card stands after the text that came before it", () => {
+    const log = play([
+      { turn: "a", at: 0, body: message("Deploy it") },
+      { turn: "a", at: 0, body: runStart() },
+      ...say("a", 1, "I start with the deploy.", s),
+      ...bash("a", 2, "bun run deploy", 2 * s, 5 * s).slice(0, 2),
+      {
+        turn: "a",
+        at: 2 * s,
+        body: {
+          type: "approval",
+          id: "approval-1",
+          step: 2,
+          toolUseId: "tool-2",
+          toolName: "Bash",
+          input: { command: "bun run deploy" },
+          question: "Run the deploy?",
+          reason: null,
+          fields: [],
+          body: null,
+          calls: 1,
+        },
+      },
+      {
+        turn: null,
+        at: 4 * s,
+        body: { type: "approval.update", id: "approval-1", state: "denied" },
+      },
+      ...say("a", 3, "I leave the deploy for later.", 6 * s),
+      { turn: "a", at: 9 * s, body: result("success") },
+    ])
+    expect(threadTurns({ log, now: 10 * s, clock })[0]?.answers).toMatchObject([
+      { row: { kind: "denied" }, after: 1, afterStep: 2 },
+    ])
   })
 
   test("the live row says Thinking only while a thinking step streams", () => {
@@ -785,7 +919,9 @@ describe("threadTurns", () => {
         },
       ])
     const line = (state: string) =>
-      threadTurns({ log: answered(state), now: 3 * s, clock })[0]?.answers
+      threadTurns({ log: answered(state), now: 3 * s, clock })[0]?.answers.map(
+        ({ row }) => row,
+      )
     expect(line("approved")).toEqual([
       { kind: "approved", text: "Approved: open a pull request", at: 2 * s },
     ])
@@ -822,13 +958,53 @@ describe("threadTurns", () => {
         },
       },
     ])
-    expect(threadTurns({ log, now: 3 * s, clock })[0]?.answers).toEqual([
+    expect(threadTurns({ log, now: 3 * s, clock })[0]?.answers).toMatchObject([
       {
-        kind: "denied",
-        text: "Denied: Run tests · The agent sent no details",
-        at: 1 * s,
+        row: {
+          kind: "denied",
+          text: "Denied: Run tests · The agent sent no details",
+          at: 1 * s,
+        },
       },
     ])
+  })
+
+  // Bug: a line of the runner, such as "Codex takes no note with an answer.",
+  // was a step named "Codex" in the closed fold, two clicks away.
+  test("a line that the runner wrote stands in view, and is no step", () => {
+    const toolUseId = runnerLineId("a", "stop", 1)
+    const text =
+      "What an earlier turn left running in the background ended too."
+    const line: Body[] = [
+      {
+        type: "step.start",
+        step: 2,
+        kind: "tool",
+        toolName: "Codex",
+        toolUseId,
+      },
+      { type: "tool.input", step: 2, toolName: "Codex", toolUseId, input: {} },
+      { type: "tool.result", step: 2, toolUseId, isError: true, output: text },
+      {
+        type: "step.end",
+        step: 2,
+        kind: "tool",
+        status: "error",
+        durationMs: 0,
+      },
+    ]
+    const log = play([
+      { turn: "a", at: 0, body: message("Test it") },
+      { turn: "a", at: 0, body: runStart() },
+      ...say("a", 1, "All is well.", 1 * s),
+      ...line.map((body) => ({ turn: "a", at: 2 * s, body })),
+    ])
+    const [turn] = threadTurns({ log, now: 3 * s, clock })
+    expect(turn?.answers).toMatchObject([
+      { after: 1, row: { kind: "runnerLine", text, at: 2 * s } },
+    ])
+    expect(turn?.steps).toEqual([])
+    expect(turn?.answer?.lead).toBe("All is well.")
   })
 
   // A trust rule: the line names an option only when the approval offers it
@@ -870,7 +1046,7 @@ describe("threadTurns", () => {
       ])
     const text = (state: string, option: string | null) =>
       threadTurns({ log: answered(state, option), now: 3 * s, clock })[0]
-        ?.answers[0]
+        ?.answers[0]?.row
     const cases: [string, string | null, string][] = [
       [
         "approved",
@@ -892,6 +1068,75 @@ describe("threadTurns", () => {
         text: { text: expected },
       })
     }
+  })
+
+  // Bug: the call of a sub-agent of Codex has no step in the thread, so its
+  // answer said only the name of the tool: "Approved: bash".
+  test("the answer to a sub-agent names no call", () => {
+    const text = (
+      toolName: string,
+      input: Record<string, unknown>,
+      state = "approved",
+    ) => {
+      const [turn] = threadTurns({
+        log: play([
+          { turn: "a", at: 0, body: message("Give it to an agent") },
+          { turn: "a", at: 0, body: runStart() },
+          {
+            turn: "a",
+            at: 1 * s,
+            body: {
+              type: "approval",
+              id: "approval-1",
+              step: null,
+              toolName,
+              toolUseId: "item-1",
+              input,
+              question: "Codex sub-agent check_tests wants to go on",
+              effect: "",
+              fields: [],
+              state: "pending",
+            },
+          },
+          {
+            turn: null,
+            at: 2 * s,
+            body: { type: "approval.update", id: "approval-1", state },
+          },
+        ]),
+        now: 3 * s,
+        clock,
+      })
+      return turn?.answers[0]?.row
+    }
+    const push = { command: "git push origin main", cwd: "/home/user/app" }
+    const cases: [string, Record<string, unknown>, string][] = [
+      ["Bash", push, "run git push origin main"],
+      ["Edit", { file_path: "/etc/hosts", changes: [] }, "edit /etc/hosts"],
+      [
+        "MultiEdit",
+        { changes: [{ path: "a.ts" }, { path: "b.ts" }] },
+        "edit a.ts and 1 more",
+      ],
+      ["mcp__mail__send", { to: "a@example.com" }, "Mail: send a@example.com"],
+      [
+        "request_permissions",
+        { network: { enabled: true } },
+        "more permissions",
+      ],
+      // The folder is no command.
+      [
+        "Bash",
+        { cwd: "/home/user/app", host: "example.com" },
+        "network access to example.com",
+      ],
+    ]
+    for (const [tool, input, words] of cases) {
+      expect(text(tool, input)).toMatchObject({ text: `Approved: ${words}` })
+    }
+    expect(text("Bash", push, "denied")).toMatchObject({
+      text: "Denied: run git push origin main",
+    })
   })
 
   test("an approval opens the call that it answered", () => {
@@ -944,9 +1189,11 @@ describe("threadTurns", () => {
     expect(runs?.liveStep?.argument).toContain("bun run notes")
     expect(runs?.answers).toMatchObject([
       {
-        kind: "approved",
-        text: "Approved: run bun run notes",
-        detail: { kind: "call", step: { status: "running" } },
+        row: {
+          kind: "approved",
+          text: "Approved: run bun run notes",
+          detail: { kind: "call", step: { status: "running" } },
+        },
       },
     ])
     const ended = play([
@@ -956,7 +1203,9 @@ describe("threadTurns", () => {
     ])
     expect(
       threadTurns({ log: ended, now: 7 * s, clock })[0]?.answers,
-    ).toMatchObject([{ detail: { kind: "call", step: { status: "done" } } }])
+    ).toMatchObject([
+      { row: { detail: { kind: "call", step: { status: "done" } } } },
+    ])
   })
 
   test("a stop line ends the turn by the log alone, and a cancelled merge does not", () => {
@@ -1086,6 +1335,37 @@ describe("threadTurns", () => {
     ])
   })
 
+  // Bug: a turn of Codex used the last of the 5h window and finished its work.
+  // The header, the Board and the phone said "Limit" until the reset.
+  test("a turn that succeeds after a full window has no limit in its summary or its thread", () => {
+    const log = play([
+      { turn: "a", at: 0, body: message("Go on") },
+      { turn: "a", at: 0, body: runStart() },
+      {
+        turn: "a",
+        at: 1 * s,
+        body: {
+          type: "rate_limit.sample",
+          window: "five_hour",
+          utilization: 1,
+          resetsAt: 3600,
+          status: "rejected",
+        },
+      },
+      { turn: "a", at: 2 * s, body: result("success") },
+    ])
+    const turns = threadTurns({ log, now: 3 * s, clock })
+    expect(turns[0]?.lines).toEqual([])
+    expect(threadStatus(log, turns)).toEqual({ kind: "done" })
+    const facts = summaryFactsOf(
+      log.entries.map(
+        ({ event, seq, turn }) => ({ event, seq, at: 0, turn }) as Entry,
+      ),
+    )
+    expect(facts.lastResult?.status).toBe("success")
+    expect(facts.limit).toBeNull()
+  })
+
   // Bug: at 16:44 the turn still said "It resets 16:00.", and the Retry
   // of its cut line stayed under that false line.
   test("the limit line goes at the reset time, and the cut line ends the turn", () => {
@@ -1123,14 +1403,14 @@ describe("threadTurns", () => {
     expect(at(resetsAt * 1000 - 1)).toEqual([
       [
         {
-          at: 2 * s,
+          at: 1 * s,
           kind: "limit",
           text: "You hit the 5h limit. It resets 16:00.",
         },
       ],
       "retry",
       true,
-      "done",
+      "limit",
     ])
     expect(at(resetsAt * 1000)).toEqual([[], "retry", false, "failed"])
   })
@@ -1401,6 +1681,102 @@ describe("threadTurns", () => {
       { text: "No result.", retry: false, unapproved: false },
       null,
     ])
+
+    // A branch before the message after a failed turn: a retry there would
+    // send the old message again in place of the new one, and the thread
+    // itself did not fail.
+    const branch = state(
+      play([
+        {
+          turn: null,
+          at: 5 * s,
+          body: {
+            type: "thread.start",
+            runner: "runner-1",
+            place: {},
+            provider: "claude",
+            model: "claude-opus-5-5",
+            permissionMode: "default",
+            branchOf: { thread: crypto.randomUUID(), entry: 4, copied: 3 },
+          },
+        },
+        { turn: "a", at: 0, body: message("Fix it") },
+        { turn: "a", at: 1 * s, body: failed({ errors: ["No result."] }) },
+      ]),
+      "idle",
+    )
+    const old = threadTurns({ log: branch, now: 9 * s, clock })
+    expect(old[0]?.failed?.retry).toBe(false)
+    expect(threadStatus(branch, old)).toEqual({ kind: "done" })
+
+    // Bug: the card of a sub-agent took Retry away from the turn that failed,
+    // and "Stopped" from the turn that the owner stopped.
+    const card: Line[] = [
+      { turn: "c", at: 2 * s, body: { type: "run.start", origin: "approval" } },
+      ...ask.map((line) => ({ ...line, turn: "c", at: 3 * s })),
+      { turn: "c", at: 4 * s, body: result("success") },
+    ]
+    const withCard = (end: Line[], name: "idle" | "failed") => {
+      const log = state(
+        play([{ turn: "a", at: 0, body: message("Fix it") }, ...end, ...card]),
+        name,
+      )
+      const turns = threadTurns({ log, now: 9 * s, clock })
+      return { turns, status: threadStatus(log, turns) }
+    }
+    const failure = withCard(
+      [{ turn: "a", at: 1 * s, body: failed({ errors: ["No result."] }) }],
+      "failed",
+    )
+    expect(failure.turns.map((t) => t.failed)).toEqual([
+      { text: "No result.", retry: true, unapproved: false },
+      null,
+    ])
+    const stop = withCard(
+      [
+        { turn: "a", at: 1 * s, body: { type: "run.cancel", from: "running" } },
+        { turn: "a", at: 1 * s, body: result("error") },
+      ],
+      "idle",
+    )
+    expect(stop.status).toMatchObject({ kind: "stopped" })
+    const limit = withCard(
+      [
+        {
+          turn: "a",
+          at: 1 * s,
+          body: {
+            type: "rate_limit.sample",
+            window: "five_hour",
+            utilization: 1,
+            resetsAt: 60,
+            status: "rejected",
+          },
+        },
+        { turn: "a", at: 1 * s, body: failed({ errors: ["Limit."] }) },
+      ],
+      "idle",
+    )
+    expect(limit.status).toMatchObject({ kind: "limit" })
+
+    // Bug: a turn that failed before the owner stopped it said "You stopped
+    // this turn." and did not show its error.
+    const first = state(
+      play([
+        { turn: "a", at: 0, body: message("Fix it") },
+        { turn: "a", at: 1 * s, body: { type: "run.cancel", from: "running" } },
+        {
+          turn: "a",
+          at: 1 * s,
+          body: failed({ errors: ["Usage limit reached."], failedFirst: true }),
+        },
+      ]),
+      "failed",
+    )
+    const ended = threadTurns({ log: first, now: 9 * s, clock })
+    expect(ended[0]?.failed?.text).toBe("Usage limit reached.")
+    expect(ended[0]?.lines).toEqual([])
+    expect(threadStatus(first, ended)).toMatchObject({ kind: "failed" })
   })
 })
 
@@ -1545,11 +1921,11 @@ describe("threadStatus", () => {
     // The top bar of the skeleton says the same word from the summary, so
     // no pill moves when the log loads. A wait with no known card claims no
     // word: it may be a card the list has not seen.
-    expect(summaryStatus("running", null)).toEqual(status("running"))
-    expect(summaryStatus("idle", null)).toEqual(status("idle"))
-    expect(summaryStatus("failed", null)).toEqual(status("failed"))
-    expect(summaryStatus("ended", null)).toEqual(status("ended"))
-    expect(summaryStatus("waiting", null)).toBeNull()
+    expect(summaryStatus("running", null, "done")).toEqual(status("running"))
+    expect(summaryStatus("idle", null, "done")).toEqual(status("idle"))
+    expect(summaryStatus("failed", null, "done")).toEqual(status("failed"))
+    expect(summaryStatus("ended", null, "done")).toEqual(status("ended"))
+    expect(summaryStatus("waiting", null, "done")).toBeNull()
   })
 })
 
@@ -1845,6 +2221,24 @@ describe("the task turns", () => {
     expect(turns.map((turn) => turn.marker)).toEqual([false, true])
   })
 
+  // Bug: a turn that opened for the card of a sub-agent showed the words
+  // "A background task ended.", while the sub-agent still worked. They came
+  // back when Codex took the ask back before its card was in the log.
+  test("a turn that a sub-agent opens for its approval says of no task that it ended", () => {
+    const log = play([
+      { turn: "a", at: 0, body: message("Check the tests") },
+      { turn: "a", at: 0, body: runStart() },
+      { turn: "a", at: 2 * s, body: result("success") },
+      { turn: "b", at: 6 * s, body: { ...runStart(true), origin: "approval" } },
+      { turn: "b", at: 6 * s, body: result("success") },
+    ])
+    const turns = threadTurns({ log, now: 7 * s, clock })
+    expect(turns.map((turn) => turn.marker)).toEqual([false, false])
+    // The turn runs until its result, so the page can stop it.
+    expect(runningTurnOf(log.entries.slice(0, -1))).toBe("b")
+    expect(runningTurnOf(log.entries)).toBeNull()
+  })
+
   // Bug: the row said "A background task ended." for each task, and the
   // owner could not see which task it was, how it ended or what it wrote.
   test("each task that ended has a row that names it and opens its output", () => {
@@ -2002,5 +2396,347 @@ describe("the task turns", () => {
       // An entry of an older runner has no size.
       { file: { id: "middle" }, after: 2, size: null },
     ])
+  })
+})
+
+describe("the subagents of a turn", () => {
+  const start = (turn: string, step: number, at: number, title: string) =>
+    bash(turn, step, "", at).map((line) => ({
+      ...line,
+      body: {
+        ...line.body,
+        toolName: "Agent",
+        ...(line.body.type === "tool.input" && {
+          input: { description: title, subagent_type: "general-purpose" },
+        }),
+      },
+    }))
+  /** The end of the call that started one in the background, as its task. */
+  const launched = (step: number, from: number, at: number): Line[] =>
+    bash("a", step, "", from, at)
+      .slice(2)
+      .map((line) => ({
+        ...line,
+        body: {
+          ...line.body,
+          ...(line.body.type === "tool.result" && {
+            output: `Async agent launched successfully.\nagentId: agent-${step}`,
+          }),
+        },
+      }))
+  const works = (at: number, ids: string[], end?: string): Line => ({
+    turn: "a",
+    at,
+    body: {
+      type: "background.agents",
+      count: ids.length,
+      ids,
+      ...(end !== undefined && { end }),
+    },
+  })
+  const under = (parent: string, lines: Line[]): Line[] =>
+    lines.map((line) => ({
+      ...line,
+      body: { ...line.body, parentToolUseId: parent },
+    }))
+  const one: Line[] = [
+    { turn: "a", at: 0, body: message("Show the results live") },
+    { turn: "a", at: 0, body: runStart() },
+    works(s, ["tool-1"]),
+    ...start("a", 1, s, "Send each split to the page"),
+    ...launched(1, s, s),
+  ]
+  const at = (lines: Line[], now: number) =>
+    threadTurns({ log: play(lines), now, clock })[0]
+
+  // Bug: a turn with a subagent in the background said only "Working", and
+  // the command that the owner approved for it showed as one of the main agent.
+  test("a command of a subagent shows under its title, not as the one of the main agent", () => {
+    const push = under("tool-1", bash("a", 2, "git push", 4 * s))
+    const asked: Line[] = [
+      ...one,
+      ...bash("a", 3, "bun test", 3 * s),
+      ...push,
+      {
+        turn: "a",
+        at: 5 * s,
+        body: {
+          type: "approval",
+          id: "approval-1",
+          step: 2,
+          toolUseId: "tool-2",
+          toolName: "Bash",
+          input: { command: "git push" },
+          question: "Run the push?",
+          reason: null,
+          fields: [],
+          body: null,
+          calls: 1,
+        },
+      },
+    ]
+    expect(at(asked, 9 * s)?.subagents).toMatchObject([
+      {
+        title: "Send each split to the page",
+        ms: 8 * s,
+        line: { kind: "waits", argument: "git push", ms: 4 * s },
+      },
+    ])
+    const approved = at(
+      [
+        ...asked,
+        {
+          turn: "a",
+          at: 10 * s,
+          body: {
+            type: "approval.update",
+            id: "approval-1",
+            state: "approved",
+          },
+        },
+      ],
+      12 * s,
+    )
+    // The time of the command leaves out the wait for the owner.
+    expect(approved?.subagents[0]?.line).toMatchObject({
+      kind: "call",
+      argument: "git push",
+      ms: 3 * s,
+    })
+    expect(approved?.liveStep).toMatchObject({ argument: "bun test" })
+  })
+
+  // Bug: a subagent that failed looked the same as one that was done, or
+  // its row left while the turn ran and the rows under it jumped up.
+  test("a subagent that failed says why until the turn ends", () => {
+    const failed: Line[] = [
+      ...one,
+      {
+        turn: null,
+        at: 6 * s,
+        body: {
+          type: "task.ended",
+          task: "agent-1",
+          kind: "agent",
+          description: "Send each split to the page",
+          status: "failed",
+          exitCode: null,
+          command: null,
+          durationMs: 5 * s,
+          output:
+            "Agent terminated early due to an API error: API Error: 400 the connection to the model closed",
+        },
+      },
+      works(6 * s, [], "error"),
+    ]
+    const running = at(failed, 60 * s)
+    expect(running?.subagents).toMatchObject([
+      {
+        ms: 5 * s,
+        line: {
+          kind: "failed",
+          argument: "· the connection to the model closed",
+        },
+      },
+    ])
+    expect(running?.lines).toEqual([])
+    const ended = at(
+      [...failed, { turn: "a", at: 61 * s, body: result("success") }],
+      62 * s,
+    )
+    expect(ended?.subagents).toEqual([])
+    expect(ended?.lines).toMatchObject([{ kind: "taskFailed" }])
+  })
+
+  // Bug: the row began with the words that Claude Code puts before each
+  // error, so the reason was cut off on a phone.
+  test("the reason of a failed subagent has no prefix, and is never empty", () => {
+    const early = "Agent terminated early due to an API error: "
+    const json = (message: string) =>
+      `{"type":"error","error":{"type":"overloaded_error"${message}}}`
+    const bad = json(String.raw`,"message":"Bad \"id\":\tcaf\u00e9\nMore"`)
+    const cases = [
+      [`${early}API Error: 400 due to tool use.`, "· due to tool use."],
+      [`${early}No such model`, "· No such model"],
+      [`API Error: 400 ${bad}`, '· Bad "id":\tcafé'],
+      // The output of a tool can be cut.
+      [`API Error: 400 ${bad.slice(0, -5)}`, '· Bad "id":\tcafé'],
+      [`API Error: 529 ${json(',"message":""')}`, "· overloaded_error"],
+      [`API Error: 529 ${json("")}`, "· overloaded_error"],
+      ["API error 529: too busy", "· too busy"],
+      ["API error handling is broken", "· API error handling is broken"],
+      [`${early}API Error: 529`, "· API error 529"],
+      [early, "· API error"],
+      ["400 files are too many", "· 400 files are too many"],
+    ]
+    for (const [output, argument] of cases) {
+      const ended: Line = {
+        turn: null,
+        at: 6 * s,
+        body: {
+          type: "task.ended",
+          task: "agent-1",
+          kind: "agent",
+          description: "Send each split to the page",
+          status: "failed",
+          exitCode: null,
+          command: null,
+          durationMs: 5 * s,
+          output,
+        },
+      }
+      const turn = at([...one, ended, works(6 * s, [], "error")], 9 * s)
+      expect(turn?.subagents[0]?.line.argument).toBe(argument)
+    }
+    // A call that could not start one: its own output says why.
+    const refused = launched(1, s, s).map((line) => ({
+      ...line,
+      body: {
+        ...line.body,
+        ...(line.body.type === "tool.result" && {
+          output: "Agent type 'x' not found.",
+          isError: true,
+        }),
+      },
+    }))
+    const turn = at([...one.slice(0, -2), ...refused, works(s, [], "error")], s)
+    expect(turn?.subagents[0]?.line).toMatchObject({
+      kind: "failed",
+      argument: "· Agent type 'x' not found.",
+    })
+  })
+
+  // Bug: the reason went by the title, so the first of two subagents with
+  // one title changed to the reason of the second.
+  test("two subagents with one title each keep their own reason", () => {
+    const title = "Send each split to the page"
+    const fails = (
+      at: number,
+      one: number,
+      output: string,
+      left: string[],
+    ): Line[] => [
+      {
+        turn: null,
+        at,
+        body: {
+          type: "task.ended",
+          task: `agent-${one}`,
+          kind: "agent",
+          description: title,
+          status: "failed",
+          exitCode: null,
+          command: null,
+          durationMs: at,
+          output,
+        },
+      },
+      works(at, left, "error"),
+    ]
+    const both: Line[] = [
+      ...one,
+      works(s, ["tool-1", "tool-2"]),
+      ...start("a", 2, s, title),
+      ...launched(2, s, s),
+    ]
+    const reasons = (lines: Line[]) =>
+      at([...both, ...lines], 9 * s)?.subagents.map(({ line }) => line.argument)
+    const first = fails(3 * s, 1, "no such model", ["tool-2"])
+    expect(reasons(first)).toEqual(["· no such model", ""])
+    // The ends can come in another order than the lists.
+    const [firstEnd, firstList] = first
+    const [secondEnd, secondList] = fails(3 * s, 2, "out of credit", [])
+    const mixed = [secondEnd, firstEnd, firstList, secondList]
+    expect(reasons(mixed.flatMap((line) => line ?? []))).toEqual([
+      "· no such model",
+      "· out of credit",
+    ])
+    for (const later of [3 * s, 6 * s]) {
+      expect(
+        reasons([...first, ...fails(later, 2, "out of credit", [])]),
+      ).toEqual(["· no such model", "· out of credit"])
+    }
+  })
+
+  // Bug: the stop of one subagent showed two times, in its row and in a line
+  // that moved the rows up, or showed until the row said it a moment later.
+  // The stop of a command has no row, so its line stays.
+  test("the stop of a subagent shows once, in its row", () => {
+    const stop = (task: string, description: string): Line => ({
+      turn: null,
+      at: 6 * s,
+      body: {
+        type: "task.stopped",
+        task,
+        description,
+        command: null,
+        durationMs: 5 * s,
+        output: null,
+      },
+    })
+    const first = [...one, stop("agent-1", "Send each split to the page")]
+    expect(at(first, 6 * s)?.lines).toEqual([])
+    const turn = at(
+      [
+        ...first,
+        works(6 * s, [], "stopped"),
+        stop("shell-1", "Watch the build"),
+      ],
+      9 * s,
+    )
+    expect(turn?.subagents).toMatchObject([{ line: { kind: "ended" } }])
+    expect(turn?.lines).toMatchObject([{ text: "Stopped: watch the build" }])
+  })
+
+  // Bug: a subagent that was done and got a new message stayed "Done", or
+  // its clock began again at 0s.
+  test("a new message to a done subagent goes on with its row and its clock", () => {
+    const lines: Line[] = [
+      ...one,
+      ...under("tool-1", bash("a", 2, "ls src", 2 * s, 4 * s)),
+      works(5 * s, []),
+      ...bash("a", 3, "", 20 * s).map((line) => ({
+        ...line,
+        body: {
+          ...line.body,
+          toolName: "SendMessage",
+          ...(line.body.type === "tool.input" && {
+            input: { to: "agent-1", message: "Also test a late split" },
+          }),
+        },
+      })),
+      works(20 * s, ["tool-1"]),
+    ]
+    expect(at(lines.slice(0, -3), 10 * s)?.subagents).toMatchObject([
+      { ms: 4 * s, line: { kind: "done", argument: "· 1 call" } },
+    ])
+    expect(at(lines, 21 * s)?.subagents).toMatchObject([
+      {
+        ms: 5 * s,
+        endLines: 2,
+        line: { kind: "thinking" },
+        still: { line: { argument: "· Also test a late split" } },
+      },
+    ])
+  })
+
+  // Bug: an agent that tells no steps of its subagents got a row that says
+  // "Thinking" for the whole turn.
+  test("a turn of Codex shows no row of a subagent", () => {
+    const codex: Line = {
+      turn: null,
+      at: 0,
+      body: {
+        type: "thread.start",
+        runner: "runner-1",
+        place: { repository: "/home/user/shop", folder: "/home/user/shop" },
+        provider: "codex",
+        model: "gpt-5",
+        permissionMode: "default",
+      },
+    }
+    const turn = at([codex, ...one.slice(0, 2), ...one.slice(3, 5)], 9 * s)
+    expect(turn?.subagents).toEqual([])
+    expect(turn?.liveStep?.argument).toContain("Send each split to the page")
   })
 })

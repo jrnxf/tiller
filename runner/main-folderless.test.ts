@@ -95,6 +95,8 @@ test("a Codex thread with no folder starts Codex in the read-only sandbox", asyn
     { method: "account/rateLimits/read", error: { code: 1, message: "no" } },
     // The driver of the thread.
     ...boot(),
+    { method: "config/read", result: { config: {}, origins: {} } },
+    { method: "config/read", result: { config: {}, origins: {}, layers: [] } },
     {
       method: "thread/start",
       result: { thread: { id: "codex-1" }, model: "gpt-test" },

@@ -61,6 +61,7 @@ const values = (form: FormState, over = base) =>
 const changed = (hand: FormHand) => withHand(emptyForm, hand, base, true)
 const names = {
   runner: () => "This Mac",
+  place: () => "api",
   model: () => "Opus",
   thread: null,
 }

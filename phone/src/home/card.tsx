@@ -15,6 +15,7 @@ import {
   CircleQuestionMark,
   CircleX,
   Clock,
+  RotateCcw,
   Shield,
   WifiOff,
 } from "lucide-react-native"
@@ -50,6 +51,8 @@ const icons: Record<PhoneCardKind, LucideIcon> = {
   Question: CircleQuestionMark,
   "Check failed": CircleX,
   Failed: CircleX,
+  Cut: RotateCcw,
+  Limit: Clock,
   Waits: Clock,
 }
 

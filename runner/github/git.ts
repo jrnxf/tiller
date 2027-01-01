@@ -1029,9 +1029,9 @@ export type HooksPath =
  * `~/` and `~user/` expanded as git expands them (`--type=path`). A relative
  * path stays relative. The `-c` values of `SAFE_CONFIG` come back with the
  * origin `command line:`, so the read skips each such entry: with no other
- * entry, no config file sets the key. It reads the runner's environment, so
- * a `HOME` or `GIT_CONFIG_GLOBAL` of the owner's shell that differs from the
- * runner's is not seen.
+ * entry, no config file sets the key. It reads the runner's environment with
+ * `env` over it, so without `env` a `HOME` or `GIT_CONFIG_GLOBAL` of the
+ * owner's shell that differs from the runner's is not seen.
  *
  * It reports `read: false` when git does not run or fails, and for a value
  * that it cannot pin:
@@ -1043,17 +1043,24 @@ export type HooksPath =
  * with its prefix: git runs the stock hooks until the path exists, and the
  * value from then on, so the caller denies it anyway.
  */
-export async function hooksPath(folder: string): Promise<HooksPath> {
+export async function hooksPath(
+  folder: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<HooksPath> {
   const read = (type: string[]) =>
-    git(folder, [
-      "config",
-      "--includes",
-      "--show-origin",
-      "--null",
-      ...type,
-      "--get-all",
-      "core.hooksPath",
-    ]).catch(() => null)
+    git(
+      folder,
+      [
+        "config",
+        "--includes",
+        "--show-origin",
+        "--null",
+        ...type,
+        "--get-all",
+        "core.hooksPath",
+      ],
+      { env },
+    ).catch(() => null)
   const [raw, typed] = await Promise.all([read([]), read(["--type=path"])])
   if (raw?.code !== 0) return { read: false, why: "git could not read it" }
   if (typed?.code !== 0) return { read: false, why: "git could not expand it" }

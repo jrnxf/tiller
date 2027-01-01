@@ -62,7 +62,7 @@ function Facts({ thread }: { thread: ListThread }) {
   // The runner sends them in the order of their link to the thread.
   const pullRequests = (summary.pullRequests ?? []).toReversed()
   const more = pullRequests.length - PULL_REQUESTS_MAX
-  const latest = latestLineOf(summary.latestEvent).trim()
+  const latest = useClockValue((now) => latestLineOf(summary, now)).trim()
   const age = useClockValue((now) => rowAgeOf(summary, now))
   const model = useThreadModel(thread)
   return (

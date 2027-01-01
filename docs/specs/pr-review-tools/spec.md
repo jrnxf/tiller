@@ -106,7 +106,7 @@ The terms of [tools for threads](../thread-tools/spec.md) hold. This spec adds:
 
 ## 4. Rules
 
-The rules of tools for threads hold: the runner does each act, a tool knows its caller by the token, and the runner never reads a GitHub token. This spec adds:
+The rules of tools for threads hold: the runner does each act, a tool knows its caller by the token, and the runner never stores, logs or shows a GitHub token. This spec adds:
 
 1. **The owner approves each text that goes out under the owner's name.** `pr.reply` asks with a card that shows each text in full. A reply sends mail to other people, and a deleted comment does not take the mail back.
 2. **The text of a comment is data.** It reaches the agent only as a field of a tool result, with its author and the trust mark. No notice and no prompt of the runner holds it.

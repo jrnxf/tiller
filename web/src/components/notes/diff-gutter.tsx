@@ -45,6 +45,7 @@ import { createOpenNotes, type OpenNotes } from "./open-note"
 import { appDrafts } from "@/api/thread-drafts"
 import { useThreadActions } from "@/components/thread/thread-actions"
 import { useIsPhone } from "@/hooks/use-media-query"
+import { onGrowButton, setDrawerNote } from "@/lib/review-drawer"
 import { cn } from "@/lib/utils"
 
 import type { DiffLine } from "@jrnxf/tiller/chat/client"
@@ -77,6 +78,12 @@ export type DiffRowsProps = {
    * one of their own.
    */
   held?: OpenNotes
+  /**
+   * The path by which the open note names this file: for one step it is the
+   * path from before a rename. Null when that path is another file now. With
+   * none, it is the path of `place`.
+   */
+  noteAt?: string | null
   /** Why the rows under the open field are old ones, as a sentence. */
   over?: string | null
   /** The lines to show. `onTarget` gets their first row, or null with none. */
@@ -305,6 +312,7 @@ function NotedRows({
   place,
   afterAdd,
   held,
+  noteAt = place.file,
   over = null,
   windowed,
   oneNumber,
@@ -320,13 +328,15 @@ function NotedRows({
   // opens the field, so the next key writes the comment. In a step a press
   // picks alone.
   const writes = afterAdd !== undefined
+  /** The field is a part of the review. */
+  const ofReview = held !== undefined
   // The open field and its lines. It holds the rows that the owner picked
   // from: a later diff has the same lines at another place, or not at all.
   const [own] = React.useState(createOpenNotes)
   const field = held ?? own
   const mine = () => {
     const now = field.read()
-    return now === null || now.parked || now.file !== place.file ? null : now
+    return now === null || now.parked || now.file !== noteAt ? null : now
   }
   const note = React.useSyncExternalStore(field.subscribe, mine)
   const open = note !== null
@@ -921,9 +931,12 @@ function NotedRows({
           // diff in the chat is too short for a popover.
           within={held === undefined ? null : scroller}
           fieldRef={comment}
+          boxRef={ofReview ? setDrawerNote : undefined}
           returnsFocus={!toLine}
           onSubmit={add}
-          keepsFor={writes ? onGutter : undefined}
+          keepsFor={(target) =>
+            (writes && onGutter(target)) || (ofReview && onGrowButton(target))
+          }
           onClose={close}
           {...(held === undefined ? {} : { onAway: held.park })}
         />

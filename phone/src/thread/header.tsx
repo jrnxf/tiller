@@ -5,6 +5,7 @@ import {
   pullRequestPanel,
   pullRequestRowWord,
   repositoryLabel,
+  REST_WORDS,
   type runningTurnStart,
   shortAge,
   snoozeTimes,
@@ -72,7 +73,10 @@ export function stateWords(
     case "failed":
       return say("Failed", "fail")
     case "done":
-      return say("Done", "mutedFg")
+    case "stopped":
+    case "cut":
+    case "limit":
+      return say(REST_WORDS[status.kind], "mutedFg")
   }
 }
 

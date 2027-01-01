@@ -112,7 +112,12 @@ export type StreamStep = {
   /** When the input of a tool call was complete, so the tool could start. */
   inputAt: number | null
   /**
-   * When the call can start to run: `inputAt`, or a resume after it. The
+   * When the agent began the call. Left out while the call waits for another
+   * one, and for an agent that does not tell it.
+   */
+  beganAt?: number | null
+  /**
+   * When the call can start to run: `inputAt`, its begin, or a resume. The
    * model writes the input after the step starts, and an approval holds the
    * call, so the time bar of a command counts from here. Null while an
    * approval holds the call.
@@ -380,6 +385,7 @@ const runEventTypes = new Set<string>([
   "step.start",
   "step.end",
   "tool.input",
+  "tool.start",
   "tool.result",
   "approval.request",
   "approval",
@@ -679,6 +685,13 @@ function applyStored(
         limitSec,
         callStartedAt: at,
         ...cutPatch(view.steps[index], event, "input"),
+      })
+    }
+    case "tool.start": {
+      const index = indexOfStep(view.steps, event.step, event.toolUseId)
+      return patchStep(view, index, {
+        beganAt: at,
+        callStartedAt: at,
       })
     }
     case "tool.result": {

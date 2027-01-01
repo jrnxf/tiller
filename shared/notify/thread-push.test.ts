@@ -53,6 +53,7 @@ test("the push texts of a runner thread", () => {
     const entries = events.map((event, index) => ({
       seq: index + 2,
       at: now - HOUR,
+      turn: "turn-1",
       event,
     }))
     return {
@@ -104,7 +105,7 @@ test("the push texts of a runner thread", () => {
   }
   const waiting = { state: "waiting", needsYou: true } as const
   const good = {
-    turn: "t1",
+    turn: "turn-1",
     status: "success",
     subtype: "success",
     at: now - HOUR,
@@ -119,6 +120,24 @@ test("the push texts of a runner thread", () => {
       { lastResult: good, ...summary },
       { threadEndSince },
     )
+  /** The card of a sub-agent came after the end, in a turn of its own. */
+  const thenCard = (input: ThreadPushInput): ThreadPushInput => {
+    const events = [approval("c1", "Bash"), answered("c1"), result("success")]
+    const later = events.map((event, index) => ({
+      seq: input.seq + 1 + index,
+      at: now - HOUR / 2,
+      turn: "turn-2",
+      event,
+    }))
+    const seq = input.seq + later.length
+    return {
+      ...input,
+      summary: { ...input.summary, seq },
+      seq,
+      stopSeq: seq,
+      entries: [...input.entries, ...later],
+    }
+  }
   const cases: [string, ThreadPushInput, ThreadPush | null][] = [
     [
       "an approval: the tool name only",
@@ -497,6 +516,26 @@ test("the push texts of a runner thread", () => {
     ],
     // Bug: a watch that runs each hour and finds nothing buzzes the phone.
     ["a quiet run", ended({ lastResult: { ...good, quiet: true } }), null],
+    // Bug: after the card of a sub-agent, the phone says "Failed" again for
+    // the same failure, and a "Done" that it did not get yet never comes.
+    [
+      "a failed turn, then the card of a sub-agent",
+      thenCard(
+        base([result("error")], {
+          state: "failed",
+          needsYou: true,
+          stateSince: now,
+          lastAt: now,
+          lastResult: { ...good, status: "error", subtype: "error" },
+        }),
+      ),
+      { key: "entry:log-1:2", title: "Fix the login", body: "Failed" },
+    ],
+    [
+      "a done turn, then the card of a sub-agent",
+      thenCard(ended()),
+      { key: "entry:log-1:2", title: "Fix the login", body: "Done" },
+    ],
     // Bug: one task with five children buzzes the phone six times.
     ["a child thread", ended({ parent: crypto.randomUUID() }), null],
     // Bug: the subagent ends, the agent wakes a moment later, and the phone

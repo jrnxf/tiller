@@ -15,7 +15,7 @@ import {
   type PlanAsk,
   type ThreadRow,
 } from "@jrnxf/tiller/chat/client"
-import { plainTitle } from "@jrnxf/tiller/chat/protocol"
+import { askWords, plainTitle, wantsLine } from "@jrnxf/tiller/chat/protocol"
 import {
   approvalButtons,
   changesText,
@@ -23,6 +23,7 @@ import {
   type AnswerButton,
   type ApprovalAnswer,
 } from "@shared/thread/approval-view"
+import { type ChildState } from "@shared/thread/turn-words"
 import { Link } from "@tanstack/react-router"
 import {
   ChevronDownIcon,
@@ -34,7 +35,7 @@ import {
 import * as React from "react"
 
 import { useAllowDelay, useApprovalKeys, type Subject } from "./approval-keys"
-import { ChildMark } from "./child-mark"
+import { ChildMark, useChildState } from "./child-mark"
 import { QuestionCardView, type QuestionAnswer } from "./question-card"
 import { useThreadActions } from "./thread-actions"
 import { useThreadViewLog } from "./thread-log-context"
@@ -123,10 +124,13 @@ function CardText({
 }
 
 /** The state of a child in words, as the card says it under the title. */
-const childCardWords: Record<ThreadRow["state"], string> = {
+const childCardWords: Record<ChildState, string> = {
   running: "Runs",
   waiting: "Waits on you",
   failed: "Failed",
+  stopped: "Stopped",
+  cut: "Cut",
+  limit: "Limit",
   idle: "Done",
   ended: "Ended",
 }
@@ -153,7 +157,8 @@ export function ChildCard({
   /** The summary of the child from the thread list, or null. */
   summary: ThreadRow | null
 }) {
-  const state = failed ? "failed" : (summary?.state ?? null)
+  const childState = useChildState(summary)
+  const state = failed ? "failed" : childState
   const shown = plainTitle(summary?.title ?? title) ?? "New thread"
   return (
     <section
@@ -209,12 +214,11 @@ type SubjectPlace =
   | "question"
   | "head"
 
-// The rows of the runner about the ask itself: why it comes, that it asks for
-// more permissions, how long a grant lasts, what the card cut or does not show,
-// the name of the tool, and the whole text of a long title or answer
-// ("Option 2"). An agent can make these long, and what the call does comes
-// after them.
-const ASIDES = /^(?:Why|Also|Session|Cut|Not shown|Tool|Title|Option \d+)$/
+// The rows of the runner about the ask itself: why it comes, how long a
+// grant lasts, what the card cut or does not show, the names of the tool and
+// its server, and the whole text of a long title or answer ("Option 2"). An agent can make
+// these long, and what the call does comes after them.
+const ASIDES = /^(?:Why|Session|Cut|Not shown|Server|Tool|Title|Option \d+)$/
 
 /**
  * What must be in view for ⌘↵. The command has rows above it that the agent
@@ -237,6 +241,8 @@ export function subjectOf(card: OpenApprovalCard): SubjectPlace {
 }
 
 const TEXT_START = [/\S/]
+/** The line of a command in the effect of a Codex card: "$ bun test". */
+const COMMAND_LINE = /^\$ /m
 // The effect of a Codex card names the folder first, then the command or the
 // input on a line of its own.
 const EFFECT_START = [/^(?:\$|Input:) /m, ...TEXT_START]
@@ -314,7 +320,13 @@ function ApprovalFacts({
           </dt>
           <dd
             ref={subject === index ? subjectRef : undefined}
-            className="min-w-0 wrap-break-word whitespace-pre-wrap text-foreground"
+            className={cn(
+              "min-w-0 wrap-break-word whitespace-pre-wrap text-foreground",
+              // The command reads as code, as in the steps of the thread.
+              field.raw !== true &&
+                field.label === "Command" &&
+                "font-mono text-xs/5",
+            )}
           >
             <ShownText
               text={field.value}
@@ -404,6 +416,7 @@ function ApprovalEffect({
         // 24), so the line height comes back here.
         className={cn(
           "text-ui leading-5 text-muted-foreground",
+          COMMAND_LINE.test(text) && "font-mono text-xs/5",
           !open && "line-clamp-8",
         )}
       >
@@ -507,6 +520,7 @@ export function ApprovalCardView({
     subject,
     actions: actionsRef,
   })
+  const wants = askWords(card.toolName)
   const question = card.question.trim()
   const effect = card.effect.trim()
   return (
@@ -515,7 +529,7 @@ export function ApprovalCardView({
       actionsRef={actionsRef}
       data-approval-id={card.id}
       aria-busy={busy}
-      aria-label={`Wants to run ${card.toolName}`}
+      aria-label={wantsLine(card.toolName)}
       error={error}
       actions={
         <>
@@ -538,7 +552,9 @@ export function ApprovalCardView({
                 ? {}
                 : {
                     ref: button.shortcut === "approve" ? approveRef : denyRef,
-                    "aria-keyshortcuts": keyAria(keyRow(button.shortcut).chord),
+                    "aria-keyshortcuts": live.off
+                      ? undefined
+                      : keyAria(keyRow(button.shortcut).chord),
                   })}
               onClick={(event) => {
                 if (button.allows && !allowed(event)) return
@@ -554,10 +570,15 @@ export function ApprovalCardView({
                 <span
                   aria-hidden
                   // Dim while a press does nothing: the card just came, the
-                  // field holds a draft, or the command is out of view.
+                  // field holds a draft, or the command is out of view. Not
+                  // there while the review has the keys, and its room stays.
                   className={cn(
                     "text-xs font-normal transition-opacity pointer-coarse:hidden",
-                    live[button.shortcut] ? "opacity-65" : "opacity-30",
+                    live.off
+                      ? "opacity-0"
+                      : live[button.shortcut]
+                        ? "opacity-65"
+                        : "opacity-30",
                   )}
                 >
                   {keyLabel(keyRow(button.shortcut).chord)}
@@ -587,13 +608,18 @@ export function ApprovalCardView({
           ref={place === "head" ? subjectRef : undefined}
           className="min-w-0 truncate"
         >
-          Wants to run{" "}
-          <code
-            // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
-            className="font-mono text-[12.5px] font-semibold"
-          >
-            {card.toolName}
-          </code>
+          Wants {wants.does}
+          {wants.name !== null && (
+            <>
+              {" "}
+              <code
+                // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
+                className="font-mono text-[12.5px] font-semibold"
+              >
+                {wants.name}
+              </code>
+            </>
+          )}
         </span>
       </CardHead>
       {question !== "" && (
@@ -750,12 +776,13 @@ function CardShell({
             ref={rowRef}
             data-slot="approval-actions"
             // The buttons stay at the end of the card while its text scrolls,
-            // with room for their ring under them. A fade above them shows
-            // that more text is under them. It is half as high on a short
+            // with room for their ring under them. A fade and a line above
+            // them show that more text is under them. The line shows it also
+            // where the text has empty lines. It is half as high on a short
             // screen, where the command can end right above the row. On a
             // touch screen two rows of
             // buttons stand 20px apart, so their touch areas do not overlap.
-            className="sticky bottom-0 -mb-1 flex flex-wrap items-center gap-1.5 bg-card pt-1 pb-1 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-linear-to-t before:from-card before:opacity-0 group-data-overflow-y-end/approval:before:opacity-100 pointer-coarse:gap-y-5 pointer-coarse:pb-2.5 pointer-coarse:last:-mb-2.5 [@media(max-height:30rem)]:before:h-2"
+            className="sticky bottom-0 -mb-1 flex flex-wrap items-center gap-1.5 bg-card pt-1 pb-1 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:border-b before:border-border before:bg-linear-to-t before:from-card before:opacity-0 group-data-overflow-y-end/approval:before:opacity-100 pointer-coarse:gap-y-5 pointer-coarse:pb-2.5 pointer-coarse:last:-mb-2.5 [@media(max-height:30rem)]:before:h-2"
           >
             {actions}
           </div>

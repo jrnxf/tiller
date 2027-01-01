@@ -1,7 +1,6 @@
 // The list of the Automations page (automations spec 5.15): one row for each
 // automation, with its state on the right and its menu. The order and the
 // words come from `web/src/api/automation-rows.ts`.
-import { repositoryLabel } from "@jrnxf/tiller/chat/client"
 import { Link } from "@tanstack/react-router"
 import {
   BellIcon,
@@ -37,7 +36,7 @@ import {
   type JoinedAutomations,
   type MachineAutomations,
 } from "@/api/automations"
-import { useThreadTitles } from "@/app/thread-list"
+import { usePlaceName, useThreadTitles } from "@/app/thread-list"
 import { RepoMark } from "@/components/repo-mark"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -193,7 +192,7 @@ function Row({
   const { id, name, place, thread } = automation
   const reminder = automation.kind === "reminder"
   const quiet = state.kind === "paused" || state.kind === "ended"
-  const label = repositoryLabel(place ?? undefined)
+  const label = usePlaceName()(place)
   const titles = useThreadTitles()
   const title = reminder && thread !== null ? titles.get(thread) : undefined
   const error = acts.errors.get(id)

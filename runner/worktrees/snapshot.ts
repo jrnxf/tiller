@@ -17,8 +17,17 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { lastLine, pathBytes, read, readNul, run } from "./git"
-import { readLock, unlockWorktree } from "./lock"
+import { filteredPaths, noFilters } from "../thread/changes"
+import {
+  lastLine,
+  pathBytes,
+  read,
+  readNul,
+  run,
+  runNoFilters,
+  WORKTREE_GIT_LIMIT_MS,
+} from "./git"
+import { type Holders, readLock, unlockWorktree } from "./lock"
 
 /** The prefix of the ref of a snapshot: `refs/tiller/snapshots/<thread>`. */
 export const SNAPSHOT_REFS = "refs/tiller/snapshots/"
@@ -51,12 +60,46 @@ export function snapshotRef(thread: string): string {
   return `${SNAPSHOT_REFS}${thread}`
 }
 
+/** The stat of a file that git names (`readNul`), or null with none. */
+function statOf(folder: string, name: string) {
+  try {
+    // The folder is text, and only the name of git is bytes.
+    const path = [Buffer.from(`${folder}/`, "utf8"), pathBytes(name)]
+    return lstatSync(Buffer.concat(path))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The first changed or new file of the worktree that a filter program of
+ * the config takes, or null. The runner runs no such program, so a
+ * snapshot would keep the file as it is on the disk: a file that a filter
+ * encrypts would go into git as plain text. An owner commit refuses such a
+ * file too. It throws when git cannot answer.
+ */
+async function filteredChange(folder: string): Promise<string | null> {
+  const signal = AbortSignal.timeout(WORKTREE_GIT_LIMIT_MS)
+  const { config, drivers } = await noFilters(folder, signal)
+  if (drivers.size === 0) return null
+  const changed = await readNul(
+    folder,
+    ["ls-files", "--modified", "--others", "--exclude-standard", "-z"],
+    { env: config },
+  )
+  if (changed === null) throw new Error("git cannot list the changed files.")
+  // A deleted file has no bytes to keep.
+  const there = changed.filter((name) => statOf(folder, name) !== null)
+  const found = await filteredPaths(folder, there, drivers, signal, {}, true)
+  return found[0] ?? null
+}
+
 /**
  * Why the untracked files of the worktree are too much to keep, or null
  * (spec 5.12, "The size limit"). It reads the untracked files that git does
  * not ignore. A file that cannot be read, and a folder that holds a
  * repository of its own, keep the folder too: the snapshot would not hold
- * them.
+ * them. So does a changed file with a filter (`filteredChange`).
  */
 export async function cannotKeep(folder: string): Promise<string | null> {
   const names = await readNul(folder, [
@@ -73,15 +116,8 @@ export async function cannotKeep(folder: string): Promise<string | null> {
     if (name.endsWith("/")) {
       return `${name} holds a git repository of its own, which a snapshot cannot keep.`
     }
-    let size: number
-    try {
-      // The folder is text, and only the name of git is bytes.
-      size = lstatSync(
-        Buffer.concat([Buffer.from(`${folder}/`, "utf8"), pathBytes(name)]),
-      ).size
-    } catch {
-      return `${name} cannot be read.`
-    }
+    const size = statOf(folder, name)?.size
+    if (size === undefined) return `${name} cannot be read.`
     if (size > FILE_LIMIT_BYTES) {
       return `${name} is over ${FILE_LIMIT_BYTES / 1024 / 1024} MiB.`
     }
@@ -90,7 +126,10 @@ export async function cannotKeep(folder: string): Promise<string | null> {
       return `The untracked files are over ${TOTAL_LIMIT_BYTES / 1024 / 1024 / 1024} GiB in all.`
     }
   }
-  return null
+  const filtered = await filteredChange(folder)
+  return filtered === null
+    ? null
+    : `${filtered} uses a git filter, and a snapshot runs none.`
 }
 
 /**
@@ -99,11 +138,14 @@ export async function cannotKeep(folder: string): Promise<string | null> {
  * thread. It writes through a temp index, so the index of the worktree and
  * the files stay as they are. A worktree with no change gets no commit and
  * no ref: `commit` is null. A ref of an earlier archive that a crash left
- * goes into the reflog of the ref.
+ * goes into the reflog of the ref. Each of the `others`, the threads that
+ * share the worktree, gets a ref of its own on the commit, so the delete of
+ * one thread does not lose the files of another.
  */
 export async function takeSnapshot(
   folder: string,
   thread: string,
+  others: readonly string[] = [],
 ): Promise<{ commit: string | null } | { error: string }> {
   const ref = snapshotRef(thread)
   if ((await read(folder, ["check-ref-format", ref])) === null) {
@@ -114,6 +156,8 @@ export async function takeSnapshot(
   const temp = mkdtempSync(join(tmpdir(), "tiller-snapshot-"))
   try {
     const index = join(temp, "index")
+    // A call that writes the temp index runs no filter: git can read a file
+    // of the worktree through its filter there, in `write-tree` too.
     const env = { GIT_INDEX_FILE: index }
     // A copy of the index of the worktree, so that index stays as the
     // agent left it. The copy keeps its sparse bits: a sparse checkout has
@@ -128,15 +172,15 @@ export async function takeSnapshot(
     if (own !== null && existsSync(own)) {
       copyFileSync(own, index)
     } else {
-      const seeded = await run(folder, ["read-tree", head], { env })
+      const seeded = await runNoFilters(folder, ["read-tree", head], { env })
       if (seeded.code !== 0) return { error: lastLine(seeded) }
     }
-    const added = await run(folder, ["add", "--all", "--", "."], {
+    const added = await runNoFilters(folder, ["add", "--all", "--", "."], {
       env,
       limitMs: TREE_LIMIT_MS,
     })
     if (added.code !== 0) return { error: lastLine(added) }
-    const tree = await run(folder, ["write-tree"], { env })
+    const tree = await runNoFilters(folder, ["write-tree"], { env })
     if (tree.code !== 0) return { error: lastLine(tree) }
     const treeId = tree.out.trim()
     const headTree = await read(folder, ["rev-parse", "HEAD^{tree}"])
@@ -156,15 +200,17 @@ export async function takeSnapshot(
     )
     if (commit.code !== 0) return { error: lastLine(commit) }
     const id = commit.out.trim()
-    const kept = await run(folder, [
-      "update-ref",
-      "--create-reflog",
-      "-m",
-      "archive",
-      ref,
-      id,
-    ])
-    if (kept.code !== 0) return { error: lastLine(kept) }
+    for (const name of [ref, ...others.map(snapshotRef)]) {
+      const kept = await run(folder, [
+        "update-ref",
+        "--create-reflog",
+        "-m",
+        "archive",
+        name,
+        id,
+      ])
+      if (kept.code !== 0) return { error: lastLine(kept) }
+    }
     return { commit: id }
   } finally {
     rmSync(temp, { recursive: true, force: true })
@@ -238,9 +284,17 @@ export async function putBack(
   snapshot: string,
 ): Promise<string | null> {
   if (!existsSync(join(folder, ".git"))) return "The folder has no .git file."
-  const done = await run(
+  const done = await runNoFilters(
     folder,
-    ["restore", "--source", snapshot, "--worktree", "--", ":/"],
+    [
+      "restore",
+      "--no-recurse-submodules",
+      "--source",
+      snapshot,
+      "--worktree",
+      "--",
+      ":/",
+    ],
     { limitMs: TREE_LIMIT_MS },
   )
   return done.code === 0 ? null : lastLine(done)
@@ -267,9 +321,9 @@ export async function deleteSnapshot(
 export async function removeWorktree(
   main: string,
   folder: string,
-  thread: string,
+  holders: Holders,
 ): Promise<string | null> {
-  const own = (await readLock(main, folder, thread))?.kind === "own"
+  const own = (await readLock(main, folder, holders))?.kind === "own"
   const force = own ? ["--force", "--force"] : ["--force"]
   const done = await run(main, ["worktree", "remove", ...force, folder], {
     limitMs: TREE_LIMIT_MS,
@@ -286,9 +340,9 @@ export async function removeWorktree(
 export async function forgetWorktree(
   main: string,
   folder: string,
-  thread: string,
+  holders: Holders,
 ): Promise<void> {
-  await unlockWorktree(main, folder, thread)
+  await unlockWorktree(main, folder, holders)
   await run(main, ["worktree", "prune"])
 }
 
@@ -298,7 +352,7 @@ export async function forgetWorktree(
  * file comes back changed, a deleted file is deleted again, and an
  * untracked file comes back untracked. A path that a commit after the
  * archive also changed keeps the file of the branch: `kept` lists those,
- * and the caller keeps the ref for them.
+ * and the caller keeps the ref for them. No filter runs, as in the checkout.
  */
 export async function restoreSnapshot(
   folder: string,
@@ -328,10 +382,11 @@ export async function restoreSnapshot(
   // `git restore` refuses a restore with no path, and a restore of the
   // whole tree would undo each commit that landed after the archive.
   if (restore.length === 0) return { kept }
-  const done = await run(
+  const done = await runNoFilters(
     folder,
     [
       "restore",
+      "--no-recurse-submodules",
       "--source",
       snapshot,
       "--worktree",

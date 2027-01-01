@@ -9,6 +9,8 @@
 // or a cancel: a stop, a closed card and a lost answer never let a command
 // run.
 
+import { runnerLineId } from "@jrnxf/tiller/chat/protocol"
+import { randomUUID } from "node:crypto"
 import {
   closeSync,
   constants,
@@ -19,7 +21,8 @@ import {
 } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
-import { basename, dirname, join, resolve, sep } from "node:path"
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 
 import { redactedSink, tokenRedactor } from "../../mcp/redact"
 import {
@@ -37,23 +40,35 @@ import {
 import { findRepository } from "../../repositories/git-config"
 import { covers, realFolder } from "../../repositories/path"
 import { servedKey, servedTools } from "../../tools/tool"
+import { agentCallSink } from "../agent-calls"
 import { endProcessGroup } from "../claude/process"
 import { liveOutputSink } from "../live-output"
+import { hideSecrets, secretForms, secretsOf } from "../scrub"
 import {
+  agentLine,
   approvalAsk,
+  type AskingAgent,
   askedCommand,
+  COMMAND_KEY,
+  type Decision,
   decisionOf,
-  declineLines,
   declines,
   defaultIdleMs,
+  ELICITATION,
   NO_NOTE_LINE,
+  NOT_KEPT_LINE,
   noteSteer,
+  PERMISSIONS,
   questionPlan,
   questionResult,
   SECRET_LINE,
+  TOOL_KEY,
   UNFIT_QUESTION_LINE,
+  type Writes,
 } from "./asks"
 import { endCommands, endLeftovers } from "./commands"
+import { configFault, openFault } from "./config-fault"
+import { dropCopy, forkBefore } from "./fork"
 import {
   codexServerName,
   makeCodexMap,
@@ -61,21 +76,41 @@ import {
   turnMethods,
   type MapOut,
 } from "./map"
-import { startCodex } from "./rpc"
+import { approvalConfig, at, toolConfig } from "./owner-limits"
+import { followed } from "./permissions"
+import { CodexEnded, startCodex } from "./rpc"
 import {
+  agentRead,
+  agentSource,
+  configLayers,
+  configRead,
+  itemNotice,
+  mcpServerStartup,
+  mcpServerStatus,
   rateLimitSnapshot,
+  resolvedNotice,
   terminalEnd,
   terminalList,
   threadOpened,
   turnNotice,
   turnStarted,
+  userMessageNotice,
+  type McpServers,
 } from "./schema"
 import { holdsGrant } from "./steady"
-import { isIdle, makeWorkLog, type Work, type WorkLog } from "./work"
+import {
+  declineLine,
+  permissionWish,
+  toolCalls,
+  toolWish,
+  type Wish,
+} from "./wishes"
+import { isIdle, itemKey, makeWorkLog, type Work, type WorkLog } from "./work"
 
 import type {
   Draft,
   ResultEvent,
+  StoredEventBody,
   TokenCounts,
 } from "@jrnxf/tiller/chat/protocol"
 import type { z } from "zod"
@@ -85,10 +120,15 @@ import type { ThreadSettings } from "../../thread/host"
 
 const defaultStopGraceMs = 5_000
 const defaultStartupMs = 60_000
+// How long the steers of a turn wait for the answers of Codex, all together.
+// A time with no steer that is this long makes the wait full again.
+const steerAnswerMs = 1_000
 /** The longest time for the leftovers of a turn when Codex must end too. */
 const leftoverMs = 1_000
+/** The longest wait for the state of an MCP server, before a card. */
+const serverMs = 2_000
 const ENDED_EARLIER_LINE =
-  "Codex did not stop the turn, so the runner ended Codex. What an earlier turn left running in the background ended too."
+  "What an earlier turn left running in the background ended too."
 /** The time between two looks at the sub-agents that a stop interrupted. */
 const lookMs = 20
 
@@ -201,12 +241,52 @@ type Proc = {
    * them. One can outlive its turn.
    */
   work: WorkLog
+  /**
+   * The items that an approval can name, while they are open, by `itemKey`: the
+   * file changes of the sub-agents, and each command. A command can take input
+   * in a later turn.
+   */
+  items: Map<string, unknown>
+  /** The calls of the tools of MCP servers that run. */
+  calls: ReturnType<typeof toolCalls>
+  /** The approvals of sub-agents that wait, by the id of the request. */
+  agentAsks: Map<string | number, AgentAsk>
   model: string
+  /** The access that the owner's Codex config gives (`readOwnerAccess`). */
+  access: OwnerAccess
+  /**
+   * Whether a lasting answer of a command can hold in this process
+   * (`canLast`). The first write elsewhere that the owner allows ends it.
+   */
+  lasting: boolean
+  /** The owner allowed a write outside the folder of the thread. */
+  wrote: boolean
+  /**
+   * How often Codex started each MCP server of the thread. A server that starts
+   * again can be another program, so a lasting answer of its tool counts for
+   * one start (`Wish.asked`).
+   */
+  starts: Map<string, number>
+  /**
+   * The MCP servers whose tools get no lasting answer (`runOf`), until Codex
+   * starts one again: a server at a web address, and one whose state did not
+   * come in time.
+   */
+  unsure: Set<string>
+  /**
+   * The lasting answers of the owner (`Asked.keys`). The driver keeps them and
+   * Codex does not: its process has no way to end one. After a plain `accept`
+   * it asks again for the same command, change or tool (measured on Codex CLI
+   * 0.172.0). Null once the agent got access to write elsewhere.
+   */
+  grants: Set<string> | null
   /** The settings that Codex holds for the thread. */
   applied: CodexOptions
   /** The last turn that used it. */
   owner: string
   gone: boolean
+  /** The thread says that the work of an earlier turn ended with it. */
+  toldEnd: boolean
   /** The processes of its commands that did not end with it (`kill`). */
   stuck: Promise<number[]>
   /** Resolves when the driver handled the exit. */
@@ -221,25 +301,64 @@ type Ask = {
   id: string | number
   /** The answer that a stop gives. */
   cancel: unknown
+  /** What an allow lets the agent write, which can end lasting answers. */
+  writes?: Writes | null
+  /** What the lasting answer of the card allows (`Asked.keys`). */
+  keys?: string[]
+  /** Stops the sub-agent that asks, when no answer does that. */
+  interrupt?: () => void
   answered: boolean
   /** The answer that went to Codex, once one did. */
   sent?: unknown
+  /** Aborts when Codex takes an approval back. */
+  withdrawn?: AbortController
 }
+
+/** An approval of a sub-agent. */
+type AgentAsk = Ask & {
+  /** The thread of the sub-agent, and its turn. */
+  threadId: string
+  turnId: string
+  withdrawn: AbortController
+}
+
+/** How Codex ended a turn. */
+type CodexEnd = { status: string; error?: { message: string } | null }
 
 type Turn = {
   id: string
   options: CodexOptions
   stopped: boolean
+  /** The owner stopped it with "Deny and stop" on a card. */
+  stoppedByAnswer: boolean
   finished: boolean
   proc: Proc | null
   /** The id of the Codex turn, once Codex gave it. */
   codexTurn: string | null
   /** Codex ended the turn, and the driver ends the work that it left. */
   ending: boolean
+  /**
+   * The end that Codex gave, while the turn stays open for the card of a
+   * sub-agent (`release`). A turn that the driver opened for such a card has
+   * it from the start.
+   */
+  held: CodexEnd | null
+  /** The error of a held end that failed. A later stop does not replace it. */
+  failure: string | null
   /** True once `turn/start` went out. */
   requested: boolean
   /** The notifications of a turn that came before Codex named the turn. */
   early: { method: string; params: unknown }[]
+  /** The steers that the agent has not read, by draft id. */
+  unread: Set<string>
+  /** What is left of the wait that the steers share, and when one ended. */
+  steerWait: { leftMs: number; endedAt: number }
+  /** Codex sent the first message of the turn back with no id. Null before. */
+  noIds: boolean | null
+  /** The notes on an answer that the agent has not read, by id. */
+  notes: Map<string, Note>
+  /** The lines for the owner since the stop: the thread takes no event then. */
+  lines: StoredEventBody[]
   /** The last error that Codex sent for the turn. */
   error: string | null
   stopTimer: unknown
@@ -247,6 +366,40 @@ type Turn = {
   asks: Map<string | number, Ask>
   done: Deferred<void>
 }
+
+/**
+ * The owner's note on an approval. `reader` is who reads it: the main agent, a
+ * sub-agent of the turn (`own`), or a sub-agent of an earlier turn.
+ */
+type Note = { toolUseId: string; reader: "main" | "own" | "earlier" }
+
+/** The error of a turn that Codex ended as failed. */
+const failureOf = (turn: Turn, codex: CodexEnd): string =>
+  codex.error?.message ?? turn.error ?? "The Codex turn failed."
+
+const newTurn = (id: string, options: CodexOptions): Turn => ({
+  id,
+  options,
+  stopped: false,
+  stoppedByAnswer: false,
+  finished: false,
+  proc: null,
+  codexTurn: null,
+  ending: false,
+  held: null,
+  failure: null,
+  requested: false,
+  early: [],
+  unread: new Set(),
+  steerWait: { leftMs: steerAnswerMs, endedAt: 0 },
+  noIds: null,
+  notes: new Map(),
+  lines: [],
+  error: null,
+  stopTimer: null,
+  asks: new Map(),
+  done: deferred(),
+})
 
 type Deferred<T> = {
   promise: Promise<T>
@@ -273,7 +426,8 @@ type Preset = {
  * git config, hook or program that the agent puts in a shared temp folder
  * runs outside the sandbox at the next git call there. So the policy leaves
  * out `/tmp`, and keeps `TMPDIR`, which is the private folder of the process
- * (`makeTemp`). The same two keys go in the `config` of `thread/start` and
+ * (`makeTemp`). The roots and the network come from the owner's config
+ * (`policyOf`). The same four keys go in the `config` of `thread/start` and
  * `thread/resume` (`sandboxConfig`), which take no sandbox policy.
  */
 const autoPreset: Preset = {
@@ -288,10 +442,167 @@ const autoPreset: Preset = {
   },
 }
 
-/** The temp keys of `autoPreset`, as `-c` overrides of the Codex CLI. */
-const sandboxConfig = {
-  "sandbox_workspace_write.exclude_slash_tmp": true,
-  "sandbox_workspace_write.exclude_tmpdir_env_var": false,
+/** What the owner's own Codex config says about access and approvals. */
+type OwnerAccess = {
+  writableRoots: string[]
+  networkAccess: boolean
+  /** The variables that the owner sets for each command. */
+  variables: Record<string, string>
+  /** Who answers an approval: `user`, or the model reviewer of Codex. */
+  reviewer: string
+  /** The MCP servers of the owner. An entry can hold a secret. */
+  servers: McpServers
+  /** The texts that the owner gives the model reviewer. Empty means none. */
+  reviewPolicy: string
+  reviewHistory: string
+  /** The whole config of the owner, for `toolConfig`. It can hold a secret. */
+  all: unknown
+}
+
+/** The access with no value of the owner. */
+const noAccess: OwnerAccess = {
+  writableRoots: [],
+  networkAccess: false,
+  variables: {},
+  reviewer: "user",
+  servers: {},
+  reviewPolicy: "",
+  reviewHistory: "",
+  all: {},
+}
+
+/**
+ * Reads the access that the owner gave in their Codex config. A trusted
+ * folder can set the same keys in its `.codex/config.toml`, and its value
+ * wins over the owner's file: its agent could then write the data folder of
+ * the runner and reach its socket, with no card. `config/read` with no `cwd`
+ * gives the config of the owner and of the system, and no config of a folder.
+ * A failed read fails the start, so the owner's access is never lost silently.
+ * The error names the config file of the owner, `file`.
+ */
+async function readOwnerAccess(rpc: Rpc, file: string): Promise<OwnerAccess> {
+  const { config } = await rpc
+    .read("config/read", {}, configRead)
+    .catch((error: unknown) => {
+      throw configFault(error, "your", file)
+    })
+  const own = config.sandbox_workspace_write
+  return {
+    writableRoots: own?.writable_roots ?? noAccess.writableRoots,
+    networkAccess: own?.network_access ?? noAccess.networkAccess,
+    variables: config.shell_environment_policy?.set ?? noAccess.variables,
+    reviewer: config.approvals_reviewer ?? noAccess.reviewer,
+    servers: config.mcp_servers ?? noAccess.servers,
+    reviewPolicy: config.auto_review?.policy ?? noAccess.reviewPolicy,
+    reviewHistory:
+      config.auto_review?.experimental_conversation_history_prompt ??
+      noAccess.reviewHistory,
+    all: config,
+  }
+}
+
+/** What the `.codex/config.toml` files of a thread folder set. */
+type FolderConfig = {
+  /** Whether one sets how a command gets its variables. */
+  setsVariables: boolean
+  /** The `mcp_servers` table of each file. */
+  servers: unknown[]
+  /** The file of the thread folder itself: Codex loads no file above it. */
+  nearest: unknown
+}
+
+/**
+ * Reads what the folder of a thread sets in its own Codex config, before
+ * Codex loads it. It counts in an untrusted folder too: that costs only the
+ * lasting answer. A failed read fails the start, as a tool that only the
+ * folder names would else keep the mode of the folder.
+ */
+async function readFolderConfig(rpc: Rpc, cwd: string): Promise<FolderConfig> {
+  const dots = join(resolve(cwd), ".codex")
+  const { layers } = await rpc
+    .read("config/read", { cwd, includeLayers: true }, configLayers)
+    .catch((error: unknown) => {
+      const file = join(dots, "config.toml")
+      throw configFault(error, "this folder's", file)
+    })
+  const own = layers.filter(({ name }) => name.type === "project")
+  return {
+    setsVariables: own.some(({ config }) =>
+      Object.hasOwn(config, "shell_environment_policy"),
+    ),
+    servers: own.map(({ config }) => at(config, "mcp_servers")),
+    nearest: own.find(({ name }) => at(name, "dotCodexFolder") === dots)
+      ?.config,
+  }
+}
+
+/**
+ * True when the agent can write its thread folder and its own temp folder
+ * only. In a further folder it could change what a granted command runs
+ * outside the sandbox: a hook of a local remote, a program that `PATH`
+ * finds, or the thread folder itself, which it moves away with the folder
+ * above it. A test of what each root holds would miss a way (a credential
+ * helper, a file that the ssh config includes), so each root counts. The
+ * roots count in each mode: Codex keeps them, and the grant, when the mode
+ * changes.
+ *
+ * The folder must also set no variable of a command: with `GIT_SSH_COMMAND`
+ * or `PATH` it names a program that its agent can write. No test of the name
+ * or the value is safe, as each program reads its own variables. A session
+ * override cannot take such a key away: Codex merges the tables.
+ */
+function canLast(
+  { writableRoots, variables }: OwnerAccess,
+  { setsVariables }: FolderConfig,
+): boolean {
+  return (
+    writableRoots.length === 0 &&
+    variables["TMPDIR"] === undefined &&
+    !setsVariables
+  )
+}
+
+/**
+ * Each key of the workspace-write sandbox, as `-c` overrides of the Codex
+ * CLI. They win over the config of the folder. Codex keeps the writable roots
+ * of the start for the whole thread, in each later mode too. On Linux the
+ * sandbox takes its temp folder from the `TMPDIR` of the command, which the
+ * folder can set to any path. So the command gets the one of the owner, or
+ * else `temp`, the one of the process.
+ */
+function sandboxConfig(
+  { writableRoots, networkAccess, variables }: OwnerAccess,
+  temp: string,
+) {
+  return {
+    "sandbox_workspace_write.writable_roots": writableRoots,
+    "sandbox_workspace_write.network_access": networkAccess,
+    "sandbox_workspace_write.exclude_slash_tmp": true,
+    "sandbox_workspace_write.exclude_tmpdir_env_var": false,
+    "shell_environment_policy.set.TMPDIR": variables["TMPDIR"] ?? temp,
+  }
+}
+
+/**
+ * The texts of the model reviewer, as `-c` overrides. Codex takes an empty
+ * text as none. With the text of a folder, the agent that asks could also
+ * write the rules of the reviewer that answers.
+ */
+function reviewConfig({ reviewPolicy, reviewHistory }: OwnerAccess) {
+  return {
+    "auto_review.policy": reviewPolicy,
+    "auto_review.experimental_conversation_history_prompt": reviewHistory,
+  }
+}
+
+/** The sandbox policy of a preset, with the access of the owner. */
+function policyOf(
+  { sandboxPolicy }: Preset,
+  { writableRoots, networkAccess }: OwnerAccess,
+) {
+  return sandboxPolicy["type"] === "workspaceWrite"
+    ? { ...sandboxPolicy, writableRoots, networkAccess }
+    : sandboxPolicy
 }
 
 type Temp = {
@@ -371,11 +682,56 @@ export function holdsDataFolder(
 const toolTimeoutSec = 3900
 
 /**
- * The servers of the tools for threads, as `config` entries of `thread/start`
- * and `thread/resume` (tools for threads spec, section 5.4). Each key is a
- * dotted path, as a `-c` override of the Codex CLI, so it sets one server
- * and names no other. The name of each has a prefix, so it does not merge
- * with a server of the owner's Codex config (`codexServerName`). `approve`
+ * The folder of each MCP server with a relative `cwd`, as `mcp_servers`
+ * entries. Codex takes such a folder from the folder of its process, which is
+ * `/`, so the server would not start, with no error in the thread. The file of
+ * the thread folder wins, then the one of the owner. A file that Codex does
+ * not load must give no entry: a server with a `cwd` only fails the start.
+ */
+function cwdConfig(
+  owner: McpServers,
+  folder: FolderConfig,
+  loads: boolean,
+  cwd: string,
+): McpServers {
+  const nearest = loads ? at(folder.nearest, "mcp_servers") : undefined
+  const tables = [nearest, owner]
+  const names = new Set(tables.flatMap((table) => Object.keys(table ?? {})))
+  return Object.fromEntries(
+    [...names].flatMap((name) => {
+      const given = tables
+        .map((table) => at(at(table, name), "cwd"))
+        .find((one) => typeof one === "string")
+      return typeof given !== "string" || isAbsolute(given)
+        ? []
+        : [[name, { cwd: resolve(cwd, given) }]]
+    }),
+  )
+}
+
+/** The names of the servers at a web address, of `mcp_servers` tables. */
+const webServers = (...tables: unknown[]) =>
+  new Set(
+    tables.flatMap((table) =>
+      Object.keys(table ?? {}).filter(
+        (name) => typeof at(at(table, name), "url") === "string",
+      ),
+    ),
+  )
+
+/** Two tables of `mcp_servers` entries as one, key by key. */
+function joined(one: McpServers, other: McpServers): McpServers {
+  const names = [...Object.keys(one), ...Object.keys(other)]
+  return Object.fromEntries(
+    names.map((name) => [name, { ...one[name], ...other[name] }]),
+  )
+}
+
+/**
+ * The servers of the tools for threads, as `mcp_servers` entries of the
+ * `config` of `thread/start` and `thread/resume` (tools for threads spec,
+ * section 5.4). The name of each has a prefix, so it does not merge with a
+ * server of the owner's Codex config (`codexServerName`). `approve`
  * pre-approves the tools, as `allowedTools` does for Claude: the tool server
  * refuses a change in the narrowest mode itself.
  */
@@ -391,10 +747,29 @@ function mcpConfig(
   })
   return Object.fromEntries(
     servedTools(tools).map(({ name, url }) => [
-      `mcp_servers.${codexServerName(name)}`,
+      codexServerName(name),
       server(url),
     ]),
   )
+}
+
+/**
+ * The environment of a Codex process. The process does not start in the thread
+ * folder, so a relative folder of Codex becomes the path that it had there.
+ */
+function codexEnv(cwd: string, temp: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: temp }
+  for (const name of ["CODEX_HOME", "CODEX_SQLITE_HOME"]) {
+    const given = env[name]
+    if (given) env[name] = resolve(cwd, given)
+  }
+  return env
+}
+
+/** The config file of the owner, for the environment of `codexEnv`. */
+function ownerConfigFile(env: NodeJS.ProcessEnv): string {
+  const home = env["CODEX_HOME"] || join(env["HOME"] || homedir(), ".codex")
+  return join(home, "config.toml")
 }
 
 /**
@@ -431,14 +806,14 @@ function trustConfig(cwd: string, untrusted: boolean): Record<string, unknown> {
 
 /**
  * True when the owner's own Codex config marks the thread folder untrusted.
- * The table of `trustConfig` wins over the owner's file, so without this
- * read the runner would trust a folder that the owner told Codex not to
- * trust. It reads `config.toml` in the folder that Codex itself reads:
- * `CODEX_HOME` of `env`, the env that the driver gives Codex, relative to the
- * thread folder, which is the cwd of Codex; or `~/.codex` when `CODEX_HOME`
- * is unset or empty (`find_codex_home` in `codex-rs/utils/home-dir`). It
- * reads only the `trust_level` of `projects`. It looks the folder
- * up as Codex does (`ProjectTrustContext::decision_for_dir` in
+ * The table of `trustConfig` wins over the owner's file, so without this read
+ * the runner would trust a folder that the owner told Codex not to trust. It
+ * reads `config.toml` in the folder that Codex itself reads: `CODEX_HOME` of
+ * `env`, the env that the driver gives Codex (`codexEnv`); or `~/.codex` when
+ * `CODEX_HOME` is unset or empty (`find_codex_home` in
+ * `codex-rs/utils/home-dir`). It reads only the `trust_level` of `projects`.
+ * It looks the folder up as Codex does
+ * (`ProjectTrustContext::decision_for_dir` in
  * `codex-rs/config/src/loader/mod.rs`): the folder of the thread, then the
  * root of its checkout, then, for a linked worktree, its main checkout. Each
  * one by its real path first, then by its given path, with exact, case
@@ -449,13 +824,9 @@ function trustConfig(cwd: string, untrusted: boolean): Record<string, unknown> {
  * function.
  */
 function ownerUntrusts(cwd: string, env: NodeJS.ProcessEnv): boolean {
-  const given = env["CODEX_HOME"]
-  const home = given
-    ? resolve(cwd, given)
-    : join(env["HOME"] || homedir(), ".codex")
   let projects: unknown
   try {
-    const text = readRegular(join(home, "config.toml"))
+    const text = readRegular(ownerConfigFile(env))
     if (text === null) return false
     const parsed: unknown = Bun.TOML.parse(text)
     projects =
@@ -566,11 +937,7 @@ function noAttachments(message: Draft) {
 }
 
 // Notifications that need no event.
-const quiet = new Set([
-  "thread/started",
-  "thread/status/changed",
-  "serverRequest/resolved",
-])
+const quiet = new Set(["thread/started", "thread/status/changed"])
 
 /** The answer that refuses a request: a cancel, or the decline of it. */
 function refusalOf(method: string, params: unknown): unknown {
@@ -586,6 +953,12 @@ function turnIdOf(params: unknown) {
   return typeof turnId === "string" ? turnId : null
 }
 
+/** The answer of a command or a file change approval. */
+// Codex gets no lasting answer: the driver keeps it (`Proc.grants`).
+const decisionAnswer = (decision: Decision): unknown => ({
+  decision: decision === "acceptForSession" ? "accept" : decision,
+})
+
 const approvalMethods = new Set([
   "item/commandExecution/requestApproval",
   "item/fileChange/requestApproval",
@@ -599,10 +972,12 @@ export function makeCodexDriver(
   const redact = tokenRedactor(config.threadTools)
   const now = config.now ?? Date.now
   const timers = config.timers ?? realTimers
-  const sink = liveOutputSink(
+  // The lines of the runner go to `ownSink`, all of the agent to `sink`.
+  const ownSink = liveOutputSink(
     redactedSink(config.sink, config.threadTools),
     timers,
   )
+  const sink = agentCallSink(ownSink)
   const idleMs = config.idleMs ?? defaultIdleMs
   const stopGraceMs = config.stopGraceMs ?? defaultStopGraceMs
   const startupMs = config.startupMs ?? defaultStartupMs
@@ -617,6 +992,8 @@ export function makeCodexDriver(
   })
   let proc: Proc | null = null
   let live: Turn | null = null
+  // The turn that opens for the card of a sub-agent (`openTurn`).
+  let opening: Promise<Turn | null> | null = null
   const turns = new Map<string, Turn>()
   // The Codex turns that ended. A notification of one of them is late.
   const endedTurns = new Set<string>()
@@ -626,6 +1003,8 @@ export function makeCodexDriver(
   // The count of the runner lines, for an id of each that is unique in the
   // thread.
   let notices = 0
+  // The lines about sub-agents that came while no turn ran (`tellAgentAsk`).
+  const missed: string[] = []
 
   function save() {
     if (threadId !== null) {
@@ -657,16 +1036,36 @@ export function makeCodexDriver(
 
   function finish(turn: Turn, result: ResultEvent) {
     if (turn.finished) return
+    // A note starts no turn: it belongs to the work that ended.
+    for (const [id, { reader }] of turn.notes) {
+      if (isLost(turn, reader)) loseNote(turn, id)
+    }
     turn.finished = true
+    // After the last line, as each line takes a step number of the thread.
+    save()
     // Codex gets an answer to each request of the turn before it ends.
     cancelAsks(turn)
     timers.clear(turn.stopTimer)
     turns.delete(turn.id)
     if (live === turn) live = null
     if (turn.codexTurn !== null) endedTurns.add(turn.codexTurn)
-    sink.ended(turn.id, { result })
+    const unread = [...turn.unread]
+    sink.ended(turn.id, {
+      result: turn.failure === null ? result : { ...result, failedFirst: true },
+      ...(unread.length > 0 ? { unread } : {}),
+      ...(turn.lines.length > 0 ? { lines: turn.lines } : {}),
+      ...(turn.stoppedByAnswer ? { stoppedByAnswer: true } : {}),
+    })
     turn.done.resolve()
     if (live === null && proc !== null && !proc.gone) scheduleIdle()
+  }
+
+  // Whether nobody can read a note after the turn. A sub-agent outlives its
+  // turn, and a stop ends only those of its own turn.
+  function isLost(turn: Turn, reader: Note["reader"]): boolean {
+    const { proc: p, codexTurn } = turn
+    if (reader === "main" || p === null || p.gone) return true
+    return reader === "own" && codexTurn !== null && p.work.of(codexTurn).cut
   }
 
   // The turn that runs in the process, if any.
@@ -712,20 +1111,32 @@ export function makeCodexDriver(
     await p.rpc.close()
   }
 
-  // Ends Codex because it did not stop the turn. All that it runs ends with
-  // it, so the owner reads that the work of an earlier turn ended too.
-  async function endCodex(p: Proc, turn: Turn | null) {
+  // All that Codex runs ends with it. So the owner reads once that the work of
+  // an earlier turn ended too, and `why` Codex ended.
+  function tellEnd(p: Proc, turn: Turn | null, why: string) {
     const own = turn?.codexTurn ?? null
-    if (own !== null && p.work.runs(p.work.of(own))) {
-      notice(turn, "stop", ENDED_EARLIER_LINE)
-    }
-    if (own !== null) {
-      const end = Date.now() + leftoverMs
-      await endLeftovers(p.work.of(own).items, () => Date.now() > end).catch(
-        (error) => log(`runner: ${messageOf(error)}`),
-      )
-    }
+    // A turn that Codex did not start yet has no work of its own.
+    const mine = own === null ? undefined : p.work.of(own)
+    if (turn === null || p.toldEnd || !p.work.runs(mine)) return
+    p.toldEnd = true
+    notice(turn, "stop", `${why} ${ENDED_EARLIER_LINE}`)
+  }
+
+  // Ends Codex because it did not stop the turn.
+  async function endCodex(p: Proc, turn: Turn | null) {
+    tellEnd(p, turn, "Codex did not stop the turn, so the runner ended Codex.")
+    await endLeft(p, turn?.codexTurn ?? null)
     await kill(p)
+  }
+
+  // Ends what the commands of a turn left behind outside the group of Codex.
+  async function endLeft(p: Proc, codexTurn: string | null) {
+    if (codexTurn === null) return
+    const end = Date.now() + leftoverMs
+    await endLeftovers(
+      p.work.of(codexTurn).items,
+      () => Date.now() > end,
+    ).catch((error) => log(`runner: ${messageOf(error)}`))
   }
 
   // A turn that does not end in time ends with its process.
@@ -737,6 +1148,12 @@ export function makeCodexDriver(
     }, stopGraceMs)
   }
 
+  // "Deny and stop" on a card. A turn that failed while the card waited is no
+  // stop of the owner: it ends with its error.
+  function stopByAnswer(turn: Turn) {
+    if (turn.failure === null) turn.stoppedByAnswer = true
+  }
+
   // Stops a turn: each open request of Codex gets its cancel, then the
   // interrupt goes out.
   function halt(turn: Turn) {
@@ -745,6 +1162,8 @@ export function makeCodexDriver(
     cancelAsks(turn)
     interrupt(turn)
     limitEnd(turn)
+    // Codex ended this turn before, so no end of it comes any more.
+    if (turn.held !== null) ended(turn, turn.held)
   }
 
   // Ends the work of a turn that was cut: Codex leaves the commands and the
@@ -755,11 +1174,12 @@ export function makeCodexDriver(
     work.ending = true
     try {
       do {
-        if (work.agents.size > 0) await Bun.sleep(lookMs)
-        else {
-          if (work.commands.size > 0) await endCommandsOf(p, work, over)
-          await endLeftovers(work.items, over)
-        }
+        while (work.agents.size > 0 && !over()) await Bun.sleep(lookMs)
+        if (over()) return
+        if (work.commands.size > 0) await endCommandsOf(p, work, over)
+        // Also when the last command ended during the wait: what it started
+        // in a session of its own can still run.
+        await endLeftovers(work.items, over)
       } while (!isIdle(work) && !over())
     } catch (error) {
       // A Codex with no such call. Its commands end with it, and the next
@@ -786,7 +1206,7 @@ export function makeCodexDriver(
           )
           cursor = page.nextCursor ?? null
           for (const { itemId, processId } of page.data) {
-            if (!mine.has(itemId)) continue
+            if (!mine.has(itemKey(threadId, itemId))) continue
             const { terminated } = await p.rpc.read(
               "thread/backgroundTerminals/terminate",
               { threadId, processId },
@@ -799,7 +1219,7 @@ export function makeCodexDriver(
       return ended
     }
     await endCommands(p.pid, terminate, over)
-    for (const id of mine.keys()) work.commands.delete(id)
+    for (const key of mine.keys()) work.commands.delete(key)
   }
 
   // Something started for a turn that was cut: a sub-agent whose first notice
@@ -845,7 +1265,46 @@ export function makeCodexDriver(
     emit(turn, map.notification(method, params) ?? [])
   }
 
-  type CodexEnd = { status: string; error?: { message: string } | null }
+  // Codex holds an accepted steer back until its next model call. It then puts
+  // the message in the history of the thread and sends it as an item, with the
+  // id that the steer gave. A turn that ends before that drops the message. So
+  // the item, and not the answer of `turn/steer`, proves that the agent has it
+  // (measured on Codex CLI 0.167.1, 0.172.0 and 0.180.0).
+  // A note to a sub-agent comes back in the thread of that sub-agent.
+  // The first message of the turn went out with an id too. A Codex that sends it
+  // back with none names no message, so there an accepted one counts as read.
+  function readSteer(turn: Turn, params: unknown) {
+    const { data: one } = userMessageNotice.safeParse(params)
+    if (one === undefined) return
+    const id = one.item.clientId ?? null
+    if (one.turnId === turn.codexTurn) turn.noIds ??= id === null
+    if (id !== null) markRead(turn, id)
+  }
+
+  function markRead(turn: Turn, id: string) {
+    if (turn.finished || turn.notes.delete(id)) return
+    if (turn.unread.delete(id)) sink.event(turn.id, { type: "steer.read", id })
+  }
+
+  /** Steers a Codex turn. It rejects when Codex does not take the text. */
+  function steerCodex(
+    turn: Turn,
+    rpc: Rpc,
+    id: string,
+    to: { threadId: string | null; turnId: string | null },
+    text: string,
+  ) {
+    return rpc.request(
+      "turn/steer",
+      {
+        threadId: to.threadId,
+        clientUserMessageId: id,
+        input: input(text),
+        expectedTurnId: to.turnId,
+      },
+      () => turn.noIds === true && markRead(turn, id),
+    )
+  }
 
   // The page says "stopped" for each open command of a turn that was cut, so
   // the turn ends only when they and its sub-agents ended.
@@ -854,12 +1313,23 @@ export function makeCodexDriver(
     const wasCut = turn.stopped || codex.status === "interrupted"
     const work =
       p === null || turn.codexTurn === null ? null : p.work.of(turn.codexTurn)
+    // A sub-agent outlives the turn, and its card closes with the turn. So the
+    // turn stays open until the owner answered.
+    if (!wasCut && p !== null && !p.gone && p.agentAsks.size > 0) {
+      turn.held = codex
+      if (codex.status === "failed") turn.failure = failureOf(turn, codex)
+      return
+    }
+    turn.held = null
     if (!wasCut || p === null || p.gone || work === null) {
       complete(turn, codex)
       return
     }
     // A stop did this already.
-    if (!turn.stopped) cut(p, work)
+    if (!turn.stopped) {
+      cancelAsks(turn)
+      cut(p, work)
+    }
     if (isIdle(work) && work.items.size === 0) {
       complete(turn, codex)
       return
@@ -872,10 +1342,15 @@ export function makeCodexDriver(
     })
   }
 
+  /** Ends a turn that stayed open for a sub-agent, once none waits. */
+  function release(turn: Turn) {
+    if (turn.held === null || turn.finished || turn.stopped) return
+    ended(turn, turn.held)
+  }
+
   function complete(turn: Turn, codex: CodexEnd) {
     if (codex.status === "completed") {
       emit(turn, map.close("dropped"))
-      save()
       const result: ResultEvent = {
         type: "result",
         status: "success",
@@ -901,7 +1376,6 @@ export function makeCodexDriver(
     }
     if (codex.status === "interrupted") {
       emit(turn, map.close("stopped"))
-      save()
       finish(
         turn,
         turn.stopped
@@ -915,12 +1389,11 @@ export function makeCodexDriver(
       return
     }
     emit(turn, map.close("error"))
-    save()
     finish(
       turn,
       errorResult(
         "error_during_execution",
-        codex.error?.message ?? turn.error ?? "The Codex turn failed.",
+        failureOf(turn, codex),
         map.usage(),
       ),
     )
@@ -942,7 +1415,10 @@ export function makeCodexDriver(
 
   function cancelAsks(turn: Turn) {
     // A delete of the entry that the loop is on is safe in a Map.
-    for (const ask of turn.asks.values()) respond(turn, ask, ask.cancel)
+    for (const ask of turn.asks.values()) {
+      respond(turn, ask, ask.cancel)
+      ask.interrupt?.()
+    }
   }
 
   // The turn that a request of Codex belongs to, or null for a request of
@@ -958,60 +1434,194 @@ export function makeCodexDriver(
   // A line for the owner in the turn, and in the log of the runner.
   function notice(turn: Turn | null, toolUseId: string, line: string) {
     log(`runner: ${line}`)
-    if (turn !== null && !turn.finished) {
-      notices += 1
-      emit(
-        turn,
-        map.notice("Codex", `${turn.id}:${toolUseId}:runner:${notices}`, line),
-      )
+    if (turn !== null && !turn.finished) show(turn, toolUseId, line)
+  }
+
+  function show(turn: Turn, toolUseId: string, line: string) {
+    notices += 1
+    const id = runnerLineId(turn.id, toolUseId, notices)
+    for (const event of map.notice("Codex", id, line)) {
+      if (turn.stopped) turn.lines.push(event)
+      else ownSink.event(turn.id, event)
     }
   }
 
+  // Each sub-agent of Codex is a thread of its own, with turns of its own.
+  function agentOf(p: Proc, params: unknown): string | null {
+    const from = (params as { threadId?: unknown } | undefined)?.threadId
+    return typeof from === "string" && from !== p.threadId ? from : null
+  }
+
+  // Tells the owner that a sub-agent got no card: in the turn that runs,
+  // or else in the next one, as a sub-agent can outlive its turn.
+  function tellAgentAsk(
+    p: Proc,
+    id: string,
+    agent: string,
+    params: unknown,
+    wanted?: string,
+  ) {
+    const turn = turnOn(p)
+    // The stop of the owner ends the sub-agents of the turn too. One of an
+    // earlier turn runs on.
+    const own = turn?.codexTurn ?? null
+    if (turn?.stopped === true && own !== null) {
+      if (p.work.of(own).agents.has(agent)) return
+    }
+    const line = agentLine(
+      params,
+      (text) => hideSecrets(text, secretForms(secretsOf(process.env))),
+      wanted,
+    )
+    if (turn === null) missed.push(line)
+    else show(turn, id, line)
+  }
+
+  /** The card of a request that is no command and no file change, if any. */
+  function wishOf(p: Proc, method: string, params: unknown): Wish | null {
+    if (method === PERMISSIONS) return permissionWish(params)
+    if (method !== ELICITATION) return null
+    const call = p.calls.take(params)
+    return call === null ? null : toolWish(call)
+  }
+
   /**
-   * Asks the owner a command or a file change approval. A request of no
-   * live turn gets a decline, and one of a stopped turn a cancel.
+   * The start of an MCP server that a lasting answer of its tool can hold for,
+   * or null. Codex keeps the program of a server until it says that it starts
+   * the server again: one that ends stays away, and a changed config does
+   * nothing until then, so the answer holds after one. Behind a web address
+   * another program can answer with no word from Codex, so such a server gets
+   * none (all measured on Codex CLI 0.172.0).
+   *
+   * For the state of a server at a web address, Codex calls that server, and
+   * waits for it. So the runner asks for it once for each start, and not at
+   * all when the config has the address (`Proc.unsure`).
+   */
+  async function runOf(p: Proc, server: string): Promise<number | null> {
+    const run = p.starts.get(server) ?? 0
+    const holds = () =>
+      p.grants !== null && !p.wrote && (p.starts.get(server) ?? 0) === run
+    if (!holds() || p.unsure.has(server)) return null
+    // With the name and the thread, Codex uses the connection that it has.
+    const read = p.rpc
+      .read(
+        "mcpServerStatus/list",
+        {
+          threadId: p.threadId,
+          serverName: server,
+          detail: "toolsAndAuthOnly",
+        },
+        mcpServerStatus,
+      )
+      .catch(() => null)
+      .then((answer) => {
+        const [one, ...others] = answer?.data ?? []
+        const isWeb = (one?.httpOrigin ?? null) !== null
+        // A late answer of a program lets the next card ask again.
+        if ((p.starts.get(server) ?? 0) === run) {
+          if (isWeb) p.unsure.add(server)
+          else p.unsure.delete(server)
+        }
+        return (
+          !isWeb &&
+          one?.name === server &&
+          others.length === 0 &&
+          (one.environmentId ?? null) === null &&
+          one.runtimeStatus === "connected"
+        )
+      })
+    const late = Promise.withResolvers<false>()
+    const timer = timers.set(() => {
+      if ((p.starts.get(server) ?? 0) === run) p.unsure.add(server)
+      late.resolve(false)
+    }, serverMs)
+    const isProgram = await Promise.race([read, late.promise])
+    timers.clear(timer)
+    // The owner can allow a write in that time.
+    return isProgram && holds() ? run : null
+  }
+
+  /**
+   * Asks the owner an approval: a command, a file change or a `wish`. A
+   * request of no live turn gets a decline, and one of a stopped turn a cancel.
    */
   async function approve(
     p: Proc,
     method: string,
     id: string | number,
     params: unknown,
+    wish: Wish | null,
   ) {
-    // The read comes first: a stop or an end of the turn in that time counts
-    // below, before the owner sees a card.
+    const answer = wish?.answer ?? decisionAnswer
+    const withdrawn = new AbortController()
+    const ask: Ask = {
+      proc: p,
+      id,
+      cancel: answer("cancel"),
+      answered: false,
+      withdrawn,
+    }
+    const lost = () => {
+      log(`runner: declined Codex ${method}, which names no turn that runs`)
+      respond(null, ask, answer("decline"))
+    }
+    const turnId = turnIdOf(params)
+    const turn = turnFor(p, turnId)
+    if (turn === null) return lost()
+    if (turn.stopped) return respond(null, ask, ask.cancel)
+    // Before the wait: Codex can take the request back in that time, and a stop
+    // or an end of the turn answers it.
+    turn.asks.set(id, ask)
     const command =
       method === "item/commandExecution/requestApproval"
         ? askedCommand(params)
         : null
-    const own =
-      command !== null && (await holdsGrant(config.cwd, command))
-        ? config.cwd
-        : null
-    const asked = approvalAsk(method, params, map.lookup, own)
-    const turn = turnFor(p, asked?.turnId ?? turnIdOf(params))
-    const ask: Ask = {
-      proc: p,
-      id,
-      cancel: { decision: "cancel" },
-      answered: false,
+    const holds =
+      command !== null &&
+      p.lasting &&
+      (await holdsGrant(config.cwd, command, {
+        ...process.env,
+        ...p.access.variables,
+      }))
+    // The owner can allow a write in that time.
+    const own = holds && p.lasting ? config.cwd : null
+    const server = wish?.server ?? null
+    const run = server === null ? null : await runOf(p, server)
+    if (ask.answered) return
+    const lookup = (itemId: string) => {
+      const { step, item } = map.lookup(itemId)
+      const early = p.items.get(itemKey(p.threadId ?? "", itemId))
+      return { step, item: item ?? early ?? null }
     }
-    if (turn === null || asked === null) {
-      log(`runner: declined Codex ${method}, which names no turn that runs`)
-      return respond(null, ask, { decision: "decline" })
+    const asked =
+      wish === null
+        ? approvalAsk(method, params, lookup, own, null, p.grants !== null)
+        : wish.asked(map.lookup(wish.itemId).step, null, run)
+    // Codex can name the turn in that time, and it can be another one.
+    if (asked === null || turnFor(p, turnId) !== turn) {
+      turn.asks.delete(id)
+      return lost()
     }
-    if (turn.stopped) return respond(null, ask, ask.cancel)
     if ("declined" in asked) {
       notice(turn, String(id), asked.declined)
-      return respond(null, ask, { decision: "decline" })
+      return respond(turn, ask, answer("decline"))
     }
-    turn.asks.set(id, ask)
-    let decision: string = "cancel"
+    const { keys } = asked
+    if (keys.length > 0 && keys.every((key) => p.grants?.has(key))) {
+      log(`runner: answered Codex approval ${id} by a lasting answer`)
+      return respond(turn, ask, answer("accept"))
+    }
+    ask.writes = asked.writes
+    ask.keys = keys
+    let decision: Decision = "cancel"
     let note = ""
     try {
-      const reply = await sink.approval(turn.id, asked.ask)
+      const reply = await sink.approval(turn.id, asked.ask, withdrawn.signal)
       decision = decisionOf(reply, asked.ask.options ?? [])
+      if (decision === "cancel") stopByAnswer(turn)
       note = reply.note?.trim() ?? ""
     } catch (error) {
+      if (withdrawn.signal.aborted) return
       // The card closed with no answer, as at the end of the turn. A refused
       // ask never reached the owner: a decline lets the turn go on, where a
       // cancel would stop it, and the line tells the owner why.
@@ -1020,48 +1630,314 @@ export function makeCodexDriver(
         notice(turn, String(id), error.message)
       }
     }
-    respond(turn, ask, { decision })
-    // A stop sent its cancel before the owner answered: the log says what
-    // Codex got, not what the owner tapped.
-    const sent = (ask.sent as { decision?: unknown } | undefined)?.decision
-    if (sent === decision) {
-      log(`runner: answered Codex approval ${id} with ${decision}`)
-    } else {
-      log(
-        `runner: Codex approval ${id} got ${String(sent)}, not the owner's ${decision}`,
-      )
-    }
-    // A note with "Deny and stop" would reach a turn that stops.
+    const ok = decide(turn, ask, decision, answer(decision))
     if (note !== "") {
-      const ok = sent === decision && decision !== "cancel"
-      sendNote(turn, asked.ask.toolUseId, note, ok)
+      const to = { threadId: p.threadId, turnId: turn.codexTurn }
+      const goes = ok && decision !== "cancel"
+      void sendNote(turn, asked.ask.toolUseId, note, goes ? to : null)
     }
     // "Deny and stop" ends the turn, as a stop does.
     if (decision === "cancel" && !turn.finished) halt(turn)
   }
 
   /**
-   * Sends the owner's note after the answer, as a steer of the Codex turn:
-   * the Codex answer has no field for it. A note that cannot go gets a line.
+   * Ends the lasting answers that an allowed write can turn against the owner,
+   * for the rest of the process: what the agent leaves there stays.
    */
-  function sendNote(turn: Turn, toolUseId: string, note: string, ok: boolean) {
+  function endGrants(p: Proc, writes: Writes) {
+    if (writes === "access") p.grants = null
+    else {
+      const own = followed(config.cwd)
+      const { files } = writes
+      const inside = files.every((path) => covers(own, followed(path)))
+      if (files.length > 0 && inside) return
+      for (const key of p.grants ?? []) {
+        if (key.startsWith(COMMAND_KEY) || key.startsWith(TOOL_KEY)) {
+          p.grants?.delete(key)
+        }
+      }
+      p.wrote = true
+    }
+    p.lasting = false
+  }
+
+  /**
+   * Sends the decision of the owner. True when Codex got it and a note can
+   * follow: a note with "Deny and stop" would reach a turn that stops.
+   */
+  function decide(
+    turn: Turn,
+    ask: Ask,
+    decision: Decision,
+    answer: unknown,
+  ): boolean {
+    respond(turn, ask, answer)
+    // A stop sent its cancel before the owner answered: the log says what
+    // Codex got, not what the owner tapped.
+    const same = isDeepStrictEqual(ask.sent, answer)
+    if (same && (decision === "accept" || decision === "acceptForSession")) {
+      const { proc: p, writes, keys = [] } = ask
+      if (writes) endGrants(p, writes)
+      if (decision === "acceptForSession") {
+        const has = (start: string) => keys.some((key) => key.startsWith(start))
+        const ended =
+          (has(COMMAND_KEY) && !p.lasting) || (has(TOOL_KEY) && p.wrote)
+        // The owner can allow a write while this card is open.
+        if (p.grants === null || ended) {
+          notice(turn, String(ask.id), NOT_KEPT_LINE)
+        } else for (const key of keys) p.grants.add(key)
+      }
+    }
+    if (same) {
+      log(`runner: answered Codex approval ${ask.id} with ${decision}`)
+    } else {
+      log(
+        `runner: Codex approval ${ask.id} got the answer of a stop, not the owner's ${decision}`,
+      )
+    }
+    return same && decision !== "cancel"
+  }
+
+  /** The sub-agent of a thread, with its name in Codex. */
+  async function agentNamed(p: Proc, agent: string): Promise<AskingAgent> {
+    const read = await p.rpc
+      .read("thread/read", { threadId: agent, includeTurns: false }, agentRead)
+      .catch(() => null)
+    const source = agentSource.safeParse(read?.thread.source)
+    const path = source.success
+      ? source.data.subAgent.thread_spawn.agent_path
+      : null
+    const name = path?.replace(/^\/root\//, "") || read?.thread.agentNickname
+    return { name: name || null }
+  }
+
+  /**
+   * The turn that shows the card of a sub-agent: the one that runs, or else a
+   * new one, as a sub-agent can outlive its turn. Null when a turn of the owner
+   * starts at this moment.
+   */
+  async function turnForAgent(p: Proc): Promise<Turn | null> {
+    const turn = turnOn(p)
+    if (turn !== null || live !== null || p.gone || disposed) return turn
+    opening ??= openTurn(p).finally(() => (opening = null))
+    return opening
+  }
+
+  async function openTurn(p: Proc): Promise<Turn | null> {
+    const turn = newTurn(randomUUID(), { ...p.applied })
+    turn.proc = p
+    turn.held = { status: "completed" }
+    // A stop of the owner can come before the queue answers here.
+    turns.set(turn.id, turn)
+    cancelIdle()
+    const taken = await sink
+      .begin(turn.id, p.applied.model || p.model, "approval")
+      .catch(() => false)
+    if (!taken) {
+      turns.delete(turn.id)
+      if (live === null && !p.gone) scheduleIdle()
+      return null
+    }
+    if (turn.finished) return turn
+    live = turn
+    p.owner = turn.id
+    map.reset()
+    // The exit of Codex found no turn to end.
+    if (p.gone) {
+      finish(
+        turn,
+        errorResult("error_during_execution", "Codex exited during the turn."),
+      )
+    }
+    return turn
+  }
+
+  // Whether a stop of the turn ends the sub-agent too. One of an earlier turn
+  // runs on, but a turn that opened for the card has no other work.
+  function endsWith(turn: Turn, p: Proc, agent: string): boolean {
+    return turn.codexTurn === null
+      ? !turn.requested && turn.held !== null
+      : p.work.of(turn.codexTurn).agents.has(agent)
+  }
+
+  /**
+   * Asks the owner an approval of a sub-agent, with the card of the main agent
+   * and the name of the sub-agent. An approval that can get no card is declined
+   * with a line.
+   */
+  async function approveAgent(
+    p: Proc,
+    method: string,
+    id: string | number,
+    agent: string,
+    params: unknown,
+    wish: Wish | null,
+  ) {
+    const ask: AgentAsk = {
+      proc: p,
+      id,
+      cancel: (wish?.answer ?? decisionAnswer)("cancel"),
+      answered: false,
+      threadId: agent,
+      turnId: turnIdOf(params) ?? "",
+      withdrawn: new AbortController(),
+    }
+    p.agentAsks.set(id, ask)
+    try {
+      await askForAgent(p, method, ask, params, wish)
+    } finally {
+      if (p.agentAsks.get(id) === ask) p.agentAsks.delete(id)
+      const turn = turnOn(p)
+      if (turn !== null) release(turn)
+    }
+  }
+
+  async function askForAgent(
+    p: Proc,
+    method: string,
+    ask: AgentAsk,
+    params: unknown,
+    wish: Wish | null,
+  ) {
+    const answer = wish?.answer ?? decisionAnswer
+    const { threadId: agent } = ask
+    const id = String(ask.id)
+    // The item can end while the name is on its way.
+    const lookup = (itemId: string) => ({
+      step: null,
+      item: p.items.get(itemKey(agent, itemId)) ?? null,
+    })
+    const askedBy = (named: AskingAgent) =>
+      wish === null
+        ? approvalAsk(method, params, lookup, null, named)
+        : wish.asked(null, named, null)
+    const fits = askedBy({ name: null })
+    const named =
+      fits === null || "declined" in fits
+        ? fits
+        : askedBy(await agentNamed(p, agent))
+    const shows = named !== null && "ask" in named ? named.ask : null
+    if (named !== null && "ask" in named) ask.writes = named.writes
+    const turn = shows === null || ask.answered ? null : await turnForAgent(p)
+    // Codex took the request back.
+    if (ask.answered || p.gone) return
+    if (shows === null || turn === null) {
+      log(`runner: declined Codex ${method} of a sub-agent`)
+      tellAgentAsk(p, id, agent, params, wish?.wanted)
+      return respond(null, ask, answer("decline"))
+    }
+    const to = { threadId: agent, turnId: ask.turnId }
+    const interrupt = () => {
+      // Codex stops the agent itself for the cancel of any other approval.
+      if (wish !== null && !p.gone) interruptIn(p, to.threadId, to.turnId)
+    }
+    const ends = endsWith(turn, p, agent)
+    ask.cancel = answer(ends ? "cancel" : "decline")
+    if (ends) ask.interrupt = interrupt
+    if (turn.stopped || turn.finished || turn.ending) {
+      tellAgentAsk(p, id, agent, params, wish?.wanted)
+      respond(null, ask, ask.cancel)
+      return ask.interrupt?.()
+    }
+    turn.asks.set(ask.id, ask)
+    let decision: Decision
+    let note = ""
+    try {
+      const reply = await sink.approval(turn.id, shows, ask.withdrawn.signal)
+      decision = decisionOf(reply, shows.options ?? [])
+      if (decision === "cancel") stopByAnswer(turn)
+      note = reply.note?.trim() ?? ""
+    } catch (error) {
+      if (ask.withdrawn.signal.aborted) return
+      // The card closed with no answer. Only a "Deny and stop" of the owner
+      // stops the turn.
+      if (error instanceof AskRefused) notice(turn, id, error.message)
+      return respond(turn, ask, answer("decline"))
+    }
+    const ok = decide(turn, ask, decision, answer(decision))
+    if (decision === "cancel") interrupt()
+    // The turn can end with the answer, so the line of a lost note goes first.
+    if (note !== "") {
+      const goes = ok && decision !== "cancel"
+      await sendNote(turn, shows.toolUseId, note, goes ? to : null)
+    }
+    if (decision === "cancel" && !turn.finished) halt(turn)
+  }
+
+  // Codex takes back an approval when the work that needs it ends first, for
+  // example when the main agent interrupts a sub-agent. The card then closes.
+  function withdraw(p: Proc, params: unknown) {
+    const one = resolvedNotice.safeParse(params)
+    if (!one.success) return
+    const turn = turnOn(p)
+    const { requestId: id } = one.data
+    const ask = p.agentAsks.get(id) ?? turn?.asks.get(id)
+    if (ask?.withdrawn === undefined || ask.answered) return
+    ask.answered = true
+    if (turn?.asks.get(ask.id) === ask) turn.asks.delete(ask.id)
+    ask.withdrawn.abort()
+  }
+
+  // The approval of a file change names only its item, which holds the files.
+  // The one of an input names the item of the command that takes it.
+  function keepItem(p: Proc, method: string, params: unknown) {
+    const one = itemNotice.safeParse(params)
+    if (!one.success) return
+    const { threadId: from, item } = one.data
+    const kept =
+      item.type === "commandExecution" ||
+      (item.type === "fileChange" && from !== p.threadId)
+    if (!kept) return
+    if (method === "item/started") p.items.set(itemKey(from, item.id), item)
+    else p.items.delete(itemKey(from, item.id))
+  }
+
+  /**
+   * Sends the owner's note after the answer, as a steer of the Codex turn that
+   * asked: the Codex answer has no field for it. A note that cannot go gets a
+   * line, and so does one that the agent did not read before the turn ended.
+   * Codex takes no steer for a sub-agent of its newer models (measured on Codex
+   * CLI 0.172.0).
+   */
+  async function sendNote(
+    turn: Turn,
+    toolUseId: string,
+    note: string,
+    to: { threadId: string | null; turnId: string | null } | null,
+  ) {
     const p = turn.proc
-    const codexTurn = turn.codexTurn
     const goes =
-      ok &&
+      to !== null &&
+      to.turnId !== null &&
       !turn.stopped &&
       !turn.finished &&
       p !== null &&
-      !p.gone &&
-      codexTurn !== null
+      !p.gone
     if (!goes) return notice(turn, toolUseId, NO_NOTE_LINE)
-    p.rpc
-      .request("turn/steer", {
-        threadId: p.threadId,
-        input: input(noteSteer(note)),
-        expectedTurnId: codexTurn,
-      })
-      .catch(() => notice(turn, toolUseId, NO_NOTE_LINE))
+    const id = crypto.randomUUID()
+    turn.notes.set(id, { toolUseId, reader: readerOf(turn, p, to.threadId) })
+    await steerCodex(turn, p.rpc, id, to, noteSteer(note)).catch(() =>
+      loseNote(turn, id),
+    )
+  }
+
+  function readerOf(turn: Turn, p: Proc, to: string | null): Note["reader"] {
+    if (to === null || to === p.threadId) return "main"
+    const { codexTurn } = turn
+    const own = codexTurn !== null && p.work.of(codexTurn).agents.has(to)
+    return own ? "own" : "earlier"
+  }
+
+  /**
+   * One line for a note that the agent did not read. A sub-agent can refuse it
+   * after the end of the turn: the next turn then shows the line.
+   */
+  function loseNote(turn: Turn, id: string) {
+    const lost = turn.notes.get(id)
+    if (lost === undefined) return
+    turn.notes.delete(id)
+    notice(turn, lost.toolUseId, NO_NOTE_LINE)
+    if (turn.finished) missed.push(NO_NOTE_LINE)
   }
 
   /**
@@ -1109,7 +1985,7 @@ export function makeCodexDriver(
   ): boolean {
     // A request with the id of one that still waits gets its refusal, and
     // the first keeps its place.
-    const open = turnOn(p)?.asks.get(id)
+    const open = turnOn(p)?.asks.get(id) ?? p.agentAsks.get(id)
     if (open !== undefined && !open.answered) {
       const refusal = refusalOf(method, params)
       if (refusal === undefined) return false
@@ -1119,8 +1995,13 @@ export function makeCodexDriver(
       respond(null, { proc: p, id, cancel: refusal, answered: false }, refusal)
       return true
     }
-    if (approvalMethods.has(method)) {
-      void approve(p, method, id, params)
+    const wish = wishOf(p, method, params)
+    if (wish !== null || approvalMethods.has(method)) {
+      // First, as a turn that Codex did not name yet would take the ask of a
+      // sub-agent as its own.
+      const agent = agentOf(p, params)
+      if (agent === null) void approve(p, method, id, params, wish)
+      else void approveAgent(p, method, id, agent, params, wish)
       return true
     }
     if (method === "item/tool/requestUserInput") {
@@ -1129,8 +2010,14 @@ export function makeCodexDriver(
     }
     const decline = declines[method]
     if (decline === undefined) return false
-    const line = declineLines[method] ?? `The runner declined Codex ${method}.`
-    notice(turnFor(p, turnIdOf(params)), String(id), line)
+    const agent = agentOf(p, params)
+    if (agent !== null) {
+      log(`runner: declined Codex ${method} of a sub-agent`)
+      tellAgentAsk(p, String(id), agent, params)
+    } else {
+      const line = declineLine(method, params)
+      notice(turnFor(p, turnIdOf(params)), String(id), line)
+    }
     respond(null, { proc: p, id, cancel: decline, answered: false }, decline)
     return true
   }
@@ -1142,9 +2029,30 @@ export function makeCodexDriver(
     const { method, id, params } = message
     if (id !== undefined) return request(p, method, id, params)
     if (quiet.has(method)) return true
+    if (method === "serverRequest/resolved") {
+      withdraw(p, params)
+      return true
+    }
+    if (method === "mcpServer/startupStatus/updated") {
+      const { data: one } = mcpServerStartup.safeParse(params)
+      // A sub-agent starts servers of its own.
+      const isOwn = (one?.threadId ?? p.threadId) === p.threadId
+      if (one?.status === "starting" && isOwn) {
+        const run = p.starts.get(one.name) ?? 0
+        p.starts.set(one.name, run + 1)
+        // The first start is the one of the config that the runner read.
+        if (run > 0) p.unsure.delete(one.name)
+      }
+      return true
+    }
+    if (method === "item/started" || method === "item/completed") {
+      keepItem(p, method, params)
+      p.calls.note(method, params)
+    }
     const work = p.work.note(method, params, p.threadId)
     if (work?.cut === true) void endLate(p, work)
     const turn = turnOn(p)
+    if (method === "item/started" && turn !== null) readSteer(turn, params)
     const isTurn = method === "turn/started" || method === "turn/completed"
     if (isTurn || turnMethods.has(method)) {
       const one = isTurn ? turnNotice.safeParse(params) : null
@@ -1205,6 +2113,7 @@ export function makeCodexDriver(
 
   async function exited(p: Proc) {
     p.gone = true
+    tellEnd(p, turnOn(p), "Codex exited.")
     if (proc === p) {
       proc = null
       cancelIdle()
@@ -1218,6 +2127,8 @@ export function makeCodexDriver(
     }).catch(() => [p.pid])
     await removeTemp(p.temp)
     sink.exited(p.owner, p.pid, { at, gone: left.length === 0 })
+    // Codex can die before it ends the commands of the turn that runs.
+    await endLeft(p, turnOn(p)?.codexTurn ?? null)
     const turn = turnOn(p)
     if (turn === null) return
     const stuck = await p.stuck
@@ -1227,14 +2138,13 @@ export function makeCodexDriver(
       notice(turn, "stop", line)
     }
     emit(turn, map.close(turn.stopped ? "stopped" : "error"))
-    save()
     finish(
       turn,
-      turn.stopped
+      turn.stopped && turn.failure === null
         ? stoppedEnd(map.usage())
         : errorResult(
             "error_during_execution",
-            "Codex exited during the turn.",
+            turn.failure ?? "Codex exited during the turn.",
             map.usage(),
           ),
     )
@@ -1245,13 +2155,16 @@ export function makeCodexDriver(
     if (proc !== null && !proc.gone) return proc
     let p: Proc | null = null
     const temp = await makeTemp()
-    const env = { ...process.env, TMPDIR: temp.path }
+    const env = codexEnv(config.cwd, temp.path)
     let rpc: Rpc
     // Before the start of the process, at whole seconds, as `ps` gives it.
     const since = Math.floor(Date.now() / 1_000) * 1_000
     try {
       rpc = startCodex(config.path, {
-        cwd: config.cwd,
+        // Codex reads the config of its own folder for the whole process, so
+        // the thread folder could name the folder of its databases and logs.
+        // Each call names the thread folder instead.
+        cwd: "/",
         env,
         handle: (message) => (p === null ? false : handle(p, message)),
         log,
@@ -1274,10 +2187,20 @@ export function makeCodexDriver(
       threadId: null,
       served: servedKey(config.threadTools),
       work: makeWorkLog(),
+      items: new Map(),
+      calls: toolCalls(),
+      agentAsks: new Map(),
       model: "",
+      access: noAccess,
+      lasting: false,
+      wrote: false,
+      starts: new Map(),
+      unsure: new Set(),
+      grants: new Set(),
       applied: { ...turn.options },
       owner: turn.id,
       gone: false,
+      toldEnd: false,
       stuck: Promise.resolve([]),
       handled: Promise.resolve(),
       temp,
@@ -1294,30 +2217,56 @@ export function makeCodexDriver(
       })
       started.limits = limits
       if (refused !== null) throw new Error(refused.reason)
+      started.access = await readOwnerAccess(rpc, ownerConfigFile(env))
+      const folder = await readFolderConfig(rpc, config.cwd)
+      started.lasting = canLast(started.access, folder)
       const { model, mode } = turn.options
       const preset = presetOf(mode, config.holdsData?.() === true)
       // Both are read at each process start, as Codex reads its config.
       const untrusted =
         (config.inside?.() ?? true) || ownerUntrusts(config.cwd, env)
+      const loaded = untrusted ? undefined : folder.nearest
+      started.unsure = webServers(
+        started.access.servers,
+        at(loaded, "mcp_servers"),
+      )
       const common = {
         cwd: config.cwd,
         ...(model === "" ? {} : { model }),
         sandbox: preset.sandbox,
         approvalPolicy: preset.approvalPolicy,
+        // A folder that picks the model reviewer would skip each card.
+        approvalsReviewer: started.access.reviewer,
+        // A resume takes the roots that Codex saved with the thread, unless
+        // the call gives them. A saved root can come from the folder.
+        runtimeWorkspaceRoots: [config.cwd, ...started.access.writableRoots],
         config: {
-          ...sandboxConfig,
-          ...mcpConfig(config.threadTools),
+          ...sandboxConfig(started.access, temp.path),
+          ...reviewConfig(started.access),
+          // One table: a server name can hold a dot, which splits a dotted
+          // key, and Codex takes the keys of `config` in no fixed order.
+          mcp_servers: {
+            ...joined(
+              approvalConfig(
+                started.access.servers,
+                folder.servers,
+                at(loaded, "mcp_servers"),
+              ),
+              cwdConfig(started.access.servers, folder, !untrusted, config.cwd),
+            ),
+            ...mcpConfig(config.threadTools),
+          },
+          ...toolConfig(started.access.all, loaded, started.access.reviewer),
           ...trustConfig(config.cwd, untrusted),
         },
       }
-      const opened =
+      const opened = await (
         threadId === null
-          ? await rpc.read("thread/start", common, threadOpened)
-          : await rpc.read(
-              "thread/resume",
-              { threadId, ...common },
-              threadOpened,
-            )
+          ? rpc.read("thread/start", common, threadOpened)
+          : rpc.read("thread/resume", { threadId, ...common }, threadOpened)
+      ).catch((error: unknown) => {
+        throw openFault(error)
+      })
       started.threadId = opened.thread.id
       started.model = opened.model ?? model
       // `thread/start` takes no effort, so the first turn sends it.
@@ -1381,14 +2330,19 @@ export function makeCodexDriver(
           resumed: known,
         })
       }
+      for (const line of missed.splice(0)) show(turn, "agent", line)
       const { model, effort, mode } = turn.options
       const applied = p.applied
       const preset = presetOf(mode, config.holdsData?.() === true)
       turn.requested = true
+      // Such a turn writes everywhere with no card.
+      if (preset.sandbox === "danger-full-access") endGrants(p, "access")
       const answer = await p.rpc.read(
         "turn/start",
         {
           threadId: p.threadId,
+          // Codex keeps it with the message, so `fork` finds the turn again.
+          clientUserMessageId: turn.id,
           input: input(text),
           ...(model !== "" && model !== applied.model ? { model } : {}),
           ...(effort !== undefined && effort !== applied.effort
@@ -1397,7 +2351,7 @@ export function makeCodexDriver(
           ...(mode !== applied.mode
             ? {
                 approvalPolicy: preset.approvalPolicy,
-                sandboxPolicy: preset.sandboxPolicy,
+                sandboxPolicy: policyOf(preset, p.access),
               }
             : {}),
         },
@@ -1407,10 +2361,16 @@ export function makeCodexDriver(
       if (!turn.finished) adopt(turn, answer.turn.id)
       await turn.done.promise
     } catch (error) {
-      if (!turn.finished) {
-        emit(turn, map.close("error"))
-        finish(turn, errorResult("driver_error", messageOf(error)))
-      }
+      // The exit of Codex ends a stopped turn, after its processes ended.
+      if (turn.stopped && error instanceof CodexEnded) await turn.proc?.handled
+      if (turn.finished) return
+      emit(turn, map.close(turn.stopped ? "stopped" : "error"))
+      finish(
+        turn,
+        turn.stopped
+          ? stoppedEnd()
+          : errorResult("driver_error", messageOf(error)),
+      )
     }
   }
 
@@ -1420,21 +2380,7 @@ export function makeCodexDriver(
     if (disposed) throw new Error("The Codex driver is closed.")
     if (turns.has(id)) throw new Error(`The turn ${id} exists already.`)
     if (live !== null) throw new Error(`The turn ${live.id} still runs.`)
-    const turn: Turn = {
-      id,
-      options: { ...config.options() },
-      stopped: false,
-      finished: false,
-      proc: null,
-      codexTurn: null,
-      ending: false,
-      requested: false,
-      early: [],
-      error: null,
-      stopTimer: null,
-      asks: new Map(),
-      done: deferred(),
-    }
+    const turn = newTurn(id, { ...config.options() })
     turns.set(id, turn)
     live = turn
     cancelIdle()
@@ -1470,26 +2416,46 @@ export function makeCodexDriver(
       }
       noAttachments(message)
       const { proc: p, codexTurn } = turn
-      if (codexTurn === null || p === null || p.gone) {
+      // Codex ended a turn that is held or ending, so it refuses a steer.
+      const over = turn.held !== null || turn.ending
+      if (codexTurn === null || p === null || p.gone || over) {
         throw new Error(`The turn ${id} takes no more input.`)
       }
-      // Codex keeps the message in the history of the thread as it accepts
-      // it, also when a stop comes before the next model call (measured on
-      // codex-cli 0.172.0). So an accepted steer is read, and never goes
-      // back to the queue. The end of the turn can come right behind it.
-      await p.rpc.request(
-        "turn/steer",
-        {
-          threadId: p.threadId,
-          input: input(message.text),
-          expectedTurnId: codexTurn,
-        },
-        () => {
-          if (!turn.finished) {
-            sink.event(turn.id, { type: "steer.read", id: message.id })
-          }
-        },
-      )
+      // A message that Codex refuses goes back to the queue at once. The
+      // runner runs one command of the thread at a time, so a long wait for a
+      // Codex that hangs would hold a stop back. Messages that come close
+      // together share one wait, so their number does not change the longest
+      // time. One with no answer in time stays unread until the turn ends.
+      turn.unread.add(message.id)
+      const to = { threadId: p.threadId, turnId: codexTurn }
+      const wait = turn.steerWait
+      const begun = now()
+      if (begun - wait.endedAt >= steerAnswerMs) wait.leftMs = steerAnswerMs
+      const late = Promise.withResolvers<void>()
+      const timer = timers.set(() => {
+        wait.leftMs = 0
+        late.resolve()
+      }, wait.leftMs)
+      let waits = true
+      try {
+        await Promise.race([
+          steerCodex(turn, p.rpc, message.id, to, message.text).catch(
+            (error: unknown) => {
+              // The end of a turn named it as unread, so it is in the queue.
+              if (!waits || turn.finished) return
+              turn.unread.delete(message.id)
+              throw error
+            },
+          ),
+          late.promise,
+        ])
+      } finally {
+        waits = false
+        timers.clear(timer)
+        wait.endedAt = now()
+        const used = Math.max(0, wait.endedAt - begun)
+        wait.leftMs = Math.max(0, wait.leftMs - used)
+      }
     },
     // It resolves when the turn has ended. The process stays for the next
     // turn (spec section 5.6), unless Codex did not stop in time.
@@ -1503,6 +2469,46 @@ export function makeCodexDriver(
     // ends the kept process group when it halts (runner spec 5.5), so
     // nothing is left to end here.
     async endTasks() {},
+    // The steps of the copy go on from the steps of this thread. A process of
+    // its own makes the copy: the one of the thread would load the copy too,
+    // with a second set of its tool servers.
+    async fork(point, title) {
+      const nextStep = map.nextStep()
+      if (point === null) return { threadId: "", nextStep } satisfies CodexData
+      const temp = await makeTemp()
+      try {
+        const forked = await forkBefore(point, {
+          path: config.path,
+          env: codexEnv(config.cwd, temp.path),
+          title,
+          timeoutMs: startupMs,
+          log,
+        })
+        return { threadId: forked, nextStep } satisfies CodexData
+      } finally {
+        await removeTemp(temp)
+      }
+    },
+    async dropFork(made) {
+      const { threadId } = made as CodexData
+      if (threadId === "") return
+      try {
+        const temp = await makeTemp()
+        try {
+          await dropCopy(threadId, {
+            path: config.path,
+            env: codexEnv(config.cwd, temp.path),
+            timeoutMs: startupMs,
+            log,
+          })
+        } finally {
+          await removeTemp(temp)
+        }
+      } catch (error) {
+        const why = error instanceof Error ? error.message : "no reason"
+        log(`The copy of a Codex thread stays: ${why}`)
+      }
+    },
     async dispose() {
       disposed = true
       cancelIdle()

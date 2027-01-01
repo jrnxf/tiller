@@ -4,6 +4,7 @@
 // (`runner/launchd/shell-path.ts`), with no hook, no file system monitor and
 // no trace target, and with a time limit.
 import { GitError, git } from "../github/git"
+import { noFilters } from "../thread/changes"
 
 /** The time limit of a local git call of a worktree, in ms. */
 export const WORKTREE_GIT_LIMIT_MS = 30_000
@@ -48,6 +49,33 @@ export async function run(
   }
 }
 
+/**
+ * `run`, with each filter driver of the config off, as `folder` reads it
+ * (`noFilters`): for a call that reads or writes the files of a checkout. A
+ * config that cannot be read, or a driver that cannot be turned off, gives
+ * a code of -1, and the call does not run.
+ */
+export async function runNoFilters(
+  folder: string,
+  args: readonly string[],
+  options: NonNullable<Parameters<typeof run>[2]> = {},
+): Promise<Done> {
+  let config: Record<string, string>
+  try {
+    config = await filtersOff(folder)
+  } catch (error) {
+    const err = error instanceof Error ? error.message : String(error)
+    return { code: -1, out: "", err }
+  }
+  return run(folder, args, { ...options, env: { ...options.env, ...config } })
+}
+
+/** The environment keys that turn off each filter driver of `folder`. */
+async function filtersOff(folder: string): Promise<Record<string, string>> {
+  const signal = AbortSignal.timeout(WORKTREE_GIT_LIMIT_MS)
+  return (await noFilters(folder, signal)).config
+}
+
 /** The trimmed stdout of a call that passed, or null. */
 export async function read(
   folder: string,
@@ -58,19 +86,25 @@ export async function read(
 }
 
 /**
- * The count of the lines of stdout of a call that passed, or null. The
- * output streams past the cap of `git`, so a list of any length counts.
+ * The count of the changed files of `folder`, or null when git cannot read
+ * it. The output streams past the cap of `git`, so a list of any length
+ * counts. No filter runs. A submodule counts for a new commit, not for the
+ * files in it: git would run the filters of its own config on them.
  */
-export async function countLines(
-  folder: string,
-  args: readonly string[],
-): Promise<number | null> {
+export async function countChanged(folder: string): Promise<number | null> {
+  const args = ["status", "--porcelain", "--ignore-submodules=dirty"]
   let count = 0
   let open = false
+  let config: Record<string, string>
+  try {
+    config = await filtersOff(folder)
+  } catch {
+    return null
+  }
   try {
     const done = await git(folder, args, {
       limitMs: WORKTREE_GIT_LIMIT_MS,
-      env: { GIT_OPTIONAL_LOCKS: "0" },
+      env: { GIT_OPTIONAL_LOCKS: "0", ...config },
       onStdout: (chunk) => {
         for (const byte of chunk) {
           if (byte === 10) {

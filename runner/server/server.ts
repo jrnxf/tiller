@@ -63,6 +63,7 @@ import {
   CommandBlocked,
   CommandChanged,
   FolderMissing,
+  FolderPrivate,
   FolderTooWide,
   SetupChanged,
 } from "../repositories/list"
@@ -82,6 +83,7 @@ import { terminalPaths } from "./terminal-paths"
 import type { ListFrame } from "../core/list"
 import type { SandboxCheck } from "../drivers/claude/sandbox-check"
 import type { StreamFrame } from "../thread/follow"
+import type { FindTailscale } from "./tailscale"
 
 export { SOCKET_FILE }
 
@@ -123,6 +125,11 @@ export type ServerOptions = {
   >
   /** The folder of the web build, for a test of the door. */
   web?: string
+  /**
+   * Finds the Tailscale command. A test that can turn the phone access on
+   * gives its own, so it never changes the Tailscale of the machine.
+   */
+  tailscale?: FindTailscale
 }
 
 export type RunnerServer = {
@@ -370,6 +377,20 @@ const THREAD_PATH =
   /^\/v1\/threads\/([^/]+)\/(events|commands|history|files|diff|home)$/
 const REPOSITORY_PATH = /^\/v1\/repositories\/([^/]+)$/
 const COMMAND_PATH = /^\/v1\/repository-commands\/([^/]+)$/
+
+/** The answer to a folder that the list refuses, or null for another error. */
+function folderProblem(error: unknown): Response | null {
+  if (error instanceof FolderMissing) {
+    return problem(400, "folder_missing", error.message)
+  }
+  if (error instanceof FolderPrivate) {
+    return problem(400, "folder_private", error.message)
+  }
+  if (error instanceof FolderTooWide) {
+    return problem(400, "folder_too_wide", error.message)
+  }
+  return null
+}
 
 function repositoryMissing(): Response {
   return problem(404, "repository_unknown", "The list holds no such folder.")
@@ -811,13 +832,9 @@ export function startServer(options: ServerOptions): RunnerServer {
           await core.repositories.add(parsed.data.folder, parsed.data.trust),
         )
       } catch (error) {
-        if (error instanceof FolderMissing) {
-          return problem(400, "folder_missing", error.message)
-        }
-        if (error instanceof FolderTooWide) {
-          return problem(400, "folder_too_wide", error.message)
-        }
-        throw error
+        const refusal = folderProblem(error)
+        if (refusal === null) throw error
+        return refusal
       }
     }
     const match = REPOSITORY_PATH.exec(url.pathname)
@@ -853,13 +870,9 @@ export function startServer(options: ServerOptions): RunnerServer {
         if (error instanceof SetupChanged) {
           return problem(409, "setup_changed", error.message)
         }
-        if (error instanceof FolderMissing) {
-          return problem(400, "folder_missing", error.message)
-        }
-        if (error instanceof FolderTooWide) {
-          return problem(400, "folder_too_wide", error.message)
-        }
-        throw error
+        const refusal = folderProblem(error)
+        if (refusal === null) throw error
+        return refusal
       }
     }
     if (method === "DELETE") {
@@ -953,7 +966,12 @@ export function startServer(options: ServerOptions): RunnerServer {
         "The body must be { seq }, a whole number from 0.",
       )
     }
-    const seq = core.markSeen(thread, parsed.data.seq)
+    const { quiet } = parsed.data
+    if (quiet !== undefined) push.quiet(thread, parsed.data.seq, quiet)
+    const seq =
+      quiet === undefined
+        ? core.markSeen(thread, parsed.data.seq)
+        : (core.thread(thread)?.seenSeq ?? null)
     if (seq === null) {
       return problem(404, "thread_unknown", "This runner holds no such thread.")
     }
@@ -1219,6 +1237,9 @@ export function startServer(options: ServerOptions): RunnerServer {
       add: core.repositories.addForDevice,
     },
     web: options.web,
+    ...(options.tailscale === undefined
+      ? {}
+      : { tailscale: options.tailscale }),
   })
   // Before the core has its threads and the clock its first news, so none of
   // them is missed.

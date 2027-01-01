@@ -67,9 +67,11 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { useBranchMessage } from "./branch-message"
 import { ChildChatCard } from "./child-chat"
-import { ChildMark } from "./child-mark"
+import { ChildMark, useChildState } from "./child-mark"
 import { LiveStepRow, useOpenOutput } from "./live-output"
+import { EndRoom, LiveSubagents, useSubagentRows } from "./live-subagents"
 import { LINKS_OVER_AREAS, MessageFoot } from "./message-foot"
 import { NoticeRow, useSummaries } from "./notice-row"
 import { PullRequestRow } from "./pull-request-row"
@@ -137,6 +139,7 @@ const lineIcons: Record<ThreadLine["kind"], LucideIcon> = {
   stopped: StopIcon,
   limit: GaugeIcon,
   refusal: XIcon,
+  runnerLine: XIcon,
   approved: CheckIcon,
   denied: XIcon,
   unanswered: MinusIcon,
@@ -222,6 +225,10 @@ function Fold({
             className={cn(
               quietButton,
               "data-disabled:cursor-default data-disabled:hover:text-muted-foreground",
+              // On a touch screen the line takes the room under it: 8px to
+              // the text while it is closed (34px in all), and 4px to the
+              // first step while it is open (30px). Copy has the room over it.
+              "pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:top-0 pointer-coarse:after:-bottom-2 pointer-coarse:aria-expanded:after:-bottom-1",
             )}
           />
         }
@@ -233,6 +240,7 @@ function Fold({
           // glyph and the time, Claude Code and Cursor change the words.
           <span>
             Waiting for you
+            <SaidSpace />
             <span className="ml-1.5 meta-size num">
               {formatLiveDuration(fold.workMs)}
             </span>
@@ -242,6 +250,7 @@ function Fold({
             <Shimmer duration={1.5} strong className="text-muted-foreground">
               Working
             </Shimmer>
+            <SaidSpace />
             <span className="ml-1.5 meta-size num">
               {formatLiveDuration(fold.workMs)}
             </span>
@@ -326,6 +335,14 @@ function Fold({
       </span>
     </Collapsible>
   )
+}
+
+/**
+ * A space for a screen reader only: a margin stands between the words and
+ * the time, and without it they read as one word ("Waiting for you3s").
+ */
+function SaidSpace() {
+  return <span className="sr-only"> </span>
 }
 
 function FoldDot() {
@@ -457,8 +474,8 @@ function FoldSteps({
 
 /**
  * The steps of an ended turn with its texts between them, as they came. A
- * file that the agent showed and a message that the owner sent stand where
- * they came too. What comes after the answer stays under it.
+ * file that the agent showed, a message that the owner sent and the answer to
+ * a card stand where they came too. What comes after the answer stays under it.
  */
 function FoldInOrder({
   turn,
@@ -473,15 +490,23 @@ function FoldInOrder({
     one.after === null || one.after !== answerStep
   const shown = turn.shown.filter(inFold)
   const steers = turn.steers.filter(inFold)
+  const answers = turn.answers.filter(inFold)
   const clears = turn.clears.filter(inFold)
   const after = (step: number | null) => {
     const files = shown.filter((one) => one.afterStep === step)
     const sent = steers.filter((one) => one.afterStep === step)
+    const answered = answers.filter((one) => one.afterStep === step)
     const cleared = clears.filter((one) => one.afterStep === step)
-    return files.length + sent.length + cleared.length === 0 ? null : (
+    return files.length + sent.length + answered.length + cleared.length ===
+      0 ? null : (
       <div className="flex flex-col gap-2 py-1.5">
         {files.length > 0 && <ShownFiles shown={files} />}
-        <Between steers={sent} clears={cleared} editable={editable} />
+        <Between
+          steers={sent}
+          answers={answered}
+          clears={cleared}
+          editable={editable}
+        />
       </div>
     )
   }
@@ -489,7 +514,7 @@ function FoldInOrder({
   const places = new Set([
     ...steps.map(({ step }) => step.step),
     ...notes.map(({ step }) => step),
-    ...[...shown, ...steers, ...clears].flatMap(
+    ...[...shown, ...steers, ...answers, ...clears].flatMap(
       ({ afterStep }) => afterStep ?? [],
     ),
   ])
@@ -533,8 +558,10 @@ function SystemLine({ line }: { line: ThreadLine }) {
           <LineDetailBlock detail={line.detail} />
         )
       }
-      // The box is the 22px of a line of text.
-      className="-my-0.5"
+      // The box is the 22px of a line of text. On a touch screen a line that
+      // opens takes the 4px under it too, so its taps have 30px. The room
+      // over it belongs to the row or the buttons there.
+      className="-my-0.5 [&>button]:pointer-coarse:after:absolute [&>button]:pointer-coarse:after:inset-x-0 [&>button]:pointer-coarse:after:top-0 [&>button]:pointer-coarse:after:-bottom-1"
     >
       <LineText line={line} />
     </QuietRow>
@@ -792,6 +819,22 @@ function DeviceLine({ message }: { message: { from?: unknown } }) {
   )
 }
 
+/** One child of a wait line: its mark and its title. */
+function WaitChild({ child }: { child: ThreadRow | null }) {
+  const state = useChildState(child)
+  return (
+    <span
+      data-slot="thread-wait-child"
+      className="inline-flex min-w-0 items-center gap-1.5"
+    >
+      <ChildMark state={state} />
+      <span className="truncate">
+        {plainTitle(child?.title) ?? "A child thread"}
+      </span>
+    </span>
+  )
+}
+
 /**
  * The wait line of a `thread.wait` step (spec 5.6): one row with a live
  * mark for each child, in the rhythm of a step row.
@@ -815,21 +858,9 @@ function WaitLine({
       <HourglassIcon aria-hidden className="size-3.5 shrink-0" />
       <span className="flex min-w-0 items-center gap-2.5">
         <span className="shrink-0">{live ? "Waits for" : "Waited for"}</span>
-        {wait.threads.map((id) => {
-          const child = summaries.get(id) ?? null
-          return (
-            <span
-              key={id}
-              data-slot="thread-wait-child"
-              className="inline-flex min-w-0 items-center gap-1.5"
-            >
-              <ChildMark state={child?.state ?? null} />
-              <span className="truncate">
-                {plainTitle(child?.title) ?? "A child thread"}
-              </span>
-            </span>
-          )
-        })}
+        {wait.threads.map((id) => (
+          <WaitChild key={id} child={summaries.get(id) ?? null} />
+        ))}
       </span>
     </div>
   )
@@ -1084,12 +1115,17 @@ function EndLine({
   )
 }
 
+/** On a touch screen a long press opens the menu, so it selects no text. */
+const NO_HOLD_SELECT =
+  "pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]"
+
 /** A message of the owner: its device, its files and its bubble. */
 function OwnerMessage({
   message,
   steer = null,
   at,
   editable,
+  branchAt = null,
   waiting = false,
 }: {
   message: ThreadTurn["messages"][number]
@@ -1098,10 +1134,14 @@ function OwnerMessage({
   at: number | null
   /** The pencil can put it back in the field. */
   editable: boolean
+  /** The entry that a new thread can branch from, or null for none. */
+  branchAt?: number | null
   /** The agent has not read it yet: it is faded, with a clock beside it. */
   waiting?: boolean
 }) {
   const edit = useEditMessage()
+  const branch = useBranchMessage(message, branchAt)
+  const bubble = React.useRef<HTMLDivElement>(null)
   const place = usePlaceRef((at) => steer !== null && at.steer === steer)
   return (
     <div ref={place} className="group/message isolate flex flex-col gap-2">
@@ -1114,10 +1154,14 @@ function OwnerMessage({
         message.notes !== undefined ||
         (message.attachments?.length ?? 0) === 0) && (
         <div
+          ref={bubble}
           data-slot="thread-message"
           data-waiting={waiting || undefined}
-          // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
-          className="relative max-w-[84%] self-end rounded-xl bg-muted px-3 py-2 text-[13.5px]/[21px] wrap-break-word whitespace-pre-wrap"
+          className={cn(
+            // oxlint-disable-next-line shadcn/no-arbitrary-values -- round 12 of the mocks sets this size, between two steps of the scale
+            "relative max-w-[84%] self-end rounded-xl bg-muted px-3 py-2 text-[13.5px]/[21px] wrap-break-word whitespace-pre-wrap",
+            branch !== null && NO_HOLD_SELECT,
+          )}
         >
           <div
             className={cn(
@@ -1158,6 +1202,7 @@ function OwnerMessage({
           text={message.text}
           at={at}
           edit={editable && edit !== null ? () => edit(message) : undefined}
+          menu={branch === null ? undefined : { branch, bubble }}
         />
       </div>
     </div>
@@ -1181,13 +1226,18 @@ function ClearLine({ at }: { at: number | null }) {
   )
 }
 
-/** What came into the turn at one place: messages of the owner and clears. */
+/**
+ * What came into the turn at one place: messages of the owner, clears and
+ * what the answered cards left.
+ */
 function Between({
   steers,
+  answers,
   clears,
   editable,
 }: {
   steers: ThreadTurn["steers"]
+  answers: ThreadTurn["answers"]
   clears: ThreadTurn["clears"]
   /** The message with the pencil, or null. */
   editable: ThreadTurn["messages"][number] | null
@@ -1205,6 +1255,15 @@ function Between({
           waiting={steer.waiting}
         />
       ),
+    })),
+    ...answers.map(({ place, row }) => ({
+      place,
+      row:
+        row.kind === "question" ? (
+          <AnsweredQuestionCard key={place} card={row} />
+        ) : (
+          <SystemLine key={place} line={row} />
+        ),
     })),
     ...clears.map(({ place, at }) => ({
       place,
@@ -1250,6 +1309,7 @@ function After({
       {shown.length > 0 && <ShownFiles shown={shown} />}
       <Between
         steers={turn.steers.filter((one) => one.after === step)}
+        answers={turn.answers.filter((one) => one.after === step)}
         clears={turn.clears.filter((one) => one.after === step)}
         editable={editable}
       />
@@ -1288,10 +1348,12 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
   // A label that holds past the end of the turn keeps the turn live: the
   // fold says "Worked for" and the end lines show once it goes.
   const holding = live.mode === "live" && (!turn.running || turn.waiting)
-  // A message of the owner stands between the answer and the live row.
-  const steered =
+  // A message or a card answer stands between the answer and the live row.
+  const parted =
     turn.answerStep !== null &&
-    turn.steers.some((steer) => steer.after === turn.answerStep)
+    [...turn.steers, ...turn.answers].some(
+      ({ after }) => after === turn.answerStep,
+    )
   // A turn that ends with an end line has the line take the place of the
   // row in one frame. Else the row closes. A system line that showed while
   // the turn ran (a cancelled merge) is no end line: with it, the row left
@@ -1301,10 +1363,12 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
     turn.failed !== null ||
     turn.lineEnds ||
     // The line under the answer takes the place of the row then too.
-    (turn.answer !== null && !steered)
+    (turn.answer !== null && !parted)
   // The live row and the line under the answer have one place, 30px high,
   // so nothing moves when one takes the place of the other.
-  const rowUp = live.mode === "live" || live.mode === "slot"
+  const subagents = useSubagentRows(turn, holding)
+  const rowUp =
+    live.mode === "live" || live.mode === "slot" || subagents.length > 0
   const answerEntry =
     turn.answerStep === null ? undefined : turn.stepEnds.get(turn.answerStep)
   const source =
@@ -1345,6 +1409,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
           message={message}
           at={turn.sentAt[index] ?? null}
           editable={message === editable}
+          branchAt={turn.branchAt[index] ?? null}
         />
       ))}
       {turn.startLines.map((line, index) => (
@@ -1371,14 +1436,6 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
       {turn.pullRequests.map((line) => (
         <PullRequestRow key={`${line.repository}#${line.number}`} line={line} />
       ))}
-      {/* The answer to a card: above the reply and the live step while the turn runs, below the fold once it ends. */}
-      {turn.answers.map((line, index) =>
-        line.kind === "question" ? (
-          <AnsweredQuestionCard key={index} card={line} />
-        ) : (
-          <SystemLine key={index} line={line} />
-        ),
-      )}
       {/* The texts before the answer stay in view, while the turn runs and
           after it ends. An open fold has them between the steps. */}
       {!inOrder && (
@@ -1406,7 +1463,7 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
             />
           </div>
           {/* The next text makes this one a note, which has no such line. */}
-          {!rowUp && !(steered && turn.running) && (
+          {!rowUp && !(parted && turn.running) && (
             <div className="pb-1">
               <MessageFoot
                 text={answerText(turn.answer)}
@@ -1422,13 +1479,16 @@ export const ThreadTurnView = React.memo(function ThreadTurnView({
         <After turn={turn} step={turn.answerStep} editable={editable} />
       )}
       <Receipts receipts={turn.receipts} />
+      <LiveSubagents subagents={subagents} over={!turn.running} />
       {/* Under the text, where new text comes, as Codex and Claude Code place their live line. */}
       <LiveStep
         draw={live}
-        close={!ended}
+        // With the rows of subagents up, no line takes its place.
+        close={!ended || subagents.length > 0}
         over={!turn.running}
         steps={turn.steps}
       />
+      <EndRoom subagents={subagents} />
       {!holding &&
         (turn.cut !== null ||
           turn.lines.length > 0 ||

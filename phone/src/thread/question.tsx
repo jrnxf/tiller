@@ -234,12 +234,14 @@ function Option({
 }) {
   const { still } = useThreadParts()
   const press = useGuarded(still, label, onPick)
-  const line = description?.trim() ?? ""
+  // The answer keeps the label as the agent wrote it.
+  const name = plainTitle(label) ?? label
+  const line = plainTitle(description) ?? ""
   return (
     <Press
       testID="question-choice"
       accessibilityRole={isMany ? "checkbox" : "radio"}
-      accessibilityLabel={line === "" ? label : `${label}. ${line}`}
+      accessibilityLabel={line === "" ? name : `${name}. ${line}`}
       accessibilityState={{ checked: isOn, disabled }}
       disabled={disabled}
       style={[styles.option, isOn && styles.optionOn]}
@@ -250,7 +252,7 @@ function Option({
       </Text>
       <View style={styles.words}>
         <Text look="note" style={styles.medium}>
-          {label}
+          {name}
         </Text>
         {line === "" ? null : (
           <Text look="step" tone="mutedFg">

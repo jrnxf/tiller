@@ -11,6 +11,7 @@ import {
 import { plainTitle } from "@jrnxf/tiller/chat/protocol"
 import * as React from "react"
 
+import { ReviewDrawer } from "@/components/review/drawer"
 import { ReviewScreen } from "@/components/review/review-screen"
 import { useThreadView } from "@/components/thread/thread-context"
 import {
@@ -76,7 +77,7 @@ export function ReviewPage({
       : threadTitle(entries, summary)) ?? "Thread"
   const error = session?.changesError ?? null
 
-  return (
+  const screen = (
     <ReviewScreen
       // Another thread starts with no filter.
       key={`${machine} ${threadId}`}
@@ -103,6 +104,13 @@ export function ReviewPage({
       onLeave={leave}
       onClose={close}
     />
+  )
+  return phone ? (
+    screen
+  ) : (
+    <ReviewDrawer threadId={threadId} onClose={close}>
+      {screen}
+    </ReviewDrawer>
   )
 }
 

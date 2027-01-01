@@ -159,7 +159,17 @@ export type EditorHandle = {
   insertFiles(files: readonly DraftFile[]): void
   /** Takes each name of a file out of the text. */
   removeFile(key: string): void
+  /**
+   * Puts text before the text of the field. The caret, the selection and the
+   * undo of the owner stay with the words that they had.
+   */
+  prepend(text: string): void
+  /** Runs `then` at once, or after the letters that an input method composes. */
+  afterComposing(then: () => void): void
 }
+
+/** ProseMirror reads the composed letters 20 ms after the end. */
+const COMPOSED_MS = 50
 
 type Match = {
   /** A thread after `@`, or a command after a `/` at the start. */
@@ -553,6 +563,34 @@ export function ThreadEditor(props: Props) {
           )
         })
         if (tr.docChanged) instance.view.dispatch(tr)
+      },
+      prepend(text) {
+        const instance = editor.current
+        if (!instance) return
+        const { schema, tr } = instance.state
+        const nodes = inline(text, current.current.props.files).map((node) =>
+          schema.nodeFromJSON(node),
+        )
+        // The paragraph starts at 1. An undo of the owner takes back what the
+        // owner did, and not this.
+        instance.view.dispatch(
+          tr.insert(1, nodes).setMeta("addToHistory", false),
+        )
+      },
+      afterComposing(then) {
+        const wait = () => {
+          const view = editor.current?.view
+          if (view?.composing !== true) {
+            then()
+            return
+          }
+          view.dom.addEventListener(
+            "compositionend",
+            () => setTimeout(wait, COMPOSED_MS),
+            { once: true },
+          )
+        }
+        wait()
       },
     }),
     [phone],

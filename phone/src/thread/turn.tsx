@@ -9,6 +9,7 @@ import {
   type ThreadItem,
   type ThreadTurn,
 } from "@jrnxf/tiller/chat/client"
+import { plainTitle } from "@jrnxf/tiller/chat/protocol"
 import { reminderTime } from "@shared/thread/reminder-time"
 import { answerText, stoppedMessage } from "@shared/thread/turn-words"
 import {
@@ -45,22 +46,29 @@ import {
   StepRow,
   StepsInOrder,
 } from "./steps"
+import { LiveSubagents, useSubagentRows } from "./subagents"
 
 type Message = ThreadTurn["messages"][number]
 
-/** What came at one place: files, messages of the owner and clears. */
+/** What came at one place: files, messages of the owner, clears and the answers of cards. */
 function Between({
+  turn,
   shown,
   steers,
+  answers,
   clears,
   editable,
 }: {
+  turn: string
   shown: ThreadTurn["shown"]
   steers: ThreadTurn["steers"]
+  answers: ThreadTurn["answers"]
   clears: ThreadTurn["clears"]
   editable: Message | null
 }) {
-  if (shown.length + steers.length + clears.length === 0) return null
+  if (shown.length + steers.length + answers.length + clears.length === 0) {
+    return null
+  }
   const rows: { place: number; row: ReactNode }[] = [
     ...steers.map((steer) => ({
       place: steer.place,
@@ -73,6 +81,23 @@ function Between({
           isWaiting={steer.waiting}
         />
       ),
+    })),
+    ...answers.map(({ place, row }) => ({
+      place,
+      row:
+        row.kind === "question" ? (
+          <AnsweredCard
+            key={place}
+            keepAs={`answered:${turn}:${place}`}
+            card={row}
+          />
+        ) : (
+          <SystemLine
+            key={place}
+            keepAs={`answer:${turn}:${place}`}
+            line={row}
+          />
+        ),
     })),
     ...clears.map(({ place, at }) => ({
       place,
@@ -109,10 +134,15 @@ export const TurnView = memo(function TurnView({
   const live = useLiveRow(turn)
   // A label that holds past the end of the turn keeps the turn live.
   const isHolding = live.mode === "live" && (!turn.running || turn.waiting)
-  const isRowUp = live.mode === "live" || live.mode === "slot"
-  const isSteered =
+  const subagents = useSubagentRows(turn, isHolding)
+  const isRowUp =
+    live.mode === "live" || live.mode === "slot" || subagents.length > 0
+  // A message or a card answer stands between the answer and the live row.
+  const isParted =
     turn.answerStep !== null &&
-    turn.steers.some((steer) => steer.after === turn.answerStep)
+    [...turn.steers, ...turn.answers].some(
+      (one) => one.after === turn.answerStep,
+    )
   const editable = isLast ? stoppedMessage(turn) : null
   const earlier = child?.earlier ?? []
   const before = earlierWords(earlier)
@@ -122,8 +152,10 @@ export const TurnView = memo(function TurnView({
 
   const after = (step: number | null) => (
     <Between
+      turn={id}
       shown={turn.shown.filter((one) => one.after === step)}
       steers={turn.steers.filter((one) => one.after === step)}
+      answers={turn.answers.filter((one) => one.after === step)}
       clears={turn.clears.filter((one) => one.after === step)}
       editable={editable}
     />
@@ -135,8 +167,10 @@ export const TurnView = memo(function TurnView({
       inFold(one) && one.afterStep === step
     return (
       <Between
+        turn={id}
         shown={turn.shown.filter(here)}
         steers={turn.steers.filter(here)}
+        answers={turn.answers.filter(here)}
         clears={turn.clears.filter(here)}
         editable={editable}
       />
@@ -209,13 +243,6 @@ export const TurnView = memo(function TurnView({
       {turn.pullRequests.map((line) => (
         <PullRequestRow key={`${line.repository}#${line.number}`} line={line} />
       ))}
-      {turn.answers.map((line, at) =>
-        line.kind === "question" ? (
-          <AnsweredCard key={at} keepAs={`answered:${id}:${at}`} card={line} />
-        ) : (
-          <SystemLine key={at} keepAs={`answer:${id}:${at}`} line={line} />
-        ),
-      )}
       {isInOrder ? null : (
         <>
           {after(null)}
@@ -230,7 +257,7 @@ export const TurnView = memo(function TurnView({
       {answer === null ? null : (
         <View>
           <Markdown text={answer} />
-          {isRowUp || (isSteered && turn.running) ? null : (
+          {isRowUp || (isParted && turn.running) ? null : (
             <Foot
               text={answer}
               at={
@@ -247,6 +274,7 @@ export const TurnView = memo(function TurnView({
       {turn.receipts.map((receipt) => (
         <ReceiptRow key={receipt.seq} receipt={receipt} />
       ))}
+      <LiveSubagents subagents={subagents} />
       <LiveStep draw={live} />
       {isHolding ? null : (
         <>
@@ -374,17 +402,17 @@ function AnsweredCard({
       detail={card.rows.map((row, at) => (
         <View key={at}>
           <Text look="step" tone="mutedFg">
-            {row.question}
+            {plainTitle(row.question)}
           </Text>
           <Text look="step" tone={row.skipped ? "mutedFg" : "fg"}>
-            {row.answer}
+            {plainTitle(row.answer)}
           </Text>
         </View>
       ))}
     >
       {card.rows.length === 1 && first !== undefined
-        ? `${card.title}: ${first.answer}`
-        : card.title}
+        ? `${plainTitle(card.title) ?? ""}: ${plainTitle(first.answer) ?? ""}`
+        : plainTitle(card.title)}
     </QuietLine>
   )
 }

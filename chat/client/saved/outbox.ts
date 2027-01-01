@@ -99,6 +99,12 @@ export type OutboxRow = {
    * machine said that it did nothing with it.
    */
   starts: number
+  /**
+   * All the sends, also those that the machine did not take. It never goes
+   * down, so of two copies of a row, the one with more sends is the newer.
+   * A row that an older page saved has none: `starts` counts for it.
+   */
+  sends?: number
   /** The answers of the machine that said that it failed on it. */
   failures: number
   state: "waiting" | "refused"
@@ -652,6 +658,7 @@ export function openOutbox(options: OutboxOptions): Outbox {
       body,
       at: now(),
       starts: 0,
+      sends: 0,
       failures: 0,
       state: "waiting",
       reason: null,
@@ -770,6 +777,7 @@ function startOf(row: OutboxRow, machine: string, now: number): OutboxRow {
     ...row,
     machine,
     starts: row.starts + 1,
+    sends: (row.sends ?? row.starts) + 1,
     body,
     // A device that wrote nothing can have lost an earlier start.
     ...(body !== row.body && { first: row.first ?? row.body }),

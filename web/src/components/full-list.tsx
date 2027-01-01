@@ -6,6 +6,7 @@
 // that the sidebar sets from `FullList`.
 import {
   bandOf,
+  countsOf,
   createCommandGate,
   listCommand,
   rowCommandKey,
@@ -23,10 +24,13 @@ import {
   CheckIcon,
   CircleCheckIcon,
   CircleHelpIcon,
+  CircleStopIcon,
   CircleXIcon,
+  ClockIcon,
   FileIcon,
   GitMergeIcon,
   GitPullRequestIcon,
+  RotateCcwIcon,
   ShieldIcon,
 } from "lucide-react"
 import * as React from "react"
@@ -254,10 +258,17 @@ export function useFullListKeys({
 /**
  * The count line after the lockup (spec 5.8): "4 open · 1 need you · 3
  * working". A count of 0 does not show. "New" waits on the seen mark in the
- * summary (spec 5.24), so it does not show yet.
+ * summary (spec 5.24), so it does not show yet. `threads` are the ones that the
+ * list shows: with a project picked, the ones of that project.
  */
-export function CountLine({ snapshot }: { snapshot: ThreadListSnapshot }) {
-  const { open, needYou, working } = snapshot.counts
+export function CountLine({
+  threads,
+  snapshot,
+}: {
+  threads: readonly ListThread[]
+  snapshot: ThreadListSnapshot
+}) {
+  const { open, needYou, working } = countsOf(threads, snapshot)
   const parts: { key: string; text: string; tone?: string }[] = []
   if (open > 0) parts.push({ key: "open", text: `${open} open` })
   if (needYou > 0) {
@@ -337,6 +348,27 @@ function leadLook(band: Band, openCard: OpenCard | null) {
     case "failed":
       return { icon: <CircleXIcon className="text-attn" />, tone: "text-attn" }
     case "idle":
+      // A turn that the owner stopped is no success: no green check.
+      if (band.label.word === "Stopped") {
+        return {
+          icon: <CircleStopIcon className="text-muted-foreground" />,
+          tone: "text-foreground",
+        }
+      }
+      // The mark of a cut turn on the Board.
+      if (band.label.word === "Cut") {
+        return {
+          icon: <RotateCcwIcon className="text-muted-foreground" />,
+          tone: "text-foreground",
+        }
+      }
+      // The mark of a limit on the Board.
+      if (band.label.word === "Limit") {
+        return {
+          icon: <ClockIcon className="text-muted-foreground" />,
+          tone: "text-foreground",
+        }
+      }
       if (band.label.word === "Quiet") {
         return {
           icon: <CircleCheckIcon className="text-muted-foreground" />,
@@ -677,11 +709,16 @@ export function OwnerButtons({
   // Off from the click to the receipt, and after it until the thread moves
   // on. A refusal turns them on again.
   const off = sent !== null && sent.state !== "refused"
+  // The choices of a question can be long, and three buttons can wrap.
+  const oneLine =
+    actions.length === 1 ||
+    (actions.length === 2 && actions.every(({ kind }) => kind !== "answer"))
   return (
     <>
       {actions.length > 0 && (
         <div
           data-slot="owner-actions"
+          data-lines={oneLine ? "one" : "more"}
           className={cn(
             "pointer-events-auto flex max-w-full min-w-0 gap-1.5",
             wrap && "flex-wrap",

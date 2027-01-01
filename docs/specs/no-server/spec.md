@@ -188,6 +188,7 @@ Each part is proposed. The gate can change it.
 - A second listener on `127.0.0.1` with a port from the settings. It is off until the person turns "Phone" on.
 - The person's HTTPS front reaches it. The documented front is Tailscale Serve. The runner stores the public origin, and refuses a write whose `Origin` header differs.
 - The settings and the live state of the door are at `/v1/door` on the socket. The door never serves that path.
+- With Tailscale, the runner makes the rule of the front when the owner turns it on, and removes only that rule. `POST /v1/door/tailscale` on the socket does both.
 - The door wraps the handler of the socket with three checks: the credential, the allowed list and the stream bounds of today's hub (32 streams for each credential, a keepalive each 15s).
 - The socket stays as it is, with no token, for the Mac app.
 
@@ -195,7 +196,7 @@ Each part is proposed. The gate can change it.
 
 - The rules of the sign-in spec carry over: a one-time pairing with a short life, a credential of 32 random bytes, and only its hash in the store.
 - The tables move to the SQLite store of the runner. The pure code of `platform/access/` moves to a shared folder.
-- The Mac app shows the pairing as a code to scan. A machine with no screen turns the door on with `tiller-runner phone on --origin https://<host>`, and prints the link with `tiller-runner pair`.
+- The Mac app shows the pairing as a code to scan. A machine with no screen turns the door on with `tiller-runner phone on` and Tailscale, or with `tiller-runner phone on --origin https://<host>`, and prints the link with `tiller-runner pair`.
 - A browser holds the credential in the `__Host-` cookie. A source on another origin sends it as a bearer (section 5.7).
 - Settings lists each device with its name, its last use and its last push. "Remove" deletes the credential and closes its streams in the same process.
 - On a machine with no screen, `tiller-runner device list` prints the name of each device, when it paired, its last use and a short id. `tiller-runner device remove <id>` does the same as "Remove". Both use the socket, and neither prints a credential.
@@ -215,6 +216,7 @@ A device credential can already send a message to an agent, and the agent runs c
 | The push subscription and the device list of the own credential | Yes |
 | The terminals (decision 0018) | No. Socket only, as today |
 | Pairing a new device, removing another device | No. Socket only |
+| The door itself, and the rule of Tailscale that leads to it | No. Socket only |
 | Removing the device that asks | Yes |
 | The path of the own folder of a chat with no project, and the count of its files | Yes |
 | A new folder with its trust mark, `POST /v1/repositories` ([decision 0026](../../decisions/0026-a-paired-device-may-add-a-folder.md)) | Only while "Paired devices may add folders" is on. The switch is off at first and changes on the socket only |
@@ -254,6 +256,7 @@ A device credential can already send a message to an agent, and the agent runs c
 - The runner makes a VAPID key pair on the first use and keeps it in its data folder with mode 0600.
 - The subscriptions move to the SQLite store. The rules of `platform/notify/` that decide when a thread needs the owner move to a shared folder.
 - The runner sends with `web-push`. It needs HTTPS out to the push services.
+- A window in front of an owner who makes no input holds the push of its open thread back (thread protocol spec 5.16). The push waits until the owner counts as away on each computer that shows the thread, or until one of them says that the owner is away. It does not go when the owner saw, answered, snoozed or settled the thread by then. A settle of the runner itself does not count. It waits in the store with the pushes that wait for their next try, so a restart of the runner keeps it. A restart also cancels an open card and cuts its turn. The push of that card then says that the runner restarted while the turn waited. A card whose push went out before gets no second one.
 - A push that fails with "gone" removes its subscription, as today. In the first 60s of a subscription it counts as a failure that a later try can mend (section 2.6).
 
 ### 5.7 Several machines on one phone
@@ -277,7 +280,8 @@ A web app belongs to one origin, and each machine has its own origin. Three opti
 - The limits and their defaults stay. The owner changes them in Settings of that machine.
 - A rule keeps its IANA time zone. The zone of the machine plays no part.
 - A reminder sends a push and adds a line with no model, as today. It fires only while its machine is awake.
-- The open Mac app is a way for a reminder too. Its window follows `GET /v1/alerts/events` on the socket of each runner that the app reads, and answers on `POST /v1/alerts/:run`. A window claims a reminder before it shows it, so two windows of one computer give one alert. The runner counts it as sent only when the window says that the alert showed. The phone gets no push when the owner had that window in front, used that Mac in the last 2 minutes, and its screen is not locked. The shell answers the last two (`isOwnerHere`). With no answer the phone gets the push.
+- The open Mac app is a way for a reminder too. Its window follows `GET /v1/alerts/events` on the socket of each runner that the app reads, and answers on `POST /v1/alerts/:run`. A window claims a reminder before it shows it, so two windows of one computer give one alert. The runner counts it as sent only when the window says that the alert showed. The phone gets no push when the owner had that window in front, used that Mac in the last 2 minutes, and its screen is not locked. The shell answers the last two (`readOwner`). With no answer the phone gets the push.
+- An owner in front who makes no input can read the reminder, or left a moment ago. So the push waits until they count as away: until the 2 minutes end, or until the Mac locks. An input on that Mac before then means that they saw it, and no push goes out. With two such computers the last deadline counts, and an input on one of them is enough. The push also drops when the owner deleted, paused or changed the automation, when it fired again, or when they read its line, snoozed or settled its thread on another device. A thread that settles by itself in the wait drops nothing. It has the words of the due time. The wait is in the store of the runner, so a restart keeps it. After the wait the push goes as each push of a reminder: a device counts as done only when the push went out, and a failed one comes again each minute for 24h. Each try first asks whether the reminder is still news.
 - A reminder that nobody saw is `failed`, also when its line is in the thread. It stays for 24h, and a window or a phone that comes later gets it. The history then says that it was sent. Only the newest fire at a time waits, so an app that opens shows one alert. Each fire of an event waits, because its words are its own.
 - Each automation lives on the machine that runs it. The Automations page joins the machines. A change needs that machine, or waits in the outbox. A pause that waits does not stop a run that starts before the pause arrives, and the page says so.
 - A machine added over SSH that holds an active automation gets a runner service (runner spec 5.20), so the clock survives a reboot. A Mac, or a Linux host where linger cannot be turned on, keeps the plain process, and the app says that its automations stop at a reboot. This is the case that decision 0020 names as its own reversal.

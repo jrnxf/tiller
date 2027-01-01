@@ -5,16 +5,78 @@ import { XIcon } from "lucide-react"
 import * as React from "react"
 
 import { buttonVariants } from "@/components/ui/button"
+import { Kbd } from "@/components/ui/kbd"
+import { keyLabel, keyRow, matchesKey } from "@/lib/keys"
+import { isTextTarget } from "@/lib/shortcut"
 import { cn } from "@/lib/utils"
+
+export type ToastData = {
+  /** The action takes back an act: ⌘Z presses it too, and its key shows. */
+  undo?: boolean
+}
 
 /**
  * The one toast manager of the app. Code outside React (a mutation callback)
  * adds a toast with `toast.add`, and `Toaster` shows it.
  */
-export const toast = ToastPrimitive.createToastManager()
+export const toast = ToastPrimitive.createToastManager<ToastData>()
+
+/** When the page last took typed text, from `performance.now()`. */
+let typedAt = -Infinity
+
+/**
+ * ⌘Z presses the Undo of the newest toast that offers one. In a text field
+ * the field keeps ⌘Z for its own text once the owner types after the toast
+ * shows, so ⌘Z takes back the newest act either way.
+ */
+function useUndoKey(
+  toasts: ReturnType<
+    typeof ToastPrimitive.useToastManager<ToastData>
+  >["toasts"],
+  actions: Map<string, HTMLButtonElement>,
+  shownAt: Map<string, number>,
+) {
+  React.useEffect(() => {
+    const onInput = () => {
+      typedAt = performance.now()
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat) return
+      if (!matchesKey(event, "undo-toast")) return
+      const newest = toasts.find(
+        (item) =>
+          item.data?.undo === true && item.transitionStatus !== "ending",
+      )
+      if (newest === undefined) return
+      const button = actions.get(newest.id)
+      if (button === undefined) return
+      const since = shownAt.get(newest.id) ?? Infinity
+      if (isTextTarget(event.target) && typedAt > since) return
+      event.preventDefault()
+      button.click()
+    }
+    document.addEventListener("input", onInput, true)
+    document.addEventListener("keydown", onKey)
+    return () => {
+      document.removeEventListener("input", onInput, true)
+      document.removeEventListener("keydown", onKey)
+    }
+  }, [toasts, actions, shownAt])
+}
 
 function ToastList() {
-  const { toasts } = ToastPrimitive.useToastManager()
+  const { toasts } = ToastPrimitive.useToastManager<ToastData>()
+  const [actions] = React.useState(() => new Map<string, HTMLButtonElement>())
+  const [shownAt] = React.useState(() => new Map<string, number>())
+  React.useEffect(() => {
+    const ids = new Set(toasts.map((item) => item.id))
+    for (const item of toasts) {
+      if (!shownAt.has(item.id)) shownAt.set(item.id, performance.now())
+    }
+    for (const id of shownAt.keys()) if (!ids.has(id)) shownAt.delete(id)
+  }, [toasts, shownAt])
+  useUndoKey(toasts, actions, shownAt)
+  const undoKey = keyLabel(keyRow("undo-toast").chord)
   return toasts.map((item) => (
     <ToastPrimitive.Root
       key={item.id}
@@ -40,7 +102,21 @@ function ToastList() {
       </ToastPrimitive.Content>
       {item.actionProps && (
         <ToastPrimitive.Action
+          ref={(button) => {
+            if (button === null) actions.delete(item.id)
+            else actions.set(item.id, button)
+          }}
           className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+          // Base UI puts the children of `actionProps` over our own, so the
+          // key goes in through `render`.
+          render={(props) => (
+            <button type="button" {...props}>
+              {props.children}
+              {item.data?.undo === true && (
+                <Kbd className="-mr-1 pointer-coarse:hidden">{undoKey}</Kbd>
+              )}
+            </button>
+          )}
         />
       )}
       <ToastPrimitive.Close
@@ -65,8 +141,11 @@ export function Toaster({ children }: { children?: React.ReactNode }) {
       <ToastPrimitive.Portal>
         <ToastPrimitive.Viewport
           data-slot="toast-viewport"
-          // A bar at the bottom of the page keeps its buttons free.
-          className="pointer-events-none fixed inset-x-4 bottom-4 z-60 mb-[var(--toast-room,0px)] flex flex-col gap-2 sm:inset-x-auto sm:right-6 sm:bottom-6 sm:w-88"
+          // A bar at the bottom of the page keeps its buttons free: the one of
+          // the review, which covers the thread, or else the composer and the
+          // cards of the thread. `after` holds that room. It is the one part
+          // that shrinks, so at a tall card each toast stays on the screen.
+          className="pointer-events-none fixed inset-x-4 inset-y-4 z-60 flex flex-col justify-end gap-2 *:shrink-0 after:-mt-2 after:h-(--toast-room,var(--thread-foot,0px)) after:min-h-0 after:shrink sm:right-6 sm:bottom-6 sm:left-auto sm:w-88"
         >
           <ToastList />
         </ToastPrimitive.Viewport>

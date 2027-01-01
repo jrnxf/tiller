@@ -156,8 +156,16 @@ export function useDrawnChunks({
     set: start(),
   }))
   let current = state
+  const near =
+    count === 0 || state.chunks === chunks
+      ? []
+      : nearAfter(state.chunks, chunks, live, chunkOf).filter(
+          (chunk) => chunk < count,
+        )
   if (state.reset !== reset) {
-    current = { reset, chunks, set: start() }
+    // The rows in the view draw at once here too: a line that stays at its
+    // place needs its own row, not a part of the plain text.
+    current = { reset, chunks, set: new Set([...start(), ...near]) }
     setState(current)
   } else if (state.chunks !== chunks) {
     const was = state.chunks.shapes
@@ -165,8 +173,6 @@ export function useDrawnChunks({
     // stays drawn.
     const stay = (chunk: number) =>
       live.held || was[chunk] === chunks.shapes[chunk]
-    const near =
-      count === 0 ? [] : nearAfter(state.chunks, chunks, live, chunkOf)
     current = {
       reset,
       chunks,

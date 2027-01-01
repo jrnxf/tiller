@@ -9,6 +9,7 @@ import {
   reminderAlertSchema,
   runnerPairingSchema,
 } from "@jrnxf/tiller/chat/protocol"
+import { Database } from "bun:sqlite"
 import { afterEach, expect, test } from "bun:test"
 import { createECDH, randomBytes } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -19,8 +20,9 @@ import { generateVAPIDKeys } from "web-push"
 
 import { sendPush } from "../../shared/notify/web-push"
 import { startRunner } from "../core/core"
-import { makeFakeDriver, stoppedResult } from "../drivers/fake"
+import { makeFakeDriver, stoppedResult, type FakeDriver } from "../drivers/fake"
 import { startServer } from "../server/server"
+import { STORE_FILE } from "../store/store"
 import { UnknownProvider } from "../thread/host"
 import { isPublicAddress, isPushEndpoint, makePushAgent } from "./address"
 import { startPush } from "./push"
@@ -87,8 +89,11 @@ function freePort(): number {
   return port
 }
 
-/** One data folder. Each message to a thread asks to run a tool of its text. */
-async function setup() {
+/**
+ * One data folder. Each message to a thread asks to run a tool of its text.
+ * `claimMs`: how long a window has to answer before the phone gets the push.
+ */
+async function setup(lookMs = 50, claimMs = 200) {
   const folder = mkdtempSync(join(tmpdir(), "runner-push-"))
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
   const port = freePort()
@@ -98,9 +103,10 @@ async function setup() {
   /** The public key that signed each send. */
   const signed: string[] = []
   /** What the push service answers to each phone that is not here: sent. */
-  const answers = new Map<string, PushOutcome>()
+  const answers = new Map<string, PushOutcome | Promise<never>>()
   /** True: the next start of the runner finds no agent. */
   const agent = { gone: false }
+  const drivers = new Map<string, FakeDriver>()
   /** How far the clock of the push is ahead, in ms. */
   const clock = { ahead: 0 }
 
@@ -112,26 +118,37 @@ async function setup() {
     sent.push(`${phone}: ${notification.body}`)
     pages.push(notification.navigate)
     signed.push(vapid.publicKey)
-    return Promise.resolve<PushOutcome>(answers.get(phone) ?? { state: "sent" })
+    const answer = answers.get(phone) ?? { state: "sent" }
+    return Promise.resolve<PushOutcome>(answer)
   }
 
   const open = async () => {
     const core = startRunner({
       folder,
-      makeDriver: ({ provider, sink }) => {
+      makeDriver: ({ thread, provider, sink }) => {
         if (agent.gone) throw new UnknownProvider(provider)
-        return makeFakeDriver({
+        const driver = makeFakeDriver({
           sink,
           script: ({ text }) => ({
             steps:
               text === "idle" || text.includes("fail")
                 ? []
-                : [{ kind: "approval", request: ask(text) }],
-            result: text.includes("fail")
+                : text === "hold" || text === "break"
+                  ? [
+                      {
+                        kind: "event",
+                        event: { type: "step.start", step: 1, kind: "text" },
+                      },
+                      { kind: "hold" },
+                    ]
+                  : [{ kind: "approval", request: ask(text) }],
+            result: /fail|break/.test(text)
               ? { ...stoppedResult, status: "error", subtype: "broken" }
               : { ...stoppedResult, status: "success", subtype: "success" },
           }),
         })
+        drivers.set(thread, driver)
+        return driver
       },
       keepAwake: { setTurns() {}, stop() {} },
     })
@@ -140,8 +157,8 @@ async function setup() {
       core,
       name: "test mac",
       push: {
-        lookMs: 50,
-        claimMs: 200,
+        lookMs,
+        claimMs,
         retryMs: [300, 300, 300, 300],
         send,
         now: () => Date.now() + clock.ahead,
@@ -179,10 +196,17 @@ async function setup() {
     socket,
     answers,
     agent,
+    drivers,
     clock,
     core: () => live.core,
-    async restart() {
+    /** `between` changes the store while no runner has it. */
+    async restart(between?: (store: Database) => void) {
       await close()
+      if (between !== undefined) {
+        const store = new Database(join(folder, STORE_FILE))
+        between(store)
+        store.close()
+      }
       live = await open()
     },
     /** Starts a thread that asks to run `tool`. */
@@ -300,6 +324,43 @@ test("a push that waits for its next try outlives a restart", async () => {
   expect(h.sent).toEqual(["laptop: Failed"])
 })
 
+// "I came back to my computer and read the question, and then my phone buzzed
+// for it." The first try had no network.
+test("a push that waits for its next try stops when the owner reads the thread", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  h.answers.set("phone", { state: "failed", message: "offline", again: true })
+  const read = await h.thread("Read")
+  await waitFor(() => h.sent.length > 0, "the first try")
+  h.core().markSeen(read, h.core().thread(read)?.seq ?? 0)
+  h.answers.delete("phone")
+  h.sent.length = 0
+  await Bun.sleep(600)
+  expect(h.sent).toEqual([])
+})
+
+// "The runner failed under a thread while I was away, and my phone never said
+// so." The store refuses each new entry, so the failure has none, and the
+// first try had no network. The owner saw no part of the turn after their
+// own message.
+test("a push for a thread that a fault stopped goes on to its next try", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  const thread = await h.thread("hold")
+  await waitFor(() => (h.core().thread(thread)?.seq ?? 0) > 2, "the text")
+
+  h.answers.set("phone", { state: "failed", message: "offline", again: true })
+  await h.restart((store) =>
+    store.exec(
+      "CREATE TRIGGER crash BEFORE INSERT ON entries BEGIN SELECT RAISE(ABORT, 'crash'); END",
+    ),
+  )
+  await waitFor(() => h.sent.length > 0, "the first try")
+  h.answers.delete("phone")
+  await waitFor(() => h.sent.length > 1, "the next try")
+  expect(h.sent).toEqual(["phone: Failed", "phone: Failed"])
+})
+
 // "My daily report did not start for three days, and my phone said nothing."
 test("a run that cannot start pushes, also when its thread failed before", async () => {
   const h = await setup()
@@ -375,6 +436,7 @@ test("a reminder that comes again goes only to the device that missed it", async
       thread: null,
       over: false,
       push: { title: "Reminder", body: "Call the bank", url: "/" },
+      bodyAtFire: "Call the bank",
     })
 
   h.answers.set("laptop", { state: "failed", message: "503", again: true })
@@ -431,13 +493,17 @@ async function appWindow(
 }
 
 /** Makes a reminder that is due now. Gives the read of its outcome. */
-async function dueReminder(h: Awaited<ReturnType<typeof setup>>) {
+async function dueReminder(
+  h: Awaited<ReturnType<typeof setup>>,
+  thread?: string,
+) {
   const { api } = h.core().clock
   const made = await api.create({
     kind: "reminder",
     name: "Bank",
     prompt: "Call the bank",
     madeBy: { kind: "page" },
+    ...(thread === undefined ? {} : { line: { thread, runner: h.core().id } }),
     trigger: {
       kind: "time",
       rule: { type: "cron", cron: "0 9 1 1 *", timeZone: "UTC" },
@@ -490,6 +556,110 @@ test("a phone gets a reminder unless the owner has the app in front", async () =
   await waitFor(() => h.sent.length === 1, "the push")
   // The push can go out before the stream of the window gives the alert.
   await waitFor(() => shown.length === 2, "the second alert")
+})
+
+// "I left the Mac, a reminder came a minute later, and my phone never got it",
+// and "my phone buzzed for the one that I read at my Mac, or deleted". A Mac
+// counts its owner as there for 2 minutes with no input.
+test("a reminder waits while an owner in front makes no input, then goes once", async () => {
+  // The windows answer here. On a slow machine 200ms is not enough for that.
+  const h = await setup(50, 10_000)
+  await h.phone("phone")
+  h.sent.length = 0
+  const windows = async (ms: number) => {
+    const says = () => ({ state: "shown", front: true, quiet: { ms } })
+    await appWindow(h, "mac", says)
+    await appWindow(h, "laptop", says)
+  }
+  const waits = (count: number) =>
+    waitFor(() => h.core().push.retries().length === count, "the waits")
+  /** A reminder that waits, with what a computer then says of its owner. */
+  const due = async (thread?: string) => {
+    const outcome = await dueReminder(h, thread)
+    await waits(1)
+    const fact = h.core().push.retries()[0]?.fact
+    const run = fact && "reminder" in fact ? fact.reminder : ""
+    const say = (machine: string, state: "seen" | "away") =>
+      h.socket("POST", `/v1/alerts/${run}`, { machine, state })
+    return { outcome, say }
+  }
+
+  await windows(60_000)
+  await due()
+  expect(h.sent).toEqual([])
+  // The wait ends while the runner is down. A short real wait could end before
+  // the check above on a slow machine.
+  h.clock.ahead = 120_000
+  await h.restart()
+  await waitFor(() => h.sent.length > 0, "the push after the restart")
+  expect(await ended(h)).toEqual(["phone: Call the bank"])
+  h.sent.length = 0
+  h.clock.ahead = 0
+
+  await windows(60_000)
+  const back = await due()
+  await back.say("laptop", "seen")
+  await waits(0)
+
+  const deleted = await due()
+  const { api } = h.core().clock
+  const list = await api.list()
+  for (const { id } of list.ok ? list.value : []) await api.remove(id)
+  await deleted.say("mac", "away")
+  await deleted.say("laptop", "away")
+  await waits(0)
+
+  // The runner settles the thread with the time of the line of the reminder.
+  const thread = await h.thread("idle")
+  const summary = () => h.core().thread(thread)
+  await waitFor(() => summary()?.state === "idle", "the end of the turn")
+  const seq = summary()?.seq ?? 0
+  const settled = await due(thread)
+  await waitFor(() => (summary()?.seq ?? 0) > seq, "the line")
+  await settleByItself(h, thread)
+  await settled.say("mac", "away")
+  await settled.say("laptop", "away")
+  await waitFor(() => h.sent.length > 0, "the push of the settled thread")
+  expect(h.sent.splice(0)).toEqual(["phone: Call the bank"])
+
+  const locked = await due()
+  await locked.say("mac", "away")
+  await waits(1)
+  expect(await ended(h)).toEqual([])
+  await locked.say("laptop", "away")
+  await waitFor(() => h.sent.length > 0, "the push of the locked computers")
+  expect(await ended(h)).toEqual(["phone: Call the bank"])
+  expect(await locked.outcome()).toBe("ran")
+})
+
+// "The runner restarted while the late push of my reminder went out, and my
+// phone never got it."
+test("a reminder that waited for the owner comes again until the phone has it", async () => {
+  const h = await setup()
+  await h.phone("phone")
+  h.sent.length = 0
+  await appWindow(h, "mac", () => ({
+    state: "shown",
+    front: true,
+    quiet: { ms: 200 },
+  }))
+  // The push service takes the call and gives no answer.
+  h.answers.set("phone", new Promise<never>(() => undefined))
+  await dueReminder(h)
+  await waitFor(() => h.sent.length === 1, "the push that gets no answer")
+  h.answers.delete("phone")
+  // It fired 2m ago now. A push that waited keeps the words of its due time.
+  await h.restart((store) =>
+    store.exec(`UPDATE automations SET updated_at = updated_at - 120000;
+      UPDATE automation_runs
+      SET due_at = due_at - 120000, started_at = started_at - 120000`),
+  )
+  await waitFor(() => h.sent.length === 2, "the push after the restart")
+  h.core().clock.tellAgain()
+  expect(await ended(h)).toEqual([
+    "phone: Call the bank",
+    "phone: Call the bank",
+  ])
 })
 
 // "macOS blocks the alerts of tiller, and the history says that my reminder
@@ -711,35 +881,57 @@ test("a device reaches only its own subscription, and its removal ends it", asyn
   expect(h.sent).toEqual(["other: Wants to run Bash"])
 })
 
+/** A thread with a window on it, which then asks to run `tool`. */
+async function openThread(
+  h: Awaited<ReturnType<typeof setup>>,
+  tool: string,
+  before?: (thread: string) => Promise<unknown>,
+) {
+  const thread = await h.thread("idle")
+  await waitFor(
+    () => h.core().thread(thread)?.state === "idle",
+    "the end of the first turn",
+  )
+  const follow = h.core().follow(thread, null)
+  if (follow === null) throw new Error("No stream.")
+  cleanups.push(() => follow.close())
+  await before?.(thread)
+  const first = h.core().thread(thread)?.lastResult?.turn
+  await h.core().command({
+    id: crypto.randomUUID(),
+    thread,
+    type: "message.send",
+    draft: { id: crypto.randomUUID(), text: tool },
+    how: "auto",
+  })
+  await waitFor(() => {
+    const summary = h.core().thread(thread)
+    const last = summary?.lastResult?.turn
+    return summary?.needsYou === true || (last != null && last !== first)
+  }, "the question or the end")
+  return thread
+}
+
+/** Settles a thread as the runner does it, with the time of its last entry. */
+async function settleByItself(
+  h: Awaited<ReturnType<typeof setup>>,
+  thread: string,
+) {
+  await h.core().command({
+    id: crypto.randomUUID(),
+    thread,
+    type: "thread.settle",
+    settled: true,
+    at: h.core().thread(thread)?.lastAt ?? 0,
+  })
+}
+
 // "I left tiller open on my desk, and my phone says nothing", and "my phone
 // buzzes for what I read right now".
 test("an open window holds the alert back only while the owner reads it", async () => {
   const h = await setup()
   await h.phone("phone")
-  /** A thread with a window on it, which then asks to run `tool`. */
-  const open = async (tool: string) => {
-    const thread = await h.thread("idle")
-    await waitFor(
-      () => h.core().thread(thread)?.state === "idle",
-      "the end of the first turn",
-    )
-    const follow = h.core().follow(thread, null)
-    if (follow === null) throw new Error("No stream.")
-    cleanups.push(() => follow.close())
-    await h.core().command({
-      id: crypto.randomUUID(),
-      thread,
-      type: "message.send",
-      draft: { id: crypto.randomUUID(), text: tool },
-      how: "auto",
-    })
-    await waitFor(
-      () => h.core().thread(thread)?.needsYou === true,
-      "the question",
-    )
-    return thread
-  }
-  const read = await open("Read")
+  const read = await openThread(h, "Read")
   h.core().markSeen(read, h.core().thread(read)?.seq ?? 0)
   await Bun.sleep(200)
   await h.thread("Fence")
@@ -747,9 +939,125 @@ test("an open window holds the alert back only while the owner reads it", async 
   expect(h.sent).toEqual(["phone: Wants to run Fence"])
   h.sent.length = 0
 
-  await open("Left")
+  await openThread(h, "Left")
   await waitFor(() => h.sent.length > 0, "the push of the open thread")
   expect(h.sent).toEqual(["phone: Wants to run Left"])
+
+  // Bug: a turn fails, the card of its sub-agent comes in the hold, and the
+  // phone never hears of the failure.
+  const slow = await setup(1000)
+  await slow.phone("phone")
+  const failed = await slow.thread("break")
+  const state = () => slow.core().thread(failed)?.state
+  await waitFor(() => state() === "running", "the turn starts")
+  const follow = slow.core().follow(failed, null)
+  if (follow === null) throw new Error("No stream.")
+  cleanups.push(() => follow.close())
+  await slow.drivers.get(failed)?.held()
+  slow.drivers.get(failed)?.release()
+  await waitFor(() => state() === "failed", "the failure")
+  await slow.drivers.get(failed)?.task("approval")
+  await waitFor(() => state() === "waiting", "the card")
+  expect(slow.sent).toEqual([])
+  const { event } =
+    slow
+      .core()
+      .log(failed)
+      ?.findLast((entry) => entry.event.type === "approval") ?? {}
+  await slow.core().command({
+    id: crypto.randomUUID(),
+    thread: failed,
+    type: "approval.answer",
+    approval: String((event as { id?: string } | undefined)?.id),
+    answer: "approve",
+  })
+  await waitFor(() => slow.sent.length > 0, "the push of the failure")
+  await Bun.sleep(200)
+  expect(slow.sent).toEqual(["phone: Failed"])
+})
+
+// "I left the Mac, the open thread asked a minute later, and my phone never said
+// so", "it never said so because the runner restarted, which also closed its
+// question", and "my phone buzzed for what I read on my other computer".
+test("an alert waits while an owner makes no input, then goes once", async () => {
+  const h = await setup()
+  const phone = await h.phone("phone")
+  /** A window says that its owner makes no input. 0: they are away. */
+  const quiet = async (thread: string, ms: number, window = "mac") => {
+    const answer = await h.socket("PUT", `/v1/threads/${thread}/seen`, {
+      seq: 1000,
+      quiet: { window, ms },
+    })
+    expect(answer.status).toBe(200)
+  }
+  const waits = (count: number) =>
+    waitFor(() => h.core().push.retries().length === count, "the waits")
+
+  await openThread(h, "Told")
+  await waitFor(() => h.sent.length === 1, "the push with no hold")
+  await openThread(h, "fail", (thread) => quiet(thread, 60_000))
+  await openThread(h, "Cut", (thread) => quiet(thread, 60_000))
+  await waits(2)
+  expect(h.sent.splice(0)).toEqual(["phone: Wants to run Told"])
+  // The wait ends while the runner is down.
+  h.clock.ahead = 120_000
+  await h.restart()
+  await waitFor(() => h.sent.length > 1, "the pushes of the threads left open")
+  // The restart cancelled each card, and only one was told.
+  expect(h.sent.splice(0).toSorted()).toEqual([
+    "phone: Failed",
+    "phone: The runner restarted while this turn waited for you.",
+  ])
+  h.clock.ahead = 0
+
+  const read = await openThread(h, "Read", (thread) => quiet(thread, 60_000))
+  await waits(1)
+  h.core().markSeen(read, h.core().thread(read)?.seq ?? 0)
+  await quiet(read, 0)
+  await waits(0)
+
+  // The owner put it away on the phone in the wait.
+  for (const put of [
+    { type: "thread.snooze", until: Date.now() + 3_600_000 },
+    { type: "thread.settle", settled: true },
+  ] as const) {
+    const away = await openThread(h, "Away", (thread) => quiet(thread, 60_000))
+    await waits(1)
+    const id = crypto.randomUUID()
+    await h.core().command({ id, thread: away, ...put })
+    await quiet(away, 0)
+    await waits(0)
+  }
+
+  // The runner settled it in the wait: its pull request had merged.
+  const merged = await openThread(h, "idle", (thread) => {
+    h.core().push.setThreadEnds(phone.id, Date.now())
+    return quiet(thread, 60_000)
+  })
+  await waits(1)
+  await settleByItself(h, merged)
+  await quiet(merged, 0)
+  await waitFor(() => h.sent.length > 0, "the push of the settled thread")
+  expect(h.sent.splice(0)).toEqual(["phone: Done"])
+  h.core().push.setThreadEnds(phone.id, null)
+
+  const locked = await openThread(h, "Bash", async (thread) => {
+    await quiet(thread, 60_000)
+    await quiet(thread, 60_000, "other mac")
+  })
+  await waits(1)
+  await quiet(locked, 0)
+  await waits(1)
+  await quiet(locked, 0, "other mac")
+  await waitFor(() => h.sent.length > 0, "the push of the locked Mac")
+  expect(h.sent.splice(0)).toEqual(["phone: Wants to run Bash"])
+
+  // The clock of the machine goes back 1h in the wait.
+  await openThread(h, "Clock", (thread) => quiet(thread, 2000))
+  await waits(1)
+  h.clock.ahead = -3_600_000
+  await waitFor(() => h.sent.length > 0, "the push after the clock went back")
+  expect(h.sent).toEqual(["phone: Wants to run Clock"])
 })
 
 // "A stolen phone makes the runner call my router."

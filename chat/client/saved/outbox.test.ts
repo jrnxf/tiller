@@ -549,6 +549,85 @@ describe.each(Object.entries(testDevices))("on a %s", (_kind, disk) => {
     page.close()
   })
 
+  // With no locks, a tab can still see the edit beside the database after
+  // another tab moved it and sent the message. A row that an older page saved
+  // has no `sends`, so the count was NaN, and Take back said yes for a message
+  // that ran.
+  test.each([
+    { saver: "this", kept: '"sends":0,' },
+    { saver: "an older", kept: "" },
+  ])(
+    "a tab took back a message that ran: $saver page saved it",
+    async (row) => {
+      const mac = machineOf(`moved-${row.kept.length}`)
+      const mine = disk()
+      const beside = memoryStorage()
+      const device = mine.start({ beside, locks: noLocks })
+      mac.on = false
+      {
+        // The database takes no write, so the message goes beside it.
+        using _ = mine.fail("write")
+        const saver = openOutbox({ ...mac, device })
+        await saver.send(message("ship it", "one"), mac.id)
+        saver.close()
+      }
+      const key = "tiller.outbox.beside.v1"
+      const edits = beside.get(key) ?? ""
+      expect(edits).toContain('"sends":0,')
+      const old = edits.replace('"sends":0,', row.kept)
+      beside.set(key, old)
+
+      mac.on = true
+      // Its answer gets lost, so the row stays, with one start.
+      mac.lost = 1
+      const page = openOutbox({ ...mac, device })
+      page.wake()
+      await until(() => mac.turns.length === 1 && mac.lost === 0)
+      const late = openOutbox({
+        ...mac,
+        device: { ...device, beside: { ...beside, get: () => old } },
+      })
+      await late.ready
+      const { rows } = late.snapshot()
+      expect(await late.takeBack(idOf(rows, "ship it"))).toBe(false)
+      for (const one of [late, page]) one.close()
+    },
+  )
+
+  // The machine was closed (503), and the disk refused the next write. The app
+  // then said that my message was on its way, and I could not take it back.
+  test("I could not take back a message that a closed machine did not take", async () => {
+    const mac = machineOf("closed")
+    const device = disk().start({ beside: memoryStorage() })
+    // The start of the send is in the database, and each write after it fails.
+    let writes = 0
+    const openFull = (): OutboxDatabase => {
+      const database = device.openOutbox()
+      return {
+        ...database,
+        write: (work) =>
+          ++writes > 2
+            ? Promise.reject(new Error("database or disk is full"))
+            : database.write(work),
+      }
+    }
+    const page = openOutbox({
+      ...mac,
+      device: { ...device, openOutbox: openFull },
+      fetch: (input, init) =>
+        input.endsWith("/v1/info")
+          ? mac.fetch(input, init)
+          : Promise.resolve(new Response(null, { status: 503 })),
+    })
+    await page.ready
+    await page.send(message("not yet", "one"), mac.id)
+    expect(writes).toBeGreaterThan(2)
+    const id = idOf(page.snapshot().rows, "not yet")
+    expect(await page.takeBack(id)).toBe(true)
+    expect(page.snapshot().rows).toEqual([])
+    page.close()
+  })
+
   test("a machine that removed my phone took the messages for another one", async () => {
     const [gone, stays] = [machineOf("gone"), machineOf("stays")]
     const mine = disk()

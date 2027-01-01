@@ -9,7 +9,7 @@
 // command path that sets one. Each path is compared at its real path, so a
 // `..`, a link or a case change of the name cannot reach a folder outside a
 // mark.
-import { formatRepository } from "@jrnxf/tiller/chat/protocol"
+import { formatRepository, quotedName } from "@jrnxf/tiller/chat/protocol"
 import { accessSync, constants, existsSync, statSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 
@@ -27,7 +27,7 @@ import {
   realFolder,
   realHome,
 } from "./path"
-import { isPrivate } from "./private-folders"
+import { isPrivate, privateText } from "./private-folders"
 import { threadFolders, writerOf } from "./thread-folders"
 
 import type {
@@ -105,6 +105,14 @@ export class FolderTooWide extends Error {
   }
 }
 
+/** The folder can hold keys or the data of an app (`isPrivate`). */
+export class FolderPrivate extends Error {
+  constructor(real: string) {
+    super(privateText(quotedName(real)))
+    this.name = "FolderPrivate"
+  }
+}
+
 /**
  * What the trust rule says about a folder: a mark covers it (with its real
  * path), no mark covers it, the agent of another thread can write the git
@@ -122,7 +130,15 @@ export type Trust =
       /** Each shell setting of the repository, each one approved. */
       settings?: Ask[]
     }
-  | { kind: "untrusted"; failed?: Failure }
+  | {
+      kind: "untrusted"
+      failed?: Failure
+      /**
+       * No mark covers the folder, and none can: it can hold keys
+       * (`isPrivate`). The path is the one that the caller gave.
+       */
+      private?: string
+    }
   | {
       kind: "exposed"
       folder: string
@@ -174,6 +190,22 @@ export class CommandBlocked extends Error {
 }
 
 /**
+ * True for the top folder of a checkout: its `.git` is the file of a worktree,
+ * or a git folder with a `HEAD`. Git reads no other `.git`.
+ */
+function isCheckout(dir: string): boolean {
+  const git = join(dir, ".git")
+  try {
+    const found = statSync(git, { throwIfNoEntry: false })
+    return found?.isFile() === true || existsSync(join(git, "HEAD"))
+  } catch {
+    // `throwIfNoEntry` covers only a missing file. A folder that the runner
+    // cannot read holds no checkout that it can use.
+    return false
+  }
+}
+
+/**
  * The checkout that holds a folder: the nearest folder at or above it with
  * a `.git`. The setup file lives there, so a row of a subfolder or of the
  * checkout itself shows the same script that a new worktree runs. The
@@ -181,7 +213,7 @@ export class CommandBlocked extends Error {
  */
 export function checkoutOf(folder: string): string {
   for (let dir = folder; ; dir = dirname(dir)) {
-    if (existsSync(join(dir, ".git"))) return dir
+    if (isCheckout(dir)) return dir
     if (dirname(dir) === dir) return folder
   }
 }
@@ -250,21 +282,20 @@ export type Repositories = {
   /**
    * Adds a folder that exists, at its real path, with the repository of
    * its `origin` remote. A `~` at the start is the home folder. The same
-   * folder again changes only the mark. It
-   * throws `FolderMissing` for a path that is not a folder, and
+   * folder again changes only the mark. It throws `FolderMissing` for a path
+   * that is not a folder, `FolderPrivate` for a folder that can hold keys, and
    * `FolderTooWide` for a folder that cannot hold a mark.
    */
   add(folder: string, trust: boolean): Promise<Repository>
   /**
    * Adds a folder with a mark for a paired device (rule 9), under the rule of
-   * `add` and two more: the path names the folder itself, and the folder is
-   * not private. `data` is the data folder of the runner. `may` answers right
+   * `add` and one more: the path names the folder itself. `may` answers right
    * before the write, with no wait between them: the owner can turn the switch
    * off, or remove the device, while git reads the folder.
    */
   addForDevice(
     folder: string,
-    rule: { data: string; may: () => boolean },
+    rule: { may: () => boolean },
   ): Promise<{ row: Repository } | DeviceRefusal>
   /**
    * Sets or takes back the mark of a row. Null for an unknown id. A new
@@ -330,7 +361,9 @@ export type Repositories = {
   removeApproval(id: string): boolean
 }
 
-export type RepositoryHooks = {
+export type RepositoryOptions = {
+  /** The data folder of the runner. No one can add it. */
+  data: string
   /**
    * A mark went: the owner took it back, or took its row off the list. The
    * core stops the turn of each thread that no mark covers now, as Claude
@@ -385,31 +418,39 @@ function pinsOf(ask: Ask): CommandPin[] {
 
 export function makeRepositories(
   store: Store,
-  hooks: RepositoryHooks = {},
+  options: RepositoryOptions,
 ): Repositories {
+  /**
+   * The rule of each new mark, on each device. The home folder and a folder
+   * above it hold keys too: `canHoldMark` refuses them, with a text that fits.
+   */
+  function refusesKeys(real: string): boolean {
+    const home = realHome()
+    const data = realFolder(options.data) ?? options.data
+    return !covers(real, home) && isPrivate(real, home, data)
+  }
+
   return {
     list: () => store.repositories().map(view),
 
     async add(folder, trust) {
       const real = realFolder(fromHome(folder))
       if (real === null) throw new FolderMissing(folder)
+      if (refusesKeys(real)) throw new FolderPrivate(real)
       const failure = canHoldMark(real, { underHome: false })
       if (failure !== null) throw new FolderTooWide(folder, failure)
       const repository = await repositoryOf(real)
       return view(store.putRepository({ folder: real, repository, trust }))
     },
 
-    async addForDevice(folder, { data, may }) {
+    async addForDevice(folder, { may }) {
       const named = fromHome(folder)
       const real = realFolder(named)
       if (real === null || !canRead(real)) return { refused: "missing" }
       // The owner read the path, not the folder that a link leads to.
       if (real !== resolve(named)) return { refused: "link" }
-      const home = realHome()
-      if (covers(real, home)) return { refused: "home" }
-      if (isPrivate(real, home, realFolder(data) ?? data)) {
-        return { refused: "private" }
-      }
+      if (covers(real, realHome())) return { refused: "home" }
+      if (refusesKeys(real)) return { refused: "private" }
       const failure = canHoldMark(real, { underHome: false })
       if (failure !== null) {
         return { refused: failure.reason === "temp" ? "temp" : "check" }
@@ -433,12 +474,13 @@ export function makeRepositories(
           // folder that the owner added.
           const real = realFolder(folder)
           if (real !== folder) throw new FolderMissing(folder)
+          if (refusesKeys(real)) throw new FolderPrivate(real)
           const failure = canHoldMark(real, { underHome: false })
           if (failure !== null) throw new FolderTooWide(folder, failure)
         }
       }
       const row = store.trustRepository(id, trust)
-      if (row !== null && !trust) hooks.onMarkGone?.()
+      if (row !== null && !trust) options.onMarkGone?.()
       return row === null ? null : view(row)
     },
 
@@ -472,7 +514,7 @@ export function makeRepositories(
 
     remove(id) {
       const removed = store.deleteRepository(id)
-      if (removed) hooks.onMarkGone?.()
+      if (removed) options.onMarkGone?.()
       return removed
     },
 
@@ -541,7 +583,7 @@ export function makeRepositories(
     removeApproval(id) {
       const removed = store.approvedCommands.remove(id)
       // A running turn keeps its session: it stops, as for a mark.
-      if (removed) hooks.onMarkGone?.()
+      if (removed) options.onMarkGone?.()
       return removed
     },
   }
@@ -620,11 +662,12 @@ export function makeRepositories(
         ? own
         : store.worktrees().find((row) => covers(row.folder, path))
     if (worktree !== undefined) return worktreeTrust(worktree, real, approved)
-    return markTrust(real, approved)
+    return markTrust(folder, approved)
   }
 
   /** The trust rule of a folder that is in no worktree of the runner. */
-  function markTrust(real: string | null, approved: Approvals): Trust {
+  function markTrust(folder: string, approved: Approvals): Trust {
+    const real = realFolder(folder)
     if (real === null) return { kind: "missing" }
     // Each folder from the thread's folder up to the mark, and each one
     // above the mark, must be the owner's alone, now: another user could
@@ -668,9 +711,10 @@ export function makeRepositories(
     }
     if (exposed !== null) return { kind: "exposed", folder: real, ...exposed }
     if (asks !== null) return { kind: "commands", folder: real, settings: asks }
-    return failed === null
-      ? { kind: "untrusted" }
-      : { kind: "untrusted", failed: failed.cause }
+    if (failed !== null) return { kind: "untrusted", failed: failed.cause }
+    return refusesKeys(real)
+      ? { kind: "untrusted", private: folder }
+      : { kind: "untrusted" }
   }
 
   /**
@@ -683,8 +727,7 @@ export function makeRepositories(
     real: string | null,
     approved: Approvals,
   ): Trust {
-    const mainReal = realFolder(row.main)
-    const main = markTrust(mainReal, approved)
+    const main = markTrust(row.main, approved)
     if (main.kind !== "trusted" || real === null) return main
     const others = threadFolders(store).filter((folder) => folder !== real)
     const owned = ownPath(

@@ -8,7 +8,11 @@
 // notice row, never as the owner's words. Its command id comes from its cause
 // (`notice:<child>:<turn>`), so a second send gets the first receipt (rule 8).
 
-import { childNoticeText } from "@jrnxf/tiller/chat/protocol"
+import {
+  causeOf,
+  childNoticeText,
+  silentTurns,
+} from "@jrnxf/tiller/chat/protocol"
 
 import { causeId } from "../tools/ids"
 import { NOTICE_ANSWER_CHARS, oneLine } from "../tools/limits"
@@ -20,6 +24,8 @@ import type {
   Entry,
   Receipt,
   ResultEvent,
+  RunCancelEvent,
+  RunStartEvent,
   ThreadSummary,
 } from "@jrnxf/tiller/chat/protocol"
 
@@ -30,6 +36,8 @@ export type ChildDeps = {
   command(command: Command): Promise<Receipt>
   /** True when the thread kept a receipt of the command. */
   hasReceipt(thread: string, command: string): boolean
+  /** A queued message of the thread starts a turn later (ThreadHost). */
+  startsLater(thread: string): boolean
   /** A log line of the runner. It never holds text of a thread. */
   note?: (line: string) => void
 }
@@ -62,11 +70,13 @@ export type Children = {
   sent(turn: string): number
   /** A turn of a thread ended with its result. */
   turnEnded(thread: string, turn: string, result: ResultEvent): void
+  /** The state of a thread changed, so a "Send now" can start no turn now. */
+  changed(thread: string): void
   /** The owner deleted a thread: the turn of each child that runs stops. */
   deleted(parent: string): void
   /**
-   * Sends each notice that a crash lost: the last child turn that ended
-   * before this start of the runner, with no receipt of its notice in the
+   * Sends each notice that a crash lost: the last child turn that ended, or
+   * that a stop cut, before this start of the runner, with no receipt of its notice in the
    * parent, and no stored result of a wait of the parent that gave its end.
    * `startSeqs` holds the last seq of each log at the start, so the log
    * order, not the clock, says which turn ended before it. A stored wait
@@ -76,11 +86,19 @@ export type Children = {
   recover(startSeqs: ReadonlyMap<string, number>): Promise<void>
 }
 
+/** The end of a turn of a child, with its place in a chain. */
+type End = {
+  turn: string
+  result: Pick<ResultEvent, "status" | "subtype" | "failedFirst">
+  place: number
+}
+
 /** The text of a notice. The title and the answer are text of an agent. */
 function noticeText(
   title: string | undefined,
   result: Pick<ResultEvent, "status" | "subtype">,
   answer: string | null,
+  stopped: boolean,
 ): string {
   const body =
     answer === null || answer.trim() === ""
@@ -88,7 +106,22 @@ function noticeText(
       : answer.length > NOTICE_ANSWER_CHARS
         ? `${answer.slice(0, NOTICE_ANSWER_CHARS)}… (cut)`
         : answer
-  return childNoticeText(oneLine(title ?? "") || "Untitled", result, body)
+  return childNoticeText(
+    oneLine(title ?? "") || "Untitled",
+    result,
+    body,
+    stopped,
+  )
+}
+
+/** The command of the `user.message` that started a turn, or null. */
+function startOf(log: readonly Entry[], turn: string): string | null {
+  for (const entry of log) {
+    if (entry.turn !== turn || entry.event.type !== "user.message") continue
+    const command = (entry.event as { command?: unknown }).command
+    return typeof command === "string" ? command : null
+  }
+  return null
 }
 
 export function makeChildren(deps: ChildDeps): Children {
@@ -100,8 +133,13 @@ export function makeChildren(deps: ChildDeps): Children {
   const covers = new Set<{
     parent: string
     threads: ReadonlySet<string>
-    ended: Map<string, { turn: string; result: ResultEvent; place: number }>
+    ended: Map<string, End>
   }>()
+  /**
+   * The turns that "Send now" cut, by child, while the message of it waits
+   * for its own turn. When it can start none, the parent hears of the cut.
+   */
+  const cuts = new Map<string, End>()
   /** The place in a chain of each agent message, by its command id. */
   const chains = new Map<string, number>()
   /** The `thread.send` calls of each turn that runs. */
@@ -113,36 +151,99 @@ export function makeChildren(deps: ChildDeps): Children {
     )
   }
 
-  /** The command of the `user.message` that started a turn, or null. */
-  function startOf(thread: string, turn: string): string | null {
-    for (const entry of deps.log(thread) ?? []) {
-      if (entry.turn !== turn || entry.event.type !== "user.message") continue
-      const command = (entry.event as { command?: unknown }).command
-      return typeof command === "string" ? command : null
-    }
-    return null
-  }
-
   function chain(thread: string, turn: string): number {
-    const command = startOf(thread, turn)
+    const command = startOf(deps.log(thread) ?? [], turn)
     return command === null ? 0 : (chains.get(command) ?? 0)
   }
 
+  /** The cancel of a turn that ended with it. */
+  function cancelOf(log: readonly Entry[], { turn, result }: End) {
+    return result.status === "success"
+      ? undefined
+      : log.findLast(
+          (one) => one.turn === turn && one.event.type === "run.cancel",
+        )
+  }
+
+  /**
+   * "Send now" cut the turn, and its message has a turn or gets one later.
+   * The end of that turn sends the notice.
+   */
+  function goesOn(thread: string, end: End, log: readonly Entry[]): boolean {
+    cuts.delete(thread)
+    const cancel = cancelOf(log, end)
+    if (
+      cancel === undefined ||
+      causeOf(cancel.event as RunCancelEvent) !== "send_now"
+    ) {
+      return false
+    }
+    const next = log.some(
+      ({ seq, turn, event }) =>
+        seq > cancel.seq &&
+        turn !== end.turn &&
+        (event.type === "user.message" ||
+          // The turn of a card of a sub-agent is not the turn of the message.
+          (event.type === "run.start" &&
+            (event as RunStartEvent).origin !== "approval")),
+    )
+    if (next) return true
+    if (!deps.startsLater(thread)) return false
+    cuts.set(thread, end)
+    return true
+  }
+
+  /**
+   * Tells the parent of an end: a wait that covers the child, or a notice.
+   * The caller reads the log once: a read of a long log costs far more than
+   * a walk over it.
+   */
+  function tell(
+    thread: string,
+    end: End,
+    log: readonly Entry[],
+    wasCut = false,
+  ) {
+    const summaries = deps.threads()
+    const child = summaries.find((one) => one.id === thread)
+    const parent = child?.parent
+    if (child === undefined || parent === undefined) return
+    if (!summaries.some((one) => one.id === parent)) return
+    // The turn opened only for the card of a sub-agent, which still works.
+    // Its own entries alone say so.
+    const own = log.filter((one) => one.turn === end.turn)
+    if (silentTurns(own).has(end.turn)) return
+    if (goesOn(thread, end, log)) return
+    const waits = coversOf(parent, thread)
+    for (const wait of waits) wait.ended.set(thread, end)
+    if (waits.length === 0) void send(child, parent, end, log, wasCut)
+  }
+
+  /** `wasCut`: a stop ended the turn. A delete takes the log that says it. */
   function send(
     child: ThreadSummary,
     parent: string,
-    turn: string,
-    result: Pick<ResultEvent, "status" | "subtype">,
-    place: number,
+    end: End,
+    log: readonly Entry[],
+    wasCut = false,
   ) {
+    const { turn, result, place } = end
     const id = causeId(`notice:${child.id}:${turn}`)
-    const answer = turnAnswer(deps.log(child.id) ?? [], turn)
+    // The result of a stopped turn is an error, and the child did not fail.
+    // One that failed before the stop did fail.
+    const stopped =
+      wasCut ||
+      (result.failedFirst !== true && cancelOf(log, end) !== undefined)
+    const answer = turnAnswer(log, turn)
     chains.set(id, place + 1)
     const command: Command = {
       id,
       thread: parent,
       type: "message.send",
-      draft: { id, text: noticeText(child.title, result, answer) },
+      draft: {
+        id,
+        text: noticeText(child.title, result, answer, stopped),
+      },
       how: "auto",
       // A notice comes from no tool call of the child.
       from: { kind: "thread", thread: child.id, toolUseId: "" },
@@ -176,7 +277,7 @@ export function makeChildren(deps: ChildDeps): Children {
           if (coversOf(parent, thread).length > 0) continue
           const child = deps.threads().find((one) => one.id === thread)
           if (child === undefined || child.parent !== parent) continue
-          void send(child, parent, end.turn, end.result, end.place)
+          void send(child, parent, end, deps.log(thread) ?? [])
         }
       }
     },
@@ -191,21 +292,18 @@ export function makeChildren(deps: ChildDeps): Children {
     },
     turnEnded(thread, turn, result) {
       sends.delete(turn)
-      const started = startOf(thread, turn)
+      const log = deps.log(thread) ?? []
+      const started = startOf(log, turn)
       const place = started === null ? 0 : (chains.get(started) ?? 0)
       if (started !== null) chains.delete(started)
-      const summaries = deps.threads()
-      const child = summaries.find((one) => one.id === thread)
-      const parent = child?.parent
-      if (child === undefined || parent === undefined) return
-      if (!summaries.some((one) => one.id === parent)) return
-      const waits = coversOf(parent, thread)
-      if (waits.length > 0) {
-        for (const wait of waits)
-          wait.ended.set(thread, { turn, result, place })
-        return
-      }
-      void send(child, parent, turn, result, place)
+      tell(thread, { turn, result, place }, log)
+    },
+    changed(thread) {
+      const end = cuts.get(thread)
+      if (end === undefined || deps.startsLater(thread)) return
+      // A message that started, or that the trust check refused, has a turn
+      // in the log, and the end of that turn sends the notice.
+      tell(thread, end, deps.log(thread) ?? [], true)
     },
     deleted(parent) {
       for (const child of deps.threads()) {
@@ -233,9 +331,18 @@ export function makeChildren(deps: ChildDeps): Children {
         // Only the last turn before this start: a crash loses at most the
         // notice of the turn that ended last.
         const before = startSeqs.get(child.id) ?? 0
+        // A crash can come between a cancel and its result. The start then
+        // wrote the result, and that turn ended before it all the same.
+        const cancelled = new Set<string | undefined>()
         let last: Entry | undefined
-        for (const entry of deps.log(child.id) ?? []) {
-          if (entry.event.type === "result" && entry.seq <= before) {
+        const log = deps.log(child.id) ?? []
+        const silent = silentTurns(log)
+        for (const entry of log) {
+          if (entry.turn !== undefined && silent.has(entry.turn)) continue
+          const early = entry.seq <= before
+          const { type } = entry.event
+          if (type === "run.cancel" && early) cancelled.add(entry.turn)
+          if (type === "result" && (early || cancelled.has(entry.turn))) {
             last = entry
           }
         }
@@ -247,7 +354,9 @@ export function makeChildren(deps: ChildDeps): Children {
         if (waitGave(deps.log(parent) ?? [], child.id, { turn, at: last.at })) {
           continue
         }
-        lost.push(send(child, parent, turn, last.event as ResultEvent, 0))
+        const end = { turn, result: last.event as ResultEvent, place: 0 }
+        if (goesOn(child.id, end, log)) continue
+        lost.push(send(child, parent, end, log))
       }
       await Promise.all(lost)
     },

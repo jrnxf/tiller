@@ -59,6 +59,10 @@ const runnerServers = new Map<string, string>(
   TOOL_SERVERS.map((name) => [codexServerName(name), name]),
 )
 
+/** The name of a tool of an MCP server in the events, as Claude has it. */
+export const toolName = (server: string, tool: string) =>
+  `mcp__${runnerServers.get(server) ?? server}__${tool}`
+
 /** The notifications of a turn, each with the turn id it names. */
 export const turnMethods = new Set([
   "item/started",
@@ -216,7 +220,7 @@ function toolOf(
       if (!one.success) return null
       const { server, tool, result, error, status } = one.data
       return {
-        name: `mcp__${runnerServers.get(server) ?? server}__${tool}`,
+        name: toolName(server, tool),
         input: asObject(one.data.arguments),
         output:
           error?.message ??
@@ -533,10 +537,15 @@ export function makeCodexMap(options: {
     /**
      * A line for the owner, as a tool step that failed: the runner
      * answered a request of Codex by itself.
+     * The page shows it as a line in view, by its id (`isRunnerLineId`).
      */
-    notice(toolName: string, toolUseId: string, text: string): MapOut[] {
+    notice(
+      toolName: string,
+      toolUseId: string,
+      text: string,
+    ): StoredEventBody[] {
       const step = nextStep++
-      const events: StoredEventBody[] = [
+      return [
         { type: "step.start", step, kind: "tool", toolName, toolUseId },
         { type: "tool.input", step, toolName, toolUseId, input: {} },
         { type: "tool.result", step, toolUseId, isError: true, output: text },
@@ -548,7 +557,6 @@ export function makeCodexMap(options: {
           durationMs: 0,
         },
       ]
-      return events.map((event) => ({ kind: "event", event }))
     },
     /** Starts the count of a new turn. */
     reset() {

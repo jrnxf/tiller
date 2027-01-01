@@ -15,6 +15,7 @@ import {
   summaryStatus,
   threadStartOf,
   threadStatus,
+  restOf,
   threadTitle,
   answersRowAbove,
   threadTurns,
@@ -39,15 +40,18 @@ import { matchIndex, plainTitle } from "@jrnxf/tiller/chat/protocol"
 import { useQuery } from "@tanstack/react-query"
 import {
   CircleHelpIcon,
+  ClockIcon,
   HourglassIcon,
   LaptopIcon,
   PanelRightIcon,
+  RotateCcwIcon,
   ShieldIcon,
   WifiOffIcon,
 } from "lucide-react"
 import * as React from "react"
 import { createPortal } from "react-dom"
 
+import { BranchedFrom } from "./branched-from"
 import { ComposerDockContext, createComposerDock } from "./composer-dock"
 import { ThreadComposerSkeleton } from "./composer-frame"
 import { ThreadViewSwitch, type ThreadViewPick } from "./family-view"
@@ -100,6 +104,8 @@ import { FileLinkContext } from "@/components/ai/markdown"
 import { ThreadAutomationsProvider } from "@/components/automations/thread-automations"
 import { SidebarButton } from "@/components/page"
 import { RepoMark } from "@/components/repo-mark"
+import { DrawerSized } from "@/components/review/drawer-sized"
+import { KeepChat } from "@/components/review/keep-chat"
 import { ProjectName } from "@/components/row-fields"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -112,6 +118,7 @@ import {
 import { useIsPhone } from "@/hooks/use-media-query"
 import { useClockValue } from "@/lib/clock"
 import { OpenPathContext, type OpenTarget, useOpenInEditor } from "@/lib/editor"
+import { useDrawer } from "@/lib/review-drawer"
 import { setThreadChanged } from "@/lib/review-entry"
 import { shell } from "@/lib/shell"
 import { setThreadAtEnd } from "@/lib/thread-at-end"
@@ -367,6 +374,22 @@ function StatePill({
       )
     case "done":
       return <Pill data-slot="thread-state">Done</Pill>
+    case "stopped":
+      return <Pill data-slot="thread-state">Stopped</Pill>
+    case "cut":
+      return (
+        <Pill data-slot="thread-state">
+          <RotateCcwIcon />
+          Cut
+        </Pill>
+      )
+    case "limit":
+      return (
+        <Pill data-slot="thread-state">
+          <ClockIcon />
+          Limit
+        </Pill>
+      )
     case "failed":
       return <Pill data-slot="thread-state">Failed</Pill>
   }
@@ -423,6 +446,12 @@ function PhoneState({
       )
     case "done":
       return <span data-slot="thread-state">Done</span>
+    case "stopped":
+      return <span data-slot="thread-state">Stopped</span>
+    case "cut":
+      return <span data-slot="thread-state">Cut</span>
+    case "limit":
+      return <span data-slot="thread-state">Limit</span>
     case "failed":
       return <span data-slot="thread-state">Failed</span>
   }
@@ -523,14 +552,21 @@ function TopBar({
         {openIn !== null && <OpenInEditor thread={openIn} />}
         {/* The agent pill waits on the gap of the agent (spec 5.14). */}
         {place === null ? (
-          <PillShape>
-            <LaptopIcon />
-            This Mac
-          </PillShape>
+          <div className="hidden @lg/thread-top-bar:flex">
+            <PillShape>
+              <LaptopIcon />
+              This Mac
+            </PillShape>
+          </div>
         ) : (
           <Pill
             data-slot="thread-place"
-            className={cn(setup === "failed" && "text-attn [&_svg]:text-attn")}
+            className={cn(
+              // Beside the review the title needs the room more.
+              setupWords(setup) === null &&
+                "hidden @lg/thread-top-bar:inline-flex",
+              setup === "failed" && "text-attn [&_svg]:text-attn",
+            )}
           >
             <LaptopIcon />
             {place}
@@ -732,6 +768,7 @@ function useSummaryHead(threadId: string | undefined): TopBarHead | null {
       summaryStatus(
         shownState(summary, snapshot.now),
         snapshot.openCards.get(threadId) ?? null,
+        restOf(summary, snapshot.now),
       ) ?? "unknown",
   }
 }
@@ -797,6 +834,9 @@ function EarlierTurnsSkeleton({
   )
 }
 
+/** The room of the drawer of the review beside the thread. */
+const BESIDE = "mr-(--drawer-width)"
+
 /**
  * The view of a thread before its stream says anything. The thread route
  * shows it while it loads too, so the owner sees one skeleton. The top bar
@@ -821,7 +861,8 @@ export function ThreadViewSkeleton({
       <ThreadComposerSkeleton />
     </>
   )
-  if (slots.review !== undefined) return slots.review
+  const beside = useDrawer((drawer) => drawer.beside)
+  if (phone && slots.review !== undefined) return slots.review
   if (phone) {
     return (
       <div
@@ -836,11 +877,12 @@ export function ThreadViewSkeleton({
     )
   }
   return (
-    <div
+    <DrawerSized
       data-slot="thread-view-skeleton"
       aria-busy
-      className="flex h-full min-h-0 flex-col"
+      className={cn("flex h-full min-h-0 flex-col", beside && BESIDE)}
     >
+      {slots.review}
       {head === null ? (
         <header className="flex h-[52px] shrink-0 items-center gap-2.5 border-b pr-4 pl-5">
           <SidebarButton />
@@ -861,18 +903,18 @@ export function ThreadViewSkeleton({
           pending
           views={slots.views}
           reconnecting={false}
-          panel={{ open: panelOpen, toggle: togglePanel }}
+          panel={beside ? null : { open: panelOpen, toggle: togglePanel }}
         />
       )}
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">{body}</div>
-        {panelOpen && (
+        {panelOpen && !beside && (
           <ThreadPanelSide onClose={togglePanel}>
             <ThreadPanelSkeleton />
           </ThreadPanelSide>
         )}
       </div>
-    </div>
+    </DrawerSized>
   )
 }
 
@@ -1377,6 +1419,36 @@ function DockRoom({
   return null
 }
 
+/**
+ * Keeps the toasts over the composer and the cards of the thread, so none
+ * covers Send or Approve. All of them stand under the view of the turns, and
+ * each change of their height changes the height of that view.
+ */
+function ThreadFoot({
+  viewport,
+}: {
+  viewport: React.RefObject<HTMLDivElement | null>
+}) {
+  React.useEffect(() => {
+    const view = viewport.current
+    if (view === null) return
+    const page = document.documentElement
+    const observer = new ResizeObserver(() => {
+      const { bottom } = view.getBoundingClientRect()
+      page.style.setProperty(
+        "--thread-foot",
+        `${Math.max(0, page.clientHeight - bottom)}px`,
+      )
+    })
+    observer.observe(view)
+    return () => {
+      observer.disconnect()
+      page.style.removeProperty("--thread-foot")
+    }
+  }, [viewport])
+  return null
+}
+
 /** Gives `AfterComposer` the scroll to the end of the conversation. */
 function EndScroll({
   scrollRef,
@@ -1465,6 +1537,8 @@ function Turns({
   dockRef,
   runner,
   provider,
+  beside,
+  first,
 }: {
   turns: readonly ThreadTurn[]
   threadId: string | undefined
@@ -1483,6 +1557,10 @@ function Turns({
   /** The runner of the thread, and its name in the header of the view. */
   runner: { id: string | null; name: string | null }
   provider: string | null
+  /** The review stands beside the thread. */
+  beside: boolean
+  /** The thread that this one is a branch of, or null. */
+  first: string | null
 }) {
   const summaries = useSummaries()
   const children = React.useMemo(
@@ -1502,6 +1580,13 @@ function Turns({
   )
   // A jump names a turn, and the scroller knows the item that shows it.
   const itemOf = React.useMemo(() => itemIds(items), [items])
+  // The line of a branch stands after the last turn that it copied. Null: that
+  // place is in a page that did not load yet.
+  const lastCopied = items.findLastIndex(({ turn }) => turn.copied)
+  const branchedAt =
+    first === null || (lastCopied === -1 && earlier !== null)
+      ? null
+      : lastCopied + 1
   const keys = React.useMemo(() => {
     const all = turnKeys(turns)
     return new Map(turns.map((turn, index) => [turn.id, all[index]]))
@@ -1748,6 +1833,9 @@ function Turns({
           >
             <OutputClosedContext value={outputClosed}>
               <OpenPlaceContext value={jump?.place ?? null}>
+                {first !== null && branchedAt === 0 && (
+                  <BranchedFrom thread={first} />
+                )}
                 {items.map(({ id, turn, child }, index) => (
                   // The message of the owner in the last turn of a child chat
                   // must not change the key: the chat would close.
@@ -1761,6 +1849,9 @@ function Turns({
                       last={index === items.length - 1}
                       close={answersRowAbove(turn, items[index - 1]?.turn)}
                     />
+                    {first !== null && branchedAt === index + 1 && (
+                      <BranchedFrom thread={first} afterTurn />
+                    )}
                   </ConversationItem>
                 ))}
               </OpenPlaceContext>
@@ -1818,6 +1909,8 @@ function Turns({
         room={room}
         closed={outputClosed}
       />
+      <ThreadFoot viewport={viewport} />
+      <KeepChat beside={beside} viewport={viewport} />
     </ConversationProvider>
   )
 }
@@ -1960,9 +2053,15 @@ export function ThreadView({
   // The turns of the last fold, so a new entry folds only its own turn.
   // A turn of another log never matches: the key holds its entry objects.
   const [turnsCache] = React.useState(createThreadTurnsCache)
+  // A tail holds no `thread.start` until its oldest page loads, so the
+  // summary gives the provider until then (thread protocol 5.13). A new
+  // branch has its start before a list names it.
+  const start = threadStartOf(log.entries)
+  const branchOf = summary?.branchOf ?? start?.branchOf
+  const copied = branchOf?.copied ?? 0
   const turns = React.useMemo(
-    () => threadTurns({ log: shownLog, now, placeFolder }, turnsCache),
-    [shownLog, now, placeFolder, turnsCache],
+    () => threadTurns({ log: shownLog, now, placeFolder, copied }, turnsCache),
+    [shownLog, now, placeFolder, copied, turnsCache],
   )
   // With no pick of the owner, the panel opens once a turn has ended with
   // something to show: a file it changed or a pull request. Never while the
@@ -1981,9 +2080,18 @@ export function ThreadView({
   const [moreOpen, setMoreOpen] = React.useState(false)
   const moreButton = React.useRef<HTMLButtonElement>(null)
   const reviewing = slots.review !== undefined
+  // The drawer of a wide window takes room beside the thread. The thread
+  // panel gives it its place, and comes back when the drawer goes.
+  const beside = useDrawer((drawer) => drawer.beside) && reviewing && !phone
+  const drawerFull = useDrawer((drawer) => drawer.full)
+  const covered = reviewing && (phone || drawerFull)
   // The review opens from the sheet too, and covers it.
   if (reviewing && moreOpen) setMoreOpen(false)
-  const lastFocusRef = useFocusBack(reviewing, moreButton)
+  // A closed review can still hold the app out of reach for a moment.
+  const holdsApp = useDrawer(
+    (drawer) => drawer.full && drawer.thread === threadId,
+  )
+  const lastFocusRef = useFocusBack(reviewing || holdsApp, moreButton)
   const sendScrollRef = React.useRef<(() => () => void) | null>(null)
   const toEnd = React.useCallback(
     () => sendScrollRef.current?.() ?? (() => {}),
@@ -1993,9 +2101,6 @@ export function ThreadView({
     () => ({ log, info, now, turns, toEnd }),
     [log, info, now, turns, toEnd],
   )
-  // A tail holds no `thread.start` until its oldest page loads, so the
-  // summary gives the provider until then (thread protocol 5.13).
-  const start = threadStartOf(log.entries)
   const provider = start?.provider ?? summary?.provider ?? null
   const slotState = React.useMemo(
     () => ({
@@ -2113,7 +2218,10 @@ export function ThreadView({
   // The follow subscribes again from its cursor after a drop. Until then
   // the turns stay, with a notice in place of the state pill.
   const reconnecting = connection === "connecting"
-  const label = repositoryLabel(threadPlace)
+  // The summary knows the repository of an old thread and the top folder of
+  // its checkout, and the log does not.
+  const named = summary?.place ?? threadPlace
+  const label = repositoryLabel(named)
   const status = log.state === null ? null : threadStatus(shownLog, turns)
 
   return (
@@ -2121,19 +2229,22 @@ export function ThreadView({
       <ThreadViewContext value={slotState}>
         <ThreadLogContext value={log}>
           <ComposerDockContext value={composerDock}>
-            <div
+            <DrawerSized
               data-slot="thread-view"
-              // The review covers the view. It keeps its size, so its scroll
-              // place, its terminal and its composer stay as they are.
-              inert={reviewing}
+              // The review of a phone covers the view. It keeps its size, so
+              // its scroll place, its terminal and its composer stay as they
+              // are. The drawer of a wide window takes the whole app out of
+              // reach when it covers it.
+              inert={reviewing && phone}
               // The composer in the dock of the review sends its focus here
               // too, and the place to go back to stays.
               onFocus={(event) => {
-                if (!reviewing) lastFocusRef.current = event.target
+                if (!covered) lastFocusRef.current = event.target
               }}
               className={cn(
                 "flex h-full min-h-0 flex-col",
-                reviewing && "invisible",
+                reviewing && phone && "invisible",
+                beside && BESIDE,
               )}
             >
               {phone ? (
@@ -2142,7 +2253,7 @@ export function ThreadView({
                   line={
                     <PlaceLine
                       label={label}
-                      repository={threadPlace?.repository}
+                      repository={named?.repository}
                       rest={
                         <>
                           {/* A short place shows whole, as the name gives
@@ -2171,14 +2282,14 @@ export function ThreadView({
                 <TopBar
                   threadId={threadId}
                   title={title}
-                  repository={threadPlace?.repository}
+                  repository={named?.repository}
                   label={label}
                   place={place}
                   setup={setupOf(summary?.worktree)}
                   status={status}
                   reconnecting={reconnecting}
                   panel={
-                    slots.panel === undefined
+                    slots.panel === undefined || beside
                       ? null
                       : { open: panelOpen, toggle: togglePanel }
                   }
@@ -2208,6 +2319,8 @@ export function ThreadView({
                           dockRef={dock}
                           runner={{ id: runner ?? null, name: place }}
                           provider={provider}
+                          beside={beside}
+                          first={branchOf?.thread ?? null}
                         />
                       ) : (
                         <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
@@ -2234,7 +2347,7 @@ export function ThreadView({
                   {terminalOn && slots.terminal}
                 </div>
                 {!phone && panelOpen && slots.panel !== undefined && (
-                  <ThreadPanelSide onClose={togglePanel}>
+                  <ThreadPanelSide hidden={beside} onClose={togglePanel}>
                     {slots.panel}
                   </ThreadPanelSide>
                 )}
@@ -2253,7 +2366,7 @@ export function ThreadView({
                   </PanelPlaceContext>
                 </PhoneSheet>
               )}
-            </div>
+            </DrawerSized>
             {slots.review}
           </ComposerDockContext>
         </ThreadLogContext>

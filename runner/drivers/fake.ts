@@ -21,6 +21,7 @@ import type {
   DeltaEvent,
   Draft,
   ResultEvent,
+  RunOrigin,
   SlashCommand,
   StoredEventBody,
   ThreadTask,
@@ -48,8 +49,11 @@ export type FakeStep =
   | { kind: "live"; delta: DeltaEvent }
   | { kind: "saved"; data: DriverData }
   | { kind: "process"; pid: number }
-  /** Asks the sink, and waits for the answer, the close or a stop. */
-  | { kind: "approval"; request: ApprovalAsk }
+  /**
+   * Asks the sink, and waits for the answer, the close or a stop. The agent
+   * takes the ask back at an abort of `withdrawn`.
+   */
+  | { kind: "approval"; request: ApprovalAsk; withdrawn?: AbortSignal }
   | { kind: "question"; request: QuestionAsk }
   /**
    * Stands still until `release()` or a stop. With `until`, it also goes on
@@ -81,9 +85,9 @@ export type FakeDriver = Driver & {
   /**
    * Starts a turn by itself, as Claude Code does at the end of a task in
    * the background (runner spec 5.13). It gives the id of the turn, or
-   * null when the sink did not take it.
+   * null when the sink did not take it. `origin` says why it opened.
    */
-  task(): Promise<string | null>
+  task(origin?: RunOrigin): Promise<string | null>
   /** Reports the list of the live tasks to the sink. */
   reportTasks(list: readonly ThreadTask[]): void
   /** Reports the options that wait for a new process to the sink. */
@@ -163,6 +167,9 @@ export function makeFakeDriver(options: {
   attachments?: boolean
   /** The agent reads a steer as it comes. False: never. Default true. */
   readsSteers?: boolean
+  /** Copies the session for a branch. Default: the driver cannot branch. */
+  fork?: Driver["fork"]
+  dropFork?: Driver["dropFork"]
 }): FakeDriver {
   const { sink } = options
   const takesFiles = options.attachments ?? true
@@ -208,7 +215,7 @@ export function makeFakeDriver(options: {
         case "question":
           await Promise.race([
             (step.kind === "approval"
-              ? sink.approval(turn.id, step.request)
+              ? sink.approval(turn.id, step.request, step.withdrawn)
               : sink.question(turn.id, step.request)
             ).catch(() => undefined),
             new Promise<void>((resolve) => {
@@ -317,6 +324,8 @@ export function makeFakeDriver(options: {
       }
       await own.finished
     },
+    ...(options.fork === undefined ? {} : { fork: options.fork }),
+    ...(options.dropFork === undefined ? {} : { dropFork: options.dropFork }),
     // The fake starts no process and no task.
     async endTasks() {
       tasksEnded += 1
@@ -341,9 +350,9 @@ export function makeFakeDriver(options: {
         hold.resolve(took)
       }
     },
-    async task() {
+    async task(origin = "task") {
       const id = crypto.randomUUID()
-      if (!(await sink.begin(id))) return null
+      if (!(await sink.begin(id, undefined, origin))) return null
       begin(id, "task", "")
       return id
     },

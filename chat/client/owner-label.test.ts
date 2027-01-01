@@ -219,8 +219,8 @@ test("a deny gives Stopped only when the result after it is an error", () => {
 })
 
 // Bug: a stop of the owner, which ends the turn with an error, showed as a
-// failed run with Retry.
-test("a turn the owner stopped shows as failed", () => {
+// failed run with Retry, and later as "Done", as if the work was complete.
+test("a turn the owner stopped shows as failed or as done", () => {
   const owner = fromStream(
     "idle",
     [
@@ -230,7 +230,7 @@ test("a turn the owner stopped shows as failed", () => {
     ],
     { seenSeq: 0 },
   )
-  expect([owner.who, owner.label]).toEqual(["none", "Done"])
+  expect([owner.who, owner.label]).toEqual(["none", "Stopped"])
 
   // Bug: a stop of the last turn hid a later stop of the host (state failed).
   const host = fromStream(
@@ -387,6 +387,18 @@ test("a choice of a one-question card answers it in place, and a card of more qu
       type: "question.answer",
       question: "q1",
       answer: { answers: [{ labels: ["Wait for tonight"] }] },
+    },
+  ])
+  // The button shows a plain text. The answer keeps the label of the agent,
+  // because the runner knows only that one.
+  const coded = ownerOf({
+    state: "waiting",
+    openCard: { ...card, choices: ["Run `migrate` now"] },
+  })
+  expect(coded.actions).toMatchObject([
+    {
+      label: "Run migrate now",
+      command: { answer: { answers: [{ labels: ["Run `migrate` now"] }] } },
     },
   ])
   const [first] = card.questions

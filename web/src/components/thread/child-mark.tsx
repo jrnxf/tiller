@@ -2,8 +2,17 @@
 // 5.7), from the summary of the child. The child rows of the panel, the
 // child card and the wait line of a turn share it, so one state looks the
 // same in each place.
-import { CheckIcon, CircleXIcon, MinusIcon } from "lucide-react"
+import { childStateOf, type ChildState } from "@shared/thread/turn-words"
+import {
+  CheckIcon,
+  CircleStopIcon,
+  CircleXIcon,
+  ClockIcon,
+  MinusIcon,
+  RotateCcwIcon,
+} from "lucide-react"
 
+import { useClockValue } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
 import type { ThreadRow } from "@jrnxf/tiller/chat/client"
@@ -21,17 +30,37 @@ function Ring({ className }: { className?: string }) {
   )
 }
 
+/** The state of a child at the time of the page clock. Null for no summary yet. */
+export function useChildState(child: ThreadRow | null): ChildState | null {
+  return useClockValue((now) =>
+    child === null ? null : childStateOf(child, now),
+  )
+}
+
 /**
- * The mark of a child: live, waits on the owner, failed or done. A child
- * that the list does not hold yet (`null`) gets the live ring: its start
- * call just made it.
+ * The mark of a child: live, waits on the owner, failed, stopped, cut, at a
+ * limit or done. A child that the list does not hold yet (`null`) gets the
+ * live ring: its start call just made it.
  */
-export function ChildMark({ state }: { state: ThreadRow["state"] | null }) {
+export function ChildMark({ state }: { state: ChildState | null }) {
   if (state === null || state === "running")
     return <Ring className="text-live" />
   if (state === "waiting") return <Ring className="text-attn" />
   if (state === "failed") {
     return <CircleXIcon aria-hidden className="size-3.5 text-fail" />
+  }
+  if (state === "stopped") {
+    return (
+      <CircleStopIcon aria-hidden className="size-3.5 text-muted-foreground" />
+    )
+  }
+  if (state === "cut") {
+    return (
+      <RotateCcwIcon aria-hidden className="size-3.5 text-muted-foreground" />
+    )
+  }
+  if (state === "limit") {
+    return <ClockIcon aria-hidden className="size-3.5 text-muted-foreground" />
   }
   // An ended thread is not a success: a neutral mark, not the green check.
   if (state === "ended") {

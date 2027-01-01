@@ -40,6 +40,7 @@ const lineIcons: Record<ThreadLine["kind"], LucideIcon> = {
   taskEnd: RefreshCw,
   mergeCancelled: Square,
   restartFailed: X,
+  runnerLine: X,
 }
 
 /** The name of a task can be a command, whose backticks are its own. */

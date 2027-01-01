@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -29,7 +30,7 @@ import { makeTokenRegistry } from "../mcp/registry"
 import { startToolServer } from "../mcp/server"
 import { markableTempdir } from "../repositories/markable-temp"
 import { threadTools } from "../tools/index"
-import { planWorktree } from "./place"
+import { makeWorktree, planWorktree } from "./place"
 // The tests of the worktree place and its lifetime (runner issues 13 and
 // 14, runner spec 5.12). Each
 // test runs the core on a real git, in a temp folder, with a bare
@@ -561,22 +562,10 @@ test("an archive removes a worktree whose snapshot failed", async () => {
   const { thread, folder } = await worktreeThread(h, main)
   writeFileSync(join(folder, "README.md"), "changed\n")
   writeFileSync(join(folder, "new.md"), "untracked\n")
-  // A clean filter that fails: the add of the snapshot fails.
-  sh(main, "config", "filter.broken.clean", "false")
-  sh(main, "config", "filter.broken.required", "true")
-  writeFileSync(join(main, ".git", "info", "attributes"), "* filter=broken\n")
-  // The owner approves the filter: an archive runs no git in a folder that
-  // the trust check refuses.
-  const listed = h.core.repositories.commands(main).commands
-  h.core.repositories.approveCommands(
-    main,
-    listed.map(({ key, file, value, files }) => ({
-      key,
-      file,
-      value,
-      files: files.map(({ path, kind, hash }) => ({ path, kind, hash })),
-    })),
-  )
+  // A lock on the ref of the snapshot: the last step of the snapshot fails.
+  const refs = join(main, ".git", "refs", "tiller", "snapshots")
+  mkdirSync(refs, { recursive: true })
+  writeFileSync(join(refs, `${thread}.lock`), "")
 
   const refused = await h.core.command(archive(thread))
   expect(refused).toMatchObject({
@@ -589,7 +578,7 @@ test("an archive removes a worktree whose snapshot failed", async () => {
   expect(summary(h, thread)?.archived).toBe(false)
 
   // An untracked file over 100 MiB: no snapshot, and the folder stays.
-  rmSync(join(main, ".git", "info", "attributes"))
+  rmSync(join(refs, `${thread}.lock`))
   const big = join(folder, "big.bin")
   writeFileSync(big, "")
   truncateSync(big, 101 * 1024 * 1024)
@@ -600,8 +589,6 @@ test("an archive removes a worktree whose snapshot failed", async () => {
   expect(summary(h, thread)?.worktree?.removed).toBe(false)
 })
 
-// The snapshot runs `git add`, which runs each clean filter of the config:
-// an unapproved filter would run as the owner.
 test("an archive runs no git in a repository that the trust check refuses", async () => {
   const { main } = repository()
   const h = harness()
@@ -620,8 +607,7 @@ test("an archive runs no git in a repository that the trust check refuses", asyn
   expect(summary(h, thread)?.worktree?.removed).toBe(false)
 })
 
-// Bug: an unarchive made the worktree again with no trust check, and the
-// checkout ran the smudge filter of the config.
+// Bug: an unarchive made the worktree again with no trust check.
 test("an unarchive runs no git in a repository that the trust check refuses", async () => {
   const { main } = repository()
   const h = harness()
@@ -639,6 +625,136 @@ test("an unarchive runs no git in a repository that the trust check refuses", as
   })
   expect(existsSync(ran)).toBe(false)
   expect(existsSync(folder)).toBe(false)
+})
+
+/**
+ * A repository with one file for each filter driver of `names`, and an empty
+ * global git config. `define` adds a driver to a config file, whose
+ * programs leave a mark. `ran` gives the marks.
+ */
+function filtered(names: readonly string[]) {
+  const { main } = repository()
+  const attributes = names.map((name) => `*.f${name} filter=${name}\n`).join("")
+  commit(main, ".gitattributes", attributes)
+  for (const name of names) commit(main, `a.f${name}`, "pointer\n")
+  sh(main, "push", "--quiet", "origin", "main")
+  const out = tempFolder("worktree-filter-")
+  const marks = join(out, "marks")
+  const global = join(out, "gitconfig")
+  writeFileSync(global, "")
+  const before = process.env.GIT_CONFIG_GLOBAL
+  process.env.GIT_CONFIG_GLOBAL = global
+  cleanups.push(() => {
+    if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL
+    else process.env.GIT_CONFIG_GLOBAL = before
+  })
+  const define = (file: string, name: string, keys: readonly string[]) => {
+    for (const key of keys) {
+      const program = `echo ${name}-${key} >> '${marks}'; tr a-z A-Z`
+      sh(out, "config", "--file", file, `filter.${name}.${key}`, program)
+    }
+    sh(out, "config", "--file", file, `filter.${name}.required`, "true")
+  }
+  const ran = () => (existsSync(marks) ? readFileSync(marks, "utf8") : "")
+  return { main, out, global, define, ran }
+}
+
+// Bug: a make of a worktree ran the filter programs of the git config.
+// `late` is in a file that only the new worktree includes, so the config of
+// the main checkout does not name it.
+test("the make of a worktree runs a filter program of the git config", async () => {
+  const names = ["one", "", "included", "late", "process"]
+  const { main, out, global, define, ran } = filtered(names)
+  const h = harness()
+  await h.core.repositories.add(main, true)
+  define(global, "one", ["clean", "smudge"])
+  define(global, "", ["clean", "smudge"])
+  define(global, "process", ["process"])
+  define(join(out, "included"), "included", ["clean", "smudge"])
+  define(join(out, "late"), "late", ["clean", "smudge"])
+  sh(out, "config", "--file", global, "include.path", join(out, "included"))
+  const inWorktree = "includeIf.gitdir:**/.git/worktrees/**.path"
+  sh(out, "config", "--file", global, inWorktree, join(out, "late"))
+
+  const { thread, folder } = await worktreeThread(h, main)
+  expect(results(h, thread)[0]?.subtype).toBe("success")
+  const pointers = () =>
+    names.map((name) => readFileSync(join(folder, `a.f${name}`), "utf8"))
+  expect(pointers()).toEqual(names.map(() => "pointer\n"))
+  await until(() => summary(h, thread)?.worktree != null, "the changes read")
+  expect(summary(h, thread)?.worktree?.changed).toBe(0)
+
+  // The archive and the unarchive, with a change that no filter takes.
+  writeFileSync(join(folder, "README.md"), "changed\n")
+  expect((await h.core.command(archive(thread))).state).toBe("accepted")
+  expect(existsSync(folder)).toBe(false)
+  expect((await h.core.command(archive(thread, false))).state).toBe("accepted")
+  expect(pointers()).toEqual(names.map(() => "pointer\n"))
+  expect(readFileSync(join(folder, "README.md"), "utf8")).toBe("changed\n")
+  expect(ran()).toBe("")
+})
+
+// Bug: the count of the changed files ran the clean filter of the config.
+test("the count of the changes of a worktree runs a filter program", async () => {
+  const { main, define, ran } = filtered(["one"])
+  const h = harness({
+    onTurn: (folder) => {
+      if (folder === undefined) return
+      define(join(main, ".git", "config"), "one", ["clean"])
+      writeFileSync(join(folder, "a.fone"), "changed\n")
+    },
+  })
+  await h.core.repositories.add(main, true)
+  const { thread } = await worktreeThread(h, main)
+  await until(
+    () => summary(h, thread)?.worktree?.changed === 1,
+    "the summary counts the change",
+  )
+  expect(ran()).toBe("")
+})
+
+// Bug: with no filter, a snapshot would put a file that the owner encrypts
+// into git as plain text.
+test("an archive keeps the plain text of a file with a filter in git", async () => {
+  const { main, global, define, ran } = filtered(["one"])
+  const h = harness()
+  await h.core.repositories.add(main, true)
+  define(global, "one", ["clean", "smudge"])
+  const { thread, folder } = await worktreeThread(h, main)
+  writeFileSync(join(folder, "new.fone"), "plain\n")
+
+  expect((await h.core.command(archive(thread))).state).toBe("accepted")
+  expect(summary(h, thread)?.archived).toBe(true)
+  expect(summary(h, thread)?.worktree?.removed).toBe(false)
+  expect(readFileSync(join(folder, "new.fone"), "utf8")).toBe("plain\n")
+  expect(snapshotOf(main, thread)).toBeNull()
+  expect(ran()).toBe("")
+})
+
+// Bug: a crash of the make left a worktree with no file, or with some of
+// them, and the retry started the turn in it.
+test("a retry after a crash of the make starts in a worktree with missing files", async () => {
+  const { main } = repository()
+  const folder = join(tempFolder("worktree-root-"), "app", "fix")
+  const base = sh(main, "rev-parse", "main")
+  sh(main, "worktree", "add", "--no-checkout", "-b", "fix", folder, base)
+  const row = { thread: "one", main, folder, branch: "fix", base }
+
+  expect(await makeWorktree(row, folder)).toBeNull()
+  expect(readFileSync(join(folder, "README.md"), "utf8")).toBe("app\n")
+
+  // A kill in the checkout: a cut file, no index, and the lock of git.
+  const index = sh(folder, "rev-parse", "--absolute-git-dir") + "/index"
+  renameSync(index, `${index}.lock`)
+  writeFileSync(join(folder, "README.md"), "a")
+  expect(await makeWorktree(row, folder)).toBeNull()
+  expect(readFileSync(join(folder, "README.md"), "utf8")).toBe("app\n")
+  expect(sh(folder, "status", "--porcelain")).toBe("")
+
+  // An agent that deleted each file made a change: it stays.
+  sh(folder, "rm", "--quiet", "-r", ".")
+  expect(await makeWorktree(row, folder)).toBeNull()
+  expect(existsSync(join(folder, "README.md"))).toBe(false)
 })
 
 test("an archive takes the stash of another worktree of the repository", async () => {

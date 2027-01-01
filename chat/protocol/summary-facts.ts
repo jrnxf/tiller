@@ -2,6 +2,7 @@
 // event, the last result, the last card answer, the limit and the spend.
 // One fold, so the runner, the saved copy and the screens of the app give the
 // same values.
+import { bareAskOf } from "./ask-words"
 import {
   classifyCall,
   COMMAND_MAX,
@@ -9,6 +10,7 @@ import {
   stripCd,
   toolArgument,
 } from "./call-class"
+import { cutEndOf, isCutWork } from "./cut-time"
 import {
   emptyTurnEnds,
   foldTurnEvent,
@@ -18,10 +20,13 @@ import {
   type ThreadTurnEnds,
   type TurnFold,
 } from "./failed-turn"
+import { EXIT_PLAN_TOOL } from "./plan-mode"
 import {
   EMPTY_QUIET_FOLD,
+  endsSilently,
+  quietTurn,
   foldQuiet,
-  quietReason,
+  isCopied,
   type QuietFold,
 } from "./quiet-run"
 import {
@@ -37,7 +42,7 @@ import {
   type ThreadSpent,
   type ThreadSubagents,
 } from "./thread"
-import { CODE_SPAN, codeText, LINE_MARK } from "./title"
+import { CODE_SPAN, codeText, firstLine, LINE_MARK, plainTitle } from "./title"
 
 import type {
   ApprovalEvent,
@@ -52,6 +57,8 @@ import type {
   StepEndEvent,
   StepStartEvent,
   ToolInputEvent,
+  ToolResultEvent,
+  ToolStartEvent,
 } from "./events"
 import type { ThreadStartEvent } from "./schema"
 import type { UserMessageEvent } from "./session"
@@ -116,16 +123,27 @@ type TurnMore = {
   resultAt: number | null
   /** The cause of the last `run.cancel` of the turn. */
   cause?: string
+  /** The `at` of its last work, before any restart that cut it. */
+  lastWork?: number
+  /** When its work ended, when a restart cut it. */
+  cutAt?: number | null
 }
 
 /** The events since the last `result`, for a `result` outside a turn. */
 type Segment = { fold: TurnFold; more: TurnMore }
 
 /**
- * The latest event of an approval card or a question card, and the words of
- * an approval card for its answer.
+ * The latest event of an approval card or a question card, the words of an
+ * approval card for its answer, and the turn of the card.
  */
-type Ask = { latest: LatestEvent; asked: string | null }
+type Ask = {
+  latest: LatestEvent
+  asked: string | null
+  turn: string | undefined
+}
+
+/** A call that has not ended. `began`: its `tool.start` came. */
+type OpenCall = { latest: LatestEvent; began: boolean }
 
 /** The state of the fold of one log. `summaryFacts` changes it in place. */
 export type SummaryFold = {
@@ -134,10 +152,14 @@ export type SummaryFold = {
   folder: string | null
   ends: ThreadTurnEnds
   more: Map<string, TurnMore>
+  /** The turn that started last, and the last event that it gave itself. */
+  newest: { turn: string; latest: LatestEvent | null } | null
   /** The tool of each card of the log, by the id of the card. */
   tools: Map<string, string>
   /** Each approval card and question card with no answer yet, by its id. */
   asks: Map<string, Ask>
+  /** Each call of the turn that has not ended, by its step. */
+  calls: Map<number, OpenCall>
   /** The events after the last `result`, in any turn or none. */
   segment: Segment
   /**
@@ -154,7 +176,11 @@ export type SummaryFold = {
   subagents: SubagentFold
   /** The run of a quiet automation (automations spec 5.7). */
   quiet: QuietFold
+  /** The thread before the last card turn (`QuietRun.card`). */
+  beforeCard: BeforeCard | null
 }
+
+type BeforeCard = ReturnType<typeof beforeCard>
 
 export function emptySummaryFold(): SummaryFold {
   return {
@@ -169,12 +195,15 @@ export function emptySummaryFold(): SummaryFold {
     folder: null,
     ends: emptyTurnEnds(),
     more: new Map(),
+    newest: null,
     tools: new Map(),
     asks: new Map(),
+    calls: new Map(),
     segment: { fold: EMPTY_TURN_FOLD, more: { resultAt: null } },
     looseEnd: null,
     reply: null,
     quiet: EMPTY_QUIET_FOLD,
+    beforeCard: null,
   }
 }
 
@@ -366,8 +395,8 @@ export function pathWords([first = "", ...others]: readonly string[]): string {
 /**
  * The argument that the step line of a call names, before the app words it:
  * the subagent and the task of an Agent call, the files of a Codex change of
- * several files, the field of a built-in tool (`STEP_ARGUMENT_KEYS`), else
- * the first plain input value. The step lines and `latestEvent` both read it,
+ * several files, the first line of a plan, the field of a built-in tool
+ * (`STEP_ARGUMENT_KEYS`), else the first plain input value. The step lines and `latestEvent` both read it,
  * so a row names the argument of its step.
  */
 export function stepArgument(
@@ -380,6 +409,9 @@ export function stepArgument(
       .filter((part) => part !== null)
       .join(" ")
   }
+  // A plan is a Markdown text of many lines: its first line names it.
+  const plan = toolName === EXIT_PLAN_TOOL ? field(input, "plan") : null
+  if (plan !== null) return plainTitle(firstLine(plan)) ?? ""
   const keys =
     toolName !== null && Object.hasOwn(STEP_ARGUMENT_KEYS, toolName)
       ? STEP_ARGUMENT_KEYS[toolName]
@@ -404,6 +436,10 @@ function callOf(
   if (toolName !== "Bash") {
     const arg = oneLine(stepArgument(toolName, input))
     return { tool, arg: arg === "" ? null : arg }
+  }
+  const bare = bareAskOf(toolName, input)
+  if (bare !== null) {
+    return { tool, ...bare, arg: bare.arg === null ? null : oneLine(bare.arg) }
   }
   // The `cd` in front can be all of the first line, or most of the cut.
   const arg = oneLine(stripCd(commandOf(input).slice(0, COMMAND_MAX)))
@@ -520,44 +556,127 @@ function replyOf(
 }
 
 /**
- * The latest event after an entry of a card, or null when the entry changes
- * none. A card that got its answer asks for nothing: a row that shows
- * it goes to the newest card that still waits, else to the call of the card.
- * A call that the owner denied, or whose card closed, never runs, so the row
- * says the answer and not the call.
+ * The latest event while a card waits and at its answer, or null when no
+ * card decides it. A row that waits names the newest card that waits, also
+ * when the agent goes on beside it with a second call. A card that got its
+ * answer asks for nothing: the row goes to the newest card that still waits,
+ * else to the call of the card. A call that the owner denied, or whose card
+ * closed, never runs, so the row says the answer and not the call.
  */
 function askOf(
   fold: SummaryFold,
-  event: Entry["event"],
+  { event, turn }: Entry,
   latest: LatestEvent | null,
 ): LatestEvent | null {
   if (event.type === "approval" && latest !== null) {
     const card = event as ApprovalEvent
     const words = askedWords(card)
     const asked = words === null ? null : latestText(words)
-    fold.asks.set(card.id, { latest, asked })
+    fold.asks.set(card.id, { latest, asked, turn })
   }
   if (event.type === "question" && latest !== null) {
-    fold.asks.set((event as QuestionEvent).id, { latest, asked: null })
+    const { id } = event as QuestionEvent
+    fold.asks.set(id, { latest, asked: null, turn })
+  }
+  // No card waits past the result of its turn, also when the log holds no
+  // update of it. The newer turn can have a card already.
+  if (event.type === "result") {
+    for (const [id, ask] of fold.asks) {
+      if (turn === undefined || ask.turn === turn) fold.asks.delete(id)
+    }
   }
   if (event.type !== "approval.update" && event.type !== "question.update") {
-    return null
+    return [...fold.asks.values()].at(-1)?.latest ?? null
   }
   const { id, state } = event as ApprovalUpdateEvent | QuestionUpdateEvent
   const ask = fold.asks.get(id)
   fold.asks.delete(id)
-  if (ask === undefined || fold.facts.latestEvent !== ask.latest) return null
   const waits = [...fold.asks.values()].at(-1)
   if (waits !== undefined) return waits.latest
-  if (ask.latest.kind !== "approval") return null
+  if (ask === undefined || ask.latest.kind !== "approval") return null
   return state === "approved"
     ? { ...ask.latest, kind: "tool" }
     : { ...ask.latest, kind: "answer", state, asked: ask.asked }
 }
 
+/**
+ * The latest event of the calls that have not ended, or `latest` when they
+ * decide nothing. An agent can write several calls in one message and run
+ * them in turn: the row names the newest call that runs, as the live row of
+ * the thread does, and not one that waits behind it. An agent with no
+ * `tool.start` names each call at its input.
+ */
+function callsOf(
+  { calls }: SummaryFold,
+  event: Entry["event"],
+  latest: LatestEvent | null,
+): LatestEvent | null {
+  const running = () =>
+    [...calls.values()].findLast(({ began }) => began)?.latest
+  switch (event.type) {
+    case "tool.input":
+      if (latest === null) return null
+      calls.set((event as ToolInputEvent).step, { latest, began: false })
+      return running() ?? latest
+    case "tool.start": {
+      const call = calls.get((event as ToolStartEvent).step)
+      if (call === undefined) return latest
+      call.began = true
+      return running() ?? latest
+    }
+    case "tool.result": {
+      const { step } = event as ToolResultEvent
+      if (step !== null) calls.delete(step)
+      const other = running()
+      // An Agent call runs as long as its subagent works. The row keeps the
+      // last call of the subagent between two of them.
+      return other?.kind === "tool" && other.tool === "Agent"
+        ? latest
+        : (other ?? latest)
+    }
+    case "step.end":
+      calls.delete((event as StepEndEvent).step)
+      return latest
+    case "result":
+    case "run.start":
+      calls.clear()
+      return latest
+    default:
+      return latest
+  }
+}
+
+/**
+ * The latest event after an entry, or null when the entry changes none. A
+ * message that cuts the turn before it (Send now) comes into the log before
+ * the end of that turn. So an entry of an older turn never replaces an event
+ * of the newest one: only a card that still waits does.
+ */
+function latestAfter(fold: SummaryFold, entry: Entry): LatestEvent | null {
+  const { event, turn } = entry
+  const own = callsOf(
+    fold,
+    event,
+    replyOf(fold, turn, latestOf(event, fold.folder)),
+  )
+  const latest = askOf(fold, entry, own) ?? own
+  const { newest } = fold
+  if (newest === null || turn === undefined) return latest
+  if (turn === newest.turn) {
+    newest.latest = own ?? newest.latest
+    return latest
+  }
+  const waits = [...fold.asks.values()].at(-1)
+  return waits?.latest ?? newest.latest ?? latest
+}
+
 function noteMore(more: TurnMore, entry: Entry) {
   const { event } = entry
-  if (event.type === "result") more.resultAt = entry.at
+  if (event.type === "result") {
+    more.resultAt = entry.at
+    more.cutAt = cutEndOf(event, more.lastWork ?? null) ?? null
+  }
+  if (isCutWork(entry)) more.lastWork = entry.at
   if (event.type === "run.cancel") {
     const { cause } = event as RunCancelEvent
     if (cause === undefined) delete more.cause
@@ -629,7 +748,11 @@ function noteSubagents(
   fold: SubagentFold,
   facts: ThreadSubagents | null,
   { event, seq, at, turn }: Entry,
+  lastWork: number | null,
 ): ThreadSubagents | null {
+  // The `result` of a cut turn comes at the next start of the runner, and
+  // the time that the runner was off is no time of a subagent.
+  const endedAt = cutEndOf(event, lastWork) ?? at
   const change = (ids: readonly string[], to: Partial<Subagent>) =>
     facts === null || ids.length === 0
       ? facts
@@ -641,7 +764,7 @@ function noteSubagents(
         }
   const close = (ids: readonly string[], end?: string) => {
     for (const id of ids) fold.open.delete(id)
-    return change(ids, { endedAt: at, ...(end === undefined ? {} : { end }) })
+    return change(ids, { endedAt, ...(end === undefined ? {} : { end }) })
   }
   switch (event.type) {
     case "step.start": {
@@ -736,14 +859,14 @@ function endFacts(
     return { lastResult: null, lastCardAnswer: null, limit: null }
   }
   const { cancelled, limit, answer } = end.fold
-  const quiet =
-    fold.quiet.run?.turn === turn && quietReason(fold.quiet) !== null
+  const quiet = turn !== null && quietTurn(fold.quiet) === turn
   return {
     lastResult: {
       turn,
       status: result.status,
       subtype: result.subtype,
       at: end.more.resultAt,
+      ...(typeof end.more.cutAt === "number" ? { cutAt: end.more.cutAt } : {}),
       ...(cancelled ? { cancelled: true } : {}),
       ...(cancelled && end.more.cause !== undefined
         ? { cause: end.more.cause }
@@ -764,6 +887,29 @@ function endFacts(
   }
 }
 
+/** What the end of a card turn must leave as it was, from its start. */
+function beforeCard({ ends, facts, looseEnd, newest }: SummaryFold) {
+  return {
+    ends: { newest: ends.newest, lastEnded: ends.lastEnded },
+    latest: facts.latestEvent,
+    looseEnd,
+    newest,
+  }
+}
+
+/**
+ * A turn that opened only for the card of a sub-agent ended silently: the
+ * thread is again as it was before that turn. So the last result, its card
+ * answer, its limit, the row and the state `failed` (`lastTurnFailed`) are
+ * those of the turn before it. Gives the latest event of the row.
+ */
+function dropCard(fold: SummaryFold, before: BeforeCard): LatestEvent | null {
+  Object.assign(fold.ends, before.ends)
+  fold.looseEnd = before.looseEnd
+  fold.newest = before.newest
+  return before.latest
+}
+
 /**
  * Folds one more entry of the log, in `seq` order, and gives the four facts
  * after it. It changes `fold` in place, as `noteTurnEntry` does: the runner
@@ -777,7 +923,15 @@ function endFacts(
  */
 export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
   const { event } = entry
+  const before = fold.quiet.run
   fold.quiet = foldQuiet(fold.quiet, entry)
+  // The copy of a branch is the work of its first thread: the branch did not
+  // fail with it, waits for no reset of its limit, and did not spend its cost.
+  if (isCopied(fold.quiet, entry)) return fold.facts
+  const { run } = fold.quiet
+  if (run?.card === true && run.turn !== before?.turn) {
+    fold.beforeCard = beforeCard(fold)
+  }
   if (event.type === "approval") {
     const { id, toolName } = event as ApprovalEvent
     fold.tools.set(id, toolName)
@@ -788,6 +942,7 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
   const { turn } = entry
   if (turn !== undefined) {
     noteTurnEntry(fold.ends, entry)
+    if (!fold.more.has(turn)) fold.newest = { turn, latest: null }
     const more = fold.more.get(turn) ?? { resultAt: null }
     noteMore(more, entry)
     fold.more.set(turn, more)
@@ -801,9 +956,20 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
     fold.looseEnd = turn === undefined ? fold.segment : null
     fold.segment = { fold: EMPTY_TURN_FOLD, more: { resultAt: null } }
   }
+  if (event.type === "result" && turn !== run?.turn && fold.beforeCard) {
+    // The late end of an older turn holds after the card turn too.
+    fold.beforeCard.ends.lastEnded = fold.ends.lastEnded
+  }
   noteSpent(fold.spent, event)
-  const own = replyOf(fold, turn, latestOf(event, fold.folder))
-  const latest = askOf(fold, event, own) ?? own
+  let latest = latestAfter(fold, entry)
+  if (
+    event.type === "result" &&
+    turn === run?.turn &&
+    fold.beforeCard !== null &&
+    endsSilently(fold.quiet)
+  ) {
+    latest = dropCard(fold, fold.beforeCard)
+  }
   const { usd, steps } = fold.spent
   const spent =
     usd === fold.facts.spent.usd && steps === fold.facts.spent.steps
@@ -813,7 +979,12 @@ export function summaryFacts(fold: SummaryFold, entry: Entry): SummaryFacts {
     latestEvent: latest ?? fold.facts.latestEvent,
     ...endFacts(fold),
     spent,
-    subagents: noteSubagents(fold.subagents, fold.facts.subagents, entry),
+    subagents: noteSubagents(
+      fold.subagents,
+      fold.facts.subagents,
+      entry,
+      (turn === undefined ? undefined : fold.more.get(turn)?.lastWork) ?? null,
+    ),
   }
   return fold.facts
 }

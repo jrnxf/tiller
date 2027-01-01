@@ -132,6 +132,8 @@ function harness(
     folder,
     core: options.wrap ? options.wrap(core) : core,
     name: "test mac",
+    // `phone on` never reaches the Tailscale of the machine.
+    tailscale: () => null,
   })
   cleanups.push(() => h.server.stop())
   const unix = h.server.path

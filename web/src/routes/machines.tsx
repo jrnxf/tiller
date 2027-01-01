@@ -3,7 +3,7 @@
 // with its live threads or the state of its connection. "Add over SSH" adds
 // a machine (spec 5.26). A machine that answers shows its live runs, its load,
 // its memory and its disk, from its runner (issue 24).
-import { type ListThread, titleOf } from "@jrnxf/tiller/chat/client"
+import { type ListThread, projectTop, titleOf } from "@jrnxf/tiller/chat/client"
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
@@ -227,8 +227,9 @@ function RunLine({
 // --- This Mac ---------------------------------------------------------------
 
 /**
- * The threads of this Mac with an open turn. The runner counts the same ones
- * for "Live runs", also a turn that waits for an approval.
+ * The threads of this Mac with an open turn, also one that waits for an
+ * approval. "Live runs" on the card counts this list. The count of the runner
+ * can be higher: it includes an archived thread whose turn is still open.
  */
 function macThreads(threads: readonly ListThread[]): ListThread[] {
   return threads.filter(
@@ -257,7 +258,7 @@ export function ThisMacCard() {
         }
         state={<StatePill on={on} label={on ? "Online" : "Offline"} />}
       />
-      {on && <MachineNumbersRow machine={HOME} />}
+      {on && <MachineNumbersRow machine={HOME} runs={live.length} />}
       {live.length === 0 ? (
         <NoRuns />
       ) : (
@@ -265,7 +266,7 @@ export function ThisMacCard() {
           {live.map((thread) => {
             const label =
               thread.summary.place.repository ??
-              thread.summary.place.folder ??
+              projectTop(thread.summary.place) ??
               ""
             return (
               <RunLine

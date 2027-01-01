@@ -69,6 +69,33 @@ const plan = Array.from(
   (_, index) => `${index + 1}. Move the notes of day ${index + 1}.`,
 ).join("\n")
 
+/** The call that starts subagent `step`, with `count` in the background. */
+const subagent = (step: number, count: number): Steps => {
+  const toolUseId = `subagent-${step}`
+  const call = { step, toolName: "Agent", toolUseId }
+  const input = { description: `Read part ${step}`, prompt: "Read it" }
+  const ids = Array.from({ length: count }, (_, i) => `subagent-${i + 1}`)
+  return [
+    { type: "background.agents" as const, count, ids },
+    { type: "step.start" as const, kind: "tool" as const, ...call },
+    { type: "tool.input" as const, ...call, input },
+    {
+      type: "tool.result" as const,
+      step,
+      toolUseId,
+      isError: false,
+      output: "Async agent launched successfully.",
+    },
+    {
+      type: "step.end" as const,
+      step,
+      kind: "tool" as const,
+      status: "done" as const,
+      durationMs: 5,
+    },
+  ].map((event) => ({ kind: "event", event }))
+}
+
 test.beforeAll(async () => {
   runner = await startDoorRunner({
     start: reply(1),
@@ -90,6 +117,16 @@ test.beforeAll(async () => {
         }),
       },
       { has: "plan", steps: textStep(1, plan) },
+      {
+        has: "handbook",
+        steps: [
+          ...subagent(1, 1),
+          { kind: "hold", until: "second" },
+          ...subagent(2, 2),
+          { kind: "hold", until: "answer" },
+          ...textStep(3, plan),
+        ],
+      },
       // The steps of a thread never repeat a number.
       { has: "signup", steps: reply(2) },
       { has: "changelog", steps: textStep(2, "The changelog is done.") },
@@ -481,4 +518,28 @@ test.describe("on the phone", () => {
       "Write the changelog",
     ])
   })
+})
+
+// Value 70: the fault hides the answer under the view, in a long thread
+// with two subagents. Only a browser has the scroll and its late event.
+//
+// The bug: the room under the first subagent left in one frame as the second
+// one came. The view took the shorter page for a reader who scrolls up.
+test("a thread at its end follows on when a second subagent starts later", async ({
+  page,
+}) => {
+  await pair(page)
+  const lines = Array.from({ length: 40 }, (_, index) => `- part ${index}`)
+  const thread = await runner.start(["Read the handbook", ...lines].join("\n"))
+  await page.goto(`${runner.url}/threads/${thread}`)
+  const rows = page.locator('[data-slot="thread-subagent"]')
+  await expect(rows).toHaveCount(1)
+  // The first row and its room are open by then: they take 220ms.
+  await expect(rows).toContainText("1s")
+  await runner.release("second")
+  await expect(rows).toHaveCount(2)
+  await expect(rows.last()).toBeInViewport({ ratio: 1 })
+  await runner.release("answer")
+  await expect(page.locator('[data-slot="thread-state"]')).toHaveText("Done")
+  await expect(page.getByText("Move the notes of day 20.")).toBeInViewport()
 })

@@ -85,7 +85,8 @@ function takeSlots(work: Work, automation: AutomationRecord): DueSlot[] {
  * stays fired. `last` is the time of the last tick, which was ahead.
  *
  * A save or a resume from then moves back as far as the clock did. Else its
- * automation takes no event of GitHub until the clock comes to that time.
+ * automation takes no event of GitHub until the clock comes to that time, and
+ * a reminder of it that waits for the owner looks changed after its fire.
  */
 export function stepBack(work: Work, last: Date): void {
   const { store, now, changed } = work

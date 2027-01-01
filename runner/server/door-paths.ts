@@ -158,6 +158,9 @@ export const DOOR_PATHS: readonly DoorPath[] = [
  */
 export const DOOR_COMMANDS: ReadonlySet<string> = new Set<Command["type"]>([
   "thread.create",
+  // A copy of a thread that the device reads already. It takes the folder and
+  // each setting from that thread, and the command names none of them.
+  "thread.branch",
   "message.send",
   "queue.remove",
   "queue.steer",

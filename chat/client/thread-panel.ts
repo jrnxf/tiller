@@ -2,7 +2,7 @@
 // the pull requests with their open card, the changes, the child threads,
 // and the details (spent and context). Pure: no React, no DOM, no clock.
 // The panel in the web app draws what these functions give.
-import { commitShaSchema, spentOf } from "../protocol"
+import { commitShaSchema, copiedOf, isCopied, spentOf } from "../protocol"
 import { pullRequestStatus, type PullRequestView } from "./owner-label"
 import { runningTurnOf } from "./thread-turns"
 import { shortAge } from "./threads/band"
@@ -846,12 +846,16 @@ function isStepUsage(event: { type: string }): event is StepUsageEvent {
  */
 export function threadSpent(
   summary: ThreadSpent | undefined,
-  entries: readonly { event: Entry["event"] }[],
+  entries: readonly Pick<Entry, "seq" | "event">[],
   tail: boolean,
 ): ThreadSpent | null {
   if (summary !== undefined) return summary
   if (tail) return null
-  return spentOf(entries.map((entry) => entry.event))
+  // The first thread spent what a branch copied from it.
+  const copied = copiedOf(entries)
+  return spentOf(
+    entries.filter((e) => !isCopied({ copied }, e)).map((e) => e.event),
+  )
 }
 
 /** "$0.84 · 3 steps". A thread with no cost leaves the dollars out. */

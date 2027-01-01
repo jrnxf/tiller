@@ -258,14 +258,19 @@ test.afterAll(async () => {
   await runner?.stop()
 })
 
-/** The `seq` of each `PUT /seen` of a thread that reached the runner. */
+/**
+ * The `seq` of each seen mark of a thread that reached the runner. A write
+ * with `quiet` only holds the push back, and marks nothing (protocol 5.16).
+ */
 function seenWrites(thread: string): number[] {
   return runner.requests
     .filter(
       ({ method, path }) =>
         method === "PUT" && path === `/v1/threads/${thread}/seen`,
     )
-    .map(({ body }) => (JSON.parse(body) as { seq: number }).seq)
+    .map(({ body }) => JSON.parse(body) as { seq: number; quiet?: unknown })
+    .filter(({ quiet }) => quiet === undefined)
+    .map(({ seq }) => seq)
 }
 
 /** The id of the first message that shows at the top of the thread view. */
@@ -318,9 +323,10 @@ test("a thread opens at the message the owner left at the top", async () => {
     .click()
   await page.waitForURL(`app://app/threads/${SHORT}`)
   await expect(view.locator("[data-message-id]")).toHaveCount(1)
-  // It opened at its end, so it wrote its mark then.
+  // It opened at its end, so it marked itself as seen. That write waits up
+  // to 2s (protocol 5.16).
+  await expect.poll(() => seenWrites(LONG)).toEqual([12])
   const seenBefore = seenWrites(LONG)
-  expect(seenBefore).toEqual([12])
   const long = runner.threads.find((thread) => thread.id === LONG)
   if (long !== undefined) runner.write({ ...long, seq: long.seq + 4 })
   await page

@@ -3,12 +3,10 @@
 // terminal reason is `runner_restart`, and its subtype says what happens
 // next. The conversation shows one system line in place of the answer, and
 // the line names the action of the owner. Pure, so `bun test` covers it.
+import { CUT_TERMINAL_REASON } from "../protocol"
 import { cutTurnLine } from "./owner-label"
 
 import type { SessionEvent } from "../protocol"
-
-/** The terminal reason of the `result` of a turn that a restart cut. */
-export const CUT_TERMINAL_REASON = "runner_restart"
 
 /**
  * What the owner does after the line.

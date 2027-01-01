@@ -2,10 +2,10 @@
 import {
   modeName,
   partsAt,
-  toolNameOf,
   type OpenApprovalCard,
   type ThreadTurn,
 } from "@jrnxf/tiller/chat/client"
+import { wantsLine, type TextPart } from "@jrnxf/tiller/chat/protocol"
 import {
   approvalButtons,
   changesText,
@@ -41,8 +41,6 @@ import { CodeSpans } from "./lines"
 import { Markdown } from "./markdown"
 import { PickMenu } from "./pick-menu"
 import { ShownText } from "./shown-text"
-
-import type { TextPart } from "@jrnxf/tiller/chat/protocol"
 
 type Parts = readonly TextPart[] | undefined
 type Fact = { label: string; value: string; raw?: boolean; parts?: Parts }
@@ -207,7 +205,7 @@ function CallCard({
         <View style={card.kind}>
           <Icon as={Shield} size={14} tone="attn" />
           <Text look="label" tone="attn" style={styles.kind}>
-            {`Wants to run ${toolNameOf(asked.toolName) ?? asked.toolName}`}
+            {wantsLine(asked.toolName)}
           </Text>
         </View>
         <Text look="body" style={[card.title, styles.question]}>

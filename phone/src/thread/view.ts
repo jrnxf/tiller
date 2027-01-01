@@ -249,9 +249,12 @@ export function useThreadView(
   const now = log.live || inStepAt === null ? clock : Math.min(clock, inStepAt)
   const placeFolder = summary?.place.folder ?? null
   const [turnsCache] = useState(createThreadTurnsCache)
+  const start = threadStartOf(log.entries)
+  // A tail has no start, so the summary says what a branch copied.
+  const copied = (summary?.branchOf ?? start?.branchOf)?.copied ?? 0
   const turns = useMemo(
-    () => threadTurns({ log: shown, now, placeFolder }, turnsCache),
-    [shown, now, placeFolder, turnsCache],
+    () => threadTurns({ log: shown, now, placeFolder, copied }, turnsCache),
+    [shown, now, placeFolder, copied, turnsCache],
   )
   const [itemsCache] = useState(createThreadItemsCache)
   const items = useMemo(() => {
@@ -262,7 +265,6 @@ export function useThreadView(
       item,
     }))
   }, [turns, children, itemsCache])
-  const start = threadStartOf(log.entries)
   const isTail = start === null && log.before !== null
   const title = isTail
     ? (plainTitle(summary?.title) ??

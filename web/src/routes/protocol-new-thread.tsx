@@ -24,6 +24,7 @@ import {
   lastModel,
   pagePicks,
   placeOf,
+  projectFolder,
   newThreadProviderPick,
   repositoryItems,
   repositoryMode,
@@ -82,7 +83,7 @@ import { type ChooseFolder } from "@/api/new-thread-ports"
 import { HOME, isOther, otherMachines } from "@/api/other-machines"
 import { keepsCommands, outboxAt } from "@/api/outbox"
 import { MachineProvider, useMachineKey } from "@/app/machine"
-import { useThreadListSnapshot } from "@/app/thread-list"
+import { usePlaceName, useThreadListSnapshot } from "@/app/thread-list"
 import { Leaf } from "@/components/brand"
 import {
   ComposerShell,
@@ -283,8 +284,16 @@ const STARTER_ICONS: Record<Starter["kind"], React.ReactNode> = {
  */
 function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
   const snapshot = useThreadListSnapshot()
-  // The ages read in minutes, so the cards draw again once a minute.
-  const minute = useClockValue((now) => Math.floor(now / 60_000) * 60_000)
+  // The ages read in minutes, so the cards draw again once a minute. A card of
+  // a limit ends at the reset, so they draw again then too.
+  const shownAt = useClockValue((now) =>
+    Math.max(
+      Math.floor(now / 60_000) * 60_000,
+      ...snapshot.threads
+        .map(({ summary }) => (summary.limit?.resetsAt ?? 0) * 1000)
+        .filter((reset) => reset <= now),
+    ),
+  )
   const starters = React.useMemo(
     () =>
       item === null
@@ -294,15 +303,14 @@ function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
             {
               marks: snapshot.marks,
               openCards: snapshot.openCards,
-              now: minute,
+              now: shownAt,
             },
             (summary) =>
               item.repository === undefined
-                ? (summary.place.worktree?.main ?? summary.place.folder) ===
-                  item.folder
+                ? projectFolder(summary.place) === item.folder
                 : summary.place.repository === item.repository,
           ),
-    [item, snapshot.threads, snapshot.marks, snapshot.openCards, minute],
+    [item, snapshot.threads, snapshot.marks, snapshot.openCards, shownAt],
   )
   if (starters.length === 0) return null
   return (
@@ -514,7 +522,10 @@ const CHIP_SKELETONS = [
 
 /** The box of a repository chip of the phone page, and of its skeleton. */
 const CHIP_BOX =
-  "inline-flex h-8.5 max-w-full items-center gap-1.5 rounded-lg border px-3 text-sm"
+  "relative inline-flex h-8.5 max-w-full items-center gap-1.5 rounded-lg border px-3 text-sm pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1.5"
+
+// The rows of the chips keep the room of those touch areas, so none overlap.
+const PHONE_CHIPS = "flex flex-wrap gap-1.5 pointer-coarse:gap-y-2.5"
 
 /** The Mac chips and the row of a Mac that is off, over the repository. */
 const MAC_PART = "mb-2 empty:hidden"
@@ -664,7 +675,7 @@ function PhoneNewThreadSkeleton() {
         <span className={SECTION}>
           <Skeleton className="h-3 w-20" />
         </span>
-        <div className="flex flex-wrap gap-1.5">
+        <div className={PHONE_CHIPS}>
           {chips === null
             ? CHIP_SKELETONS.map((bar) => (
                 <div key={bar} className={bar}>
@@ -1014,6 +1025,7 @@ function NewThreadPage({
   // the pick of the owner. A refetch that reorders the list does not move
   // it. A folder that the dialog gave shows before a thread has it.
   // A folder path of one machine means nothing at another one.
+  const placeName = usePlaceName(listed)
   const [picked, setPicked] = React.useState<RepositoryItem | null>(
     () =>
       (draft === null
@@ -1831,7 +1843,11 @@ function NewThreadPage({
   // trust dialog: a new folder and its trust start on the Mac.
   const first = listed[0]
   // The label of each chip under "Repository", also the one of the add.
-  const chipLabels = [NO_FOLDER, ...listed].map((one) => one.label)
+  // Two folders with one name show their parent folder, as in the list.
+  const named = [NO_FOLDER, ...listed].map((one) =>
+    one.none === true ? one : { ...one, label: placeName(one) ?? one.label },
+  )
+  const chipLabels = named.map((one) => one.label)
   if (addsAtDoor === true) chipLabels.push(CHOOSE_LABEL)
   const chipText = chipLabels.join("\n")
   // A runner that is down says nothing of the list, so the last shape stays.
@@ -2035,7 +2051,6 @@ function NewThreadPage({
   if (phone) {
     // The machine can still name folders that no thread ran in.
     const settled = facts.problem === null && !missing
-    const choices = [NO_FOLDER, ...listed]
     const phoneBranch = branchChip({ className: PHONE_BRANCH })
     return (
       <div data-screen="new-thread" className="flex h-full min-h-0 flex-col">
@@ -2096,7 +2111,7 @@ function NewThreadPage({
           ) : (
             <>
               <h2 className={SECTION}>Repository</h2>
-              <div className="flex flex-wrap gap-1.5">
+              <div className={PHONE_CHIPS}>
                 <RadioGroup
                   value={item?.folder ?? null}
                   aria-label="Repository"
@@ -2104,14 +2119,14 @@ function NewThreadPage({
                   // The chip of the add wraps with the others, and is no radio.
                   className="contents"
                   onValueChange={(folder) => {
-                    const choice = choices.find((one) => one.folder === folder)
+                    const choice = named.find((one) => one.folder === folder)
                     if (choice === undefined) return
                     setWentBack(false)
                     setPicked(choice)
                     setPickedMode(null)
                   }}
                 >
-                  {choices.map((choice) => (
+                  {named.map((choice) => (
                     <Radio.Root
                       key={choice.folder}
                       value={choice.folder}

@@ -16,6 +16,8 @@ let newBuild = ""
 // The next build of the app: one more line in its first script. So each script
 // that imports it gets a new name too, as after a real change.
 test.beforeAll(async () => {
+  // A full build of the app takes more than 30s on a loaded machine.
+  test.setTimeout(120_000)
   folder = await mkdtemp(join(tmpdir(), "page-files-"))
   newBuild = join(folder, "dist")
   await build({

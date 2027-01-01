@@ -137,18 +137,22 @@ function Row({ row, mode }: { row: RepositoryRow; mode: string }) {
             "text-ui num",
             row.open === 0 && "text-muted-foreground",
             row.open > 0 &&
-              "group-focus-within/row:invisible group-hover/row:invisible",
+              "group-focus-within/row:invisible group-hover/row:invisible pointer-coarse:invisible",
           )}
         >
           {row.open}
         </span>
         {row.open > 0 && (
-          <span className="absolute right-0 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100">
+          // A touch screen has no hover, so the button shows there all the time.
+          <span className="absolute right-0 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100">
             <Button
               variant="outline"
               size="xs"
               data-slot="repository-open-action"
               aria-label={`Open the threads of ${row.label}`}
+              // 24px, with taps in the 38px of the row on a touch screen:
+              // the rows have no space between them.
+              className="relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2"
               onClick={() => open(row.key)}
             >
               Open
@@ -229,6 +233,8 @@ function AddButton(
       size={phone ? "icon-sm" : "sm"}
       data-slot="add-repository"
       aria-label="Add a repository"
+      // 28px, with taps in 44px on a touch screen.
+      className="relative pointer-coarse:after:absolute pointer-coarse:after:-inset-2.25"
       {...props}
     >
       {phone ? <PlusIcon aria-hidden /> : "Add a repository"}

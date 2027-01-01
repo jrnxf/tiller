@@ -17,6 +17,7 @@ import type {
   Refusal,
   ResultEvent,
   RunCancelEvent,
+  RunOrigin,
   RunStartEvent,
   SlashCommand,
   SteerDropEvent,
@@ -174,7 +175,37 @@ export type Driver = {
    * resolves when the agent took them, or after a grace time.
    */
   optionsChanged?(): Promise<void>
+  /**
+   * Copies the session of the agent up to the end of what stands before the
+   * message of a turn, for a new thread ("Branch from here"). The session of
+   * this thread does not change, and a turn of it may run. It gives the data
+   * that the driver of the new thread starts with. Null for a message with
+   * nothing before it: the new thread starts with an empty session. `title`
+   * names the copy in the lists of the agent.
+   *
+   * It rejects with `ForkRefused` when no such point exists, and with any
+   * other error when the copy failed. Either way it leaves no copy. A driver
+   * that leaves `fork` out cannot branch, and no message of it is marked
+   * `branchable`.
+   */
+  fork?(point: ForkPoint | null, title: string): Promise<DriverData>
+  /**
+   * Removes the session that `fork` made, when no thread came of it. `data` is
+   * the answer of `fork`, so it never names the session of a thread. It never
+   * rejects: a copy that stays costs only its file.
+   */
+  dropFork?(data: DriverData): Promise<void>
 }
+
+/** The point before the message that started `turn`. */
+export type ForkPoint = {
+  /** The session of the agent that the turn ran in (`run.start`). */
+  session: string
+  turn: string
+}
+
+/** The agent has no such point. The message is a sentence for the owner. */
+export class ForkRefused extends Error {}
 
 /**
  * How a turn ended (runner spec 5.3). The thread host stages `result` as the
@@ -187,6 +218,18 @@ export type TurnOutcome = {
    * agent never reads them later, so the queue can send each one again.
    */
   unread?: readonly string[]
+  /**
+   * What the driver has to tell the owner about the stop. The thread host
+   * writes no `event` of a turn after its `run.cancel`, so it writes these
+   * before the result.
+   */
+  lines?: readonly StoredEventBody[]
+  /**
+   * The owner stopped the turn with the answer of a card, such as "Deny and
+   * stop" of Codex. No `turn.cancel` came, so the thread host writes the
+   * `run.cancel` of a stop.
+   */
+  stoppedByAnswer?: boolean
 }
 
 /**
@@ -286,8 +329,13 @@ export type DriverSink = {
    * and false when it did not: another turn runs, or the host stopped.
    * `model` is the model that the agent runs the turn on, when the driver
    * knows it: the owner can change it after the last `run.start`.
+   * `origin` says why the turn opened. The `run.start` of the turn keeps it.
    */
-  begin(turn: string, model?: string): Promise<boolean>
+  begin(
+    turn: string,
+    model: string | undefined,
+    origin: RunOrigin,
+  ): Promise<boolean>
   /**
    * The live tasks of the agent in the background, the whole list, which
    * replaces the last one (runner spec 5.13). It lives in memory only.
@@ -595,9 +643,13 @@ export type ThreadQueue = {
   /**
    * Take a turn that the driver started by itself (runner spec 5.13), in
    * the serial lane of the queue, as `resume` does with no driver call.
-   * The step holds the first entry of the turn: a `run.start` with
-   * `origin: "task"`. A turn that runs refuses it: the step holds no entry,
-   * and `taken` is false.
+   * The step holds the first entry of the turn: a `run.start` with that
+   * `origin`. A turn that runs refuses it: the step holds no entry, and
+   * `taken` is false.
    */
-  task(turn: string, from: ResumeFrom): Promise<Step & { taken: boolean }>
+  task(
+    turn: string,
+    from: ResumeFrom,
+    origin: RunOrigin,
+  ): Promise<Step & { taken: boolean }>
 }

@@ -261,7 +261,7 @@ export function redactedSink(
       return sink.question(turn, cleanStored(request))
     },
     saved: (data) => sink.saved(clean(data)),
-    begin: (turn, model) => sink.begin(turn, model),
+    begin: (turn, model, origin) => sink.begin(turn, model, origin),
     tasks: (list) => sink.tasks(cleanStored(list)),
     tasksEnded: (ended) => sink.tasksEnded(cleanStored(ended)),
     pending: (list) => sink.pending(list),

@@ -82,9 +82,11 @@ export function ProtocolThreadPage({
   // The info of the source of the thread: the runner of this Mac names the
   // place ("This Mac").
   const info = own?.info ?? (atHome ? infoAtLoad : null) ?? null
-  // The default list leaves archived threads out (protocol 5.21). An
-  // archived thread that the list does not hold follows the archived list
-  // while it is open, so its panel has its own summary.
+  // The default list leaves archived threads out (protocol 5.21). A thread
+  // that a list of the source does not hold follows the archived list while
+  // it is open, so its page has its own summary. The list of this device can
+  // still hold a thread that was archived since, so the loader finds it there
+  // and reads no archived list: the list of the source decides.
   const list = useThreadList()
   const { data: archivedAtLoad } = useQuery({
     ...protocolArchivedThreadsQuery,
@@ -93,14 +95,15 @@ export function ProtocolThreadPage({
   const inList = snapshot.all.some((thread) => thread.summary.id === threadId)
   const followsArchived =
     !inList &&
-    (found?.archived === true ||
+    ((own?.loaded === true && own.saved !== true) ||
+      found?.archived === true ||
       Boolean(archivedAtLoad?.some((one) => one.id === threadId)))
   React.useEffect(
     () => (followsArchived ? list.followArchived() : undefined),
     [list, followsArchived],
   )
   const listLoaded = own?.loaded === true
-  const summaries = React.useMemo(() => {
+  const listedSummaries = React.useMemo(() => {
     // The reads of the loader are about the home.
     const atLoad: readonly ThreadRow[] =
       listLoaded || !atHome
@@ -126,6 +129,21 @@ export function ProtocolThreadPage({
     snapshot.all,
     snapshot.archived,
   ])
+  // The thread leaves one list before the other one comes. Its last summary
+  // stands in between, so the title does not change.
+  const listedSummary = listedSummaries.find(({ id }) => id === threadId)
+  const [lastSummary, setLastSummary] = React.useState(listedSummary)
+  if (listedSummary !== undefined && listedSummary !== lastSummary) {
+    setLastSummary(listedSummary)
+  }
+  const summary = listedSummary ?? lastSummary
+  const summaries = React.useMemo(
+    () =>
+      listedSummary === undefined && lastSummary !== undefined
+        ? [...listedSummaries, lastSummary]
+        : listedSummaries,
+    [listedSummaries, listedSummary, lastSummary],
+  )
   const runnerView = useRunnerView(machine)
   // At the door, the machine can be off for hours. A thread with no copy on
   // this device then says so, not a skeleton that never ends.
@@ -144,8 +162,8 @@ export function ProtocolThreadPage({
       client.history(threadId, before, signal, turns),
     [client, threadId],
   )
-  const summary = summaries.find((thread) => thread.id === threadId)
   const pending = summary?.pending
+  const branchOf = summary?.branchOf
   const archived = summary?.archived === true
   const archivedAt = summary?.archivedAt
   const slots = React.useMemo(
@@ -166,7 +184,12 @@ export function ProtocolThreadPage({
       // A key on the composer would also repeat the key of the turns that
       // sit beside it in the thread view.
       composer: (
-        <ThreadComposer client={client} threadId={threadId} pending={pending} />
+        <ThreadComposer
+          client={client}
+          threadId={threadId}
+          pending={pending}
+          branchOf={branchOf}
+        />
       ),
       panel: (
         <ThreadPanel
@@ -181,7 +204,7 @@ export function ProtocolThreadPage({
         ? { terminal: <TerminalDrawer client={client} threadId={threadId} /> }
         : {}),
     }),
-    [client, threadId, summaries, pending, archived, archivedAt],
+    [client, threadId, summaries, pending, branchOf, archived, archivedAt],
   )
   // A thread with child threads has the views of its family (thread family
   // spec 5.2). Until the list comes, no one knows if it has one.
@@ -319,7 +342,10 @@ export function ThreadPending({ threadId }: { threadId: string }) {
       slots={
         review === null
           ? slots
-          : { review: <ReviewPending threadId={threadId} summary={found} /> }
+          : {
+              ...slots,
+              review: <ReviewPending threadId={threadId} summary={found} />,
+            }
       }
     />
   ) : (
