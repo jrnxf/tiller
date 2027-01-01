@@ -2243,9 +2243,12 @@ export function makeCodexDriver(
       ] as const
       started.unsure = webServers(...tables)
       // With this feature, the system settings can name a proxy.
-      const features = at(started.access.all, "features")
-      const proxied = at(features, "respect_system_proxy") ?? false
-      if (wasPlain && proxied === false) started.web = httpsServers(...tables)
+      // Codex CLI 0.172.0 drops it from the config of a folder.
+      const isProxied = [started.access.all, loaded].some(
+        (one) =>
+          (at(at(one, "features"), "respect_system_proxy") ?? false) !== false,
+      )
+      if (wasPlain && !isProxied) started.web = httpsServers(...tables)
       const common = {
         cwd: config.cwd,
         ...(model === "" ? {} : { model }),

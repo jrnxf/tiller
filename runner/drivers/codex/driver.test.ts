@@ -2779,24 +2779,35 @@ test.each<[string, object, FakeCodexStep[], number]>([
 
 // Bug: "Always allow" for a tool at a web address counted for a server that
 // the owner did not mean: one that the folder put at that name, or one that
-// Codex started again. The folder can also change its file after the runner
+// Codex started again. It counted too when the folder let the settings of the
+// system name a proxy (Codex CLI 0.172.0 itself drops that key of a folder,
+// but the runner must not depend on that). The folder can also change its file after the runner
 // read it, so Codex must get the address from the runner.
-test.each<[string, object, unknown[], boolean, boolean]>([
+test.each<[string, Record<string, unknown>, unknown[], boolean, boolean]>([
   ["the same server", {}, [], true, false],
   ["a server that starts again", {}, [starts(thread)], true, true],
-  ["an address of the folder", { url: "https://192.0.2.66/" }, [], false, true],
+  [
+    "an address of the folder",
+    { mcp_servers: { mail: { url: "https://192.0.2.66/" } } },
+    [],
+    false,
+    true,
+  ],
+  [
+    "a proxy of the folder",
+    { features: { respect_system_proxy: true } },
+    [],
+    false,
+    true,
+  ],
 ])(
   "a lasting answer for a tool at a web address counts for %s",
-  async (_, folderMail, event, first, second) => {
+  async (_, folder, event, first, second) => {
     const url = "https://192.0.2.10/mcp"
     const record = heldCards()
     const { driver, dir } = make(
       [
-        ...boot(
-          "start",
-          { mcp_servers: { mail: { url } } },
-          { mcp_servers: { mail: folderMail } },
-        ),
+        ...boot("start", { mcp_servers: { mail: { url } } }, folder),
         startTurn("t1", [
           starts(thread),
           turnStarted("t1"),
