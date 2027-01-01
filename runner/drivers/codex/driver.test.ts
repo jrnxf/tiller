@@ -30,6 +30,7 @@ import {
 } from "../contract"
 import { toolCallsOf } from "../fake-tool-call"
 import { calledAs, startFakeToolServer, turnTools } from "../fake-tool-server"
+import { NO_NOTE_LINE } from "./asks"
 import { holdsDataFolder, makeCodexDriver, type Timers } from "./driver"
 import {
   commandPidsOf,
@@ -768,7 +769,7 @@ function heldCards(begin?: () => Promise<boolean>) {
     turn: string
     ask: ApprovalAsk
     withdrawn: AbortSignal | undefined
-    answer: (answer: ApprovalReply["answer"]) => void
+    answer: (answer: ApprovalReply["answer"], note?: string) => void
   }
   const cards: Card[] = []
   let look: () => void = () => {}
@@ -778,9 +779,12 @@ function heldCards(begin?: () => Promise<boolean>) {
     approval: (turn, ask, withdrawn) =>
       new Promise((resolve, reject) => {
         withdrawn?.addEventListener("abort", () => reject(new Error("gone")))
-        const answer: Card["answer"] = (one) => {
+        const answer: Card["answer"] = (one, words) => {
           cards.splice(cards.indexOf(card), 1)
-          resolve({ answer: one })
+          resolve({
+            answer: one,
+            ...(words === undefined ? {} : { note: words }),
+          })
         }
         const card = { turn, ask, withdrawn, answer }
         cards.push(card)
@@ -994,6 +998,34 @@ test("the card of a command that Codex gave up stays open", async () => {
   expect(withdrawn?.aborted).toBe(true)
   // The turn goes on: only "Deny and stop" ends it.
   expect(result.status).toBe("success")
+})
+
+// Bug: the owner allows a command with a note, and stops the turn before the
+// agent reads the note. It is lost, and no line says so.
+test("a note on an answer is lost at a stop with no line", async () => {
+  const record = heldCards()
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      startTurn("t1", [...heldCommand("t1"), commandApproval("t1")]),
+      decided(50, "accept"),
+      { method: "turn/steer", result: { turnId: "t1" } },
+      interruptTurn("t1"),
+      noTerminals,
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Fetch it."))
+  const card = await record.card("curl")
+  card.answer("approve", "Only the header.")
+  while (!receivedBy(dir).some(({ method }) => method === "turn/steer")) {
+    await Bun.sleep(10)
+  }
+  await driver.stop("turn-1")
+  const outcome = await record.ended("turn-1")
+  expect(linesOf(outcome)).toEqual([NO_NOTE_LINE])
+  // The note belongs to the stopped command, so it starts no turn.
+  expect(outcome.unread).toBeUndefined()
 })
 
 // Bug: a tool of an MCP server that needs an approval, or a wish for more

@@ -300,6 +300,8 @@ A request for more permissions (`item/permissions/requestApproval`) gets the car
 - Codex follows a link at the time of each command, so the row of a link names the place that it leads to. Known limit: a link that moves after the answer takes the permission along.
 - A deny gives nothing. "Deny and stop" and a stop also interrupt the agent, as for a tool.
 
+The Codex answer has no field for the owner's note, so the note goes after it as a `turn/steer` with an id of its own. The `userMessage` item with that id proves that the agent read it. When the turn ends before that item, one line in the thread says that Codex took no note. The note starts no turn, because it belongs to the work that ended. The note of "Deny and stop" is never sent, and gets the same line.
+
 A sub-agent of Codex gets the same cards, and the question names the sub-agent: "Codex sub-agent check_tests wants to run <command>". The name is the path of the sub-agent in Codex, or its nickname when the model gives no path. The rules of this card are:
 
 - It has no session answer, as one for a single sub-agent would say nothing about the others.
@@ -307,7 +309,7 @@ A sub-agent of Codex gets the same cards, and the question names the sub-agent: 
 - The end of such a turn is no news, as the sub-agent still works: no "Done" push, no alert, no unread mark, no new place in the list, and no notice to a parent thread (`chat/protocol/quiet-run.ts`). It leaves each fact about the thread as it was before the turn (`summaryFacts`): a failed turn before it still needs the owner and still has Retry, a stopped turn still reads "Stopped", and a limit stays. The end counts as usual when the owner wrote in the turn, when the main agent worked in it, when it failed, or when no card came in it.
 - A stop answers `cancel` to a sub-agent of the turn, and to one whose card opened the turn. A sub-agent of an earlier turn gets `decline` and runs on. "Deny and stop" answers `cancel`, and stops the turn too.
 - Codex can take the request back, for example when the main agent interrupts the sub-agent. The card then closes.
-- A note goes to the sub-agent as a steer. Codex refuses a steer for a sub-agent of its newer models, and a line then says so.
+- A note goes to the sub-agent as a steer. The sub-agent can read it after the turn, so a turn that ends well gives no line for it. Codex refuses a steer for a sub-agent of its newer models, and a line then says so.
 
 A sub-agent gets no card for a request that gives the main agent none. It also gets none when a turn of the owner starts at that moment. The runner then declines the approval, and a line in the thread says so and names the command or the tool, if there is one, with its secrets hidden. The line shows in the turn that runs, or else at the start of the next turn. A sub-agent of a turn that is being stopped gets no line, as the stop ends it too. A restart of the runner loses a line that still waits.
 
