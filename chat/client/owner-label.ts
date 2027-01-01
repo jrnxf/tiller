@@ -67,7 +67,7 @@ export type OwnerInput = {
   limit?: LimitStop | null
   /** An answer that this app does not know reads as no answer. */
   lastCardAnswer?: SummaryCardAnswer | null
-  /** The pull requests of the thread. A closed or merged one is left out. */
+  /** The pull requests of the thread, also a closed or merged one. */
   pullRequests?: readonly PullRequestView[]
   /** What the thread left in its folder. Absent: nobody knows. */
   gitWork?: ThreadGitWork
@@ -364,6 +364,7 @@ function summaryPartOf(input: OwnerInput) {
     limit: input.limit ?? null,
     lastCardAnswer: input.lastCardAnswer ?? null,
     pullRequests: input.pullRequests ?? [],
+    ...(input.gitWork === undefined ? {} : { gitWork: input.gitWork }),
   }
 }
 

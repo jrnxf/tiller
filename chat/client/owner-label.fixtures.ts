@@ -123,6 +123,23 @@ export const OWNER_TABLE_CASES: OwnerCaseRow[] = [
       actions: ["Open"],
     },
   ],
+  // The bug: "the thread stays in Needs you after its PR merged". The
+  // restart cut the merge card, then the merge landed the work.
+  [
+    "a cut turn whose work landed",
+    {
+      state: "idle",
+      lastResult: { status: "error", subtype: "runner_restart_approval" },
+      gitWork: { state: "known", uncommitted: 0, unpushed: 0, pushed: 1 },
+      pullRequests: [pr(1317, [], { state: "merged" })],
+    },
+    {
+      who: "none",
+      label: "Landed",
+      text: "#1317 merged",
+      actions: [],
+    },
+  ],
   [
     "a limit stopped the turn",
     {
