@@ -223,7 +223,8 @@ export async function readDraftInput(
           "--no-color",
           "--",
           "/dev/null",
-          path,
+          // `--no-index` reads `-` from stdin, also after `--`.
+          path === "-" ? "./-" : path,
         ],
         caps.patch,
         [0, 1],

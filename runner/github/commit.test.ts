@@ -20,7 +20,6 @@ import {
 } from "bun:test"
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -365,6 +364,20 @@ describe("the owner commit", () => {
     expect(await commit(folder, ["[id].tsx"])).toBeNull()
     expect(committed(folder)).toEqual(["[id].tsx"])
     expect(git(folder, "status", "--porcelain")).toBe("A  i.tsx\n?? d.tsx")
+  })
+
+  // Owner git issue 08. The names are options of `update-index` and `reset`,
+  // and `-` is stdin for some commands: git must read each one as a name.
+  test("a top-level name that starts with a dash is refused as outside the work tree", async () => {
+    const folder = repository()
+    const names = ["-", "--force-remove", "--hard", "-x.txt"]
+    for (const name of names) writeFileSync(join(folder, name), `${name}\n`)
+    writeFileSync(join(folder, "b.txt"), "not ticked\n")
+
+    expect(await commit(folder, names)).toBeNull()
+    expect(committed(folder)).toEqual(names)
+    expect(git(folder, "show", "HEAD:-x.txt")).toBe("-x.txt")
+    expect(git(folder, "status", "--porcelain")).toBe("M b.txt")
   })
 
   // Review of PR 850: the changes list quotes a name that starts with `"`,
@@ -821,16 +834,14 @@ describe("the owner commit", () => {
     git(folder, "update-ref", "refs/remotes/origin/main", "HEAD")
     git(folder, "switch", "-q", "-c", "feat")
     writeFileSync(join(outer, "x"), "outside\n")
-    writeFileSync(join(folder, "-x"), "dash\n")
     const before = head(folder)
 
-    for (const path of ["../x", "-x", join(outer, "x")]) {
+    for (const path of ["../x", join(outer, "x")]) {
       expect(await commit(folder, [path])).toMatchObject({
         code: "git_failed",
       })
     }
     expect(head(folder)).toBe(before)
     expect(readFileSync(join(outer, "x"), "utf8")).toBe("outside\n")
-    expect(existsSync(join(folder, "-x"))).toBe(true)
   })
 })

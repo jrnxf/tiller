@@ -2,7 +2,7 @@
 // cap, in a git repository of its own in a temp folder.
 
 import { afterEach, expect, test } from "bun:test"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -68,4 +68,41 @@ test("the draft prompt passes the cap or hides the cut", async () => {
     subject: "Fix a",
     cut: ["lock.json"],
   })
+})
+
+// Bug (owner git issue 08): `git diff --no-index` reads a file named `-` from
+// stdin, so the model saw an empty file. A name such as `--output=x` must
+// stay a name: as an option, git writes the patch to the file `x`.
+test("the draft reads a file whose name starts with a dash as an option or as stdin", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "runner-draft-"))
+  folders.push(folder)
+  git(folder, "init", "-q", "-b", "main")
+  writeFileSync(join(folder, "-old.txt"), "old\n")
+  git(folder, "add", ".")
+  git(folder, "commit", "-q", "-m", "First")
+  writeFileSync(join(folder, "-old.txt"), "old, fixed\n")
+  writeFileSync(join(folder, "-"), "a file named dash\n")
+  writeFileSync(join(folder, "--output=x"), "a file named output\n")
+
+  const prompts: string[] = []
+  const draft = await draftGit(
+    {
+      id: crypto.randomUUID(),
+      thread: crypto.randomUUID(),
+      type: "git.draft",
+      kind: "commit",
+      paths: ["-", "--output=x", "-old.txt"],
+    },
+    { folder },
+    async ({ prompt }) => {
+      prompts.push(prompt)
+      return { subject: "Add dashes", body: "" }
+    },
+  )
+
+  expect(draft).toMatchObject({ state: "ready" })
+  expect(prompts[0]).toContain("+a file named dash")
+  expect(prompts[0]).toContain("+a file named output")
+  expect(prompts[0]).toContain("+old, fixed")
+  expect(existsSync(join(folder, "x"))).toBe(false)
 })

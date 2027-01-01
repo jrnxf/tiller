@@ -1,6 +1,8 @@
 # A file whose name starts with `-` shows in the changes list, but the owner commit refuses it
 
-Status: open. Found in a review of `runner/github/commit.ts` after PR 850.
+Status: done in the PR of branch `fix/commit-dash-file`, with choice 1. Found in a review of `runner/github/commit.ts` after PR 850.
+
+The reason for choice 1: git commits such a file, and the commit gives the names on stdin. Two calls give names as arguments, and both put them after `--`: the staged removals of the commit, and the draft of the message. So the tests use names that are options of git, not a proof that no name is an argument. One call needed a fix: `git diff --no-index` in the draft read a file named `-` from stdin.
 
 Spec: [the owner's git buttons](../spec.md), section 5.2, "The commit".
 
@@ -10,7 +12,7 @@ The path check of the owner commit refuses a ticked path that starts with `-` (`
 
 The changes list shows such a file as a normal row, with no mark. So the owner can tick a row that the commit then refuses. A file in a folder, such as `sub/-y.txt`, commits.
 
-No screen sends `git.commit` yet. Issue 05 (the buttons on the Mac) is not built, so no owner sees this today.
+The commit dialog of the Mac sends `git.commit` (issue 05), so the owner sees this.
 
 ## What to do
 
