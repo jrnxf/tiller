@@ -93,6 +93,7 @@ import {
   threadOpened,
   turnNotice,
   turnStarted,
+  userMessageNotice,
   type McpServers,
 } from "./schema"
 import { holdsGrant } from "./steady"
@@ -343,6 +344,11 @@ type Turn = {
   requested: boolean
   /** The notifications of a turn that came before Codex named the turn. */
   early: { method: string; params: unknown }[]
+  /**
+   * The steers that the agent has not read, by draft id, and whether Codex
+   * accepted each while the turn ran.
+   */
+  unread: Map<string, boolean>
   /** The last error that Codex sent for the turn. */
   error: string | null
   stopTimer: unknown
@@ -368,6 +374,7 @@ const newTurn = (id: string, options: CodexOptions): Turn => ({
   failure: null,
   requested: false,
   early: [],
+  unread: new Map(),
   error: null,
   stopTimer: null,
   asks: new Map(),
@@ -1014,8 +1021,11 @@ export function makeCodexDriver(
     turns.delete(turn.id)
     if (live === turn) live = null
     if (turn.codexTurn !== null) endedTurns.add(turn.codexTurn)
+    // One that Codex did not accept is not here: `steer` rejects it.
+    const unread = [...turn.unread].flatMap(([id, taken]) => (taken ? id : []))
     sink.ended(turn.id, {
       result: turn.failure === null ? result : { ...result, failedFirst: true },
+      ...(unread.length > 0 ? { unread } : {}),
       ...(turn.stoppedByAnswer ? { stoppedByAnswer: true } : {}),
     })
     turn.done.resolve()
@@ -1216,7 +1226,20 @@ export function makeCodexDriver(
     }
     const turnId = (params as { turnId?: unknown } | undefined)?.turnId
     if (turnId !== turn.codexTurn) return
+    if (method === "item/started") readSteer(turn, params)
     emit(turn, map.notification(method, params) ?? [])
+  }
+
+  // Codex holds an accepted steer back until its next model call. It then puts
+  // the message in the history of the thread and sends it as an item, with the
+  // id that the steer gave. A turn that ends before that drops the message. So
+  // the item, and not the answer of `turn/steer`, proves that the agent has it
+  // (measured on Codex CLI 0.167.1, 0.172.0 and 0.180.0).
+  function readSteer(turn: Turn, params: unknown) {
+    const { data: one } = userMessageNotice.safeParse(params)
+    const id = one?.item.clientId ?? null
+    if (id === null || !turn.unread.delete(id)) return
+    sink.event(turn.id, { type: "steer.read", id })
   }
 
   // The page says "stopped" for each open command of a turn that was cut, so
@@ -2314,23 +2337,32 @@ export function makeCodexDriver(
       if (codexTurn === null || p === null || p.gone) {
         throw new Error(`The turn ${id} takes no more input.`)
       }
-      // Codex keeps the message in the history of the thread as it accepts
-      // it, also when a stop comes before the next model call (measured on
-      // codex-cli 0.172.0). So an accepted steer is read, and never goes
-      // back to the queue. The end of the turn can come right behind it.
-      await p.rpc.request(
-        "turn/steer",
-        {
-          threadId: p.threadId,
-          input: input(message.text),
-          expectedTurnId: codexTurn,
-        },
-        () => {
-          if (!turn.finished) {
-            sink.event(turn.id, { type: "steer.read", id: message.id })
-          }
-        },
-      )
+      const { unread } = turn
+      unread.set(message.id, false)
+      try {
+        await p.rpc.request(
+          "turn/steer",
+          {
+            threadId: p.threadId,
+            clientUserMessageId: message.id,
+            input: input(message.text),
+            expectedTurnId: codexTurn,
+          },
+          // The end of the turn can come right behind the answer.
+          () => {
+            if (!turn.finished && unread.has(message.id)) {
+              unread.set(message.id, true)
+            }
+          },
+        )
+      } catch (error) {
+        unread.delete(message.id)
+        throw error
+      }
+      // The turn ended before the answer, so its end did not name the message.
+      if (unread.get(message.id) === false) {
+        throw new Error(`The turn ${id} takes no more input.`)
+      }
     },
     // It resolves when the turn has ended. The process stays for the next
     // turn (spec section 5.6), unless Codex did not stop in time.
