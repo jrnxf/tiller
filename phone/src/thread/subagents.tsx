@@ -105,8 +105,10 @@ function SubagentRow({ subagent }: { subagent: ThreadSubagent }) {
           style={styles.words}
         >
           {line.verb}
-          {line.argument === "" ? null : (
+          {line.argument === "" ? null : line.kind === "call" ? (
             <Text look="step"> {line.argument}</Text>
+          ) : (
+            ` ${line.argument}`
           )}
         </Text>
         {line.ms === null ? null : (
@@ -153,9 +155,9 @@ const styles = StyleSheet.create({
   row: { minHeight: 24, flexDirection: "row", alignItems: "center", gap: 8 },
   // The rule stands under the middle of the icon.
   line: {
-    marginLeft: 7,
-    paddingLeft: 14,
-    borderLeftWidth: StyleSheet.hairlineWidth,
+    marginLeft: 6.5,
+    paddingLeft: 14.5,
+    borderLeftWidth: 1,
     borderLeftColor: color.border,
   },
   words: { flex: 1 },
