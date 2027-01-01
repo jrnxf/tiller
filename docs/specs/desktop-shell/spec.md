@@ -321,10 +321,10 @@ It shows facts only, with no button and no link. While it is open, it follows th
 | `running` | A ring and the age: "4m" | "Working 4m" |
 | `waiting` | "Approval 22m" with an approval card, "Question 4m" with a question card, "Waiting 22m" with no card known | "Waiting 22m" |
 | `failed` | "Failed" | "Failed 1d" |
-| `idle` | The age of the last entry: "3h", and "now" in the first minute | "Done 3h", "Done now" |
+| `idle` | The age of the last entry: "3h", and "now" in the first minute | "Done 3h", "Done now", or "Stopped 3h", "Cut 3h" and "Limit 3h" |
 | `ended` | The row leaves the list | "Ended 2d", where the thread shows: in the palette, and from a link |
 
-The runner sets `failed` for a failed turn, and no `ended` (section 2). A stopped turn and a cut turn that waits show as `idle`: "3h" and "Done 3h". A cut turn that waits did not fail, so it never shows the row `failed`. The row `ended` does no harm: no runner thread reaches it today, so no row leaves the list for it. An `idle` thread whose last turn reads as failed (a limit that reset, thread screens spec 5.8) shows as `failed`: "Failed" and "Failed 9h".
+The runner sets `failed` for a failed turn, and no `ended` (section 2). A stopped turn, a cut turn that waits and a turn that a usage limit stopped show as `idle`: "3h", and "Stopped 3h", "Cut 3h" or "Limit 3h". A cut turn that waits did not fail, so it never shows the row `failed`. The row `ended` does no harm: no runner thread reaches it today, so no row leaves the list for it. An `idle` thread whose last turn reads as failed (a limit that reset, thread screens spec 5.8) shows as `failed`: "Failed" and "Failed 9h".
 
 "Done" for an idle thread is the label of the owner's mocks. The mocks label a failed turn "Stopped". This spec uses "Failed", the label of the owner label table (thread screens spec, section 5.8), because "Stopped" there means a denied card. The mocks also have the labels "Fixing 2m", "Ready 1d", "Merged 3h" and "Denied", and the status "Question 4m". They need pull request data, the last answer of the owner, or a question from the agent. The summary gives none of them. They are gaps, hidden in the first build (section 5.24).
 
@@ -537,7 +537,7 @@ The menus are web menus (Base UI `Menu`) inside the window, except the app menu 
 - An alert shows when a thread starts to need you (section 5.10): an approval or a failure. A question from the agent joins them when the drivers spec adds it (section 5.24). The alert does not show when the window has focus, that thread is open and the owner is at the Mac (`readOwner()`).
 - An alert shows when a turn ends (the state name goes from `running` to `idle` or `failed`) only when the app is not in front, or when nobody is at the Mac. A turn that ends in `failed` and starts to need you gives the needs-you alert only, so one change gives one alert. Codex has the same choice (never, in the background, always), and ChatGPT alerts in the background. The owner picked these defaults on 2026-12-20 (section 7). A quiet run gives no alert (automations spec 5.7).
 - An alert that did not show because the owner counted as here waits for their next input. With none, they left just before it, so it shows when they count as away: after the 2 minutes, or at a lock. It shows once. It does not show when the thread no longer asks, or when the owner read, snoozed or settled it on another device. A restart of the app keeps it. It shows with the words of that moment: after a restart of the runner cancelled the card, it says so. While the runner is down it waits, for 24h at most. An owner who reads for 2 minutes with no input gets it too, and the owner accepted that on 2026-12-31.
-- The alert text: the title of the thread, then one line ("Wants to push to main", "Failed", "Done", "Stopped").
+- The alert text: the title of the thread, then one line ("Wants to push to main", "Failed", "Done", "Stopped", "Cut", "Limit").
 - A click on an alert opens the window on that thread.
 - The Dock badge is the needs-you count. No badge at 0.
 - The window decides when to alert, from the summary stream of the shared core. It asks the main process to show it through the preload (`notify`). The main process shows it with the Electron `Notification`. A closed window is hidden, not gone, so it still decides (section 5.2).

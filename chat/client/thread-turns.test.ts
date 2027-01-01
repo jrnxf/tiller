@@ -4,7 +4,12 @@ import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { isStored, type SessionState } from "../protocol"
+import {
+  isStored,
+  summaryFactsOf,
+  type Entry,
+  type SessionState,
+} from "../protocol"
 import { createEventMapper } from "../server"
 import { initialThreadLog, reduceThreadLog, type ThreadLog } from "./thread-log"
 import {
@@ -1291,6 +1296,37 @@ describe("threadTurns", () => {
     ])
   })
 
+  // Bug: a turn of Codex used the last of the 5h window and finished its work.
+  // The header, the Board and the phone said "Limit" until the reset.
+  test("a turn that succeeds after a full window has no limit in its summary or its thread", () => {
+    const log = play([
+      { turn: "a", at: 0, body: message("Go on") },
+      { turn: "a", at: 0, body: runStart() },
+      {
+        turn: "a",
+        at: 1 * s,
+        body: {
+          type: "rate_limit.sample",
+          window: "five_hour",
+          utilization: 1,
+          resetsAt: 3600,
+          status: "rejected",
+        },
+      },
+      { turn: "a", at: 2 * s, body: result("success") },
+    ])
+    const turns = threadTurns({ log, now: 3 * s, clock })
+    expect(turns[0]?.lines).toEqual([])
+    expect(threadStatus(log, turns)).toEqual({ kind: "done" })
+    const facts = summaryFactsOf(
+      log.entries.map(
+        ({ event, seq, turn }) => ({ event, seq, at: 0, turn }) as Entry,
+      ),
+    )
+    expect(facts.lastResult?.status).toBe("success")
+    expect(facts.limit).toBeNull()
+  })
+
   // Bug: at 16:44 the turn still said "It resets 16:00.", and the Retry
   // of its cut line stayed under that false line.
   test("the limit line goes at the reset time, and the cut line ends the turn", () => {
@@ -1335,7 +1371,7 @@ describe("threadTurns", () => {
       ],
       "retry",
       true,
-      "done",
+      "limit",
     ])
     expect(at(resetsAt * 1000)).toEqual([[], "retry", false, "failed"])
   })
@@ -1665,6 +1701,24 @@ describe("threadTurns", () => {
       "idle",
     )
     expect(stop.status).toMatchObject({ kind: "stopped" })
+    const limit = withCard(
+      [
+        {
+          turn: "a",
+          at: 1 * s,
+          body: {
+            type: "rate_limit.sample",
+            window: "five_hour",
+            utilization: 1,
+            resetsAt: 60,
+            status: "rejected",
+          },
+        },
+        { turn: "a", at: 1 * s, body: failed({ errors: ["Limit."] }) },
+      ],
+      "idle",
+    )
+    expect(limit.status).toMatchObject({ kind: "limit" })
 
     // Bug: a turn that failed before the owner stopped it said "You stopped
     // this turn." and did not show its error.

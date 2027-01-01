@@ -61,7 +61,7 @@ export type ThinStatus = { state: SessionState; text: string; ring: boolean }
 
 /**
  * The bold label of part 1: "Working 4m", "Waiting 22m", "Done 3h",
- * "Stopped 3h", "Cut 3h", "Quiet 18m".
+ * "Stopped 3h", "Cut 3h", "Limit 3h", "Quiet 18m".
  */
 export type BandLabel = {
   state: SessionState
@@ -72,6 +72,7 @@ export type BandLabel = {
     | "Done"
     | "Stopped"
     | "Cut"
+    | "Limit"
     | "Quiet"
     | "Ended"
   /** The age, or null when the summary has no time. */
@@ -187,7 +188,7 @@ export function bandLabelOf(summary: ThreadRow, now: number): BandLabel {
   const word = isQuiet(summary)
     ? "Quiet"
     : state === "idle"
-      ? REST_WORDS[restOf(summary.lastResult)]
+      ? REST_WORDS[restOf(summary, now)]
       : WORDS[state]
   const at = summary.stateSince ?? restedAt(summary)
   const age = state === "idle" ? restSince(at, now) : ageSince(at, now)
@@ -199,11 +200,14 @@ export function bandLabelOf(summary: ThreadRow, now: number): BandLabel {
  * summary in the words of the step lines (protocol spec 5.17). With none,
  * or a kind that this app does not know, the title on 2 lines.
  */
-export function latestEventOf(summary: ThreadRow): {
+export function latestEventOf(
+  summary: ThreadRow,
+  now: number,
+): {
   text: string
   isTitle: boolean
 } {
-  const latest = latestLineOf(summary).trim()
+  const latest = latestLineOf(summary, now).trim()
   return latest === ""
     ? { text: titleOf(summary), isTitle: true }
     : { text: latest, isTitle: false }
@@ -353,7 +357,7 @@ export function bandOf(input: BandInput): Band {
   return {
     status: thinStatusOf(summary, openCard, now),
     label: bandLabelOf(summary, now),
-    latest: latestEventOf(summary),
+    latest: latestEventOf(summary, now),
     work: workLinesOf(summary),
     owner: ownerOf(
       ownerInputOf(summary, { seenSeq: input.seenSeq, openCard, now }),

@@ -75,7 +75,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
-import { ChildMark, childStateOf, childStateWords } from "./child-mark"
+import { ChildMark, childStateWords, useChildState } from "./child-mark"
 import { CommitDialog, PullRequestDialog } from "./git-dialogs"
 import { PanelBranch } from "./panel-branch"
 import { PanelPlaceContext, useThreadView } from "./thread-context"
@@ -116,6 +116,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { WidthEdge } from "@/components/width-edge"
+import { useClockValue } from "@/lib/clock"
 import { OpenPathContext } from "@/lib/editor"
 import { type ReviewSearch, useReviewRoute } from "@/lib/review-route"
 import {
@@ -1555,6 +1556,84 @@ function childAge(child: ThreadRow, now: number): string {
 }
 
 /**
+ * One child thread. Its state and its age read the page clock: the clock of
+ * the thread view stands still while the thread itself does no work.
+ */
+function ChildRow({
+  child,
+  model,
+  models,
+  onStop,
+  stopping,
+}: {
+  child: ThreadRow
+  model: string | null
+  /** The models of the agent of this thread, with their names. */
+  models: ModelChoices
+  onStop: (child: ThreadRow, turn: string) => void
+  /** The id of the child whose stop is on its way, or null. */
+  stopping: string | null
+}) {
+  const turn = childStopTurn(child)
+  const state = useChildState(child)
+  const age = useClockValue((now) => childAge(child, now))
+  return (
+    <div
+      data-slot="child-row"
+      data-state={child.state}
+      className="-mx-1.5 flex h-[30px] items-center rounded-md hover:bg-muted"
+    >
+      <Link
+        to="/threads/$threadId"
+        params={{ threadId: child.id }}
+        className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        <span className="inline-flex w-4 shrink-0 justify-center">
+          <ChildMark state={state} />
+        </span>
+        <span className="min-w-0 flex-1 truncate">
+          {titleOf(child)}
+          {state !== null && (
+            <span className="sr-only">, {childStateWords[state]}</span>
+          )}
+        </span>
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1.5 meta-size text-muted-foreground",
+            child.state === "running" && "text-live",
+            child.state === "waiting" && "text-attn",
+          )}
+        >
+          {child.model !== model && (
+            <span className="rounded bg-muted px-1 text-muted-foreground">
+              {/* The default of a child can differ: its own folder
+                  and its own agent decide it. */}
+              {modelNameIn(
+                child.model === "" ? NO_MODELS : models,
+                child.model,
+              )}
+            </span>
+          )}
+          {age}
+        </span>
+      </Link>
+      {turn !== null && (
+        <Button
+          variant="ghost"
+          size="xs"
+          className="mr-0.5 shrink-0"
+          aria-label={`Stop ${titleOf(child)}`}
+          disabled={stopping !== null}
+          onClick={() => onStop(child, turn)}
+        >
+          Stop
+        </Button>
+      )}
+    </div>
+  )
+}
+
+/**
  * The child threads, oldest start first. A row opens its child. "Stop"
  * sends `turn.cancel` with the turn of the summary of the child (spec 5.7),
  * so a late click cannot stop the next turn. A child with no turn in its
@@ -1564,7 +1643,6 @@ function ChildThreads({
   threads,
   model,
   models,
-  now,
   onStop,
   stopping,
 }: {
@@ -1572,7 +1650,6 @@ function ChildThreads({
   model: string | null
   /** The models of the agent of this thread, with their names. */
   models: ModelChoices
-  now: number
   onStop: (child: ThreadRow, turn: string) => void
   /** The id of the child whose stop is on its way, or null. */
   stopping: string | null
@@ -1581,63 +1658,16 @@ function ChildThreads({
   return (
     <section aria-label="Child threads" className="flex flex-col">
       <SectionLabel count={threads.length}>Child threads</SectionLabel>
-      {threads.map((child) => {
-        const turn = childStopTurn(child)
-        const state = childStateOf(child)
-        return (
-          <div
-            key={child.id}
-            data-slot="child-row"
-            data-state={child.state}
-            className="-mx-1.5 flex h-[30px] items-center rounded-md hover:bg-muted"
-          >
-            <Link
-              to="/threads/$threadId"
-              params={{ threadId: child.id }}
-              className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-            >
-              <span className="inline-flex w-4 shrink-0 justify-center">
-                <ChildMark state={state} />
-              </span>
-              <span className="min-w-0 flex-1 truncate">
-                {titleOf(child)}
-                <span className="sr-only">, {childStateWords[state]}</span>
-              </span>
-              <span
-                className={cn(
-                  "inline-flex shrink-0 items-center gap-1.5 meta-size text-muted-foreground",
-                  child.state === "running" && "text-live",
-                  child.state === "waiting" && "text-attn",
-                )}
-              >
-                {child.model !== model && (
-                  <span className="rounded bg-muted px-1 text-muted-foreground">
-                    {/* The default of a child can differ: its own folder
-                        and its own agent decide it. */}
-                    {modelNameIn(
-                      child.model === "" ? NO_MODELS : models,
-                      child.model,
-                    )}
-                  </span>
-                )}
-                {childAge(child, now)}
-              </span>
-            </Link>
-            {turn !== null && (
-              <Button
-                variant="ghost"
-                size="xs"
-                className="mr-0.5 shrink-0"
-                aria-label={`Stop ${titleOf(child)}`}
-                disabled={stopping !== null}
-                onClick={() => onStop(child, turn)}
-              >
-                Stop
-              </Button>
-            )}
-          </div>
-        )
-      })}
+      {threads.map((child) => (
+        <ChildRow
+          key={child.id}
+          child={child}
+          model={model}
+          models={models}
+          onStop={onStop}
+          stopping={stopping}
+        />
+      ))}
     </section>
   )
 }
@@ -2532,7 +2562,6 @@ export function ThreadPanel({
         threads={children}
         model={model}
         models={models}
-        now={now}
         onStop={stopChild}
         stopping={stopping}
       />

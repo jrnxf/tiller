@@ -167,6 +167,13 @@ export const itemNotice = z.looseObject({
   ...onTurn,
   item: z.looseObject({ type: z.string(), id: z.string() }),
 })
+/** A message of the owner. `clientId` is the `clientUserMessageId` it came with. */
+export const userMessageNotice = z.looseObject({
+  item: z.looseObject({
+    type: z.literal("userMessage"),
+    clientId: z.string().nullish(),
+  }),
+})
 export const deltaNotice = z.looseObject({
   ...onTurn,
   itemId: z.string(),
