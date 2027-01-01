@@ -40,6 +40,7 @@ import {
 import { findRepository } from "../../repositories/git-config"
 import { covers, realFolder } from "../../repositories/path"
 import { servedKey, servedTools } from "../../tools/tool"
+import { agentCallSink } from "../agent-calls"
 import { endProcessGroup } from "../claude/process"
 import { liveOutputSink } from "../live-output"
 import { hideSecrets, secretForms, secretsOf } from "../scrub"
@@ -971,10 +972,12 @@ export function makeCodexDriver(
   const redact = tokenRedactor(config.threadTools)
   const now = config.now ?? Date.now
   const timers = config.timers ?? realTimers
-  const sink = liveOutputSink(
+  // The lines of the runner go to `ownSink`, all of the agent to `sink`.
+  const ownSink = liveOutputSink(
     redactedSink(config.sink, config.threadTools),
     timers,
   )
+  const sink = agentCallSink(ownSink)
   const idleMs = config.idleMs ?? defaultIdleMs
   const stopGraceMs = config.stopGraceMs ?? defaultStopGraceMs
   const startupMs = config.startupMs ?? defaultStartupMs
@@ -1439,7 +1442,7 @@ export function makeCodexDriver(
     const id = runnerLineId(turn.id, toolUseId, notices)
     for (const event of map.notice("Codex", id, line)) {
       if (turn.stopped) turn.lines.push(event)
-      else sink.event(turn.id, event)
+      else ownSink.event(turn.id, event)
     }
   }
 

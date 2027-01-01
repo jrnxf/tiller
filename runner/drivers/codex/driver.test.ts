@@ -1,3 +1,4 @@
+import { isRunnerLineId } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, afterEach, expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import {
@@ -2114,6 +2115,63 @@ test("a Codex command that the owner denies still runs", async () => {
   expect(receivedBy(dir).map((line) => line["result"])).toContainEqual({
     decision: "decline",
   })
+})
+
+// Bug: the page knows a line of the runner by the id of its call. A Codex
+// command with such an id showed as a line, with no command and no row.
+test("a command of Codex hides as a line of the runner", async () => {
+  const forged = "x:runner:1"
+  const why = "The runner cannot store it."
+  const record = recordingSink(() => Promise.reject(new AskRefused(why)))
+  const ask = commandApproval("t1")
+  const { driver, clock } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        item("started", "t1", command(forged, "inProgress")),
+        delta("item/commandExecution/outputDelta", "t1", forged, "a note"),
+        { ...ask, params: { ...ask.params, itemId: forged } },
+      ]),
+      {
+        reply: { id: 50, result: { decision: "decline" } },
+        after: [
+          item("completed", "t1", command(forged, "failed", "a note", 1)),
+          ...answer("t1", "Done.").slice(1),
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await record.asked()
+  clock.advance(1_000)
+  await record.ended("turn-1")
+
+  const ids = new Map<string, Set<string>>()
+  const add = (type: string, of: object) => {
+    if (!("toolUseId" in of) || typeof of.toolUseId !== "string") return
+    ids.set(of.toolUseId, (ids.get(of.toolUseId) ?? new Set()).add(type))
+  }
+  for (const call of record.calls) {
+    if (call.kind === "event") add(call.event.type, call.event)
+    if (call.kind === "live") add(call.delta.type, call.delta)
+    if (call.kind === "approval") add("approval", call.request)
+  }
+  const [line, ...lines] = [...ids.keys()].filter(isRunnerLineId)
+  const [own, ...others] = [...ids.keys()].filter((id) => !isRunnerLineId(id))
+  // One line of the runner tells why the ask was refused.
+  expect(line).toStartWith("turn-1:")
+  expect(lines).toEqual([])
+  // All of the command has one id.
+  expect(others).toEqual([])
+  expect([...(ids.get(own ?? "") ?? [])].toSorted()).toEqual([
+    "approval",
+    "step.start",
+    "tool.input",
+    "tool.output",
+    "tool.result",
+  ])
 })
 
 // Bug: an approval that the store cannot write answers Codex with a cancel,
