@@ -27,7 +27,7 @@ import { StyleSheet, View } from "react-native"
 import { useClockValue } from "../home/clock"
 import { Button } from "../ui/button"
 import { ErrorLine } from "../ui/error-line"
-import { Icon } from "../ui/icon"
+import { FirstLine, Icon } from "../ui/icon"
 import { Press } from "../ui/press"
 import { font, Text } from "../ui/text"
 import { color, radius, space } from "../ui/theme"
@@ -323,13 +323,13 @@ function EndLine({
   return (
     <View style={styles.endLine}>
       <View style={styles.endWords}>
-        <View style={styles.endIcon}>
+        <FirstLine height={isFailed ? 22 : 18}>
           <Icon
             as={isFailed ? X : RotateCw}
             size={14}
             tone={isFailed ? "fail" : "mutedFg"}
           />
-        </View>
+        </FirstLine>
         <Text
           look={isFailed ? "body" : "step"}
           tone={isFailed ? "fail" : "mutedFg"}
@@ -340,15 +340,14 @@ function EndLine({
         </Text>
       </View>
       {hasRetry ? (
-        <View style={styles.retry}>
-          <Button
-            id="retry-thread"
-            label="Retry"
-            card
-            busy={isOut}
-            onPress={() => send(RETRY)}
-          />
-        </View>
+        <Button
+          id="retry-thread"
+          label="Retry"
+          alone
+          minWidth={78}
+          busy={isOut}
+          onPress={() => send(RETRY)}
+        />
       ) : null}
       {failed === null ? null : <ErrorLine>{failed}</ErrorLine>}
     </View>
@@ -456,9 +455,7 @@ const styles = StyleSheet.create({
   clear: { textAlign: "center", paddingVertical: 4 },
   flex: { flex: 1 },
   endLine: { gap: 10 },
-  endWords: { flexDirection: "row", gap: 7 },
-  endIcon: { height: 22, justifyContent: "center" },
-  retry: { flexDirection: "row", minWidth: 78, alignSelf: "flex-start" },
+  endWords: { flexDirection: "row", gap: 8 },
   pullRequest: {
     minHeight: 44,
     flexDirection: "row",

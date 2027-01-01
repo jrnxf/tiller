@@ -14,7 +14,7 @@ import { Fragment, type ReactNode } from "react"
 import { StyleSheet, View } from "react-native"
 import Animated, { FadeIn } from "react-native-reanimated"
 
-import { Icon } from "../ui/icon"
+import { FirstLine, Icon } from "../ui/icon"
 import { Press } from "../ui/press"
 import { font, Text } from "../ui/text"
 import { color, radius } from "../ui/theme"
@@ -58,9 +58,13 @@ export function Opened({ children }: { children: ReactNode }) {
   )
 }
 
+/** The line height of the look "step". */
+const LINE = 18
+
 /**
- * One line. With `detail` it opens it under itself. `keepAs` names the line in
- * its thread, so an open one is still open when the list draws it again.
+ * One line. With `detail` it opens it under itself. With none it says all there
+ * is, so it wraps. `keepAs` names the line in its thread, so an open one is
+ * still open when the list draws it again.
  */
 export function QuietLine({
   keepAs,
@@ -81,20 +85,21 @@ export function QuietLine({
   oneLine?: boolean
 }) {
   const [isOpen, setOpen] = useKept(keepAs, false)
+  const isWhole = !oneLine && (isOpen || detail === undefined)
   const row = (
     <>
-      <View style={styles.icon}>
+      <FirstLine height={LINE}>
         <Icon as={icon} size={14} tone={iconTone} />
-      </View>
+      </FirstLine>
       <Text
         look="step"
         tone="mutedFg"
-        numberOfLines={isOpen && !oneLine ? undefined : 1}
+        numberOfLines={isWhole ? undefined : 1}
         style={styles.words}
       >
         {children}
       </Text>
-      {end}
+      {end === undefined ? null : <FirstLine height={LINE}>{end}</FirstLine>}
     </>
   )
   if (detail === undefined) return <View style={styles.line}>{row}</View>
@@ -210,12 +215,11 @@ export function SystemLine({
 
 export const styles = StyleSheet.create({
   line: {
-    minHeight: 28,
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     gap: 8,
+    paddingVertical: 5,
   },
-  icon: { width: 16 },
   words: { flex: 1 },
   detail: { gap: 6, paddingTop: 4, paddingBottom: 8 },
   code: {

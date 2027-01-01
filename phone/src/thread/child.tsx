@@ -250,9 +250,7 @@ export function ChildStepRow({ step }: { step: ThreadStep }) {
   if (child.kind === "wait") {
     return (
       <View style={[lineStyles.line, styles.wait]}>
-        <View style={lineStyles.icon}>
-          <Icon as={Hourglass} size={14} />
-        </View>
+        <Icon as={Hourglass} size={14} />
         <Text look="step" tone="mutedFg">
           {step.step.status === "running" ? "Waits for" : "Waited for"}
         </Text>
@@ -406,7 +404,7 @@ const styles = StyleSheet.create({
     borderColor: color.border,
   },
   parent: { alignSelf: "flex-end", backgroundColor: color.fill },
-  wait: { flexWrap: "wrap" },
+  wait: { flexWrap: "wrap", alignItems: "center" },
   waited: {
     flexDirection: "row",
     alignItems: "center",

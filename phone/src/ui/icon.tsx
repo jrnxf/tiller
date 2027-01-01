@@ -1,8 +1,9 @@
-import { useWindowDimensions } from "react-native"
+import { useWindowDimensions, View } from "react-native"
 
 import { color } from "./theme"
 
 import type { LucideIcon } from "lucide-react-native"
+import type { ReactNode } from "react"
 
 import type { ColorName } from "./tokens"
 
@@ -29,5 +30,24 @@ export function Icon({
       color={color[tone] as string}
       accessibilityElementsHidden
     />
+  )
+}
+
+/**
+ * What stands beside the first line of a text that wraps. `height` is the line
+ * height of that text. The box grows with it.
+ */
+export function FirstLine({
+  height,
+  children,
+}: {
+  height: number
+  children: ReactNode
+}) {
+  const { fontScale } = useWindowDimensions()
+  return (
+    <View style={{ height: height * fontScale, justifyContent: "center" }}>
+      {children}
+    </View>
   )
 }
