@@ -820,7 +820,7 @@ An accepted `turn.cancel` stops the turn that it names, and only that turn. The 
 
 `Driver.steers` says that the agent can take a message while it works. Claude Code and Codex can. ACP v1 cannot, so its threads queue.
 
-- An accepted steer writes a `steer` entry. The driver tells when the agent read it, and the host writes `steer.read`: for Claude at the read-back of the message, for Codex when `turn/steer` is accepted, because Codex then keeps the message in its history, also after an interrupt.
+- An accepted steer writes a `steer` entry. The driver tells when the agent read it, and the host writes `steer.read`: for Claude at the read-back of the message, for Codex at the `userMessage` item that carries the id of the steer. Codex holds an accepted steer back until its next model call, and drops it when the turn ends first (measured on Codex CLI 0.167.1, 0.172.0 and 0.180.0).
 - A steer that the driver rejects joins the queue, so no message is lost. Codex rejects one until `turn/start` gave the id of the turn: a wait there would hold back a stop too.
 - When the turn ends with steers that the agent did not read, `ended` names them (`unread`). The host writes a `steer.drop` for each and puts them first in the queue, as Claude Code does. After Send now, the new message runs first, then these, then the rest of the queue.
 - A stop of a Claude turn with an unread steer calls `interrupt({ cancelQueued: true })`. Without it, Claude Code ran the steer as a hidden turn after the stop (measured on claude 2.1.332).
