@@ -30,8 +30,24 @@ export function runnerLineId(turn: string, about: string, count: number) {
   return `${turn}:${about}:runner:${count}`
 }
 
+/** Whether a step is a line that the runner wrote, by the id of its call. */
+export function isRunnerLineId(toolUseId: string): boolean {
+  return /:runner:\d+$/.test(toolUseId)
+}
+
+/**
+ * The id of a call of an agent, as the thread keeps it. An agent can send the
+ * id of a runner line, and the page would then hide the call, so such an id
+ * gets an end of its own. Two ids stay two.
+ */
+export function agentCallId(toolUseId: string): string {
+  return /:runner:\d+(?::agent)*$/.test(toolUseId)
+    ? `${toolUseId}:agent`
+    : toolUseId
+}
+
 function isRunnerLine({ kind, toolUseId }: StepStartEvent): boolean {
-  return kind === "tool" && /:runner:\d+$/.test(toolUseId)
+  return kind === "tool" && isRunnerLineId(toolUseId)
 }
 
 type QuietRun = {

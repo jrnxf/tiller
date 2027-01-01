@@ -1,3 +1,4 @@
+import { PAIR_PATH } from "@shared/access/pairing-code"
 import { QueryClientProvider } from "@tanstack/react-query"
 import {
   Outlet,
@@ -65,7 +66,7 @@ import {
 } from "@/routes/protocol-new-thread"
 import { ProtocolThreadPage, ThreadPending } from "@/routes/protocol-thread"
 import { RemovedScreen } from "@/routes/removed"
-import { PAIR_PATH, SignInPage } from "@/routes/sign-in"
+import { SignInPage } from "@/routes/sign-in"
 
 import type { GroupStart } from "@jrnxf/tiller/chat/client"
 

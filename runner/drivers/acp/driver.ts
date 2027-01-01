@@ -32,6 +32,7 @@ import {
 } from "../../system/tools"
 import { cleanChoices } from "../../thread/choices"
 import { servedTools } from "../../tools/tool"
+import { agentCallSink } from "../agent-calls"
 import { endProcessGroup, killGroup } from "../claude/process"
 import { liveOutputSink } from "../live-output"
 import { scrubSecrets } from "../scrub"
@@ -466,11 +467,13 @@ export function makeAcpDriver(
   const redact = tokenRedactor(config.threadTools)
   const now = config.now ?? Date.now
   const timers = config.timers ?? realTimers
-  const sink = liveOutputSink(
+  // The lines of the runner go to `ownSink`, all of the agent to `sink`.
+  const ownSink = liveOutputSink(
     redactedSink(config.sink, config.threadTools),
     timers,
     agent.env,
   )
+  const sink = agentCallSink(ownSink)
   const idleMs = config.idleMs ?? defaultIdleMs
   const idleNoLoadMs = config.idleNoLoadMs ?? defaultIdleNoLoadMs
   const stopGraceMs = config.stopGraceMs ?? defaultStopGraceMs
@@ -541,10 +544,10 @@ export function makeAcpDriver(
     })
   }
 
-  function emit(turn: Turn, out: readonly MapOut[]) {
+  function emit(turn: Turn, out: readonly MapOut[], to = sink) {
     for (const one of out) {
-      if (one.kind === "event") sink.event(turn.id, one.event)
-      else sink.live(turn.id, one.delta)
+      if (one.kind === "event") to.event(turn.id, one.event)
+      else to.live(turn.id, one.delta)
     }
   }
 
@@ -849,6 +852,7 @@ export function makeAcpDriver(
               runnerLineId(turn.id, call.toolCallId, notices),
               error.message,
             ),
+            ownSink,
           )
         }
         return rejected(params.options)

@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test"
 
+import { callPhase } from "./call-phase"
 import { buildOutline } from "./outline"
 import {
   callClockStart,
   LIVE_OUTPUT_CHARS,
-  callPhase,
   initialRunView,
   reduceRunView,
   type RunStreamFrame,

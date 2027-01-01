@@ -11,12 +11,13 @@ import {
   removeDraftNote,
   type StreamStep,
 } from "@jrnxf/tiller/chat/client"
+import { stepDiff } from "@shared/thread/step-diff"
 import { FileDiffIcon, Maximize2Icon, Minimize2Icon, XIcon } from "lucide-react"
 import * as React from "react"
 
 import { DiffCard, DiffLayoutToggle, useStepFile } from "./diff-card"
 import { NoteTray, useDraftNotes } from "./note-tray"
-import { placeFile, stepDiff } from "./step-file"
+import { placeFile } from "./step-file"
 import { appDrafts } from "@/api/thread-drafts"
 import { useThreadActions } from "@/components/thread/thread-actions"
 import { useThreadView } from "@/components/thread/thread-view"

@@ -39,17 +39,22 @@ export function byTreeTime(
 
 const waits = ({ summary }: ListThread) => (summary.state === "waiting" ? 1 : 0)
 
+/** The order of the cards: the threads that wait first, then the newest. */
+export function byNeed(now: number): (a: ListThread, b: ListThread) => number {
+  const at = ({ summary }: ListThread) =>
+    sectionTimeOf({ summary, needs: true }, now)
+  return (a, b) => waits(b) - waits(a) || at(b) - at(a)
+}
+
 /** The threads that need the owner, for the cards: the ones that wait first. */
 export function needsRowsOf(
   threads: readonly ListThread[],
   needsYou: ReadonlySet<string>,
   now: number,
 ): ListThread[] {
-  const at = ({ summary }: ListThread) =>
-    sectionTimeOf({ summary, needs: true }, now)
   return threads
     .filter(({ summary }) => needsYou.has(summary.id))
-    .toSorted((a, b) => waits(b) - waits(a) || at(b) - at(a))
+    .toSorted(byNeed(now))
 }
 
 /** The pinned trees in the order of their pins, and the others. */

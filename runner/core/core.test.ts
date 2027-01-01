@@ -939,6 +939,30 @@ describe("the thread host", () => {
     expect(fake.bounds).toEqual([5_000])
   })
 
+  // Bug: I delete the last thread that works, and the Lock Screen says
+  // "1 working" for 5m more. The last word of the delete came before the
+  // thread left the list.
+  test("a watcher hears of a delete when the thread is out of the list", async () => {
+    const h = harness()
+    h.script = holdTurn
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    await driver(h).held()
+    await settle(h)
+    let seen = runner.threads().length
+    expect(seen).toBe(1)
+    runner.watch(() => {
+      seen = runner.threads().length
+    })
+
+    await runner.command({
+      id: crypto.randomUUID(),
+      thread: h.thread,
+      type: "thread.delete",
+    })
+    expect(seen).toBe(0)
+  })
+
   // Bug: a dev server that the agent started in the background lives on
   // after the turn (runner issue 15), and it outlived the delete of its
   // thread.
@@ -3135,6 +3159,45 @@ describe("the failed state", () => {
     } as Command)
     await stateIs(h, "failed")
     expect(runner.threads()[0]?.lastCardAnswer).toBeNull()
+  })
+
+  // Bug: a stop of Codex also ended the server of an earlier turn, and the line
+  // that says so never reached the thread: it takes no event after `run.cancel`.
+  test("a line of the agent at a stop is lost", async () => {
+    const h = harness()
+    const line = {
+      type: "step.start" as const,
+      step: 9,
+      kind: "tool" as const,
+      toolName: "Codex",
+      toolUseId: "stop",
+    }
+    h.make = ({ sink }) => {
+      const made = makeFakeDriver({
+        sink: {
+          ...sink,
+          ended: (turn, outcome) =>
+            sink.ended(turn, { ...outcome, lines: [line] }),
+        },
+        script: holdTurn,
+      })
+      h.drivers.push(made)
+      return made
+    }
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    const turn = driver(h).requests[0]?.turn
+    if (turn === undefined) throw new Error("No turn.")
+    await runner.command({
+      id: crypto.randomUUID(),
+      thread: h.thread,
+      type: "turn.cancel",
+      turn,
+    })
+    await entryOf(h, (entry) => entry.event.type === "result")
+    const log = (await storedLog(h)).map(({ event }) => event)
+    const cancel = log.findIndex((event) => event.type === "run.cancel")
+    expect(log.slice(cancel + 1)).toMatchObject([line, { type: "result" }])
   })
 
   // Bug: the same failure, and the owner pressed the Stop button.

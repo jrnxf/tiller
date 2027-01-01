@@ -2,9 +2,9 @@
 // spec 5.3). The door answers 404 to each path that no line of `DOOR_PATHS`
 // names, so a new path of the socket stays closed until a task adds its line
 // here. The terminals, the pairings, the removal of another device, the settings
-// of the runner, the door itself, the home and the push key have no line on
-// purpose. The repository list has one: a device adds a folder while the owner
-// lets it, and nothing else (runner rule 9).
+// of the runner, the door itself, the home and the push keys (Web Push and
+// Apple) have no line on purpose. The repository list has one: a device adds a
+// folder while the owner lets it, and nothing else (runner rule 9).
 import { DOOR_CHECK_PATH } from "./door-check"
 
 import type { Command } from "@jrnxf/tiller/chat/protocol"
@@ -70,6 +70,8 @@ export const DOOR_PATHS: readonly DoorPath[] = [
   { method: "GET", path: "/v1/limits" },
   // Numbers only: no path, no user and no process.
   { method: "GET", path: "/v1/machine" },
+  // Two numbers, a thread id and a time, for the widget of the phone app.
+  { method: "GET", path: "/v1/counts" },
   { method: "GET", path: "/v1/search" },
   { method: "GET", path: "/v1/threads" },
   { method: "GET", path: "/v1/threads/events", serve: "stream" },
@@ -121,6 +123,12 @@ export const DOOR_PATHS: readonly DoorPath[] = [
   { method: "PUT", path: "/v1/push", serve: "push", maxBody: 4 * KIB },
   { method: "PATCH", path: "/v1/push", serve: "push", maxBody: KIB },
   { method: "DELETE", path: "/v1/push", serve: "push" },
+  // The Live Activity of the phone that asks: its token to start one, and the
+  // token of the one that is open.
+  { method: "PUT", path: "/v1/push/live", serve: "push", maxBody: 4 * KIB },
+  { method: "DELETE", path: "/v1/push/live", serve: "push" },
+  { method: "PUT", path: "/v1/push/live/:id", serve: "push", maxBody: 4 * KIB },
+  { method: "DELETE", path: "/v1/push/live/:id", serve: "push" },
   { method: "POST", path: "/v1/push/report", serve: "push", maxBody: KIB },
   { method: "GET", path: "/v1/automations" },
   { method: "POST", path: "/v1/automations", maxBody: 64 * KIB },

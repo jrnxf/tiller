@@ -11,14 +11,7 @@
 
 import { runnerLineId } from "@jrnxf/tiller/chat/protocol"
 import { randomUUID } from "node:crypto"
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  openSync,
-  readFileSync,
-  realpathSync,
-} from "node:fs"
+import { realpathSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
@@ -40,6 +33,7 @@ import {
 import { findRepository } from "../../repositories/git-config"
 import { covers, realFolder } from "../../repositories/path"
 import { servedKey, servedTools } from "../../tools/tool"
+import { agentCallSink } from "../agent-calls"
 import { endProcessGroup } from "../claude/process"
 import { liveOutputSink } from "../live-output"
 import { hideSecrets, secretForms, secretsOf } from "../scrub"
@@ -77,6 +71,8 @@ import {
 } from "./map"
 import { approvalConfig, at, toolConfig } from "./owner-limits"
 import { followed } from "./permissions"
+import { pluginServers } from "./plugin-servers"
+import { readRegular } from "./read-regular"
 import { CodexEnded, startCodex } from "./rpc"
 import {
   agentRead,
@@ -97,6 +93,7 @@ import {
   type McpServers,
 } from "./schema"
 import { holdsGrant } from "./steady"
+import { callsPlainly, httpsServers, isElsewhere } from "./web-address"
 import {
   declineLine,
   permissionWish,
@@ -109,6 +106,7 @@ import { isIdle, itemKey, makeWorkLog, type Work, type WorkLog } from "./work"
 import type {
   Draft,
   ResultEvent,
+  StoredEventBody,
   TokenCounts,
 } from "@jrnxf/tiller/chat/protocol"
 import type { z } from "zod"
@@ -118,10 +116,15 @@ import type { ThreadSettings } from "../../thread/host"
 
 const defaultStopGraceMs = 5_000
 const defaultStartupMs = 60_000
+// How long the steers of a turn wait for the answers of Codex, all together.
+// A time with no steer that is this long makes the wait full again.
+const steerAnswerMs = 1_000
 /** The longest time for the leftovers of a turn when Codex must end too. */
 const leftoverMs = 1_000
 /** The longest wait for the state of an MCP server, before a card. */
 const serverMs = 2_000
+/** The longest wait for the address of a name, before a card. */
+const nameMs = 300
 const ENDED_EARLIER_LINE =
   "What an earlier turn left running in the background ended too."
 /** The time between two looks at the sub-agents that a stop interrupted. */
@@ -264,10 +267,18 @@ type Proc = {
   starts: Map<string, number>
   /**
    * The MCP servers whose tools get no lasting answer (`runOf`), until Codex
-   * starts one again: a server at a web address, and one whose state did not
-   * come in time.
+   * starts one again: a server at a web address that is not in `web`, and one
+   * whose state did not come in time.
    */
   unsure: Set<string>
+  /**
+   * The `https` address of each MCP server whose tools can get a lasting
+   * answer (`httpsServers`). The driver gives it to Codex too, over each file,
+   * so it stays the address for the whole process.
+   */
+  web: Map<string, string>
+  /** Codex calls them directly, by the certificates of the system (`callsPlainly`). */
+  plain: () => boolean
   /**
    * The lasting answers of the owner (`Asked.keys`). The driver keeps them and
    * Codex does not: its process has no way to end one. After a plain `accept`
@@ -344,11 +355,16 @@ type Turn = {
   requested: boolean
   /** The notifications of a turn that came before Codex named the turn. */
   early: { method: string; params: unknown }[]
-  /**
-   * The steers that the agent has not read, by draft id, and whether Codex
-   * accepted each while the turn ran.
-   */
-  unread: Map<string, boolean>
+  /** The steers that the agent has not read, by draft id. */
+  unread: Set<string>
+  /** What is left of the wait that the steers share, and when one ended. */
+  steerWait: { leftMs: number; endedAt: number }
+  /** Codex sent the first message of the turn back with no id. Null before. */
+  noIds: boolean | null
+  /** The notes on an answer that the agent has not read, by id. */
+  notes: Map<string, Note>
+  /** The lines for the owner since the stop: the thread takes no event then. */
+  lines: StoredEventBody[]
   /** The last error that Codex sent for the turn. */
   error: string | null
   stopTimer: unknown
@@ -356,6 +372,12 @@ type Turn = {
   asks: Map<string | number, Ask>
   done: Deferred<void>
 }
+
+/**
+ * The owner's note on an approval. `reader` is who reads it: the main agent, a
+ * sub-agent of the turn (`own`), or a sub-agent of an earlier turn.
+ */
+type Note = { toolUseId: string; reader: "main" | "own" | "earlier" }
 
 /** The error of a turn that Codex ended as failed. */
 const failureOf = (turn: Turn, codex: CodexEnd): string =>
@@ -374,7 +396,11 @@ const newTurn = (id: string, options: CodexOptions): Turn => ({
   failure: null,
   requested: false,
   early: [],
-  unread: new Map(),
+  unread: new Set(),
+  steerWait: { leftMs: steerAnswerMs, endedAt: 0 },
+  noIds: null,
+  notes: new Map(),
+  lines: [],
   error: null,
   stopTimer: null,
   asks: new Map(),
@@ -748,9 +774,12 @@ function codexEnv(cwd: string, temp: string): NodeJS.ProcessEnv {
 
 /** The config file of the owner, for the environment of `codexEnv`. */
 function ownerConfigFile(env: NodeJS.ProcessEnv): string {
-  const home = env["CODEX_HOME"] || join(env["HOME"] || homedir(), ".codex")
-  return join(home, "config.toml")
+  return join(codexHome(env), "config.toml")
 }
+
+/** The folder of Codex itself, for the environment of `codexEnv`. */
+const codexHome = (env: NodeJS.ProcessEnv) =>
+  env["CODEX_HOME"] || join(env["HOME"] || homedir(), ".codex")
 
 /**
  * The trust decision of the runner for each folder from the thread folder up
@@ -849,28 +878,6 @@ function ownerUntrusts(cwd: string, env: NodeJS.ProcessEnv): boolean {
   return false
 }
 
-/**
- * The text of the file at `path`, or null when it is not a regular file (a
- * FIFO, a device or a folder): a plain read of a FIFO blocks the runner until
- * a writer opens it, and a read of `/dev/zero` never ends. Codex refuses the
- * thread start for such a file too (`thread/start` fails with -32600). The
- * open follows links, as Codex does, and
- * does not block on a FIFO. The check reads the file that is open, so the
- * path cannot change between the check and the read.
- */
-function readRegular(path: string): string | null {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK)
-  try {
-    return fstatSync(fd).isFile() ? readFileSync(fd, "utf8") : null
-  } finally {
-    try {
-      closeSync(fd)
-    } catch {
-      // A failed close keeps the result: the file can only narrow trust.
-    }
-  }
-}
-
 function input(text: string) {
   return [{ type: "text", text, text_elements: [] }]
 }
@@ -952,10 +959,12 @@ export function makeCodexDriver(
   const redact = tokenRedactor(config.threadTools)
   const now = config.now ?? Date.now
   const timers = config.timers ?? realTimers
-  const sink = liveOutputSink(
+  // The lines of the runner go to `ownSink`, all of the agent to `sink`.
+  const ownSink = liveOutputSink(
     redactedSink(config.sink, config.threadTools),
     timers,
   )
+  const sink = agentCallSink(ownSink)
   const idleMs = config.idleMs ?? defaultIdleMs
   const stopGraceMs = config.stopGraceMs ?? defaultStopGraceMs
   const startupMs = config.startupMs ?? defaultStartupMs
@@ -1014,22 +1023,36 @@ export function makeCodexDriver(
 
   function finish(turn: Turn, result: ResultEvent) {
     if (turn.finished) return
+    // A note starts no turn: it belongs to the work that ended.
+    for (const [id, { reader }] of turn.notes) {
+      if (isLost(turn, reader)) loseNote(turn, id)
+    }
     turn.finished = true
+    // After the last line, as each line takes a step number of the thread.
+    save()
     // Codex gets an answer to each request of the turn before it ends.
     cancelAsks(turn)
     timers.clear(turn.stopTimer)
     turns.delete(turn.id)
     if (live === turn) live = null
     if (turn.codexTurn !== null) endedTurns.add(turn.codexTurn)
-    // One that Codex did not accept is not here: `steer` rejects it.
-    const unread = [...turn.unread].flatMap(([id, taken]) => (taken ? id : []))
+    const unread = [...turn.unread]
     sink.ended(turn.id, {
       result: turn.failure === null ? result : { ...result, failedFirst: true },
       ...(unread.length > 0 ? { unread } : {}),
+      ...(turn.lines.length > 0 ? { lines: turn.lines } : {}),
       ...(turn.stoppedByAnswer ? { stoppedByAnswer: true } : {}),
     })
     turn.done.resolve()
     if (live === null && proc !== null && !proc.gone) scheduleIdle()
+  }
+
+  // Whether nobody can read a note after the turn. A sub-agent outlives its
+  // turn, and a stop ends only those of its own turn.
+  function isLost(turn: Turn, reader: Note["reader"]): boolean {
+    const { proc: p, codexTurn } = turn
+    if (reader === "main" || p === null || p.gone) return true
+    return reader === "own" && codexTurn !== null && p.work.of(codexTurn).cut
   }
 
   // The turn that runs in the process, if any.
@@ -1226,7 +1249,6 @@ export function makeCodexDriver(
     }
     const turnId = (params as { turnId?: unknown } | undefined)?.turnId
     if (turnId !== turn.codexTurn) return
-    if (method === "item/started") readSteer(turn, params)
     emit(turn, map.notification(method, params) ?? [])
   }
 
@@ -1235,11 +1257,40 @@ export function makeCodexDriver(
   // id that the steer gave. A turn that ends before that drops the message. So
   // the item, and not the answer of `turn/steer`, proves that the agent has it
   // (measured on Codex CLI 0.167.1, 0.172.0 and 0.180.0).
+  // A note to a sub-agent comes back in the thread of that sub-agent.
+  // The first message of the turn went out with an id too. A Codex that sends it
+  // back with none names no message, so there an accepted one counts as read.
   function readSteer(turn: Turn, params: unknown) {
     const { data: one } = userMessageNotice.safeParse(params)
-    const id = one?.item.clientId ?? null
-    if (id === null || !turn.unread.delete(id)) return
-    sink.event(turn.id, { type: "steer.read", id })
+    if (one === undefined) return
+    const id = one.item.clientId ?? null
+    if (one.turnId === turn.codexTurn) turn.noIds ??= id === null
+    if (id !== null) markRead(turn, id)
+  }
+
+  function markRead(turn: Turn, id: string) {
+    if (turn.finished || turn.notes.delete(id)) return
+    if (turn.unread.delete(id)) sink.event(turn.id, { type: "steer.read", id })
+  }
+
+  /** Steers a Codex turn. It rejects when Codex does not take the text. */
+  function steerCodex(
+    turn: Turn,
+    rpc: Rpc,
+    id: string,
+    to: { threadId: string | null; turnId: string | null },
+    text: string,
+  ) {
+    return rpc.request(
+      "turn/steer",
+      {
+        threadId: to.threadId,
+        clientUserMessageId: id,
+        input: input(text),
+        expectedTurnId: to.turnId,
+      },
+      () => turn.noIds === true && markRead(turn, id),
+    )
   }
 
   // The page says "stopped" for each open command of a turn that was cut, so
@@ -1287,7 +1338,6 @@ export function makeCodexDriver(
   function complete(turn: Turn, codex: CodexEnd) {
     if (codex.status === "completed") {
       emit(turn, map.close("dropped"))
-      save()
       const result: ResultEvent = {
         type: "result",
         status: "success",
@@ -1313,7 +1363,6 @@ export function makeCodexDriver(
     }
     if (codex.status === "interrupted") {
       emit(turn, map.close("stopped"))
-      save()
       finish(
         turn,
         turn.stopped
@@ -1327,7 +1376,6 @@ export function makeCodexDriver(
       return
     }
     emit(turn, map.close("error"))
-    save()
     finish(
       turn,
       errorResult(
@@ -1378,10 +1426,11 @@ export function makeCodexDriver(
 
   function show(turn: Turn, toolUseId: string, line: string) {
     notices += 1
-    emit(
-      turn,
-      map.notice("Codex", runnerLineId(turn.id, toolUseId, notices), line),
-    )
+    const id = runnerLineId(turn.id, toolUseId, notices)
+    for (const event of map.notice("Codex", id, line)) {
+      if (turn.stopped) turn.lines.push(event)
+      else ownSink.event(turn.id, event)
+    }
   }
 
   // Each sub-agent of Codex is a thread of its own, with turns of its own.
@@ -1423,23 +1472,47 @@ export function makeCodexDriver(
     return call === null ? null : toolWish(call)
   }
 
+  /** The answer of `read`, or false when it does not come in `ms`. */
+  async function inTime(
+    read: Promise<boolean>,
+    ms: number,
+    onLate?: () => void,
+  ): Promise<boolean> {
+    const late = Promise.withResolvers<false>()
+    const timer = timers.set(() => {
+      onLate?.()
+      late.resolve(false)
+    }, ms)
+    const answer = await Promise.race([read, late.promise])
+    timers.clear(timer)
+    return answer
+  }
+
   /**
    * The start of an MCP server that a lasting answer of its tool can hold for,
    * or null. Codex keeps the program of a server until it says that it starts
    * the server again: one that ends stays away, and a changed config does
-   * nothing until then, so the answer holds after one. Behind a web address
-   * another program can answer with no word from Codex, so such a server gets
-   * none (all measured on Codex CLI 0.172.0).
+   * nothing until then, so the answer holds after one (all measured on Codex
+   * CLI 0.172.0). Behind a web address another program can answer with no word
+   * from Codex. There the certificate must prove the server (`web-address.ts`),
+   * and only for the first start, the one of the config that the runner read.
    *
    * For the state of a server at a web address, Codex calls that server, and
    * waits for it. So the runner asks for it once for each start, and not at
-   * all when the config has the address (`Proc.unsure`).
+   * all when the config has the address (`Proc.web`, `Proc.unsure`).
    */
   async function runOf(p: Proc, server: string): Promise<number | null> {
     const run = p.starts.get(server) ?? 0
     const holds = () =>
       p.grants !== null && !p.wrote && (p.starts.get(server) ?? 0) === run
-    if (!holds() || p.unsure.has(server)) return null
+    if (!holds()) return null
+    const address = p.web.get(server)
+    if (address !== undefined) {
+      if (run > 1 || !p.plain()) return null
+      const known = await inTime(isElsewhere(address), nameMs)
+      return known && holds() ? run : null
+    }
+    if (p.unsure.has(server)) return null
     // With the name and the thread, Codex uses the connection that it has.
     const read = p.rpc
       .read(
@@ -1468,13 +1541,9 @@ export function makeCodexDriver(
           one.runtimeStatus === "connected"
         )
       })
-    const late = Promise.withResolvers<false>()
-    const timer = timers.set(() => {
+    const isProgram = await inTime(read, serverMs, () => {
       if ((p.starts.get(server) ?? 0) === run) p.unsure.add(server)
-      late.resolve(false)
-    }, serverMs)
-    const isProgram = await Promise.race([read, late.promise])
-    timers.clear(timer)
+    })
     // The owner can allow a write in that time.
     return isProgram && holds() ? run : null
   }
@@ -1571,7 +1640,8 @@ export function makeCodexDriver(
     const ok = decide(turn, ask, decision, answer(decision))
     if (note !== "") {
       const to = { threadId: p.threadId, turnId: turn.codexTurn }
-      void sendNote(turn, asked.ask.toolUseId, note, ok ? to : null)
+      const goes = ok && decision !== "cancel"
+      void sendNote(turn, asked.ask.toolUseId, note, goes ? to : null)
     }
     // "Deny and stop" ends the turn, as a stop does.
     if (decision === "cancel" && !turn.finished) halt(turn)
@@ -1795,7 +1865,8 @@ export function makeCodexDriver(
     if (decision === "cancel") interrupt()
     // The turn can end with the answer, so the line of a lost note goes first.
     if (note !== "") {
-      await sendNote(turn, shows.toolUseId, note, ok ? to : null)
+      const goes = ok && decision !== "cancel"
+      await sendNote(turn, shows.toolUseId, note, goes ? to : null)
     }
     if (decision === "cancel" && !turn.finished) halt(turn)
   }
@@ -1831,8 +1902,9 @@ export function makeCodexDriver(
   /**
    * Sends the owner's note after the answer, as a steer of the Codex turn that
    * asked: the Codex answer has no field for it. A note that cannot go gets a
-   * line. Codex takes no steer for a sub-agent of its newer models (measured on
-   * Codex CLI 0.172.0).
+   * line, and so does one that the agent did not read before the turn ended.
+   * Codex takes no steer for a sub-agent of its newer models (measured on Codex
+   * CLI 0.172.0).
    */
   async function sendNote(
     turn: Turn,
@@ -1849,13 +1921,30 @@ export function makeCodexDriver(
       p !== null &&
       !p.gone
     if (!goes) return notice(turn, toolUseId, NO_NOTE_LINE)
-    await p.rpc
-      .request("turn/steer", {
-        threadId: to.threadId,
-        input: input(noteSteer(note)),
-        expectedTurnId: to.turnId,
-      })
-      .catch(() => notice(turn, toolUseId, NO_NOTE_LINE))
+    const id = crypto.randomUUID()
+    turn.notes.set(id, { toolUseId, reader: readerOf(turn, p, to.threadId) })
+    await steerCodex(turn, p.rpc, id, to, noteSteer(note)).catch(() =>
+      loseNote(turn, id),
+    )
+  }
+
+  function readerOf(turn: Turn, p: Proc, to: string | null): Note["reader"] {
+    if (to === null || to === p.threadId) return "main"
+    const { codexTurn } = turn
+    const own = codexTurn !== null && p.work.of(codexTurn).agents.has(to)
+    return own ? "own" : "earlier"
+  }
+
+  /**
+   * One line for a note that the agent did not read. A sub-agent can refuse it
+   * after the end of the turn: the next turn then shows the line.
+   */
+  function loseNote(turn: Turn, id: string) {
+    const lost = turn.notes.get(id)
+    if (lost === undefined) return
+    turn.notes.delete(id)
+    notice(turn, lost.toolUseId, NO_NOTE_LINE)
+    if (turn.finished) missed.push(NO_NOTE_LINE)
   }
 
   /**
@@ -1970,6 +2059,7 @@ export function makeCodexDriver(
     const work = p.work.note(method, params, p.threadId)
     if (work?.cut === true) void endLate(p, work)
     const turn = turnOn(p)
+    if (method === "item/started" && turn !== null) readSteer(turn, params)
     const isTurn = method === "turn/started" || method === "turn/completed"
     if (isTurn || turnMethods.has(method)) {
       const one = isTurn ? turnNotice.safeParse(params) : null
@@ -2055,7 +2145,6 @@ export function makeCodexDriver(
       notice(turn, "stop", line)
     }
     emit(turn, map.close(turn.stopped ? "stopped" : "error"))
-    save()
     finish(
       turn,
       turn.stopped && turn.failure === null
@@ -2074,6 +2163,9 @@ export function makeCodexDriver(
     let p: Proc | null = null
     const temp = await makeTemp()
     const env = codexEnv(config.cwd, temp.path)
+    // Before the start of Codex, which reads the same file.
+    const plain = () => callsPlainly(env, codexHome(env))
+    const wasPlain = plain()
     let rpc: Rpc
     // Before the start of the process, at whole seconds, as `ps` gives it.
     const since = Math.floor(Date.now() / 1_000) * 1_000
@@ -2114,6 +2206,8 @@ export function makeCodexDriver(
       wrote: false,
       starts: new Map(),
       unsure: new Set(),
+      web: new Map(),
+      plain,
       grants: new Set(),
       applied: { ...turn.options },
       owner: turn.id,
@@ -2144,10 +2238,21 @@ export function makeCodexDriver(
       const untrusted =
         (config.inside?.() ?? true) || ownerUntrusts(config.cwd, env)
       const loaded = untrusted ? undefined : folder.nearest
-      started.unsure = webServers(
+      const tables = [
         started.access.servers,
         at(loaded, "mcp_servers"),
+      ] as const
+      started.unsure = webServers(...tables)
+      // With this feature, the system settings can name a proxy.
+      // Codex CLI 0.172.0 drops it from the config of a folder.
+      const isProxied = [started.access.all, loaded].some(
+        (one) =>
+          (at(at(one, "features"), "respect_system_proxy") ?? false) !== false,
       )
+      if (wasPlain && !isProxied) {
+        const plugins = pluginServers(codexHome(env))
+        started.web = httpsServers(...tables, plugins)
+      }
       const common = {
         cwd: config.cwd,
         ...(model === "" ? {} : { model }),
@@ -2170,7 +2275,18 @@ export function makeCodexDriver(
                 folder.servers,
                 at(loaded, "mcp_servers"),
               ),
-              cwdConfig(started.access.servers, folder, !untrusted, config.cwd),
+              {
+                ...cwdConfig(
+                  started.access.servers,
+                  folder,
+                  !untrusted,
+                  config.cwd,
+                ),
+                // The file of the folder can change after the runner read it.
+                ...Object.fromEntries(
+                  [...started.web].map(([name, url]) => [name, { url }]),
+                ),
+              },
             ),
             ...mcpConfig(config.threadTools),
           },
@@ -2334,34 +2450,45 @@ export function makeCodexDriver(
       }
       noAttachments(message)
       const { proc: p, codexTurn } = turn
-      if (codexTurn === null || p === null || p.gone) {
+      // Codex ended a turn that is held or ending, so it refuses a steer.
+      const over = turn.held !== null || turn.ending
+      if (codexTurn === null || p === null || p.gone || over) {
         throw new Error(`The turn ${id} takes no more input.`)
       }
-      const { unread } = turn
-      unread.set(message.id, false)
+      // A message that Codex refuses goes back to the queue at once. The
+      // runner runs one command of the thread at a time, so a long wait for a
+      // Codex that hangs would hold a stop back. Messages that come close
+      // together share one wait, so their number does not change the longest
+      // time. One with no answer in time stays unread until the turn ends.
+      turn.unread.add(message.id)
+      const to = { threadId: p.threadId, turnId: codexTurn }
+      const wait = turn.steerWait
+      const begun = now()
+      if (begun - wait.endedAt >= steerAnswerMs) wait.leftMs = steerAnswerMs
+      const late = Promise.withResolvers<void>()
+      const timer = timers.set(() => {
+        wait.leftMs = 0
+        late.resolve()
+      }, wait.leftMs)
+      let waits = true
       try {
-        await p.rpc.request(
-          "turn/steer",
-          {
-            threadId: p.threadId,
-            clientUserMessageId: message.id,
-            input: input(message.text),
-            expectedTurnId: codexTurn,
-          },
-          // The end of the turn can come right behind the answer.
-          () => {
-            if (!turn.finished && unread.has(message.id)) {
-              unread.set(message.id, true)
-            }
-          },
-        )
-      } catch (error) {
-        unread.delete(message.id)
-        throw error
-      }
-      // The turn ended before the answer, so its end did not name the message.
-      if (unread.get(message.id) === false) {
-        throw new Error(`The turn ${id} takes no more input.`)
+        await Promise.race([
+          steerCodex(turn, p.rpc, message.id, to, message.text).catch(
+            (error: unknown) => {
+              // The end of a turn named it as unread, so it is in the queue.
+              if (!waits || turn.finished) return
+              turn.unread.delete(message.id)
+              throw error
+            },
+          ),
+          late.promise,
+        ])
+      } finally {
+        waits = false
+        timers.clear(timer)
+        wait.endedAt = now()
+        const used = Math.max(0, wait.endedAt - begun)
+        wait.leftMs = Math.max(0, wait.leftMs - used)
       }
     },
     // It resolves when the turn has ended. The process stays for the next

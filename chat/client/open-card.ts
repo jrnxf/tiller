@@ -49,6 +49,12 @@ export type OpenApprovalCard = {
   pullRequest?: ApprovalPullRequest | null
   /** The size of the changes of the card. */
   changes?: ChangeSummary | null
+  /**
+   * The input of the call, and the calls that one answer covers: the rule of
+   * a request that fits in an alert reads both (shared/notify/approval-fit).
+   */
+  input?: JsonObject
+  calls?: number
   /** The texts in pieces, with each hidden character apart. */
   parts?: ApprovalParts
   /** The agent finished a plan, and the card asks to build it. */
@@ -200,6 +206,8 @@ export function openCardOf(entries: readonly OpenCardEntry[]): OpenCard | null {
         fields: Array.isArray(event.fields) ? event.fields : [],
         pullRequest: event.pullRequest ?? null,
         changes: event.changes ?? null,
+        input: event.input,
+        calls: event.calls,
         ...partsOf(event.parts),
         ...(plan === null ? {} : { plan }),
       })

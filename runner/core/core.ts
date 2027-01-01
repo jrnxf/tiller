@@ -115,6 +115,7 @@ import type {
 } from "../queue/types"
 import type { EventRows } from "../store/events"
 import type { StoppedRun } from "../store/last-stop"
+import type { LiveRows } from "../store/live"
 import type { PushRows } from "../store/push"
 import type {
   AutomationAccess,
@@ -337,6 +338,8 @@ export type Runner = {
    * server spec 5.6). It throws after `stop`, as `events` does.
    */
   readonly push: PushRows
+  /** The Live Activity of each phone (phone app spec 5.6). */
+  readonly live: LiveRows
   /** True while a window or a phone has the stream of the thread open. */
   watched(thread: string): boolean
   /**
@@ -998,6 +1001,8 @@ export function startRunner(options: RunnerOptions): Runner {
       snoozes.delete(thread)
       wakeAtReset(thread, null)
       list.set(thread, null)
+      // The word of `discard` came while the list still had the thread.
+      notify(thread)
       return
     }
     if (syncTurn(host)) refreshCheckout(host)
@@ -1813,6 +1818,7 @@ export function startRunner(options: RunnerOptions): Runner {
     id,
     ready,
     push: store.push,
+    live: store.live,
     watched: (thread) => shown.has(thread),
     recovered,
     children,

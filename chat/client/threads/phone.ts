@@ -6,9 +6,9 @@
 // (`openThreadsOf`), and the phone has no tree to show it in, so its row goes
 // to "Snoozed" or "Settled". The card of "Needs you" names its kind and its actions.
 import { REST_WORDS } from "../owner-label"
-import { needsRowsOf } from "./list-rows"
-import { isOver, isSnoozed, openThreadsOf } from "./needs-you"
-import { sectionsOf, threadsOfTree } from "./sections"
+import { byNeed, needsRowsOf } from "./list-rows"
+import { isOver, isSnoozed } from "./needs-you"
+import { placedSectionsOf, threadsOfTree } from "./sections"
 
 import type { ThreadSection } from "../../protocol"
 import type { OwnerAction, OwnerLabel } from "../owner-label"
@@ -26,42 +26,90 @@ export function phoneGroupsOf(
   needsYou: ReadonlySet<string>,
   now: number,
 ): PhoneGroups {
-  const context = { needsYou, now }
-  const sections = sectionsOf(threads, context)
-  const open = new Set(openThreadsOf(threads, context))
-  const openRows = (section: "active" | "working") =>
-    sections[section].flatMap(threadsOfTree).filter((row) => open.has(row))
+  return mergedPhoneGroups([{ threads, needsYou }], now)
+}
+
+type PhoneList = {
+  threads: readonly ListThread[]
+  needsYou: ReadonlySet<string>
+}
+
+/** Rows that stand together in a group, with their place, the largest first. */
+type PlacedRows = { rows: ListThread[]; at: number }
+
+/** The rows of one list by section, each tree or child with its place. */
+function placedRowsOf(
+  { threads, needsYou }: PhoneList,
+  now: number,
+): Record<ThreadSection, PlacedRows[]> {
+  const sections = placedSectionsOf(threads, { needsYou, now })
+  const treesOf = (section: ThreadSection) =>
+    sections[section].map(({ node, at }) => ({ rows: threadsOfTree(node), at }))
+  const open = (section: "active" | "working") =>
+    treesOf(section).map(({ rows, at }) => ({
+      rows: rows.filter((row) => !isOver(row, now)),
+      at,
+    }))
   // The children that are over under an open parent.
-  const alone = [...sections.active, ...sections.working]
-    .flatMap(threadsOfTree)
+  const alone = [...treesOf("active"), ...treesOf("working")]
+    .flatMap(({ rows }) => rows)
     .filter((row) => isOver(row, now))
-  const overRows = (
-    section: "snoozed" | "settled",
-    orderOf: (thread: ListThread) => number,
-  ) =>
-    [
-      ...sections[section].map(threadsOfTree),
+  const placed = {
+    active: open("active"),
+    working: open("working"),
+    // The orders of `placedSectionsOf`: the next one to wake, the last settled.
+    snoozed: [
+      ...treesOf("snoozed"),
       ...alone
-        .filter((row) => isSnoozed(row, now) === (section === "snoozed"))
-        .map((row): [ListThread] => [row]),
-    ]
-      .toSorted(([a], [b]) => orderOf(a) - orderOf(b))
-      .flat()
-  const rows = {
-    active: openRows("active"),
-    working: openRows("working"),
-    // The orders of `sectionsOf`: the next one to wake, the last one settled.
-    snoozed: overRows("snoozed", (row) => row.summary.snooze?.until ?? 0),
-    settled: overRows("settled", (row) => -(row.summary.settled?.at ?? 0)),
+        .filter((row) => isSnoozed(row, now))
+        .map((row) => ({
+          rows: [row],
+          at: -(row.summary.snooze?.until ?? 0),
+        })),
+    ],
+    settled: [
+      ...treesOf("settled"),
+      ...alone
+        .filter((row) => !isSnoozed(row, now))
+        .map((row) => ({ rows: [row], at: row.summary.settled?.at ?? 0 })),
+    ],
   }
-  const others = (list: ListThread[]) =>
-    list.filter(({ summary }) => !needsYou.has(summary.id))
+  // A thread that needs you shows in "Needs you" only.
+  const others = (list: PlacedRows[]) =>
+    list.map(({ rows, at }) => ({
+      rows: rows.filter(({ summary }) => !needsYou.has(summary.id)),
+      at,
+    }))
   return {
-    needsYou: needsRowsOf(threads, needsYou, now),
-    active: others(rows.active),
-    working: others(rows.working),
-    snoozed: others(rows.snoozed),
-    settled: others(rows.settled),
+    active: others(placed.active),
+    working: others(placed.working),
+    snoozed: others(placed.snoozed),
+    settled: others(placed.settled),
+  }
+}
+
+/**
+ * The groups of several lists in one order. Each list keeps its own ids, so
+ * two machines can have a thread with the same id, and both show.
+ */
+export function mergedPhoneGroups(
+  lists: readonly PhoneList[],
+  now: number,
+): PhoneGroups {
+  const placed = lists.map((list) => placedRowsOf(list, now))
+  const rows = (section: ThreadSection) =>
+    placed
+      .flatMap((sections) => sections[section])
+      .toSorted((a, b) => b.at - a.at)
+      .flatMap((one) => one.rows)
+  return {
+    needsYou: lists
+      .flatMap(({ threads, needsYou }) => needsRowsOf(threads, needsYou, now))
+      .toSorted(byNeed(now)),
+    active: rows("active"),
+    working: rows("working"),
+    snoozed: rows("snoozed"),
+    settled: rows("settled"),
   }
 }
 

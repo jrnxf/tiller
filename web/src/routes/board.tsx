@@ -62,6 +62,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useClock } from "@/lib/clock"
+import { inPhoneApp } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
 /** The rows that Done and Landed show before "more". */
@@ -207,7 +208,7 @@ export function BoardScreen() {
 
   return (
     <div ref={board} data-slot="board" className="flex h-full min-h-0 flex-col">
-      <PageHeader title="Board">
+      <PageHeader title={inPhoneApp ? null : "Board"}>
         <DropdownMenu>
           <DropdownMenuTrigger
             data-slot="board-repository"

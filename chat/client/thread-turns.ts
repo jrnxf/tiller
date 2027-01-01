@@ -26,6 +26,7 @@ import {
   cutEndOf,
   isCopied,
   isCutWork,
+  isRunnerLineId,
   isTimedWork,
   replayQuestions,
   silentTurns,
@@ -43,7 +44,6 @@ import {
   type SessionEvent,
   type ShownImageRef,
   type SessionState,
-  type ThreadPlace,
   type PrLinkEvent,
   type TaskEndedEvent,
   type TaskStoppedEvent,
@@ -53,6 +53,10 @@ import {
   type TurnFold,
   type UserMessageEvent,
   plainTitle,
+  projectFolder,
+  projectTop,
+  repositoryLabel,
+  type NamedPlace,
 } from "../protocol"
 import {
   automationReceiptOf,
@@ -230,6 +234,8 @@ export type ThreadLine = {
     | "stopped"
     | "limit"
     | "refusal"
+    /** The runner answered the agent by itself, or a wish did not hold. */
+    | "runnerLine"
     /** The owner approved a card. */
     | "approved"
     /** The owner denied a card. */
@@ -287,7 +293,7 @@ export type ReminderLine = {
   shownAt: number | null
 }
 
-/** What a closed card leaves in its turn. */
+/** What a closed card leaves in its turn, or a line that the runner wrote. */
 export type ThreadAnswer = {
   /** The place of the answer in the log. */
   place: number
@@ -1020,7 +1026,7 @@ export function answerHead(state: string): string | null {
 /** The line of a plan that the owner did not build yet: it was no refusal. */
 export const KEPT_PLANNING = "Kept planning"
 
-/** The line of each answered approval and closed question of a turn. */
+/** The line of each answered approval, closed question and runner line of a turn. */
 function answerLines(
   turn: readonly ThreadEntry[],
   updates: ReadonlyMap<string, ApprovalAnswer>,
@@ -1051,6 +1057,14 @@ function answerLines(
       const reason = String(field(event, "reason") ?? "")
       const text = `Denied: ${title} · ${reason}`
       return [{ place: seq, row: { kind: "denied" as const, text, at } }]
+    }
+    // A line that the runner wrote is stored as a call that failed.
+    if (
+      event.type === "tool.result" &&
+      isRunnerLineId(String(field(event, "toolUseId") ?? ""))
+    ) {
+      const text = String(field(event, "output") ?? "")
+      return [{ place: seq, row: { kind: "runnerLine" as const, text, at } }]
     }
     if (!isApprovalEvent(event)) return []
     const answer = updates.get(event.id)
@@ -1785,8 +1799,11 @@ export function threadTurns(
         entries.findLast((e) => e.at !== null && isTimedWork(e))?.at ??
         now)
     const ran = view?.steps ?? emptyRun
-    const { main, subagentOf } = placeSteps(
-      running ? ran : stopOpenSteps(ran, end),
+    const placed = placeSteps(running ? ran : stopOpenSteps(ran, end))
+    const { subagentOf } = placed
+    // A line of the runner is no work of the agent: it stands in view.
+    const main = placed.main.filter(
+      (s) => s.toolUseId === null || !isRunnerLineId(s.toolUseId),
     )
     const endedAt = running
       ? null
@@ -2277,44 +2294,9 @@ export function threadTitle(
   return plainTitle(firstLine(first ?? ""))
 }
 
-/**
- * The folder of the project of a place: the main checkout of a worktree, else
- * the folder itself. A worktree is no project of its own.
- */
-export function projectFolder(
-  place: ThreadPlace | undefined,
-): string | undefined {
-  return place?.worktree?.main ?? place?.folder
-}
-
-/**
- * The folder that names the project of a place: the top of its repository, so
- * a thread in a folder below it is no project of its own. A new thread starts
- * in `projectFolder`: the owner may trust only the folder below.
- */
-export function projectTop(place: ThreadPlace | undefined): string | undefined {
-  return place?.worktree?.main ?? place?.checkout ?? place?.folder
-}
-
-/**
- * A place with the name of its project folder, when another project has a
- * folder of the same name: "one/api" (`folderNames`). The list of the app
- * adds it. No source sends it.
- */
-export type NamedPlace = ThreadPlace & { name?: string }
-
-/**
- * The repository label of a place: its `repository`, else its `name`, else the
- * last part of the path of its project. A thread that "Choose a folder" started has
- * no repository (spec 5.2 and 5.13). Null when the place names neither.
- */
-export function repositoryLabel(place: NamedPlace | undefined): string | null {
-  const repository = place?.repository?.trim()
-  if (repository !== undefined && repository !== "") return repository
-  if (place?.name !== undefined) return place.name
-  const parts = (projectTop(place) ?? "").split(/[\\/]/).filter((p) => p !== "")
-  return parts.at(-1) ?? null
-}
+// The rule is in the protocol, because the alerts of the runner name a place
+// too. This file gives it again, so each caller keeps its import.
+export { projectFolder, projectTop, repositoryLabel, type NamedPlace }
 
 /** The state pill of the top bar (spec 5.2). */
 export type ThreadStatus =

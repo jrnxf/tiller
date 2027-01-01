@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test"
 
 import { summary } from "../threads/summaries.fixtures"
+import { testPhone } from "./devices.fixtures"
 import { keepSavedThreads } from "./keep"
 
 import type { ThreadList, ThreadListSnapshot } from "../threads"
@@ -9,12 +10,10 @@ import type { SavedThreads } from "./store"
 const MINUTE = 60_000
 
 beforeEach(() => {
-  Object.assign(globalThis, { document: new EventTarget() })
   jest.useFakeTimers()
 })
 afterEach(() => {
   jest.useRealTimers()
-  Reflect.deleteProperty(globalThis, "document")
 })
 
 async function pass(ms: number) {
@@ -80,6 +79,7 @@ function page(threadCount = 1) {
     },
   } as unknown as SavedThreads
   const stop = keepSavedThreads({
+    device: testPhone().start(),
     saved,
     threads,
     source: "mac",

@@ -3246,6 +3246,8 @@ export function makeThreadHost(options: HostOptions): ThreadHost {
     for (const event of [...closeApprovals(turn), ...closeQuestions(turn)]) {
       staged.push(append(turn, event))
     }
+    // After a stop the lane drops each event of the turn, so these come here.
+    for (const line of outcome.lines ?? []) staged.push(append(turn, line))
     const cancelled = wasCancelled(facts, turn)
     // The answer of a card stopped the turn, so no command wrote its stop.
     const byAnswer = outcome.stoppedByAnswer === true && !cancelled

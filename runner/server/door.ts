@@ -38,6 +38,7 @@ import {
   doorMachinePutSchema,
   doorMachineSchema,
   doorPatchSchema,
+  doorServeBodySchema,
   fileBodyDeadlineMs,
   fileLimits,
   AUTOMATIONS_VERSION_HEADER,
@@ -50,6 +51,7 @@ import {
   type DoorMachinePut,
   type DoorMachines,
   type DoorPatch,
+  type DoorServe,
   type DoorState,
   type DoorTailscale,
   type MachineOrigins,
@@ -88,7 +90,13 @@ import { openDoorPage } from "./door-page"
 import { DOOR_COMMANDS, doorPath, type DoorPath } from "./door-paths"
 import { boundStream, DOOR_STREAM, type DoorStreamBounds } from "./door-stream"
 import { withoutSteps } from "./new-thread"
-import { readTailscale } from "./tailscale"
+import {
+  because,
+  readTailscale,
+  startServing,
+  stopServing,
+  type FindTailscale,
+} from "./tailscale"
 
 import type { Access } from "../access/access"
 import type { PushRequest } from "../push/paths"
@@ -208,6 +216,11 @@ export type RunnerDoor = {
   check(): Promise<DoorCheck>
   /** What Tailscale does for the door, for `GET /v1/door/tailscale`. */
   tailscale(): Promise<DoorTailscale>
+  /**
+   * Makes or removes the rule of Tailscale that leads to the door, for
+   * `POST /v1/door/tailscale`.
+   */
+  serve(on: boolean): Promise<DoorServe>
   /** Stops the listener and each open stream. The settings stay. */
   stop(): Promise<void>
 }
@@ -228,6 +241,8 @@ export type DoorOptions = {
   handle: (request: Request) => Promise<Response>
   /** The answer of a push path, for the device that asks (runner/push). */
   push: (request: PushRequest) => Response
+  /** The owner turned the door on or off, and it is done. */
+  onSwitch?: () => void
   /** The add of a folder, and whether the owner lets a device do it. */
   folders: { on: () => boolean; add: Repositories["addForDevice"] }
   /** The folder of the web build, for a test. */
@@ -236,6 +251,8 @@ export type DoorOptions = {
   bounds?: Partial<DoorStreamBounds & { retryMs: number }>
   /** More roots that the check of the origin trusts, for a test. */
   ca?: readonly string[]
+  /** Finds the Tailscale command. A test never runs the one of the machine. */
+  tailscale?: FindTailscale
 }
 
 function textOf(error: unknown): string {
@@ -409,6 +426,16 @@ function endableBody(body: ReadableStream<Uint8Array>): {
         return reader.cancel(reason)
       },
     }),
+  }
+}
+
+/** Runs each work after the one before it. */
+function oneAtATime(): <T>(work: () => Promise<T>) => Promise<T> {
+  let queue: Promise<unknown> = Promise.resolve()
+  return (work) => {
+    const next = queue.then(work, work)
+    queue = next.catch(() => undefined)
+    return next
   }
 }
 
@@ -981,6 +1008,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     if (next.on && next.origin === null) {
       throw new DoorRefused("The door needs its public origin to be on.")
     }
+    const isSwitch = next.on !== settings.on
     writeSettings(file, next)
     // Another origin or home starts a new listener too, so no request that
     // passed the checks of the old one still acts, and its streams end.
@@ -995,6 +1023,7 @@ export function openDoor(options: DoorOptions): RunnerDoor {
       await close()
       start()
     }
+    if (isSwitch) options.onSwitch?.()
   }
 
   async function setHome(home: string | null): Promise<void> {
@@ -1045,11 +1074,83 @@ export function openDoor(options: DoorOptions): RunnerDoor {
   }
 
   // One change at a time: a stop waits for its connections.
-  let queue: Promise<unknown> = Promise.resolve()
-  function serial<T>(work: () => Promise<T>): Promise<T> {
-    const next = queue.then(work, work)
-    queue = next.catch(() => undefined)
-    return next
+  const serial = oneAtATime()
+  // Tailscale can take some seconds, and no change of the door waits for it.
+  const tailscaleTurn = oneAtATime()
+
+  /**
+   * Whether the port of the door is the door's or free. With a rule of
+   * Tailscale, another program at that port would be open to the network.
+   */
+  async function ownPort(): Promise<boolean> {
+    if (server !== null) return true
+    try {
+      const probe = Bun.serve({
+        hostname: LOOPBACK,
+        port: settings.port,
+        fetch: () => new Response(null, { status: 503 }),
+      })
+      await probe.stop(true)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async function startTailscale(): Promise<DoorServe> {
+    const asked = settings
+    if (!(await serial(ownPort))) {
+      return {
+        door: view(),
+        tailscale: await readTailscale(asked, options.tailscale),
+        problem: because(
+          `Another program uses port ${asked.port} of this machine. Pick another local port first.`,
+        ),
+      }
+    }
+    const { tailscale, problem: refused } = await startServing(
+      asked,
+      async (origin) =>
+        (await checks.run(origin, asked.port)).result !== "no_answer",
+      options.tailscale,
+    )
+    if (refused !== null) return { door: view(), tailscale, problem: refused }
+    const served = await serial(async (): Promise<DoorServe | null> => {
+      const { port, origin } = settings
+      if (stopped || port !== asked.port) return null
+      // An address that the owner gave stays, such as one of their own proxy.
+      const door =
+        origin === null || origin === tailscale.origin
+          ? await change({ origin: tailscale.origin, on: true })
+          : view()
+      return { door, tailscale, problem: null }
+    })
+    if (served !== null) return served
+    // The rule leads to a port that the door left, where another program can
+    // listen now.
+    const undone = await stopServing(asked, options.tailscale)
+    return {
+      door: view(),
+      tailscale: undone.tailscale,
+      problem: because("The local port changed meanwhile. Try again."),
+    }
+  }
+
+  async function stopTailscale(): Promise<DoorServe> {
+    const {
+      tailscale,
+      problem: refused,
+      removed,
+    } = await stopServing(settings, options.tailscale)
+    return serial(async () => {
+      // Nothing answers at that address now.
+      const { origin } = settings
+      const door =
+        !stopped && origin !== null && removed.includes(origin)
+          ? await change({ origin: null, on: false })
+          : view()
+      return { door, tailscale, problem: refused }
+    })
   }
 
   if (settings.on && settings.origin === null) settings = OFF
@@ -1063,7 +1164,8 @@ export function openDoor(options: DoorOptions): RunnerDoor {
     machines,
     setMachine: (machine) => serial(() => setMachine(machine)),
     check,
-    tailscale: () => readTailscale(settings),
+    tailscale: () => readTailscale(settings, options.tailscale),
+    serve: (on) => tailscaleTurn(on ? startTailscale : stopTailscale),
     stop: () => {
       stopped = true
       return serial(close)
@@ -1086,6 +1188,19 @@ export async function doorSettingsPath(
   }
   if (url.pathname === "/v1/door/tailscale" && request.method === "GET") {
     return Response.json(await door.tailscale())
+  }
+  if (url.pathname === "/v1/door/tailscale" && request.method === "POST") {
+    const body = doorServeBodySchema.safeParse(
+      await request.json().catch(() => null),
+    )
+    if (!body.success) {
+      return problem(400, "body_invalid", "The body must be { on }.")
+    }
+    try {
+      return Response.json(await door.serve(body.data.on))
+    } catch (error) {
+      return problem(500, "runner_failed", textOf(error))
+    }
   }
   if (url.pathname === "/v1/door/machines") {
     if (request.method === "GET") return Response.json(door.machines())

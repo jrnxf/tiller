@@ -18,11 +18,12 @@ import {
   type AlertReport,
   type ReminderAlert,
 } from "@jrnxf/tiller/chat/protocol"
+import { sendTo } from "@shared/machine/send-to"
 
 import { followLive } from "@/api/live-stream"
 import { otherMachines } from "@/api/other-machines"
 import { runnerRequest } from "@/api/runner-settings"
-import { FAKE_BASE, sendTo, toBridge } from "@/api/thread-sources"
+import { FAKE_BASE, toBridge } from "@/api/thread-sources"
 import { machineId } from "@/lib/machine-id"
 import {
   askOwner,

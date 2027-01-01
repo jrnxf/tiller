@@ -1,0 +1,31 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // A copy of ../wrangler.jsonc with another name, entry and address.
+  "name": "tiller-relay-test",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-01",
+  // It lets a Worker call another Worker of the same account.
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": true,
+  "preview_urls": false,
+  // A log of a request holds the address of a machine.
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [{ "name": "MACHINES", "class_name": "Machine" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Machine"] }],
+  // For one IP address, in one place of Cloudflare. The count is not exact, and
+  // 60 is the longest period.
+  "ratelimits": [
+    {
+      "name": "REQUESTS",
+      "namespace_id": "4111",
+      "simple": { "limit": 300, "period": 60 },
+    },
+    {
+      "name": "CLAIMS",
+      "namespace_id": "4112",
+      "simple": { "limit": 5, "period": 60 },
+    },
+  ],
+}

@@ -8,7 +8,7 @@ This record amends eight earlier ones:
 |---|---|
 | [0007](0007-the-runner-owns-its-threads.md) | The hub, its copy of the threads and its mailbox go. The phone talks to the runner. The rule of one writer for each thread stays |
 | [0009](0009-the-phone-app.md) | The phone app is still the installed web app. The saved copy and the outbox are new parts of it |
-| [0013](0013-product-scope.md), item 6 | The rule stays: no hosted relay, no account, no telemetry. The cost changes: a person needs no server, but an HTTPS front such as Tailscale |
+| [0013](0013-product-scope.md), item 6 | The rule stays: no hosted relay (changed later, for alerts only, by decision [0028](0028-a-hosted-relay-is-a-choice.md)), no account, no telemetry. The cost changes: a person needs no server, but an HTTPS front such as Tailscale |
 | [0014](0014-thread-system-plan.md) | Its hub copy goes with the hub. Its host runner (items 2 and 4) is not needed: a machine that is always on runs the normal runner |
 | [0020](0020-runners-on-other-machines.md) | An added machine with an active automation gets a service, so its clock survives a reboot. An added machine pairs with no hub: the Mac app reads it over SSH |
 | [0021](0021-automations.md), item 1 and its third consequence | The runner decides when, and the same runner does the work. An app with no server has automations |
@@ -40,7 +40,7 @@ Limits of this data: each measured number is from one Linux machine, with the br
 | 1 | **The runner is the one server part.** It serves the page, sends the pushes and keeps the clock of the automations. A machine that is always on is one more runner | A hub that each person installs | The hub asked for a server, a database and a certificate before the first thread on a phone |
 | 2 | **The hub code leaves the repository**, as soon as the full run with no hub passed, and with no waiting period | Keep it as an optional part | Two routes give two stores of automations, two senders of push and two sign-ins. No data shows a user of the second route. The owner is the only user, so nobody needs a waiting period |
 | 3 | **The network door is off by default and listens on loopback only.** A front that the person runs gives HTTPS. A remote device cannot reach a terminal and cannot pair a device | A listener on the network. A relay | A page needs HTTPS for a service worker and for push. A loopback listener works with each front, and it opens no port |
-| 4 | **Tailscale is the front that the app explains and checks.** Any other HTTPS front works | Tailscale only | The door is the same for each front |
+| 4 | **Tailscale is the front that the app turns on and checks.** Any other HTTPS front works | Tailscale only | The door is the same for each front |
 | 5 | **The phone saves the threads that it opened and the newest 50 of the list**, and it holds the messages that wait | The opened threads only | A thread that needs the owner is often one that the phone never opened. No data stands behind 50 |
 | 6 | **One machine is the home of the phone, and the others are sources beside it** | One installed app for each machine. A home machine that passes the others through itself | The first gives one icon and one list for each machine. The last makes one machine a hub again |
 | 7 | **A late run starts within 12h**, and missed times of one rule fold into one run | No limit. Skip each late run | A Mac that sleeps is late often. The owner kept the rule of decision 0021 |

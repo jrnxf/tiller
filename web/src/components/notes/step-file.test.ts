@@ -9,11 +9,12 @@ import { isStored } from "@jrnxf/tiller/chat/protocol"
 import { createEventMapper } from "@jrnxf/tiller/chat/server"
 // The diff of an Edit in a runner thread, from a recorded Claude run played
 // through the event mapper of the runner's Claude driver (notes issue 05).
+import { stepDiff } from "@shared/thread/step-diff"
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { stepDiff, stepPlace } from "./step-file"
+import { stepPlace } from "./step-file"
 
 import type { SDKMessage as SdkMessage } from "@anthropic-ai/claude-agent-sdk"
 

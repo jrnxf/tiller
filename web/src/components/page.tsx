@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/tooltip"
 import { HiddenSidebarBar } from "@/components/window-bar"
 import { useIsPhone } from "@/hooks/use-media-query"
+import { inPhoneApp } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
 /**
@@ -35,6 +36,7 @@ export const SidebarHiddenContext = React.createContext<{
 
 /** What a screen header holds, as PageHeader takes it. */
 export type PaneHeaderProps = {
+  /** Null: the native bar of the phone app has the title. */
   title: React.ReactNode
   sub?: React.ReactNode
   /** Controls right after the title, as wide as the rest of the header. */
@@ -87,7 +89,7 @@ export function SidebarButton({ className }: { className?: string }) {
   const back = useBack()
   return (
     <>
-      {open !== null && phone && (
+      {open !== null && phone && !inPhoneApp && (
         <Button
           variant="ghost"
           size="icon-sm"
@@ -193,9 +195,11 @@ export function PageHeader({ title, sub, toolbar, children }: PaneHeaderProps) {
         {/* The title cuts with an ellipsis when the header is too narrow,
             so a control of the header never covers it. The sub line has a
             far larger shrink factor, so it gives up its room first. */}
-        <h3 className="min-w-0 truncate text-[0.9375rem] font-medium tracking-[-0.005em]">
-          {title}
-        </h3>
+        {title !== null && (
+          <h3 className="min-w-0 truncate text-[0.9375rem] font-medium tracking-[-0.005em]">
+            {title}
+          </h3>
+        )}
         {sub && (
           <span className="shrink-[1000] truncate text-[0.8125rem] text-muted-foreground num">
             {sub}

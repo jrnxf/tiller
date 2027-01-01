@@ -19,7 +19,9 @@
     "test-results/",
     "bun.lock",
     "*.md",
-    ".claude/"
+    ".claude/",
+    "phone/ios/",
+    ".derived/"
   ],
   "sortImports": {
     "groups": [

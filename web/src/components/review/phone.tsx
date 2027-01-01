@@ -19,6 +19,7 @@ import { ChoiceControl } from "@/components/settings-row"
 import { PhoneHeader } from "@/components/thread/thread-phone"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { inPhoneApp } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
 import type { ReviewFile } from "@/api/review"
@@ -42,23 +43,27 @@ export function ListHeader({
   waits: boolean
   onBack: () => void
 }) {
+  const line =
+    seen === null ? (
+      waits ? (
+        WAITS
+      ) : undefined
+    ) : (
+      <span data-slot="review-seen" className="num">
+        {seen.viewed} of {seen.files} viewed
+      </span>
+    )
+  const action = <Refresh onRefresh={onRefresh} touch />
+  if (inPhoneApp) {
+    return (
+      <header className="flex h-11 shrink-0 items-center justify-between pr-2 pl-4 text-sm text-muted-foreground">
+        <span>{line}</span>
+        {action}
+      </header>
+    )
+  }
   return (
-    <PhoneHeader
-      title="Changes"
-      line={
-        seen === null ? (
-          waits ? (
-            WAITS
-          ) : undefined
-        ) : (
-          <span data-slot="review-seen" className="num">
-            {seen.viewed} of {seen.files} viewed
-          </span>
-        )
-      }
-      action={<Refresh onRefresh={onRefresh} touch />}
-      onBack={onBack}
-    />
+    <PhoneHeader title="Changes" line={line} action={action} onBack={onBack} />
   )
 }
 

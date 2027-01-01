@@ -5,17 +5,17 @@
 // a bearer there. No answer and no error text of this file holds the code or
 // the bearer.
 import {
-  machineOriginSchema,
   machineOriginsSchema,
   PROTOCOL_VERSION,
   PROTOCOL_VERSION_HEADER,
   pairVersionsSchema,
   sourceInfoSchema,
 } from "@jrnxf/tiller/chat/protocol"
+import { readPairingLink } from "@shared/machine/pairing-link"
 import { queryOptions } from "@tanstack/react-query"
 import { z } from "zod"
 
-import { PAIR_PATH, thisDeviceName, typedCode } from "../routes/sign-in"
+import { thisDeviceName } from "../routes/sign-in"
 import { api, toError, type ApiRequestError } from "./client"
 import {
   dropMachine,
@@ -53,20 +53,6 @@ export const runThere = (command: string) =>
   `run “./tiller-runner ${command}” there, in “~/.tiller/runner/versions/<version>/”`
 
 const works = (one: MachineFacts) => !one.signedOut && !one.replaced
-
-/** The machine and the code of a pairing link, or null for another text. */
-export function readPairingLink(
-  typed: string,
-): { origin: string; code: string } | null {
-  const text = typed.trim()
-  const link = text.includes("://") ? text : `https://${text}`
-  if (!URL.canParse(link)) return null
-  const url = new URL(link)
-  const origin = machineOriginSchema.safeParse(url.origin)
-  const code = typedCode(url.hash)
-  if (!origin.success || url.pathname !== PAIR_PATH || code === "") return null
-  return { origin: origin.data, code }
-}
 
 /** The link that waited for a reload of the page, once. */
 let waitingLink: string | null | undefined

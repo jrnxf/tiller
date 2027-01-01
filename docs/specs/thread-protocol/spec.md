@@ -416,7 +416,7 @@ An event keeps a reference to a file, never its bytes, as today. An app uploads 
 - A runner adds an optional `github`, its GitHub sign-in (tools for threads spec 5.9): `signed_in`, `signed_out`, or `missing` (the runner finds no `gh` in the `PATH` of the owner's shell). Any text passes the schema, so a later runner can add a value. A reader treats a value that it does not know, and a missing field, as "not known" (`githubSignInOf` in `chat/protocol/version.ts`).
 - An app sends its version with each request, in the header `Protocol-Version: <n>` (the owner's decision 8, 2026-12-20). A request with no header counts as version 1. A source that does not speak it answers with an error that says "update the app" or "update the server". A value that is not a whole number above 0 is refused too. `readRequestVersion` in `chat/protocol/version.ts` reads the header and gives the version or the refusal, so the runner and the hub give the same words. The runner and the hub do the same in `hello` and `welcome`.
 - On the line (hub copy spec 5.4), `hello` gets an optional `versions: { min, max }`: each version that the runner speaks. A runner with no field speaks only `version`. With the field, `version` must be in the range (the runner sends the highest). The hub picks the highest version that both sides speak (`pickVersion` in `chat/protocol/version.ts`, with `helloVersions` in `chat/protocol/line.ts`) and names it in `welcome`. With none, it closes the line with 4426 (section 5.11). A runner that gets a `welcome` with a version that it does not speak closes the line and says "Update the hub".
-- A change that breaks rule 7 takes the next version number. How long a source speaks the version before it is a part of the spec of the phone app. A build from a store works for 90 days.
+- A change that breaks rule 7 takes the next version number. A source speaks one version while the phone app is on TestFlight only, and an old app says "Update the app" ([phone app spec](../phone-app/spec.md), section 3). From the App Store on, a source also speaks the version before it for 90 days.
 - The schemas are zod 4 schemas in `chat/protocol`. The types of the new messages come from their schemas. Each type that exists gets a schema, and the type checker proves that the two are equal.
 - A part checks a message where the message enters it:
 
@@ -438,6 +438,7 @@ Each source serves the same paths. An app has one client code and a base URL for
 |---|---|---|---|
 | `GET /v1/info` | The kind, the id and the versions | Yes | Yes |
 | `GET /v1/machine` | The live runs, the load, the memory and the disk (section 5.31) | Yes | No |
+| `GET /v1/counts` | How many threads need the owner and how many work (phone app spec 5.6) | Yes | No |
 | `GET /v1/threads` | A page of summaries | Yes | Yes |
 | `GET /v1/threads/events` | The summaries that change | Yes | Yes |
 | `GET /v1/threads/:thread` | The summary of one thread, also of one that waits for its Mac (section 5.28) | No | Yes |
@@ -457,8 +458,14 @@ Each source serves the same paths. An app has one client code and a base URL for
 | `/v1/automations…` | The other paths of automations (automations spec 5.14) | No | Yes |
 | `GET /v1/runner/line` | The line of a runner | No | Yes |
 | `GET /v1/settings`, `PATCH /v1/settings` | The settings of the runner | Yes (tools for threads issue 07) | No |
+| `PUT /v1/push/live`, `DELETE /v1/push/live` | The token that starts a Live Activity on the phone that asks (phone app spec 5.6) | Yes, at the door only | No |
+| `PUT /v1/push/live/:activity`, `DELETE /v1/push/live/:activity` | The token of one Live Activity of that phone | Yes, at the door only | No |
 
 - `GET /v1/settings` answers `{ autoFix, keepAwake, resumeCutTurn, repositories, paused }`. `autoFix` is a boolean: auto-fix is on for each pull request that the runner links from then on (default false). `keepAwake` is `off`, `power` (the default) or `battery` (runner spec 5.6). `resumeCutTurn` is a boolean, true by default (runner spec 5.5). `repositories` gives the override of `resumeCutTurn` for each repository, by its `owner/name` in lowercase (GitHub names do not depend on case). A `PATCH` may name it in any case, and a name that is not an `owner/name` gets a 400 `settings_invalid`. `paused` is a boolean, false by default: while it is true, the runner starts no new turn, and each new message waits in its queue (runner spec 5.14). `PATCH /v1/settings` takes a part of it, and a field that the body leaves out keeps its value. The `PATCH` of `repositories` merges by repository, and a null `resumeCutTurn` removes the override (RFC 7396). Each field after `autoFix` is optional (rule 7): an older runner leaves it out, and the app reads "Needs a newer runner" for it. The schemas are `runnerSettingsSchema` and `runnerSettingsPatchSchema` in `chat/protocol/settings.ts`.
+
+- The four `/v1/push/live` paths answer with the state of `GET /v1/push`. Its `live` is null with no token to start, else `{ activity }` with the id of the open activity or null. A `PUT` for an activity that is not open changes nothing and answers 200. `PUT /v1/push/live` takes an optional `lost`: the id of an activity that vanished from the phone. When it is the open one of that phone, the runner forgets it. A runner of before ignores the field. The bodies are `liveStartSchema` and `liveTokenSchema` in `chat/protocol/push.ts`.
+
+- `GET /v1/counts` answers `{ needsYou, working, thread, at }`: the numbers of the sections of the phone home list. `thread` is the id of the first thread that needs the owner, and absent with none. `at` is the time of the count, in seconds since 1970. The answer waits until the runner has read its threads. The schema is `runnerCountsSchema` in `chat/protocol/push.ts`.
 
 - `GET /v1/threads` answers `{ threads, next }`. `threads` is the page of summaries, and `next` is the cursor of the next page, or null on the last page. The app sends `next` back as `after=<next>` to read that page. An app reads pages until `next` is null. A runner gives all its threads on one page today.
 - An error answers with a 4xx or 5xx status and the body `{ code, message }`, the shape of `refusalSchema` in `chat/protocol/commands.ts`. `code` is for a program and `message` is a sentence for the owner. The list of codes only grows (rule 7):

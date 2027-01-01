@@ -6,7 +6,7 @@
 // Each turn plays the steps that the script gives for it, one step for each
 // task of the event loop, so a test can act between two steps. A `hold`
 // step stands still until `release()`, its file or a stop. A stop during an
-// `approval` step stops the wait, as the Claude driver denies the call on a
+// `approval` or `question` step stops the wait, as the Claude driver denies the call on a
 // stop. A stopped turn takes a few tasks to end, as a real agent does, and
 // the stop resolves only after the turn ended, as in the Claude driver. The
 // fake takes the files of a draft and ignores their bytes (runner issue
@@ -33,6 +33,7 @@ import type {
   DriverModes,
   DriverSink,
   Driver,
+  QuestionAsk,
 } from "../queue/types"
 
 function noAttachments(message: Draft) {
@@ -53,11 +54,14 @@ export type FakeStep =
    * takes the ask back at an abort of `withdrawn`.
    */
   | { kind: "approval"; request: ApprovalAsk; withdrawn?: AbortSignal }
+  | { kind: "question"; request: QuestionAsk }
   /**
    * Stands still until `release()` or a stop. With `until`, it also goes on
    * when that file exists, for a test outside the process of the runner.
    */
   | { kind: "hold"; until?: string }
+  /** Waits for `ms`, as a model that writes. A stop cuts it. */
+  | { kind: "pause"; ms: number }
 
 /** What one turn plays, and the result that ends it when nothing stops it. */
 export type FakeTurn = { steps: FakeStep[]; result: ResultEvent }
@@ -136,7 +140,7 @@ type Playing = {
   /** Resolves after the turn ended. */
   finished: Promise<void>
   wake: (() => void) | null
-  /** Ends the wait of an `approval` step. */
+  /** Ends the wait of an `approval` or a `question` step. */
   cancelAsk: (() => void) | null
   /** The draft ids of the steers that the agent did not read. */
   unread: string[]
@@ -208,15 +212,27 @@ export function makeFakeDriver(options: {
           sink.process(turn.id, step.pid)
           break
         case "approval":
+        case "question":
           await Promise.race([
-            sink
-              .approval(turn.id, step.request, step.withdrawn)
-              .catch(() => undefined),
+            (step.kind === "approval"
+              ? sink.approval(turn.id, step.request, step.withdrawn)
+              : sink.question(turn.id, step.request)
+            ).catch(() => undefined),
             new Promise<void>((resolve) => {
               turn.cancelAsk = resolve
             }),
           ])
           turn.cancelAsk = null
+          break
+        case "pause":
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, step.ms)
+            turn.wake = () => {
+              clearTimeout(timer)
+              resolve()
+            }
+          })
+          turn.wake = null
           break
         case "hold": {
           const { until } = step

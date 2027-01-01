@@ -3,8 +3,11 @@
 // or kept. All times are on the runner clock. No React and no DOM, so
 // `bun test` covers it.
 import { callPhase, type OutlineCall } from "@jrnxf/tiller/chat/client"
-
-import { FLIP_BACK_HOLD_MS, MIN_DISPLAY_MS, REVEAL_MS } from "./live-timing"
+import {
+  FLIP_BACK_HOLD_MS,
+  MIN_DISPLAY_MS,
+  REVEAL_MS,
+} from "@jrnxf/tiller/chat/client"
 
 /**
  * The first time the row of a call can show: `REVEAL_MS` after its step

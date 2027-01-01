@@ -11,7 +11,9 @@ import {
   toolArgument,
   type Json,
 } from "../protocol"
-import { callPhase, type StreamStep } from "./run-stream"
+import { callPhase } from "./call-phase"
+
+import type { StreamStep } from "./run-stream"
 
 // The summary of a thread picks its argument and its verb with the same
 // functions (protocol spec 5.17), so they live in the protocol.

@@ -1,0 +1,7 @@
+{
+  "key": "AwsTGyMrMztDS1NbY2tze4OLk5ujq7O7w8vT2-Pr8_s",
+  "iv": "-vPs5d7X0MnCu7St",
+  "id": "0b0f4f6e-3d0c-4d0a-9a53-3f0b8a1c2d4e",
+  "box": "-vPs5d7X0MnCu7SttZJ8X78VQy5dsp_8tmqJkKxNOK19_7cxSKbr0trq3lmJW5w0pT-Tg0i6JY1Kkfmzqtap2k7LSiEH8JdErS9TSTa8b-o3QWugyhLcl5BVexouMFY-ertybfe_dKo4SkhouzLApVw-mtoZ-ENMx6G_lxJaVs7A_ZTz-jHqt0mF4EnJr-kApJIjYZk8SRgPDW5ht-4NTOc5LyzYq9Hl78HmWUA0WAgHlFE-3BIeaMTEIHo0BBb2iC52wpJ2qkyx-QbLc14HiyZLvmrEpYqvSznPN45uG3_knJZRSPL5ahjhH_gOND9nga-y6HPBrKSEBe_jhozzXuIC07eaHZY",
+  "text": "{\"title\":\"Push the scores page\",\"subtitle\":\"Approval · games on Mac\",\"body\":\"echo “café” && git push origin feat/scores\",\"thread\":\"7d1f0a52-6f4f-4a55-8f0e-5d5c1b9f2a10\",\"kind\":\"approval\",\"answerable\":true,\"approval\":\"approval-1\"}"
+}

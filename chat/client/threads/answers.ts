@@ -2,7 +2,36 @@
 // answer of a question, and the retry of a failed turn. A command goes once
 // until its receipt: a double click, or a click on another choice, sends
 // nothing more while the first one is on its way.
-import type { OwnerCommand } from "../owner-label"
+import type { ThreadSummary } from "../../protocol"
+import type { OwnerAction, OwnerCommand } from "../owner-label"
+
+/**
+ * The command that an action sends from the list: only a retry and the
+ * choice of a one-question card, which need nothing more. Every other action
+ * opens the thread: one with no command (an approval is one), a message (it
+ * needs a draft) and a stop (it needs the id of the turn).
+ */
+export type ListCommand = Extract<
+  OwnerCommand,
+  { type: "turn.retry" | "question.answer" }
+>
+
+export function listCommand(action: OwnerAction): ListCommand | null {
+  const { command } = action
+  if (command === null) return null
+  if (command.type === "turn.retry" || command.type === "question.answer") {
+    return command
+  }
+  return null
+}
+
+/**
+ * Whether a turn runs or waits for the owner. A settle would not hold: the
+ * next entry of the turn would bring the thread back.
+ */
+export function inTurn({ state }: ThreadSummary): boolean {
+  return state === "running" || state === "waiting"
+}
 
 /**
  * The key of a command of a row: one question, or the retry of one thread.

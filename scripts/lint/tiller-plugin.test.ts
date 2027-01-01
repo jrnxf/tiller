@@ -262,3 +262,47 @@ test("desktop-wall reports each import across the wall of desktop/, and no other
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+const phoneInside = `import { useState } from "react"
+import { fetch } from "expo/fetch"
+import type { SourceInfo } from "@jrnxf/tiller/chat/protocol"
+import { machineFetch } from "@shared/machine/machine-fetch"
+import { all } from "../modules/tiller-vault"
+`
+
+const phoneOut = [
+  `import { cn } from "../../web/src/lib/utils"`,
+  `import { typedCode } from "../../shared/machine/pairing-link"`,
+  `import { join } from "node:path"`,
+  `import { d } from "@/lib/keys"`,
+  `import { h } from "@jrnxf/tiller"`,
+]
+
+const intoPhone = [
+  `import { theme } from "../../phone/src/theme"`,
+  `import { q } from "@jrnxf/tiller-phone/src/theme"`,
+]
+
+test("phone-wall reports each import across the wall of phone/, and no other", async () => {
+  const dir = await tempPackage("phone-wall-")
+  try {
+    await mkdir(join(dir, "phone/src"), { recursive: true })
+    await writeFile(
+      join(dir, "phone/src/inside.ts"),
+      phoneInside + phoneOut.join("\n"),
+    )
+    await mkdir(join(dir, "web/src"), { recursive: true })
+    await writeFile(join(dir, "web/src/lib.ts"), intoPhone.join("\n"))
+    const found = await findings(dir, ["phone", "web"], "phone-wall")
+    expect(found).toEqual(
+      [
+        ...phoneOut.map(
+          (_, i) => `phone/src/inside.ts:${phoneInside.split("\n").length + i}`,
+        ),
+        ...intoPhone.map((_, i) => `web/src/lib.ts:${i + 1}`),
+      ].toSorted(),
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

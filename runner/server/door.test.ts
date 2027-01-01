@@ -9,14 +9,17 @@ import {
   pushKeysSchema,
   repositoryListSchema,
   runnerPairingSchema,
+  doorServeSchema,
   type Command,
   type Door,
 } from "@jrnxf/tiller/chat/protocol"
 import { afterEach, expect, spyOn, test } from "bun:test"
 import {
   chmodSync,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -27,12 +30,15 @@ import { homedir, networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { SESSION_COOKIE } from "../../shared/access/session"
+import { runPhone } from "../access/cli"
 import { startRunner } from "../core/core"
 import { makeFakeDriver, stoppedResult } from "../drivers/fake"
 import { markableTempdir } from "../repositories/markable-temp"
 import { DOOR_REDEEMS } from "./door"
 import { DOOR_STREAM } from "./door-stream"
 import { startServer } from "./server"
+
+import type { FindTailscale } from "./tailscale"
 
 const ORIGIN = "https://tiller.example.com"
 
@@ -55,7 +61,8 @@ function freePort(): number {
 
 const version = { "Protocol-Version": String(PROTOCOL_VERSION) }
 
-function setup() {
+/** With no `tailscale`, the machine has none: a test never runs the real one. */
+function setup(tailscale: FindTailscale = () => null) {
   const folder = mkdtempSync(join(tmpdir(), "runner-door-"))
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
   const core = startRunner({
@@ -76,7 +83,8 @@ function setup() {
   mkdirSync(join(web, "assets"), { recursive: true })
   writeFileSync(join(web, "index.html"), "<html><head></head></html>")
   writeFileSync(join(web, "assets/app-1a2b.js"), "app()")
-  const serve = () => startServer({ folder, core, name: "test mac", web })
+  const serve = () =>
+    startServer({ folder, core, name: "test mac", web, tailscale })
   let server = serve()
   cleanups.push(() => server.stop())
   const port = freePort()
@@ -115,6 +123,7 @@ function setup() {
   return {
     core,
     port,
+    path: () => server.path,
     socket,
     door,
     call,
@@ -261,6 +270,7 @@ test("a phone opens a terminal on my Mac", async () => {
     ["GET", "/v1/door"],
     ["POST", "/v1/door/check"],
     ["GET", "/v1/door/tailscale"],
+    ["POST", "/v1/door/tailscale"],
     ["GET", `/v1/door-check/${crypto.randomUUID()}`],
     ["POST", "/v1/pairings"],
     ["DELETE", `/v1/pairings/${other.id}`],
@@ -848,6 +858,11 @@ test("the door gives the private push key to a device", async () => {
     ["GET", "/v1/home"],
     ["PUT", "/v1/home", { home: "https://evil.example", push: keys }],
     ["PUT", "/v1/door/machines", site],
+    ["GET", "/v1/push/apple-key"],
+    ["PUT", "/v1/push/apple-key", { key: "x", keyId: "x", teamId: "x" }],
+    ["DELETE", "/v1/push/apple-key"],
+    ["POST", "/v1/push/apple-key/test"],
+    ["PUT", "/v1/push/relay", { on: true }],
   ]
   for (const origin of [ORIGIN, HOME]) {
     const headers = {
@@ -1078,4 +1093,82 @@ test("another program holds the port, and the door says that it is on", async ()
   expect(await h.on()).toMatchObject({ on: true, state: "port_taken" })
   await blocker.stop(true)
   expect(await h.door({})).toMatchObject({ on: true, state: "on" })
+})
+
+// The bug: Settings showed the address of Tailscale as the public address, and
+// Tailscale forwarded nothing there.
+test("Tailscale made no rule, and the phone access is on at its address", async () => {
+  // No DNS server knows this name, so nothing answers there.
+  const name = "mac.tail1234.invalid"
+  const origin = `https://${name}`
+  const bin = mkdtempSync(join(tmpdir(), "runner-tailscale-"))
+  cleanups.push(() => rmSync(bin, { recursive: true, force: true }))
+  const command = join(bin, "tailscale")
+  const h = setup(() => ({ file: command, typed: "tailscale" }))
+  const write = (file: string, value: unknown) =>
+    writeFileSync(join(bin, file), JSON.stringify(value))
+  write("status", {
+    BackendState: "Running",
+    Self: { DNSName: `${name}.` },
+    CertDomains: [name],
+  })
+  write("none", {})
+  write("rule", {
+    TCP: { 443: { HTTPS: true } },
+    Web: {
+      [`${name}:443`]: {
+        Handlers: { "/": { Proxy: `http://127.0.0.1:${h.port}` } },
+      },
+    },
+  })
+  /** The command ends with 0 each time. With `works`, it also does its work. */
+  const install = (works: boolean) =>
+    writeFileSync(
+      command,
+      `#!/bin/sh
+cd "${bin}"
+case "$*" in
+"status --json --peers=false") cat status ;;
+"serve status --json") cat now 2>/dev/null || cat none ;;
+"serve --bg ${h.port}") ${works ? "cp rule now" : ":"} ;;
+"serve --https=443 --set-path=/ off") ${works ? "cp none now" : ":"} ;;
+*) exit 1 ;;
+esac
+`,
+      { mode: 0o755 },
+    )
+  const serve = async (on: boolean) => {
+    const answer = await h.socket("POST", "/v1/door/tailscale", { on })
+    expect(answer.status).toBe(200)
+    return doorServeSchema.parse(await answer.json())
+  }
+
+  await h.door({ port: h.port })
+  install(false)
+  const refused = await serve(true)
+  expect(refused.problem).not.toBeNull()
+  expect(refused.door).toMatchObject({ on: false, origin: null })
+
+  install(true)
+  const served = await serve(true)
+  expect(served.problem).toBeNull()
+  expect(served.door).toMatchObject({ on: true, origin, state: "on" })
+
+  // The rule went away outside of tiller, and the stored address is dead.
+  copyFileSync(join(bin, "none"), join(bin, "now"))
+  const print = () => undefined
+  await runPhone(["off"], { socket: h.path(), print })
+  await runPhone(["on"], { socket: h.path(), print })
+  expect(readFileSync(join(bin, "now"), "utf8")).toContain(name)
+
+  // The rule stays, so the address does too.
+  install(false)
+  expect((await serve(false)).door).toMatchObject({ on: true, origin })
+  install(true)
+  expect((await serve(false)).door).toMatchObject({ on: false, origin: null })
+
+  // The address of my own proxy is never replaced.
+  await h.on()
+  expect((await serve(true)).door).toMatchObject({ on: true, origin: ORIGIN })
+  expect((await serve(false)).door).toMatchObject({ on: true, origin: ORIGIN })
 })

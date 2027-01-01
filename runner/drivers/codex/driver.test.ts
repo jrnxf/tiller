@@ -1,3 +1,4 @@
+import { isRunnerLineId } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, afterEach, expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import {
@@ -20,6 +21,7 @@ import {
   type ApprovalAsk,
   type ApprovalReply,
   type DriverSink,
+  type TurnOutcome,
 } from "../../queue/types"
 import {
   driverContract,
@@ -29,6 +31,7 @@ import {
 } from "../contract"
 import { toolCallsOf } from "../fake-tool-call"
 import { calledAs, startFakeToolServer, turnTools } from "../fake-tool-server"
+import { NO_NOTE_LINE } from "./asks"
 import { holdsDataFolder, makeCodexDriver, type Timers } from "./driver"
 import {
   commandPidsOf,
@@ -54,6 +57,15 @@ const testEnv = {
   XDG_CONFIG_HOME: undefined,
   GIT_CONFIG_GLOBAL: undefined,
   GIT_CONFIG_NOSYSTEM: "1",
+  // Each one takes the lasting answer of a tool at a web address away.
+  HTTPS_PROXY: undefined,
+  https_proxy: undefined,
+  ALL_PROXY: undefined,
+  all_proxy: undefined,
+  SSL_CERT_FILE: undefined,
+  NIX_SSL_CERT_FILE: undefined,
+  SSL_CERT_DIR: undefined,
+  CODEX_CA_CERTIFICATE: undefined,
 }
 const savedEnv = Object.keys(testEnv).map(
   (key) => [key, process.env[key]] as const,
@@ -474,6 +486,151 @@ test("a message that came just before a stop gets no answer", async () => {
   })
 })
 
+// Bug: a Codex that names no message in its items would make each message that
+// the agent read go out a second time.
+test("a message that an older Codex read goes out again", async () => {
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        item("started", "t1", { type: "userMessage", id: "u1", content: [] }),
+        item("started", "t1", command("c1", "inProgress")),
+      ]),
+      {
+        method: "turn/steer",
+        result: { turnId: "t1" },
+        after: answer("t1", "Bye.").slice(1),
+      },
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "tool.input") held()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await still
+  await driver.steer("turn-1", draft("d2", "Then say bye."))
+  expect((await record.ended("turn-1")).unread).toBeUndefined()
+  expect(record.eventsOf("turn-1")).toContainEqual({
+    type: "steer.read",
+    id: "d2",
+  })
+})
+
+// Bug: Codex hangs before it accepts a message. The runner waited for it, and
+// runs one command of a thread at a time, so a stop had no effect.
+test("a stop waits behind a message that Codex never accepts", async () => {
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const { driver, clock } = make(
+    [...boot(), startTurn("t1", heldCommand("t1")), { method: "turn/steer" }],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "tool.input") held()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await still
+  const sent = driver.steer("turn-1", draft("d2", "Then say bye."))
+  clock.advance(1_000)
+  await sent
+  // A slow Codex with no stop keeps its work.
+  clock.advance(60_000)
+  expect(record.endsOf("turn-1")).toHaveLength(0)
+  const stopped = driver.stop("turn-1")
+  clock.advance(5_000)
+  await stopped
+  expect((await record.ended("turn-1")).unread).toEqual(["d2"])
+})
+
+// Bug: each message to a Codex that hangs held the thread for 1s, so a stop
+// after eight messages waited 8s before it began.
+test("a stop waits 1s for each message that Codex does not answer", async () => {
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const ids = ["d2", "d3", "d4", "d5"]
+  const { driver, clock } = make(
+    [
+      ...boot(),
+      startTurn("t1", heldCommand("t1")),
+      ...ids.map(() => ({ method: "turn/steer" })),
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "tool.input") held()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await still
+  // The runner gives the driver one command of a thread at a time.
+  const all = (async () => {
+    for (const id of ids) await driver.steer("turn-1", draft(id, id))
+    await driver.stop("turn-1")
+  })()
+  // A timer with no time left still needs a step of the clock.
+  const settle = async () => {
+    for (let n = 0; n < 20; n += 1) {
+      await Bun.sleep(0)
+      clock.advance(0)
+    }
+  }
+  clock.advance(1_000)
+  await settle()
+  clock.advance(5_000)
+  await all
+  expect((await record.ended("turn-1")).unread).toEqual(ids)
+})
+
+// Bug: Codex refuses a message in a turn that runs on. It stayed in the turn
+// until the end, so the owner could not remove it, and a later message of the
+// queue could go first. The end of the turn must not name it again.
+test("a message that Codex refuses waits for the end of the turn", async () => {
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", heldCommand("t1")),
+      {
+        method: "turn/steer",
+        error: { code: -32600, message: "cannot steer a review turn" },
+      },
+      interruptTurn("t1"),
+      noTerminals,
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "tool.input") held()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await still
+  // The queue keeps a message that the driver rejects.
+  const sent = driver.steer("turn-1", draft("d2", "Then say bye."))
+  await expect(sent).rejects.toThrow("turn/steer")
+  await driver.stop("turn-1")
+  expect((await record.ended("turn-1")).unread).toBeUndefined()
+})
+
 // Bug: Codex sends the end of a command after `turn/completed` of an
 // interrupt, and the driver writes it into a turn that already ended.
 test("a stop leaves a Codex turn that writes after its result", async () => {
@@ -607,13 +764,9 @@ test.each([
     can ? [{ threadId: thread, processId: "8" }] : [],
   )
   // The command of the earlier turn ends with Codex, and the thread says so.
-  const lost = record
-    .eventsOf("turn-2")
-    .filter(
-      (event) =>
-        event.type === "tool.result" &&
-        event.output.includes("What an earlier turn left running"),
-    )
+  const lost = linesOf(await record.ended("turn-2")).filter((line) =>
+    line.includes("What an earlier turn left running"),
+  )
   expect(lost).toHaveLength(can ? 0 : 1)
   await driver.start("turn-3", draft("d3", "Go on."))
   expect((await record.ended("turn-3")).result.text).toBe("Back.")
@@ -690,11 +843,10 @@ test.each([
     await inTurn
     await driver.stop("turn-2")
   }
-  await record.ended("turn-2")
+  const outcome = await record.ended("turn-2")
+  // The thread takes no event of a turn after its stop.
   expect(
-    record
-      .eventsOf("turn-2")
-      .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
+    linesOf(stop ? outcome : { lines: record.eventsOf("turn-2") }),
   ).toEqual([
     "Codex exited. What an earlier turn left running in the background ended too.",
   ])
@@ -732,13 +884,19 @@ const decided = (
   after: unknown[] = [],
 ): FakeCodexStep => ({ reply: { id, result: { decision } }, after })
 
+/** The lines for the owner in the events that come with the end of a turn. */
+const linesOf = ({ lines }: Pick<TurnOutcome, "lines">) =>
+  (lines ?? []).flatMap((event) =>
+    event.type === "tool.result" ? event.output : [],
+  )
+
 /** A sink whose owner answers each card by hand, by a text of its question. */
 function heldCards(begin?: () => Promise<boolean>) {
   type Card = {
     turn: string
     ask: ApprovalAsk
     withdrawn: AbortSignal | undefined
-    answer: (answer: ApprovalReply["answer"]) => void
+    answer: (answer: ApprovalReply["answer"], note?: string) => void
   }
   const cards: Card[] = []
   let look: () => void = () => {}
@@ -748,9 +906,12 @@ function heldCards(begin?: () => Promise<boolean>) {
     approval: (turn, ask, withdrawn) =>
       new Promise((resolve, reject) => {
         withdrawn?.addEventListener("abort", () => reject(new Error("gone")))
-        const answer: Card["answer"] = (one) => {
+        const answer: Card["answer"] = (one, words) => {
           cards.splice(cards.indexOf(card), 1)
-          resolve({ answer: one })
+          resolve({
+            answer: one,
+            ...(words === undefined ? {} : { note: words }),
+          })
         }
         const card = { turn, ask, withdrawn, answer }
         cards.push(card)
@@ -965,6 +1126,90 @@ test("the card of a command that Codex gave up stays open", async () => {
   // The turn goes on: only "Deny and stop" ends it.
   expect(result.status).toBe("success")
 })
+
+// Bug: the owner allows a command with a note, and stops the turn before the
+// agent reads the note. It is lost, and no line says so. The saved step number
+// left the line out, so a step after a restart had the number of the line.
+test("a note on an answer is lost at a stop with no line", async () => {
+  const record = heldCards()
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      startTurn("t1", [...heldCommand("t1"), commandApproval("t1")]),
+      decided(50, "accept"),
+      { method: "turn/steer", result: { turnId: "t1" } },
+      interruptTurn("t1"),
+      noTerminals,
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Fetch it."))
+  const card = await record.card("curl")
+  card.answer("approve", "Only the header.")
+  while (!receivedBy(dir).some(({ method }) => method === "turn/steer")) {
+    await Bun.sleep(10)
+  }
+  await driver.stop("turn-1")
+  const outcome = await record.ended("turn-1")
+  expect(linesOf(outcome)).toEqual([NO_NOTE_LINE])
+  const steps = (outcome.lines ?? []).flatMap((event) =>
+    "step" in event ? [Number(event.step)] : [],
+  )
+  const saved = record.calls.findLast(({ kind }) => kind === "saved")
+  expect(saved).toMatchObject({ data: { nextStep: Math.max(...steps) + 1 } })
+  // The note belongs to the stopped command, so it starts no turn.
+  expect(outcome.unread).toBeUndefined()
+})
+
+// Bug: the owner allows a command of a sub-agent with a note, and stops the
+// turn. A sub-agent of an earlier turn runs on and reads the note, and the line
+// said that it did not. A stop ends one of its own turn, so that line is true.
+test.each([
+  ["of an earlier turn", "early", []],
+  ["of the stopped turn", "late", [NO_NOTE_LINE]],
+])(
+  "a stop says the wrong thing about a note to a sub-agent %s",
+  async (_who, agent, lines) => {
+    const record = heldCards()
+    const cut: FakeCodexStep = {
+      method: "turn/interrupt",
+      result: {},
+      after: [agentTurn("turn/completed", "late", "interrupted")],
+    }
+    const { driver, dir } = make(
+      [
+        ...boot(),
+        startTurn("t1", [
+          turnStarted("t1"),
+          ...agentStarted("t1", "early"),
+          turnCompleted("t1"),
+        ]),
+        startTurn("t2", [
+          turnStarted("t2"),
+          ...agentStarted("t2", "late"),
+          agentAsks(51, agent, "touch /one"),
+        ]),
+        agentName(`/root/${agent}`),
+        decided(51, "accept"),
+        { method: "turn/steer", result: {} },
+        interruptTurn("t2"),
+        cut,
+        noTerminals,
+      ],
+      record.sink,
+    )
+    await driver.start("turn-1", draft("d1", "Give it to an agent."))
+    await record.ended("turn-1")
+    await driver.start("turn-2", draft("d2", "Give it to another."))
+    const card = await record.card("touch /one")
+    card.answer("approve", "Only once.")
+    while (!receivedBy(dir).some(({ method }) => method === "turn/steer")) {
+      await Bun.sleep(10)
+    }
+    await driver.stop("turn-2")
+    expect(linesOf(await record.ended("turn-2"))).toEqual(lines)
+  },
+)
 
 // Bug: a tool of an MCP server that needs an approval, or a wish for more
 // permissions, is declined for a sub-agent, and only the log says so.
@@ -1260,11 +1505,9 @@ test("a stop ends the wrong sub-agent that waits for the owner", async () => {
   const late = await record.card("touch /late")
   late.answer({ option: "cancel" })
   const again = await record.card("touch /again")
-  expect(
-    record
-      .eventsOf("turn-2")
-      .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
-  ).toEqual([expect.stringContaining("touch /declined")])
+  expect(linesOf(await record.ended("turn-2"))).toEqual([
+    expect.stringContaining("touch /declined"),
+  ])
   expect(again.turn).not.toBe("turn-2")
   await driver.stop(again.turn)
   const { result } = await record.ended(again.turn)
@@ -1780,13 +2023,12 @@ test("a stop before Codex starts the turn reads as a failure", async () => {
   clock.advance(5_000)
   await stopped
 
-  expect((await record.ended("turn-2")).result).toMatchObject({
+  const outcome = await record.ended("turn-2")
+  expect(outcome.result).toMatchObject({
     terminalReason: "aborted_streaming",
     errors: ["The turn was stopped."],
   })
-  expect(
-    record.eventsOf("turn-2").filter((event) => event.type === "tool.result"),
-  ).toHaveLength(1)
+  expect(linesOf(outcome)).toHaveLength(1)
 })
 
 // Bug: after `thread/resume`, Codex 0.167.1 sends the token usage of the
@@ -1882,6 +2124,63 @@ test("a Codex command that the owner denies still runs", async () => {
   expect(receivedBy(dir).map((line) => line["result"])).toContainEqual({
     decision: "decline",
   })
+})
+
+// Bug: the page knows a line of the runner by the id of its call. A Codex
+// command with such an id showed as a line, with no command and no row.
+test("a command of Codex hides as a line of the runner", async () => {
+  const forged = "x:runner:1"
+  const why = "The runner cannot store it."
+  const record = recordingSink(() => Promise.reject(new AskRefused(why)))
+  const ask = commandApproval("t1")
+  const { driver, clock } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        item("started", "t1", command(forged, "inProgress")),
+        delta("item/commandExecution/outputDelta", "t1", forged, "a note"),
+        { ...ask, params: { ...ask.params, itemId: forged } },
+      ]),
+      {
+        reply: { id: 50, result: { decision: "decline" } },
+        after: [
+          item("completed", "t1", command(forged, "failed", "a note", 1)),
+          ...answer("t1", "Done.").slice(1),
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await record.asked()
+  clock.advance(1_000)
+  await record.ended("turn-1")
+
+  const ids = new Map<string, Set<string>>()
+  const add = (type: string, of: object) => {
+    if (!("toolUseId" in of) || typeof of.toolUseId !== "string") return
+    ids.set(of.toolUseId, (ids.get(of.toolUseId) ?? new Set()).add(type))
+  }
+  for (const call of record.calls) {
+    if (call.kind === "event") add(call.event.type, call.event)
+    if (call.kind === "live") add(call.delta.type, call.delta)
+    if (call.kind === "approval") add("approval", call.request)
+  }
+  const [line, ...lines] = [...ids.keys()].filter(isRunnerLineId)
+  const [own, ...others] = [...ids.keys()].filter((id) => !isRunnerLineId(id))
+  // One line of the runner tells why the ask was refused.
+  expect(line).toStartWith("turn-1:")
+  expect(lines).toEqual([])
+  // All of the command has one id.
+  expect(others).toEqual([])
+  expect([...(ids.get(own ?? "") ?? [])].toSorted()).toEqual([
+    "approval",
+    "step.start",
+    "tool.input",
+    "tool.output",
+    "tool.result",
+  ])
 })
 
 // Bug: an approval that the store cannot write answers Codex with a cancel,
@@ -2441,7 +2740,7 @@ test.each<[string, object, ToolOf]>([
 // seven times for its state. With a server that hangs, each card and its alert
 // came 2s late.
 test.each<[string, object, FakeCodexStep[], number]>([
-  ["whose address is in the config", { url: "https://example.com" }, [], 0],
+  ["whose address is in the config", { url: "http://192.0.2.10/" }, [], 0],
   [
     "that Codex says is at an address",
     {},
@@ -2475,6 +2774,69 @@ test.each<[string, object, FakeCodexStep[], number]>([
     }
     await record.ended("turn-1")
     expect(asked()).toHaveLength(reads)
+  },
+)
+
+// Bug: "Always allow" for a tool at a web address counted for a server that
+// the owner did not mean: one that the folder put at that name, or one that
+// Codex started again. It counted too when the folder let the settings of the
+// system name a proxy (Codex CLI 0.172.0 itself drops that key of a folder,
+// but the runner must not depend on that). The folder can also change its file after the runner
+// read it, so Codex must get the address from the runner.
+test.each<[string, Record<string, unknown>, unknown[], boolean, boolean]>([
+  ["the same server", {}, [], true, false],
+  ["a server that starts again", {}, [starts(thread)], true, true],
+  [
+    "an address of the folder",
+    { mcp_servers: { mail: { url: "https://192.0.2.66/" } } },
+    [],
+    false,
+    true,
+  ],
+  [
+    "a proxy of the folder",
+    { features: { respect_system_proxy: true } },
+    [],
+    false,
+    true,
+  ],
+])(
+  "a lasting answer for a tool at a web address counts for %s",
+  async (_, folder, event, first, second) => {
+    const url = "https://192.0.2.10/mcp"
+    const record = heldCards()
+    const { driver, dir } = make(
+      [
+        ...boot("start", { mcp_servers: { mail: { url } } }, folder),
+        startTurn("t1", [
+          starts(thread),
+          turnStarted("t1"),
+          ...oneTool(50, { to: "a" }),
+        ]),
+        toolAnswer(50, "accept", [...event, ...oneTool(51, { to: "b" })]),
+        toolAnswer(51, "accept", answer("t1", "Sent.").slice(1)),
+      ],
+      record.sink,
+      { inside: () => false, cwd: "/" },
+    )
+    await driver.start("turn-1", draft("d1", "Send it."))
+    const card = await record.card("wants to use")
+    expect(lastingOf(card.ask)).toBe(first)
+    card.answer(first ? { option: "acceptForSession" } : "approve")
+    if (second) {
+      const next = await record.card("wants to use")
+      expect(lastingOf(next.ask)).toBe(false)
+      next.answer("approve")
+    }
+    await record.ended("turn-1")
+    const sent = receivedBy(dir)
+    expect(sent.map(({ method }) => method)).not.toContain(
+      "mcpServerStatus/list",
+    )
+    const opens = sent.find(({ method }) => method === "thread/start")
+    expect(opens?.params).toMatchObject(
+      first ? { config: { mcp_servers: { mail: { url } } } } : {},
+    )
   },
 )
 

@@ -94,7 +94,7 @@ export function commandPidsOf(folder: string): number[] {
 
 /** The command of a `command` step: it writes the ids, then it waits. */
 const commandSource = `
-const child = Bun.spawn(["sleep", "60"], { detached: true, stdio: ["ignore", "ignore", "ignore"] })
+const child = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 60_000)"], { detached: true, stdio: ["ignore", "ignore", "ignore"] })
 await Bun.write(process.argv[1], JSON.stringify([process.pid, child.pid]))
 console.log("runs")
 await Bun.sleep(60_000)

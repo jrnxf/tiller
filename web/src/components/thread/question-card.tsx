@@ -15,6 +15,7 @@ import {
   type QuestionDraft,
 } from "@jrnxf/tiller/chat/client"
 import { plainTitle } from "@jrnxf/tiller/chat/protocol"
+import { tabLabel } from "@shared/thread/question-tab"
 import {
   CheckIcon,
   CircleHelpIcon,
@@ -34,13 +35,6 @@ import type { QuestionItem, QuestionReply } from "@jrnxf/tiller/chat/protocol"
 
 /** The answer of `question.answer`. */
 export type QuestionAnswer = "skip" | { answers: QuestionReply[] }
-
-/** A header of the agent is 12 characters or fewer, but no one checks it. */
-function tabLabel(header: string, index: number): string {
-  const text = plainTitle(header)
-  if (text === null) return `Question ${index + 1}`
-  return text.length > 14 ? `${text.slice(0, 13)}…` : text
-}
 
 /**
  * The place of a tab that takes focus when the owner's control leaves with

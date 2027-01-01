@@ -4,6 +4,8 @@ Status: the owner made these picks on 2026-12-19, in a review of research on the
 
 Amended on 2026-12-28. The rule of item 6 stays. Its cost changes: a person needs no server, but an HTTPS front such as Tailscale (decision [0024](0024-tiller-needs-no-server.md)).
 
+Amended on 2026-12-31. Item 6 no longer forbids a hosted relay: a person can turn one on for alerts (decision [0028](0028-a-hosted-relay-is-a-choice.md)). No account and no telemetry stay.
+
 ## Context
 
 Before any build, the owner asked what frustrates people in the existing tools, which features are missing, and where the tools are heavy. The research read the most-reacted issues of seven public issue trackers and 138 public comments, next to the owner's own use. The owner is the first user. The project is open source, with no goal for a large number of users.

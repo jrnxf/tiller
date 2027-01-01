@@ -685,6 +685,7 @@ export function makeAcpMap(options: {
      * A line for the owner, as a tool step that failed: the runner
      * answered a request of the agent by itself. The same shape as the line
      * of the Codex driver.
+     * The page shows it as a line in view, by its id (`isRunnerLineId`).
      */
     notice(toolName: string, toolUseId: string, text: string): MapOut[] {
       const out = flush()

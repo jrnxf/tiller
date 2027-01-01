@@ -21,6 +21,7 @@ import {
   workedMs,
   writesUnseen,
 } from "@jrnxf/tiller/chat/client"
+import { FLIP_BACK_HOLD_MS } from "@jrnxf/tiller/chat/client"
 import {
   ChevronRightIcon,
   ListChecksIcon,
@@ -41,7 +42,6 @@ import {
   sameState,
   type SlotState,
 } from "./live-slot"
-import { FLIP_BACK_HOLD_MS } from "./live-timing"
 import { kindIcon } from "./steps"
 import {
   ChainOfThought,

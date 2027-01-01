@@ -1,3 +1,4 @@
+import { phoneCountsOf } from "@jrnxf/tiller/chat/client/threads/phone-counts"
 // The server of the runner on a Unix socket (runner issue 08, runner spec
 // 5.7). The app on the same Mac reads and steers threads through it. The
 // file mode of the socket is the check of the owner: the socket has mode
@@ -42,6 +43,7 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 
+import { liveStateOf } from "../../shared/notify/live-push"
 import { AttachmentRefused, type RefusedCode } from "../attachments/store"
 import { HostStopped, SettingsInvalid, type Runner } from "../core/core"
 import { threadHomeAnswer } from "../drivers/claude/thread-home"
@@ -69,16 +71,19 @@ import { openTerminals, type Terminals } from "../terminal/terminals"
 import { readFileDiff } from "../thread/file-diff"
 import { readFolderBranch } from "../worktrees/folder-branch"
 import { accessPaths } from "./access-paths"
+import { appleKeyPath } from "./apple-key-path"
 import { automationPaths } from "./automation-paths"
 import { doorSettingsPath, openDoor } from "./door"
 import { homePath } from "./home"
 import { newThreadAnswer } from "./new-thread"
+import { relayPath } from "./relay-path"
 import { runnerCommand } from "./runner-commands"
 import { terminalPaths } from "./terminal-paths"
 
 import type { ListFrame } from "../core/list"
 import type { SandboxCheck } from "../drivers/claude/sandbox-check"
 import type { StreamFrame } from "../thread/follow"
+import type { FindTailscale } from "./tailscale"
 
 export { SOCKET_FILE }
 
@@ -106,10 +111,25 @@ export type ServerOptions = {
   terminals?: Terminals
   /** The send, the clock and the waits of the push, for a test. */
   push?: Partial<
-    Pick<PushOptions, "send" | "now" | "lookMs" | "claimMs" | "retryMs">
+    Pick<
+      PushOptions,
+      | "send"
+      | "appleHosts"
+      | "relay"
+      | "now"
+      | "lookMs"
+      | "claimMs"
+      | "retryMs"
+      | "liveTimes"
+    >
   >
   /** The folder of the web build, for a test of the door. */
   web?: string
+  /**
+   * Finds the Tailscale command. A test that can turn the phone access on
+   * gives its own, so it never changes the Tailscale of the machine.
+   */
+  tailscale?: FindTailscale
 }
 
 export type RunnerServer = {
@@ -1043,6 +1063,15 @@ export function startServer(options: ServerOptions): RunnerServer {
     if (url.pathname === "/v1/machine" && method === "GET") {
       return Response.json(await core.machine())
     }
+    // The counts for the widget of the phone app (phone app spec 5.6). The
+    // threads are read first: before that, each count is 0.
+    if (url.pathname === "/v1/counts" && method === "GET") {
+      await core.ready
+      const at = Date.now()
+      return Response.json(
+        liveStateOf(phoneCountsOf(core.threads(), at), Math.floor(at / 1000)),
+      )
+    }
     // The settings of the runner (tools for threads spec 5.11).
     if (url.pathname === "/v1/settings" && method === "GET") {
       return Response.json(core.settings())
@@ -1128,6 +1157,12 @@ export function startServer(options: ServerOptions): RunnerServer {
     // The home and the push key (no server spec 5.7), on the socket only.
     const homeAnswer = await homePath(door, push, request, url)
     if (homeAnswer !== null) return homeAnswer
+    // The push key of Apple (phone app spec 5.5), on the socket only.
+    const appleAnswer = await appleKeyPath(push, request, url)
+    if (appleAnswer !== null) return appleAnswer
+    // The switch of the relay (docs/relay.md), on the socket only.
+    const relayAnswer = await relayPath(push, request, url)
+    if (relayAnswer !== null) return relayAnswer
     // The terminals of a thread (runner spec 5.17), on the socket only.
     const terminal = await terminalPaths(terminals, request, url)
     if (terminal !== null) return terminal
@@ -1195,16 +1230,22 @@ export function startServer(options: ServerOptions): RunnerServer {
     access: core.access,
     handle,
     push: (asked) => pushPath(push, asked),
+    // Off, the Live Activities end. On, one starts for the work that runs.
+    onSwitch: () => push.live.check(),
     folders: {
       on: () => core.settings().pairedDevicesAddFolders,
       add: core.repositories.addForDevice,
     },
     web: options.web,
+    ...(options.tailscale === undefined
+      ? {}
+      : { tailscale: options.tailscale }),
   })
   // Before the core has its threads and the clock its first news, so none of
   // them is missed.
   const push = startPush({
     folder,
+    name: options.name,
     core,
     isOn: () => door.state().on,
     origin: () => door.state().origin,

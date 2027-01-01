@@ -5,6 +5,7 @@ import {
   type StepApproval,
   type StreamStep,
 } from "@jrnxf/tiller/chat/client"
+import { FLIP_BACK_HOLD_MS, MIN_DISPLAY_MS } from "@jrnxf/tiller/chat/client"
 import { describe, expect, test } from "bun:test"
 
 import {
@@ -14,7 +15,6 @@ import {
   type SlotPick,
   type SlotState,
 } from "./live-slot"
-import { FLIP_BACK_HOLD_MS, MIN_DISPLAY_MS } from "./live-timing"
 
 /**
  * A call as it stands at time `t`: running until `end`, then done. Its input

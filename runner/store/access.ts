@@ -4,7 +4,13 @@
 import { and, desc, eq, gt, isNull, lte, sql } from "drizzle-orm"
 
 import { run } from "./run"
-import { devices, pairings, pushSubscriptions } from "./schema"
+import {
+  applePushSubscriptions,
+  devices,
+  liveActivities,
+  pairings,
+  pushSubscriptions,
+} from "./schema"
 
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
 
@@ -32,8 +38,8 @@ export type AccessRows = {
   /** Each device, the newest first. */
   listDevices(): DeviceRow[]
   /**
-   * Deletes a device with its digest and its push subscription. False when no
-   * device has the id.
+   * Deletes a device with its digest, its push subscription and the tokens of
+   * its Live Activity. False when no device has the id.
    */
   deleteDevice(id: string): boolean
 }
@@ -134,6 +140,18 @@ export function accessRows(orm: BunSQLiteDatabase): AccessRows {
             tx
               .delete(pushSubscriptions)
               .where(eq(pushSubscriptions.device, id))
+              .run(),
+          )
+          run(() =>
+            tx
+              .delete(applePushSubscriptions)
+              .where(eq(applePushSubscriptions.device, id))
+              .run(),
+          )
+          run(() =>
+            tx
+              .delete(liveActivities)
+              .where(eq(liveActivities.device, id))
               .run(),
           )
           const gone = run(() =>

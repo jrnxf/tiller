@@ -98,6 +98,7 @@ import { AskRefused, stoppedResult } from "../../queue/types"
 import { unwritableCall, writable } from "../../thread/cut"
 import { callerRank } from "../../tools/modes"
 import { servedTools, TOOL_SERVERS } from "../../tools/tool"
+import { agentCallSink } from "../agent-calls"
 import {
   grantLabel,
   grantName,
@@ -1006,7 +1007,9 @@ export function makeClaudeDriver(config: ClaudeDriverOptions): Driver {
   // approval cards, errors and the live deltas. The query may outlive its
   // own registration.
   const timers = config.timers ?? realTimers
-  const sink = liveOutputSink(redactedSink(config.sink, threadTools), timers)
+  const sink = agentCallSink(
+    liveOutputSink(redactedSink(config.sink, threadTools), timers),
+  )
 
   const query = config.query ?? sdkQuery
   const now = config.now ?? Date.now

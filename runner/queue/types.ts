@@ -219,6 +219,12 @@ export type TurnOutcome = {
    */
   unread?: readonly string[]
   /**
+   * What the driver has to tell the owner about the stop. The thread host
+   * writes no `event` of a turn after its `run.cancel`, so it writes these
+   * before the result.
+   */
+  lines?: readonly StoredEventBody[]
+  /**
    * The owner stopped the turn with the answer of a card, such as "Deny and
    * stop" of Codex. No `turn.cancel` came, so the thread host writes the
    * `run.cancel` of a stop.

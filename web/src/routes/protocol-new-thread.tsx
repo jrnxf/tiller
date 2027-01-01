@@ -25,7 +25,6 @@ import {
   pagePicks,
   placeOf,
   projectFolder,
-  providerIn,
   newThreadProviderPick,
   repositoryItems,
   repositoryMode,
@@ -52,10 +51,11 @@ import {
   REFUSAL,
   type AttachmentRef,
   type Draft,
-  type ProviderInfo,
   type Repository,
   type RepositorySetup,
 } from "@jrnxf/tiller/chat/protocol"
+import { limitLine } from "@shared/limits/limits-view"
+import { providersAt } from "@shared/thread/new-thread-places"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 import {
@@ -73,7 +73,6 @@ import * as React from "react"
 import { isMedia } from "@/api/attachments"
 import { showFolderBranch, useFolderBranch } from "@/api/folder-branch"
 import { usePlanLimitsRead } from "@/api/limits"
-import { limitLine } from "@/api/limits-view"
 import { useAddsAtDoor } from "@/api/machine-folders"
 import {
   useDoorFacts,
@@ -285,8 +284,16 @@ const STARTER_ICONS: Record<Starter["kind"], React.ReactNode> = {
  */
 function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
   const snapshot = useThreadListSnapshot()
-  // The ages read in minutes, so the cards draw again once a minute.
-  const minute = useClockValue((now) => Math.floor(now / 60_000) * 60_000)
+  // The ages read in minutes, so the cards draw again once a minute. A card of
+  // a limit ends at the reset, so they draw again then too.
+  const shownAt = useClockValue((now) =>
+    Math.max(
+      Math.floor(now / 60_000) * 60_000,
+      ...snapshot.threads
+        .map(({ summary }) => (summary.limit?.resetsAt ?? 0) * 1000)
+        .filter((reset) => reset <= now),
+    ),
+  )
   const starters = React.useMemo(
     () =>
       item === null
@@ -296,14 +303,14 @@ function NewThreadStarters({ item }: { item: RepositoryItem | null }) {
             {
               marks: snapshot.marks,
               openCards: snapshot.openCards,
-              now: minute,
+              now: shownAt,
             },
             (summary) =>
               item.repository === undefined
                 ? projectFolder(summary.place) === item.folder
                 : summary.place.repository === item.repository,
           ),
-    [item, snapshot.threads, snapshot.marks, snapshot.openCards, minute],
+    [item, snapshot.threads, snapshot.marks, snapshot.openCards, shownAt],
   )
   if (starters.length === 0) return null
   return (
@@ -777,24 +784,6 @@ type Trusted = { steps: Steps | null }
 
 /** `trusted`: the owner answered the trust dialog already. */
 type SendOptions = { asFile?: boolean; trusted?: Trusted }
-
-/**
- * The providers for a folder. Its settings can name another default model, and
- * a worktree takes the settings of the main checkout.
- */
-function providersAt(
-  listed: readonly ProviderInfo[],
-  item: RepositoryItem | null,
-  rows: readonly Repository[] | null | undefined,
-  defaults: Repository["defaults"],
-): ProviderInfo[] {
-  const place = item === null ? null : placeOf(item)
-  const named =
-    defaults === undefined || !place?.folder
-      ? rows
-      : [{ folder: place.folder, defaults }]
-  return listed.map((one) => providerIn(one, place, named))
-}
 
 /** What the Mac must do first, or that it is off. */
 type MacLine = { slot: string; text: string; Icon: typeof WifiOffIcon }

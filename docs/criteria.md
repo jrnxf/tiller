@@ -11,7 +11,7 @@ Kinds: unit (`bun test`), e2e (`bun run test:e2e`), manual.
 | 2 | A time rule holds across DST | `shared/automations/slots.test.ts` "spring: a skipped local time runs once, at the change", "autumn: a repeated local time has one key for both passes" | unit |
 | 6, 12, 14, 15 | A new thread streams, survives a reload, and stops on Stop | `e2e/thread.spec.ts` "a new thread streams, survives a reload, and goes on with the queued message after Stop" | e2e |
 | 8, 22 | An approval lets the turn go on, and a restart of the runner keeps the thread | `e2e/thread.spec.ts` "Approve lets the turn go on, and a restart of the runner keeps the thread" | e2e |
-| 22 | A push reaches the phone | `runner/push/push.test.ts` "one fact sends one alert, also after a restart", "a push that waits for its next try outlives a restart", `shared/notify/web-push.test.ts`, `shared/notify/thread-push.test.ts`, `web/src/sw.test.ts`. See the gaps | unit |
+| 22 | A push reaches the phone | `runner/push/push.test.ts` "one fact sends one alert, also after a restart", "a push that waits for its next try outlives a restart", `shared/notify/web-push.test.ts`, `shared/notify/thread-push.test.ts`, `shared/notify/apple-push.test.ts`, `shared/notify/live-push.test.ts`, `runner/push/apple.test.ts`, `web/src/sw.test.ts`. See the gaps | unit |
 | 24 | Blue only for running | Look at each screen in light and dark before a release: blue marks only a running state | manual |
 | 25 | Keyboard and accessibility | An axe scan and a keyboard walk of each screen before a release | manual |
 | 28, 68 | `bun run check` passes | Run it before each release (`docs/release.md` step 1) | unit, e2e |
