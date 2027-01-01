@@ -5,6 +5,7 @@
 // parent. A child that is snoozed or settled under an open parent is not open
 // (`openThreadsOf`), and the phone has no tree to show it in, so its row goes
 // to "Snoozed" or "Settled". The card of "Needs you" names its kind and its actions.
+import { REST_WORDS } from "../owner-label"
 import { needsRowsOf } from "./list-rows"
 import { isOver, isSnoozed, openThreadsOf } from "./needs-you"
 import { sectionsOf, threadsOfTree } from "./sections"
@@ -70,6 +71,7 @@ export type PhoneCardKind =
   | "Question"
   | "Check failed"
   | "Failed"
+  | typeof REST_WORDS.cut
   | "Waits"
 
 /** The kind of the card of a thread that needs you, from its owner label. */
@@ -85,6 +87,9 @@ export function phoneCardKind(owner: OwnerLabel): PhoneCardKind {
     case "failed-unseen":
     case "failed":
       return "Failed"
+    // The rule of `restOf`, which the full list and the header read.
+    case "cut-turn":
+      return REST_WORDS.cut
     default:
       return "Waits"
   }

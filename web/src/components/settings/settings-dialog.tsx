@@ -291,7 +291,8 @@ function useFrame(
             {actions !== undefined && (
               <div
                 data-slot="settings-pane-actions"
-                className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2"
+                // A screen can give only actions that do not show now.
+                className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2 empty:hidden"
               >
                 {actions}
               </div>

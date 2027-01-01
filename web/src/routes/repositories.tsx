@@ -149,6 +149,9 @@ function Row({ row, mode }: { row: RepositoryRow; mode: string }) {
               size="xs"
               data-slot="repository-open-action"
               aria-label={`Open the threads of ${row.label}`}
+              // 24px, with taps in the 38px of the row on a touch screen:
+              // the rows have no space between them.
+              className="relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2"
               onClick={() => open(row.key)}
             >
               Open
