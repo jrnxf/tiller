@@ -537,6 +537,7 @@ export function makeCodexMap(options: {
     /**
      * A line for the owner, as a tool step that failed: the runner
      * answered a request of Codex by itself.
+     * The page shows it as a line in view, by its id (`isRunnerLineId`).
      */
     notice(
       toolName: string,

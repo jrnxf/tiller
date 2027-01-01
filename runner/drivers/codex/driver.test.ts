@@ -1,3 +1,4 @@
+import { isRunnerLineId } from "@jrnxf/tiller/chat/protocol"
 import { afterAll, afterEach, expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import {
@@ -532,7 +533,9 @@ test("a stop waits behind a message that Codex never accepts", async () => {
   )
   await driver.start("turn-1", draft("d1", "Read the note."))
   await still
-  await driver.steer("turn-1", draft("d2", "Then say bye."))
+  const sent = driver.steer("turn-1", draft("d2", "Then say bye."))
+  clock.advance(1_000)
+  await sent
   // A slow Codex with no stop keeps its work.
   clock.advance(60_000)
   expect(record.endsOf("turn-1")).toHaveLength(0)
@@ -540,6 +543,83 @@ test("a stop waits behind a message that Codex never accepts", async () => {
   clock.advance(5_000)
   await stopped
   expect((await record.ended("turn-1")).unread).toEqual(["d2"])
+})
+
+// Bug: each message to a Codex that hangs held the thread for 1s, so a stop
+// after eight messages waited 8s before it began.
+test("a stop waits 1s for each message that Codex does not answer", async () => {
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const ids = ["d2", "d3", "d4", "d5"]
+  const { driver, clock } = make(
+    [
+      ...boot(),
+      startTurn("t1", heldCommand("t1")),
+      ...ids.map(() => ({ method: "turn/steer" })),
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "tool.input") held()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await still
+  // The runner gives the driver one command of a thread at a time.
+  const all = (async () => {
+    for (const id of ids) await driver.steer("turn-1", draft(id, id))
+    await driver.stop("turn-1")
+  })()
+  // A timer with no time left still needs a step of the clock.
+  const settle = async () => {
+    for (let n = 0; n < 20; n += 1) {
+      await Bun.sleep(0)
+      clock.advance(0)
+    }
+  }
+  clock.advance(1_000)
+  await settle()
+  clock.advance(5_000)
+  await all
+  expect((await record.ended("turn-1")).unread).toEqual(ids)
+})
+
+// Bug: Codex refuses a message in a turn that runs on. It stayed in the turn
+// until the end, so the owner could not remove it, and a later message of the
+// queue could go first. The end of the turn must not name it again.
+test("a message that Codex refuses waits for the end of the turn", async () => {
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", heldCommand("t1")),
+      {
+        method: "turn/steer",
+        error: { code: -32600, message: "cannot steer a review turn" },
+      },
+      interruptTurn("t1"),
+      noTerminals,
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "tool.input") held()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await still
+  // The queue keeps a message that the driver rejects.
+  const sent = driver.steer("turn-1", draft("d2", "Then say bye."))
+  await expect(sent).rejects.toThrow("turn/steer")
+  await driver.stop("turn-1")
+  expect((await record.ended("turn-1")).unread).toBeUndefined()
 })
 
 // Bug: Codex sends the end of a command after `turn/completed` of an
@@ -1039,7 +1119,8 @@ test("the card of a command that Codex gave up stays open", async () => {
 })
 
 // Bug: the owner allows a command with a note, and stops the turn before the
-// agent reads the note. It is lost, and no line says so.
+// agent reads the note. It is lost, and no line says so. The saved step number
+// left the line out, so a step after a restart had the number of the line.
 test("a note on an answer is lost at a stop with no line", async () => {
   const record = heldCards()
   const { driver, dir } = make(
@@ -1062,9 +1143,64 @@ test("a note on an answer is lost at a stop with no line", async () => {
   await driver.stop("turn-1")
   const outcome = await record.ended("turn-1")
   expect(linesOf(outcome)).toEqual([NO_NOTE_LINE])
+  const steps = (outcome.lines ?? []).flatMap((event) =>
+    "step" in event ? [Number(event.step)] : [],
+  )
+  const saved = record.calls.findLast(({ kind }) => kind === "saved")
+  expect(saved).toMatchObject({ data: { nextStep: Math.max(...steps) + 1 } })
   // The note belongs to the stopped command, so it starts no turn.
   expect(outcome.unread).toBeUndefined()
 })
+
+// Bug: the owner allows a command of a sub-agent with a note, and stops the
+// turn. A sub-agent of an earlier turn runs on and reads the note, and the line
+// said that it did not. A stop ends one of its own turn, so that line is true.
+test.each([
+  ["of an earlier turn", "early", []],
+  ["of the stopped turn", "late", [NO_NOTE_LINE]],
+])(
+  "a stop says the wrong thing about a note to a sub-agent %s",
+  async (_who, agent, lines) => {
+    const record = heldCards()
+    const cut: FakeCodexStep = {
+      method: "turn/interrupt",
+      result: {},
+      after: [agentTurn("turn/completed", "late", "interrupted")],
+    }
+    const { driver, dir } = make(
+      [
+        ...boot(),
+        startTurn("t1", [
+          turnStarted("t1"),
+          ...agentStarted("t1", "early"),
+          turnCompleted("t1"),
+        ]),
+        startTurn("t2", [
+          turnStarted("t2"),
+          ...agentStarted("t2", "late"),
+          agentAsks(51, agent, "touch /one"),
+        ]),
+        agentName(`/root/${agent}`),
+        decided(51, "accept"),
+        { method: "turn/steer", result: {} },
+        interruptTurn("t2"),
+        cut,
+        noTerminals,
+      ],
+      record.sink,
+    )
+    await driver.start("turn-1", draft("d1", "Give it to an agent."))
+    await record.ended("turn-1")
+    await driver.start("turn-2", draft("d2", "Give it to another."))
+    const card = await record.card("touch /one")
+    card.answer("approve", "Only once.")
+    while (!receivedBy(dir).some(({ method }) => method === "turn/steer")) {
+      await Bun.sleep(10)
+    }
+    await driver.stop("turn-2")
+    expect(linesOf(await record.ended("turn-2"))).toEqual(lines)
+  },
+)
 
 // Bug: a tool of an MCP server that needs an approval, or a wish for more
 // permissions, is declined for a sub-agent, and only the log says so.
@@ -1979,6 +2115,63 @@ test("a Codex command that the owner denies still runs", async () => {
   expect(receivedBy(dir).map((line) => line["result"])).toContainEqual({
     decision: "decline",
   })
+})
+
+// Bug: the page knows a line of the runner by the id of its call. A Codex
+// command with such an id showed as a line, with no command and no row.
+test("a command of Codex hides as a line of the runner", async () => {
+  const forged = "x:runner:1"
+  const why = "The runner cannot store it."
+  const record = recordingSink(() => Promise.reject(new AskRefused(why)))
+  const ask = commandApproval("t1")
+  const { driver, clock } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        item("started", "t1", command(forged, "inProgress")),
+        delta("item/commandExecution/outputDelta", "t1", forged, "a note"),
+        { ...ask, params: { ...ask.params, itemId: forged } },
+      ]),
+      {
+        reply: { id: 50, result: { decision: "decline" } },
+        after: [
+          item("completed", "t1", command(forged, "failed", "a note", 1)),
+          ...answer("t1", "Done.").slice(1),
+        ],
+      },
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await record.asked()
+  clock.advance(1_000)
+  await record.ended("turn-1")
+
+  const ids = new Map<string, Set<string>>()
+  const add = (type: string, of: object) => {
+    if (!("toolUseId" in of) || typeof of.toolUseId !== "string") return
+    ids.set(of.toolUseId, (ids.get(of.toolUseId) ?? new Set()).add(type))
+  }
+  for (const call of record.calls) {
+    if (call.kind === "event") add(call.event.type, call.event)
+    if (call.kind === "live") add(call.delta.type, call.delta)
+    if (call.kind === "approval") add("approval", call.request)
+  }
+  const [line, ...lines] = [...ids.keys()].filter(isRunnerLineId)
+  const [own, ...others] = [...ids.keys()].filter((id) => !isRunnerLineId(id))
+  // One line of the runner tells why the ask was refused.
+  expect(line).toStartWith("turn-1:")
+  expect(lines).toEqual([])
+  // All of the command has one id.
+  expect(others).toEqual([])
+  expect([...(ids.get(own ?? "") ?? [])].toSorted()).toEqual([
+    "approval",
+    "step.start",
+    "tool.input",
+    "tool.output",
+    "tool.result",
+  ])
 })
 
 // Bug: an approval that the store cannot write answers Codex with a cancel,

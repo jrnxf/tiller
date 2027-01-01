@@ -133,6 +133,7 @@ const lineIcons: Record<ThreadLine["kind"], LucideIcon> = {
   stopped: StopIcon,
   limit: GaugeIcon,
   refusal: XIcon,
+  runnerLine: XIcon,
   approved: CheckIcon,
   denied: XIcon,
   unanswered: MinusIcon,

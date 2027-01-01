@@ -40,6 +40,7 @@ import {
 import { findRepository } from "../../repositories/git-config"
 import { covers, realFolder } from "../../repositories/path"
 import { servedKey, servedTools } from "../../tools/tool"
+import { agentCallSink } from "../agent-calls"
 import { endProcessGroup } from "../claude/process"
 import { liveOutputSink } from "../live-output"
 import { hideSecrets, secretForms, secretsOf } from "../scrub"
@@ -119,6 +120,9 @@ import type { ThreadSettings } from "../../thread/host"
 
 const defaultStopGraceMs = 5_000
 const defaultStartupMs = 60_000
+// How long the steers of a turn wait for the answers of Codex, all together.
+// A time with no steer that is this long makes the wait full again.
+const steerAnswerMs = 1_000
 /** The longest time for the leftovers of a turn when Codex must end too. */
 const leftoverMs = 1_000
 /** The longest wait for the state of an MCP server, before a card. */
@@ -347,6 +351,8 @@ type Turn = {
   early: { method: string; params: unknown }[]
   /** The steers that the agent has not read, by draft id. */
   unread: Set<string>
+  /** What is left of the wait that the steers share, and when one ended. */
+  steerWait: { leftMs: number; endedAt: number }
   /** Codex sent the first message of the turn back with no id. Null before. */
   noIds: boolean | null
   /** The notes on an answer that the agent has not read, by id. */
@@ -361,8 +367,11 @@ type Turn = {
   done: Deferred<void>
 }
 
-/** The owner's note on an approval. A sub-agent can read it after the turn. */
-type Note = { toolUseId: string; toAgent: boolean }
+/**
+ * The owner's note on an approval. `reader` is who reads it: the main agent, a
+ * sub-agent of the turn (`own`), or a sub-agent of an earlier turn.
+ */
+type Note = { toolUseId: string; reader: "main" | "own" | "earlier" }
 
 /** The error of a turn that Codex ended as failed. */
 const failureOf = (turn: Turn, codex: CodexEnd): string =>
@@ -382,6 +391,7 @@ const newTurn = (id: string, options: CodexOptions): Turn => ({
   requested: false,
   early: [],
   unread: new Set(),
+  steerWait: { leftMs: steerAnswerMs, endedAt: 0 },
   noIds: null,
   notes: new Map(),
   lines: [],
@@ -962,10 +972,12 @@ export function makeCodexDriver(
   const redact = tokenRedactor(config.threadTools)
   const now = config.now ?? Date.now
   const timers = config.timers ?? realTimers
-  const sink = liveOutputSink(
+  // The lines of the runner go to `ownSink`, all of the agent to `sink`.
+  const ownSink = liveOutputSink(
     redactedSink(config.sink, config.threadTools),
     timers,
   )
+  const sink = agentCallSink(ownSink)
   const idleMs = config.idleMs ?? defaultIdleMs
   const stopGraceMs = config.stopGraceMs ?? defaultStopGraceMs
   const startupMs = config.startupMs ?? defaultStartupMs
@@ -1025,10 +1037,12 @@ export function makeCodexDriver(
   function finish(turn: Turn, result: ResultEvent) {
     if (turn.finished) return
     // A note starts no turn: it belongs to the work that ended.
-    for (const [id, { toAgent }] of turn.notes) {
-      if (!toAgent || result.status !== "success") loseNote(turn, id)
+    for (const [id, { reader }] of turn.notes) {
+      if (isLost(turn, reader)) loseNote(turn, id)
     }
     turn.finished = true
+    // After the last line, as each line takes a step number of the thread.
+    save()
     // Codex gets an answer to each request of the turn before it ends.
     cancelAsks(turn)
     timers.clear(turn.stopTimer)
@@ -1044,6 +1058,14 @@ export function makeCodexDriver(
     })
     turn.done.resolve()
     if (live === null && proc !== null && !proc.gone) scheduleIdle()
+  }
+
+  // Whether nobody can read a note after the turn. A sub-agent outlives its
+  // turn, and a stop ends only those of its own turn.
+  function isLost(turn: Turn, reader: Note["reader"]): boolean {
+    const { proc: p, codexTurn } = turn
+    if (reader === "main" || p === null || p.gone) return true
+    return reader === "own" && codexTurn !== null && p.work.of(codexTurn).cut
   }
 
   // The turn that runs in the process, if any.
@@ -1329,7 +1351,6 @@ export function makeCodexDriver(
   function complete(turn: Turn, codex: CodexEnd) {
     if (codex.status === "completed") {
       emit(turn, map.close("dropped"))
-      save()
       const result: ResultEvent = {
         type: "result",
         status: "success",
@@ -1355,7 +1376,6 @@ export function makeCodexDriver(
     }
     if (codex.status === "interrupted") {
       emit(turn, map.close("stopped"))
-      save()
       finish(
         turn,
         turn.stopped
@@ -1369,7 +1389,6 @@ export function makeCodexDriver(
       return
     }
     emit(turn, map.close("error"))
-    save()
     finish(
       turn,
       errorResult(
@@ -1423,7 +1442,7 @@ export function makeCodexDriver(
     const id = runnerLineId(turn.id, toolUseId, notices)
     for (const event of map.notice("Codex", id, line)) {
       if (turn.stopped) turn.lines.push(event)
-      else sink.event(turn.id, event)
+      else ownSink.event(turn.id, event)
     }
   }
 
@@ -1896,18 +1915,29 @@ export function makeCodexDriver(
       !p.gone
     if (!goes) return notice(turn, toolUseId, NO_NOTE_LINE)
     const id = crypto.randomUUID()
-    turn.notes.set(id, { toolUseId, toAgent: to.threadId !== p.threadId })
+    turn.notes.set(id, { toolUseId, reader: readerOf(turn, p, to.threadId) })
     await steerCodex(turn, p.rpc, id, to, noteSteer(note)).catch(() =>
       loseNote(turn, id),
     )
   }
 
-  /** One line for a note that the agent did not read. */
+  function readerOf(turn: Turn, p: Proc, to: string | null): Note["reader"] {
+    if (to === null || to === p.threadId) return "main"
+    const { codexTurn } = turn
+    const own = codexTurn !== null && p.work.of(codexTurn).agents.has(to)
+    return own ? "own" : "earlier"
+  }
+
+  /**
+   * One line for a note that the agent did not read. A sub-agent can refuse it
+   * after the end of the turn: the next turn then shows the line.
+   */
   function loseNote(turn: Turn, id: string) {
     const lost = turn.notes.get(id)
     if (lost === undefined) return
     turn.notes.delete(id)
     notice(turn, lost.toolUseId, NO_NOTE_LINE)
+    if (turn.finished) missed.push(NO_NOTE_LINE)
   }
 
   /**
@@ -2108,7 +2138,6 @@ export function makeCodexDriver(
       notice(turn, "stop", line)
     }
     emit(turn, map.close(turn.stopped ? "stopped" : "error"))
-    save()
     finish(
       turn,
       turn.stopped && turn.failure === null
@@ -2392,14 +2421,41 @@ export function makeCodexDriver(
       if (codexTurn === null || p === null || p.gone || over) {
         throw new Error(`The turn ${id} takes no more input.`)
       }
-      // The runner runs one command of the thread at a time, so a wait for a
-      // Codex that hangs would hold a stop back. A steer that Codex refuses
-      // stays unread, and so does one that it never answers.
+      // A message that Codex refuses goes back to the queue at once. The
+      // runner runs one command of the thread at a time, so a long wait for a
+      // Codex that hangs would hold a stop back. Messages that come close
+      // together share one wait, so their number does not change the longest
+      // time. One with no answer in time stays unread until the turn ends.
       turn.unread.add(message.id)
       const to = { threadId: p.threadId, turnId: codexTurn }
-      steerCodex(turn, p.rpc, message.id, to, message.text).catch(
-        () => undefined,
-      )
+      const wait = turn.steerWait
+      const begun = now()
+      if (begun - wait.endedAt >= steerAnswerMs) wait.leftMs = steerAnswerMs
+      const late = Promise.withResolvers<void>()
+      const timer = timers.set(() => {
+        wait.leftMs = 0
+        late.resolve()
+      }, wait.leftMs)
+      let waits = true
+      try {
+        await Promise.race([
+          steerCodex(turn, p.rpc, message.id, to, message.text).catch(
+            (error: unknown) => {
+              // The end of a turn named it as unread, so it is in the queue.
+              if (!waits || turn.finished) return
+              turn.unread.delete(message.id)
+              throw error
+            },
+          ),
+          late.promise,
+        ])
+      } finally {
+        waits = false
+        timers.clear(timer)
+        wait.endedAt = now()
+        const used = Math.max(0, wait.endedAt - begun)
+        wait.leftMs = Math.max(0, wait.leftMs - used)
+      }
     },
     // It resolves when the turn has ended. The process stays for the next
     // turn (spec section 5.6), unless Codex did not stop in time.
