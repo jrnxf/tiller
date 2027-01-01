@@ -137,13 +137,14 @@ function Row({ row, mode }: { row: RepositoryRow; mode: string }) {
             "text-ui num",
             row.open === 0 && "text-muted-foreground",
             row.open > 0 &&
-              "group-focus-within/row:invisible group-hover/row:invisible",
+              "group-focus-within/row:invisible group-hover/row:invisible pointer-coarse:invisible",
           )}
         >
           {row.open}
         </span>
         {row.open > 0 && (
-          <span className="absolute right-0 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100">
+          // A touch screen has no hover, so the button shows there all the time.
+          <span className="absolute right-0 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100">
             <Button
               variant="outline"
               size="xs"
