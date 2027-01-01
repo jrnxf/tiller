@@ -216,7 +216,12 @@ test("the door answers before I turned it on", async () => {
     .flatMap((all) => all ?? [])
     .find((one) => !one.internal && one.family === "IPv4")
   if (other !== undefined) {
-    await expect(fetch(`http://${other.address}:${h.port}/`)).rejects.toThrow()
+    // Some machines drop the connection and do not refuse it.
+    await expect(
+      fetch(`http://${other.address}:${h.port}/`, {
+        signal: AbortSignal.timeout(1_000),
+      }),
+    ).rejects.toThrow()
   }
 
   await h.restart()
