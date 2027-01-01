@@ -22,3 +22,32 @@ export function landedOf({ gitWork, pullRequests = [] }: LandedInput): boolean {
   if (workLeft(gitWork)) return false
   return gitWork.pushed > 0 || pullRequests.some((pr) => pr.state === "merged")
 }
+
+/**
+ * Whether a merge after the cut did what the cut card asked: the work landed,
+ * a pull request merged after `cutAt`, and none is open. A push alone does
+ * not count: the cut card can be the one that asks to merge that push.
+ */
+export function landedAfter(
+  {
+    gitWork,
+    pullRequests = [],
+  }: {
+    gitWork?: ThreadGitWork | undefined
+    pullRequests?:
+      | readonly Pick<PullRequestView, "state" | "endedAt">[]
+      | undefined
+  },
+  cutAt: number,
+): boolean {
+  return (
+    landedOf({ gitWork, pullRequests }) &&
+    !pullRequests.some((pr) => pr.state === "open" || pr.state === "unknown") &&
+    pullRequests.some(
+      (pr) =>
+        pr.state === "merged" &&
+        pr.endedAt !== undefined &&
+        pr.endedAt >= cutAt,
+    )
+  )
+}

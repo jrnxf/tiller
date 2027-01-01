@@ -231,6 +231,7 @@ export function viewOf(row: StoredPullRequest): PullRequestView | null {
   const read = row.read
   const marked = markOf(row) !== null
   const mergeWhenGreen = read.autoMerge || marked
+  const endedAt = endedAtOf(row)
   // The agent fixes the head commit of the last fix notice.
   const fixing =
     row.autoFix && row.fixHead !== null && read.head === row.fixHead
@@ -253,6 +254,7 @@ export function viewOf(row: StoredPullRequest): PullRequestView | null {
     merge: read.merge,
     review: read.review,
     ...(read.head === undefined ? {} : { head: read.head }),
+    ...(endedAt === null ? {} : { endedAt }),
   }
 }
 

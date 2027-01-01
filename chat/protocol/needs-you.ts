@@ -3,7 +3,7 @@
 // `needsYou` with it, and `ownerOf` of the app calls it for its "you" rows,
 // so for one seen mark the wire and the row agree.
 import { turnFailed } from "./failed-turn"
-import { landedOf } from "./landed"
+import { landedAfter } from "./landed"
 
 import type { SessionState } from "./session"
 import type {
@@ -50,12 +50,18 @@ export type NeedsYouSummary = {
   seq?: number
   /** The last `seq` with no reminder after it. Absent: `seq`. */
   workSeq?: number
-  lastResult?: Pick<LastResult, "status" | "subtype" | "cancelled"> | null
+  lastResult?:
+    | (Pick<LastResult, "status" | "subtype" | "cancelled"> &
+        Partial<Pick<LastResult, "at" | "cutAt">>)
+    | null
   limit?: Pick<LimitStop, "resetsAt"> | null
   /** An answer that this version does not know reads as no answer. */
   lastCardAnswer?: Pick<SummaryCardAnswer, "answer"> | null
   /** The pull requests of the thread, also a closed or merged one. */
-  pullRequests?: readonly Pick<PullRequestView, "state" | "checks" | "fixer">[]
+  pullRequests?: readonly Pick<
+    PullRequestView,
+    "state" | "checks" | "fixer" | "endedAt"
+  >[]
   /** What the thread left in its folder. Absent: nobody knows. */
   gitWork?: ThreadGitWork
 }
@@ -130,9 +136,13 @@ export function needsYouCaseOf(
   const noTurnRuns = state === "idle" || state === "failed"
   if (!noTurnRuns) return null
   const result = summary.lastResult ?? null
-  // A cut turn waits for the owner until its work landed: a merge or a push
-  // after the restart did what the cut card asked, so nothing is left.
-  if (result !== null && CUT_WAITS.has(result.subtype) && !landedOf(summary)) {
+  // A cut turn waits for the owner until a merge after the cut landed its
+  // work: the merge did what the cut card asked, so nothing is left.
+  if (
+    result !== null &&
+    CUT_WAITS.has(result.subtype) &&
+    !landedAfter(summary, result.cutAt ?? result.at ?? Infinity)
+  ) {
     return "cut-turn"
   }
   if (summary.limit != null && limitHolds(summary.limit, seen.now)) {

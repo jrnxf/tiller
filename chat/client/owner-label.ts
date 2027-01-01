@@ -45,11 +45,12 @@ export { limitHolds, pullRequestStatus }
 // file gives their types again, so each caller keeps its import.
 export type { CardAnswer, LastResult, LimitStop }
 
-/** What `ownerOf` reads of the last result: no turn and no time. */
+/** What `ownerOf` reads of the last result: no turn. */
 export type OwnerResult = Pick<
   LastResult,
   "status" | "subtype" | "cancelled" | "cause"
->
+> &
+  Partial<Pick<LastResult, "at" | "cutAt">>
 
 /**
  * What `ownerOf` reads. Each field but the state is optional: a row with no

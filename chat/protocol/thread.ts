@@ -186,6 +186,8 @@ export const pullRequestViewSchema = z.looseObject({
   ]).nullable(),
   /** The head commit that the watch read. */
   head: z.string().optional(),
+  /** When it merged or closed, in ms. Absent while it is open. */
+  endedAt: z.number().optional(),
 })
 export type PullRequestView = z.infer<typeof pullRequestViewSchema>
 
