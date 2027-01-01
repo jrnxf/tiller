@@ -122,6 +122,7 @@ import {
   type PlaceChoice,
 } from "@/components/thread/new-thread-chips"
 import { Pick } from "@/components/thread/pick"
+import { ProjectCrumb } from "@/components/thread/project-crumb"
 import {
   handOffFirstMessage,
   handOffPrimedLog,
@@ -205,15 +206,35 @@ const composerColumn =
   "mx-auto flex w-full max-w-2xl flex-col gap-2 px-5 pb-4.5"
 
 /**
- * The bar at the top of the desktop page: no title, as the heading names
- * the page. It keeps the 52px drag area of the window and the sidebar
- * button.
+ * The bar at the top of the desktop page: the project and "New thread", in
+ * the shape of the top bar of a thread, so the bar stays as it is at a send.
+ * `loading`: one bar, as the page does not know the project yet.
  */
-function NewThreadBar() {
+function NewThreadBar({
+  item = null,
+  loading = false,
+}: {
+  item?: RepositoryItem | null
+  loading?: boolean
+}) {
   return (
-    <header className="flex min-h-13 shrink-0 items-center gap-3 px-6">
+    <header
+      data-slot="new-thread-top-bar"
+      className="@container/thread-top-bar flex h-[52px] shrink-0 items-center gap-2.5 border-b pr-4 pl-5"
+    >
       <SidebarButton />
-      <h2 className="sr-only">New thread</h2>
+      {loading && <Skeleton className="h-3 w-40" />}
+      {item !== null && item.none !== true && (
+        <ProjectCrumb label={item.label} repository={item.repository} />
+      )}
+      <h2
+        className={cn(
+          "min-w-0 truncate text-sm font-semibold",
+          loading && "sr-only",
+        )}
+      >
+        New thread
+      </h2>
     </header>
   )
 }
@@ -472,7 +493,7 @@ function DesktopNewThreadSkeleton() {
       aria-busy
       className="flex h-full min-h-0 flex-col"
     >
-      <NewThreadBar />
+      <NewThreadBar loading />
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div className={LIFTED}>
           <NewThreadHero />
@@ -2208,7 +2229,7 @@ function NewThreadPage({
       data-screen="new-thread"
       className="flex h-full min-h-0 flex-col"
     >
-      <NewThreadBar />
+      <NewThreadBar item={item} />
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div className={LIFTED}>
           <NewThreadHero />
