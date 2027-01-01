@@ -1,0 +1,154 @@
+import { lookup } from "node:dns/promises"
+// Which MCP server at a web address a lasting answer of its tool can hold for
+// (more drivers spec, issue 07). Another program can answer behind an address
+// with no word from Codex. So the answer trusts the certificate: only the
+// owner of the name can have one. That holds for `https` on another machine.
+// On this machine, the agent can take the address over, or read the key of
+// the certificate. Each thing that this file cannot tell counts as a no.
+import { readFileSync } from "node:fs"
+import { BlockList, isIP } from "node:net"
+import { hostname, networkInterfaces } from "node:os"
+import { join } from "node:path"
+
+import { at } from "./owner-limits"
+
+/**
+ * The variables that send a call through a proxy or name other root
+ * certificates. Codex reads each one (measured on Codex CLI 0.172.0), and a
+ * proxy can hold the key of such a root.
+ */
+const REROUTES =
+  /^(?:(?:https|all)_proxy|ssl_cert_(?:file|dir)|codex_ca_certificate)$/i
+
+/** The same names in the text of a file of variables. */
+const REROUTES_TEXT = /(?:https|all)_proxy|ssl_cert_(?:file|dir)/i
+
+/**
+ * True when Codex calls a web address with no proxy and no root certificate of
+ * its environment `env`. Codex adds the variables of `.env` in `home`, its
+ * folder, to its own. Only the names count, and no value leaves this function.
+ */
+export function callsPlainly(env: NodeJS.ProcessEnv, home: string): boolean {
+  for (const [name, value] of Object.entries(env)) {
+    if (Boolean(value) && REROUTES.test(name)) return false
+  }
+  try {
+    return !REROUTES_TEXT.test(readFileSync(join(home, ".env"), "utf8"))
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+  }
+}
+
+/** What a folder can set for a server of the owner: it says nothing of whom. */
+const MODE_KEYS = new Set([
+  "default_tools_approval_mode",
+  "disabled_tools",
+  "enabled",
+  "enabled_tools",
+  "tools",
+])
+
+/**
+ * The `https` address of each server that a lasting answer can hold for, by
+ * the name of the server. `owner` and `folder` are the `mcp_servers` tables
+ * that Codex loads. A server of the owner whose address, account or headers
+ * the folder changes is not the one that the owner knows by that name. A
+ * program that gives the headers can change at each call who calls, and one
+ * of another environment calls from another machine.
+ */
+export function httpsServers(
+  owner: unknown,
+  folder: unknown,
+): Map<string, string> {
+  const names = new Set(
+    [owner, folder].flatMap((one) => Object.keys(one ?? {})),
+  )
+  return new Map(
+    [...names].flatMap((name): [string, string][] => {
+      const [mine, theirs] = [at(owner, name), at(folder, name)]
+      const isChanged =
+        mine !== undefined &&
+        Object.keys(theirs ?? {}).some((key) => !MODE_KEYS.has(key))
+      const server = mine ?? theirs
+      const url = at(server, "url")
+      const held =
+        !isChanged &&
+        typeof url === "string" &&
+        hostOf(url) !== null &&
+        (at(server, "http_headers_helper") ?? null) === null &&
+        (at(server, "environment_id") ?? "local") === "local"
+      return held ? [[name, url]] : []
+    }),
+  )
+}
+
+/** The host of an `https` address, with no brackets and no last dot, or null. */
+function hostOf(address: string): string | null {
+  if (!URL.canParse(address)) return null
+  // It turns each spelling of an address (`0x7f.1`, `2130706433`) into one.
+  const url = new URL(address)
+  const host = url.hostname.replace(/^\[|\]$|\.$/g, "")
+  return url.protocol === "https:" && host !== "" ? host : null
+}
+
+/** Where an IPv6 address holds an IPv4 one: each can lead to that address. */
+const IPV4_IN_IPV6 = ["::", "::ffff:", "::ffff:0:", "64:ff9b::"]
+
+/** The addresses of this machine at this time. */
+function ownAddresses(): BlockList {
+  const own = new BlockList()
+  const add = (address: string, bits: number) => {
+    own.addSubnet(address, bits, "ipv4")
+    for (const prefix of IPV4_IN_IPV6) {
+      own.addSubnet(prefix + address, 96 + bits, "ipv6")
+    }
+  }
+  add("127.0.0.0", 8)
+  // Linux takes `0.0.0.0` and `::` for this machine. `::1` is in there too.
+  add("0.0.0.0", 8)
+  for (const { address, family } of Object.values(networkInterfaces()).flatMap(
+    (of) => of ?? [],
+  )) {
+    if (family === "IPv4") add(address, 32)
+    else own.addAddress(address.replace(/%.*$/, ""), "ipv6")
+  }
+  return own
+}
+
+/** The names of this machine, which a name service may not know. */
+function ownNames(): string[] {
+  const name = hostname().toLowerCase().replace(/\.$/, "")
+  const [short = name] = name.split(".")
+  return [name, short, `${short}.local`]
+}
+
+/** The addresses of a host, as the system that Codex asks gives them. */
+const resolved = async (host: string) =>
+  (await lookup(host, { all: true })).map(({ address }) => address)
+
+/**
+ * True when the `https` address is on another machine. It asks for the
+ * addresses of the name each time: the owner of a name can move it to this
+ * machine, and its certificate then says nothing.
+ */
+export async function isElsewhere(
+  address: string,
+  resolve: (host: string) => Promise<string[]> = resolved,
+): Promise<boolean> {
+  const host = hostOf(address)
+  if (host === null || /(?:^|\.)localhost$/.test(host)) return false
+  if (ownNames().includes(host)) return false
+  try {
+    const found = isIP(host) === 0 ? await resolve(host) : [host]
+    const own = ownAddresses()
+    return (
+      found.length > 0 &&
+      found.every((one) => {
+        const family = isIP(one)
+        return family !== 0 && !own.check(one, family === 4 ? "ipv4" : "ipv6")
+      })
+    )
+  } catch {
+    return false
+  }
+}

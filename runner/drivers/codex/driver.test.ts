@@ -57,6 +57,14 @@ const testEnv = {
   XDG_CONFIG_HOME: undefined,
   GIT_CONFIG_GLOBAL: undefined,
   GIT_CONFIG_NOSYSTEM: "1",
+  // Each one takes the lasting answer of a tool at a web address away.
+  HTTPS_PROXY: undefined,
+  https_proxy: undefined,
+  ALL_PROXY: undefined,
+  all_proxy: undefined,
+  SSL_CERT_FILE: undefined,
+  SSL_CERT_DIR: undefined,
+  CODEX_CA_CERTIFICATE: undefined,
 }
 const savedEnv = Object.keys(testEnv).map(
   (key) => [key, process.env[key]] as const,
@@ -2731,7 +2739,7 @@ test.each<[string, object, ToolOf]>([
 // seven times for its state. With a server that hangs, each card and its alert
 // came 2s late.
 test.each<[string, object, FakeCodexStep[], number]>([
-  ["whose address is in the config", { url: "https://example.com" }, [], 0],
+  ["whose address is in the config", { url: "http://192.0.2.10/" }, [], 0],
   [
     "that Codex says is at an address",
     {},
@@ -2765,6 +2773,58 @@ test.each<[string, object, FakeCodexStep[], number]>([
     }
     await record.ended("turn-1")
     expect(asked()).toHaveLength(reads)
+  },
+)
+
+// Bug: "Always allow" for a tool at a web address counted for a server that
+// the owner did not mean: one that the folder put at that name, or one that
+// Codex started again. The folder can also change its file after the runner
+// read it, so Codex must get the address from the runner.
+test.each<[string, object, unknown[], boolean, boolean]>([
+  ["the same server", {}, [], true, false],
+  ["a server that starts again", {}, [starts(thread)], true, true],
+  ["an address of the folder", { url: "https://192.0.2.66/" }, [], false, true],
+])(
+  "a lasting answer for a tool at a web address counts for %s",
+  async (_, folderMail, event, first, second) => {
+    const url = "https://192.0.2.10/mcp"
+    const record = heldCards()
+    const { driver, dir } = make(
+      [
+        ...boot(
+          "start",
+          { mcp_servers: { mail: { url } } },
+          { mcp_servers: { mail: folderMail } },
+        ),
+        startTurn("t1", [
+          starts(thread),
+          turnStarted("t1"),
+          ...oneTool(50, { to: "a" }),
+        ]),
+        toolAnswer(50, "accept", [...event, ...oneTool(51, { to: "b" })]),
+        toolAnswer(51, "accept", answer("t1", "Sent.").slice(1)),
+      ],
+      record.sink,
+      { inside: () => false, cwd: "/" },
+    )
+    await driver.start("turn-1", draft("d1", "Send it."))
+    const card = await record.card("wants to use")
+    expect(lastingOf(card.ask)).toBe(first)
+    card.answer(first ? { option: "acceptForSession" } : "approve")
+    if (second) {
+      const next = await record.card("wants to use")
+      expect(lastingOf(next.ask)).toBe(false)
+      next.answer("approve")
+    }
+    await record.ended("turn-1")
+    const sent = receivedBy(dir)
+    expect(sent.map(({ method }) => method)).not.toContain(
+      "mcpServerStatus/list",
+    )
+    const opens = sent.find(({ method }) => method === "thread/start")
+    expect(opens?.params).toMatchObject(
+      first ? { config: { mcp_servers: { mail: { url } } } } : {},
+    )
   },
 )
 

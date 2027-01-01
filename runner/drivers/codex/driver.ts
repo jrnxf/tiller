@@ -98,6 +98,7 @@ import {
   type McpServers,
 } from "./schema"
 import { holdsGrant } from "./steady"
+import { callsPlainly, httpsServers, isElsewhere } from "./web-address"
 import {
   declineLine,
   permissionWish,
@@ -127,6 +128,8 @@ const steerAnswerMs = 1_000
 const leftoverMs = 1_000
 /** The longest wait for the state of an MCP server, before a card. */
 const serverMs = 2_000
+/** The longest wait for the address of a name, before a card. */
+const nameMs = 300
 const ENDED_EARLIER_LINE =
   "What an earlier turn left running in the background ended too."
 /** The time between two looks at the sub-agents that a stop interrupted. */
@@ -269,10 +272,16 @@ type Proc = {
   starts: Map<string, number>
   /**
    * The MCP servers whose tools get no lasting answer (`runOf`), until Codex
-   * starts one again: a server at a web address, and one whose state did not
-   * come in time.
+   * starts one again: a server at a web address that is not in `web`, and one
+   * whose state did not come in time.
    */
   unsure: Set<string>
+  /**
+   * The `https` address of each MCP server whose tools can get a lasting
+   * answer (`httpsServers`). The driver gives it to Codex too, over each file,
+   * so it stays the address for the whole process.
+   */
+  web: Map<string, string>
   /**
    * The lasting answers of the owner (`Asked.keys`). The driver keeps them and
    * Codex does not: its process has no way to end one. After a plain `accept`
@@ -768,9 +777,12 @@ function codexEnv(cwd: string, temp: string): NodeJS.ProcessEnv {
 
 /** The config file of the owner, for the environment of `codexEnv`. */
 function ownerConfigFile(env: NodeJS.ProcessEnv): string {
-  const home = env["CODEX_HOME"] || join(env["HOME"] || homedir(), ".codex")
-  return join(home, "config.toml")
+  return join(codexHome(env), "config.toml")
 }
+
+/** The folder of Codex itself, for the environment of `codexEnv`. */
+const codexHome = (env: NodeJS.ProcessEnv) =>
+  env["CODEX_HOME"] || join(env["HOME"] || homedir(), ".codex")
 
 /**
  * The trust decision of the runner for each folder from the thread folder up
@@ -1485,23 +1497,47 @@ export function makeCodexDriver(
     return call === null ? null : toolWish(call)
   }
 
+  /** The answer of `read`, or false when it does not come in `ms`. */
+  async function inTime(
+    read: Promise<boolean>,
+    ms: number,
+    onLate?: () => void,
+  ): Promise<boolean> {
+    const late = Promise.withResolvers<false>()
+    const timer = timers.set(() => {
+      onLate?.()
+      late.resolve(false)
+    }, ms)
+    const answer = await Promise.race([read, late.promise])
+    timers.clear(timer)
+    return answer
+  }
+
   /**
    * The start of an MCP server that a lasting answer of its tool can hold for,
    * or null. Codex keeps the program of a server until it says that it starts
    * the server again: one that ends stays away, and a changed config does
-   * nothing until then, so the answer holds after one. Behind a web address
-   * another program can answer with no word from Codex, so such a server gets
-   * none (all measured on Codex CLI 0.172.0).
+   * nothing until then, so the answer holds after one (all measured on Codex
+   * CLI 0.172.0). Behind a web address another program can answer with no word
+   * from Codex. There the certificate must prove the server (`web-address.ts`),
+   * and only for the first start, the one of the config that the runner read.
    *
    * For the state of a server at a web address, Codex calls that server, and
    * waits for it. So the runner asks for it once for each start, and not at
-   * all when the config has the address (`Proc.unsure`).
+   * all when the config has the address (`Proc.web`, `Proc.unsure`).
    */
   async function runOf(p: Proc, server: string): Promise<number | null> {
     const run = p.starts.get(server) ?? 0
     const holds = () =>
       p.grants !== null && !p.wrote && (p.starts.get(server) ?? 0) === run
-    if (!holds() || p.unsure.has(server)) return null
+    if (!holds()) return null
+    const address = p.web.get(server)
+    if (address !== undefined) {
+      if (run > 1) return null
+      const known = await inTime(isElsewhere(address), nameMs)
+      return known && holds() ? run : null
+    }
+    if (p.unsure.has(server)) return null
     // With the name and the thread, Codex uses the connection that it has.
     const read = p.rpc
       .read(
@@ -1530,13 +1566,9 @@ export function makeCodexDriver(
           one.runtimeStatus === "connected"
         )
       })
-    const late = Promise.withResolvers<false>()
-    const timer = timers.set(() => {
+    const isProgram = await inTime(read, serverMs, () => {
       if ((p.starts.get(server) ?? 0) === run) p.unsure.add(server)
-      late.resolve(false)
-    }, serverMs)
-    const isProgram = await Promise.race([read, late.promise])
-    timers.clear(timer)
+    })
     // The owner can allow a write in that time.
     return isProgram && holds() ? run : null
   }
@@ -2156,6 +2188,8 @@ export function makeCodexDriver(
     let p: Proc | null = null
     const temp = await makeTemp()
     const env = codexEnv(config.cwd, temp.path)
+    // Before the start of Codex, which reads the same file.
+    const plain = callsPlainly(env, codexHome(env))
     let rpc: Rpc
     // Before the start of the process, at whole seconds, as `ps` gives it.
     const since = Math.floor(Date.now() / 1_000) * 1_000
@@ -2196,6 +2230,7 @@ export function makeCodexDriver(
       wrote: false,
       starts: new Map(),
       unsure: new Set(),
+      web: new Map(),
       grants: new Set(),
       applied: { ...turn.options },
       owner: turn.id,
@@ -2226,10 +2261,15 @@ export function makeCodexDriver(
       const untrusted =
         (config.inside?.() ?? true) || ownerUntrusts(config.cwd, env)
       const loaded = untrusted ? undefined : folder.nearest
-      started.unsure = webServers(
+      const tables = [
         started.access.servers,
         at(loaded, "mcp_servers"),
-      )
+      ] as const
+      started.unsure = webServers(...tables)
+      // With this feature, the system settings can name a proxy.
+      const features = at(started.access.all, "features")
+      const proxied = at(features, "respect_system_proxy") ?? false
+      if (plain && proxied === false) started.web = httpsServers(...tables)
       const common = {
         cwd: config.cwd,
         ...(model === "" ? {} : { model }),
@@ -2252,7 +2292,18 @@ export function makeCodexDriver(
                 folder.servers,
                 at(loaded, "mcp_servers"),
               ),
-              cwdConfig(started.access.servers, folder, !untrusted, config.cwd),
+              {
+                ...cwdConfig(
+                  started.access.servers,
+                  folder,
+                  !untrusted,
+                  config.cwd,
+                ),
+                // The file of the folder can change after the runner read it.
+                ...Object.fromEntries(
+                  [...started.web].map(([name, url]) => [name, { url }]),
+                ),
+              },
             ),
             ...mcpConfig(config.threadTools),
           },

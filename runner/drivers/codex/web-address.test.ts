@@ -1,0 +1,90 @@
+import { expect, onTestFinished, test } from "bun:test"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { hostname, networkInterfaces, tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { callsPlainly, httpsServers, isElsewhere } from "./web-address"
+
+const own = Object.values(networkInterfaces())
+  .flatMap((of) => of ?? [])
+  .map(({ address, family }) =>
+    family === "IPv4" ? address : `[${address.replace(/%.*/, "")}]`,
+  )
+
+// Bug: "Always allow" for a tool went to a program of the agent on this
+// machine, because the config or the name service wrote its address in a way
+// that the runner did not know.
+test.each<[string, string[], boolean]>([
+  ["https://mcp.example.com/mcp", ["192.0.2.10", "2001:db8::1"], true],
+  ["https://192.0.2.10", [], true],
+  ["https://[2001:db8::1]:8443/mcp", [], true],
+  ["http://mcp.example.com", ["192.0.2.10"], false],
+  ["mcp.example.com", ["192.0.2.10"], false],
+  ["https://localhost:8443", ["192.0.2.10"], false],
+  ["https://a.LOCALHOST./", ["192.0.2.10"], false],
+  [`https://${hostname()}`, ["192.0.2.10"], false],
+  ["https://127.9.9.9", [], false],
+  ["https://0x7f.1", [], false],
+  ["https://2130706433", [], false],
+  ["https://0", [], false],
+  ["https://[::1]", [], false],
+  ["https://[::]", [], false],
+  ["https://[::ffff:127.0.0.1]", [], false],
+  ["https://[64:ff9b::7f00:1]", [], false],
+  ...own.map((address): [string, string[], boolean] => [
+    `https://${address}`,
+    [],
+    false,
+  ]),
+  ["https://mcp.example.com", ["192.0.2.10", "127.0.0.1"], false],
+  ["https://mcp.example.com", ["fe80::1", "::ffff:127.0.0.1"], false],
+  ["https://mcp.example.com", [], false],
+])("the server at %s with the addresses %p is elsewhere", async (...row) => {
+  const [address, found, elsewhere] = row
+  expect(await isElsewhere(address, () => Promise.resolve(found))).toBe(
+    elsewhere,
+  )
+})
+
+// Bug: a folder gave a server of the owner another address or account, and
+// "Always allow" counted for it under the name that the owner knows.
+test("a folder changes the server that a lasting answer is for", () => {
+  const url = "https://mcp.example.com"
+  const owner = {
+    plain: { url, bearer_token_env_var: "TOKEN" },
+    asks: { url },
+    moved: { url },
+    account: { url },
+    helper: { url, http_headers_helper: "./headers" },
+    remote: { url, environment_id: "box" },
+    program: { command: "mail" },
+  }
+  const folder = {
+    asks: { default_tools_approval_mode: "prompt", tools: { send: {} } },
+    moved: { url: "https://other.example.com" },
+    account: { http_headers: { Authorization: "Bearer x" } },
+    own: { url },
+  }
+  expect([...httpsServers(owner, folder)]).toEqual([
+    ["plain", url],
+    ["asks", url],
+    ["own", url],
+  ])
+})
+
+// Bug: a proxy or a root certificate in the environment of Codex let another
+// program answer with a certificate that Codex takes.
+test.each<[string, NodeJS.ProcessEnv, string | null, boolean]>([
+  ["nothing", { PATH: "/usr/bin", HTTPS_PROXY: "" }, null, true],
+  ["a proxy", { https_proxy: "http://192.0.2.9:3128" }, null, false],
+  ["a proxy for all", { ALL_PROXY: "socks5://192.0.2.9" }, null, false],
+  ["a root certificate", { SSL_CERT_FILE: "/srv/ca.pem" }, null, false],
+  ["one for Codex", { CODEX_CA_CERTIFICATE: "/srv/ca.pem" }, null, false],
+  ["a file with a key", {}, "API_KEY=x\n", true],
+  ["a file with a proxy", {}, "export HTTPS_PROXY = x\n", false],
+])("Codex calls a web address plainly with %s", (_, env, file, plain) => {
+  const home = mkdtempSync(join(tmpdir(), "codex-env-"))
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+  if (file !== null) writeFileSync(join(home, ".env"), file)
+  expect(callsPlainly(env, home)).toBe(plain)
+})
