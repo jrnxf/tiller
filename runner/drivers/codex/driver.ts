@@ -361,8 +361,11 @@ type Turn = {
   done: Deferred<void>
 }
 
-/** The owner's note on an approval. A sub-agent can read it after the turn. */
-type Note = { toolUseId: string; toAgent: boolean }
+/**
+ * The owner's note on an approval. `reader` is who reads it: the main agent, a
+ * sub-agent of the turn (`own`), or a sub-agent of an earlier turn.
+ */
+type Note = { toolUseId: string; reader: "main" | "own" | "earlier" }
 
 /** The error of a turn that Codex ended as failed. */
 const failureOf = (turn: Turn, codex: CodexEnd): string =>
@@ -1025,8 +1028,8 @@ export function makeCodexDriver(
   function finish(turn: Turn, result: ResultEvent) {
     if (turn.finished) return
     // A note starts no turn: it belongs to the work that ended.
-    for (const [id, { toAgent }] of turn.notes) {
-      if (!toAgent || result.status !== "success") loseNote(turn, id)
+    for (const [id, { reader }] of turn.notes) {
+      if (isLost(turn, reader)) loseNote(turn, id)
     }
     turn.finished = true
     // Codex gets an answer to each request of the turn before it ends.
@@ -1044,6 +1047,14 @@ export function makeCodexDriver(
     })
     turn.done.resolve()
     if (live === null && proc !== null && !proc.gone) scheduleIdle()
+  }
+
+  // Whether nobody can read a note after the turn. A sub-agent outlives its
+  // turn, and a stop ends only those of its own turn.
+  function isLost(turn: Turn, reader: Note["reader"]): boolean {
+    const { proc: p, codexTurn } = turn
+    if (reader === "main" || p === null || p.gone) return true
+    return reader === "own" && codexTurn !== null && p.work.of(codexTurn).cut
   }
 
   // The turn that runs in the process, if any.
@@ -1896,18 +1907,29 @@ export function makeCodexDriver(
       !p.gone
     if (!goes) return notice(turn, toolUseId, NO_NOTE_LINE)
     const id = crypto.randomUUID()
-    turn.notes.set(id, { toolUseId, toAgent: to.threadId !== p.threadId })
+    turn.notes.set(id, { toolUseId, reader: readerOf(turn, p, to.threadId) })
     await steerCodex(turn, p.rpc, id, to, noteSteer(note)).catch(() =>
       loseNote(turn, id),
     )
   }
 
-  /** One line for a note that the agent did not read. */
+  function readerOf(turn: Turn, p: Proc, to: string | null): Note["reader"] {
+    if (to === null || to === p.threadId) return "main"
+    const { codexTurn } = turn
+    const own = codexTurn !== null && p.work.of(codexTurn).agents.has(to)
+    return own ? "own" : "earlier"
+  }
+
+  /**
+   * One line for a note that the agent did not read. A sub-agent can refuse it
+   * after the end of the turn: the next turn then shows the line.
+   */
   function loseNote(turn: Turn, id: string) {
     const lost = turn.notes.get(id)
     if (lost === undefined) return
     turn.notes.delete(id)
     notice(turn, lost.toolUseId, NO_NOTE_LINE)
+    if (turn.finished) missed.push(NO_NOTE_LINE)
   }
 
   /**

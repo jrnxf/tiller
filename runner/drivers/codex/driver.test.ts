@@ -1066,6 +1066,56 @@ test("a note on an answer is lost at a stop with no line", async () => {
   expect(outcome.unread).toBeUndefined()
 })
 
+// Bug: the owner allows a command of a sub-agent with a note, and stops the
+// turn. A sub-agent of an earlier turn runs on and reads the note, and the line
+// said that it did not. A stop ends one of its own turn, so that line is true.
+test.each([
+  ["of an earlier turn", "early", []],
+  ["of the stopped turn", "late", [NO_NOTE_LINE]],
+])(
+  "a stop says the wrong thing about a note to a sub-agent %s",
+  async (_who, agent, lines) => {
+    const record = heldCards()
+    const cut: FakeCodexStep = {
+      method: "turn/interrupt",
+      result: {},
+      after: [agentTurn("turn/completed", "late", "interrupted")],
+    }
+    const { driver, dir } = make(
+      [
+        ...boot(),
+        startTurn("t1", [
+          turnStarted("t1"),
+          ...agentStarted("t1", "early"),
+          turnCompleted("t1"),
+        ]),
+        startTurn("t2", [
+          turnStarted("t2"),
+          ...agentStarted("t2", "late"),
+          agentAsks(51, agent, "touch /one"),
+        ]),
+        agentName(`/root/${agent}`),
+        decided(51, "accept"),
+        { method: "turn/steer", result: {} },
+        interruptTurn("t2"),
+        cut,
+        noTerminals,
+      ],
+      record.sink,
+    )
+    await driver.start("turn-1", draft("d1", "Give it to an agent."))
+    await record.ended("turn-1")
+    await driver.start("turn-2", draft("d2", "Give it to another."))
+    const card = await record.card("touch /one")
+    card.answer("approve", "Only once.")
+    while (!receivedBy(dir).some(({ method }) => method === "turn/steer")) {
+      await Bun.sleep(10)
+    }
+    await driver.stop("turn-2")
+    expect(linesOf(await record.ended("turn-2"))).toEqual(lines)
+  },
+)
+
 // Bug: a tool of an MCP server that needs an approval, or a wish for more
 // permissions, is declined for a sub-agent, and only the log says so.
 test.each([
