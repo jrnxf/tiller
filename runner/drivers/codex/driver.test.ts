@@ -474,6 +474,34 @@ test("a message that came just before a stop gets no answer", async () => {
   })
 })
 
+// Bug: Codex hangs before it accepts a message. The runner waited for it, and
+// runs one command of a thread at a time, so a stop had no effect.
+test("a stop waits behind a message that Codex never accepts", async () => {
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const { driver, clock } = make(
+    [...boot(), startTurn("t1", heldCommand("t1")), { method: "turn/steer" }],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "tool.input") held()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await still
+  await driver.steer("turn-1", draft("d2", "Then say bye."))
+  // A slow Codex with no stop keeps its work.
+  clock.advance(60_000)
+  expect(record.endsOf("turn-1")).toHaveLength(0)
+  const stopped = driver.stop("turn-1")
+  clock.advance(5_000)
+  await stopped
+  expect((await record.ended("turn-1")).unread).toEqual(["d2"])
+})
+
 // Bug: Codex sends the end of a command after `turn/completed` of an
 // interrupt, and the driver writes it into a turn that already ended.
 test("a stop leaves a Codex turn that writes after its result", async () => {

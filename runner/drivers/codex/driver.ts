@@ -344,11 +344,8 @@ type Turn = {
   requested: boolean
   /** The notifications of a turn that came before Codex named the turn. */
   early: { method: string; params: unknown }[]
-  /**
-   * The steers that the agent has not read, by draft id, and whether Codex
-   * accepted each while the turn ran.
-   */
-  unread: Map<string, boolean>
+  /** The steers that the agent has not read, by draft id. */
+  unread: Set<string>
   /** The last error that Codex sent for the turn. */
   error: string | null
   stopTimer: unknown
@@ -374,7 +371,7 @@ const newTurn = (id: string, options: CodexOptions): Turn => ({
   failure: null,
   requested: false,
   early: [],
-  unread: new Map(),
+  unread: new Set(),
   error: null,
   stopTimer: null,
   asks: new Map(),
@@ -1021,8 +1018,7 @@ export function makeCodexDriver(
     turns.delete(turn.id)
     if (live === turn) live = null
     if (turn.codexTurn !== null) endedTurns.add(turn.codexTurn)
-    // One that Codex did not accept is not here: `steer` rejects it.
-    const unread = [...turn.unread].flatMap(([id, taken]) => (taken ? id : []))
+    const unread = [...turn.unread]
     sink.ended(turn.id, {
       result: turn.failure === null ? result : { ...result, failedFirst: true },
       ...(unread.length > 0 ? { unread } : {}),
@@ -2334,35 +2330,23 @@ export function makeCodexDriver(
       }
       noAttachments(message)
       const { proc: p, codexTurn } = turn
-      if (codexTurn === null || p === null || p.gone) {
+      // Codex ended a turn that is held or ending, so it refuses a steer.
+      const over = turn.held !== null || turn.ending
+      if (codexTurn === null || p === null || p.gone || over) {
         throw new Error(`The turn ${id} takes no more input.`)
       }
-      const { unread } = turn
-      unread.set(message.id, false)
-      try {
-        await p.rpc.request(
-          "turn/steer",
-          {
-            threadId: p.threadId,
-            clientUserMessageId: message.id,
-            input: input(message.text),
-            expectedTurnId: codexTurn,
-          },
-          // The end of the turn can come right behind the answer.
-          () => {
-            if (!turn.finished && unread.has(message.id)) {
-              unread.set(message.id, true)
-            }
-          },
-        )
-      } catch (error) {
-        unread.delete(message.id)
-        throw error
-      }
-      // The turn ended before the answer, so its end did not name the message.
-      if (unread.get(message.id) === false) {
-        throw new Error(`The turn ${id} takes no more input.`)
-      }
+      // The runner runs one command of the thread at a time, so a wait for a
+      // Codex that hangs would hold a stop back. A steer that Codex refuses
+      // stays unread, and so does one that it never answers.
+      turn.unread.add(message.id)
+      p.rpc
+        .request("turn/steer", {
+          threadId: p.threadId,
+          clientUserMessageId: message.id,
+          input: input(message.text),
+          expectedTurnId: codexTurn,
+        })
+        .catch(() => undefined)
     },
     // It resolves when the turn has ended. The process stays for the next
     // turn (spec section 5.6), unless Codex did not stop in time.
