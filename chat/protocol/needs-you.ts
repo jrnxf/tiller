@@ -3,6 +3,7 @@
 // `needsYou` with it, and `ownerOf` of the app calls it for its "you" rows,
 // so for one seen mark the wire and the row agree.
 import { turnFailed } from "./failed-turn"
+import { landedAfter } from "./landed"
 
 import type { SessionState } from "./session"
 import type {
@@ -10,6 +11,7 @@ import type {
   LimitStop,
   PullRequestView,
   SummaryCardAnswer,
+  ThreadGitWork,
 } from "./thread"
 
 /** The cut turns that wait for the owner to type (thread screens spec 5.9). */
@@ -48,12 +50,20 @@ export type NeedsYouSummary = {
   seq?: number
   /** The last `seq` with no reminder after it. Absent: `seq`. */
   workSeq?: number
-  lastResult?: Pick<LastResult, "status" | "subtype" | "cancelled"> | null
+  lastResult?:
+    | (Pick<LastResult, "status" | "subtype" | "cancelled"> &
+        Partial<Pick<LastResult, "at" | "cutAt">>)
+    | null
   limit?: Pick<LimitStop, "resetsAt"> | null
   /** An answer that this version does not know reads as no answer. */
   lastCardAnswer?: Pick<SummaryCardAnswer, "answer"> | null
-  /** The pull requests of the thread. A closed or merged one is left out. */
-  pullRequests?: readonly Pick<PullRequestView, "state" | "checks" | "fixer">[]
+  /** The pull requests of the thread, also a closed or merged one. */
+  pullRequests?: readonly Pick<
+    PullRequestView,
+    "state" | "checks" | "fixer" | "endedAt"
+  >[]
+  /** What the thread left in its folder. Absent: nobody knows. */
+  gitWork?: ThreadGitWork
 }
 
 /**
@@ -126,7 +136,15 @@ export function needsYouCaseOf(
   const noTurnRuns = state === "idle" || state === "failed"
   if (!noTurnRuns) return null
   const result = summary.lastResult ?? null
-  if (result !== null && CUT_WAITS.has(result.subtype)) return "cut-turn"
+  // A cut turn waits for the owner until a merge after the cut landed its
+  // work: the merge did what the cut card asked, so nothing is left.
+  if (
+    result !== null &&
+    CUT_WAITS.has(result.subtype) &&
+    !landedAfter(summary, result.cutAt ?? result.at ?? Infinity)
+  ) {
+    return "cut-turn"
+  }
   if (summary.limit != null && limitHolds(summary.limit, seen.now)) {
     return "limit"
   }

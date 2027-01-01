@@ -123,6 +123,70 @@ export const OWNER_TABLE_CASES: OwnerCaseRow[] = [
       actions: ["Open"],
     },
   ],
+  // The bug: "the thread stays in Needs you after its PR merged". The
+  // restart cut the merge card, then the merge landed the work.
+  [
+    "a cut turn whose work landed",
+    {
+      state: "idle",
+      lastResult: {
+        status: "error",
+        subtype: "runner_restart_approval",
+        at: 9,
+        cutAt: 5,
+      },
+      gitWork: { state: "known", uncommitted: 0, unpushed: 0, pushed: 1 },
+      pullRequests: [pr(1317, [], { state: "merged", endedAt: 7 })],
+    },
+    {
+      who: "none",
+      label: "Landed",
+      text: "#1317 merged",
+      actions: [],
+    },
+  ],
+  // The cut card asks to merge the pushed commits, so the push is no answer.
+  [
+    "a cut turn whose pull request is still open",
+    {
+      state: "idle",
+      lastResult: {
+        status: "error",
+        subtype: "runner_restart_approval",
+        at: 9,
+        cutAt: 5,
+      },
+      gitWork: { state: "known", uncommitted: 0, unpushed: 0, pushed: 1 },
+      pullRequests: [pr(1317, [])],
+    },
+    {
+      who: "you",
+      label: "Needs you",
+      text: "The runner restarted while this turn waited for you.",
+      actions: ["Open"],
+    },
+  ],
+  // The card came after the merge, so the merge is no answer to it.
+  [
+    "a cut turn whose pull request merged before the cut",
+    {
+      state: "idle",
+      lastResult: {
+        status: "error",
+        subtype: "runner_restart_approval",
+        at: 9,
+        cutAt: 5,
+      },
+      gitWork: { state: "known", uncommitted: 0, unpushed: 0, pushed: 1 },
+      pullRequests: [pr(1317, [], { state: "merged", endedAt: 3 })],
+    },
+    {
+      who: "you",
+      label: "Needs you",
+      text: "The runner restarted while this turn waited for you.",
+      actions: ["Open"],
+    },
+  ],
   [
     "a limit stopped the turn",
     {
