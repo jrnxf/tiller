@@ -1,5 +1,6 @@
 import { expect, onTestFinished, test } from "bun:test"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { isIP } from "node:net"
 import { hostname, networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -44,6 +45,23 @@ test.each<[string, string[], boolean]>([
   expect(await isElsewhere(address, () => Promise.resolve(found))).toBe(
     elsewhere,
   )
+})
+
+// Bug: the card of a tool had "Always allow" for an address of this machine on
+// an interface with no carrier, such as the bridge of containers when none
+// runs: the list of the interfaces leaves it out.
+test("an address that only the system knows as its own is elsewhere", async () => {
+  const ours = own.filter((one) => !/^\[fe80|^\[?(?:::1|127\.)/.test(one))
+  const inside = ours
+    .filter((one) => isIP(one) === 4)
+    .map((one) => `[64:ff9b::${one}]`)
+  const addresses = ["192.0.2.10", "[64:ff9b::192.0.2.10]", ...ours, ...inside]
+  const far = await Promise.all(
+    addresses.map((one) =>
+      isElsewhere(`https://${one}`, undefined, () => ({})),
+    ),
+  )
+  expect(addresses.filter((_, at) => far[at])).toEqual(addresses.slice(0, 2))
 })
 
 // Bug: a folder gave a server of the owner another address or account, and

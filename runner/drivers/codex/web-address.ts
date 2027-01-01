@@ -1,10 +1,11 @@
-import { lookup } from "node:dns/promises"
 // Which MCP server at a web address a lasting answer of its tool can hold for
 // (more drivers spec, issue 07). Another program can answer behind an address
 // with no word from Codex. So the answer trusts the certificate: only the
 // owner of the name can have one. That holds for `https` on another machine.
 // On this machine, the agent can take the address over, or read the key of
 // the certificate. Each thing that this file cannot tell counts as a no.
+import { createSocket } from "node:dgram"
+import { lookup } from "node:dns/promises"
 import { readFileSync } from "node:fs"
 import { BlockList, isIP } from "node:net"
 import { hostname, networkInterfaces } from "node:os"
@@ -94,8 +95,8 @@ function hostOf(address: string): string | null {
 /** Where an IPv6 address holds an IPv4 one: each can lead to that address. */
 const IPV4_IN_IPV6 = ["::", "::ffff:", "::ffff:0:", "64:ff9b::"]
 
-/** The addresses of this machine at this time. */
-function ownAddresses(): BlockList {
+/** The addresses that the network interfaces name at this time. */
+function ownAddresses(listed: typeof networkInterfaces): BlockList {
   const own = new BlockList()
   const add = (address: string, bits: number) => {
     own.addSubnet(address, bits, "ipv4")
@@ -106,13 +107,50 @@ function ownAddresses(): BlockList {
   add("127.0.0.0", 8)
   // Linux takes `0.0.0.0` and `::` for this machine. `::1` is in there too.
   add("0.0.0.0", 8)
-  for (const { address, family } of Object.values(networkInterfaces()).flatMap(
+  for (const { address, family } of Object.values(listed()).flatMap(
     (of) => of ?? [],
   )) {
     if (family === "IPv4") add(address, 32)
     else own.addAddress(address.replace(/%.*$/, ""), "ipv6")
   }
   return own
+}
+
+/** The address, and the IPv4 one that an address of `IPV4_IN_IPV6` holds. */
+function formsOf(address: string): string[] {
+  if (isIP(address) !== 6) return [address]
+  const [high = 0, low = 0] = new URL(`http://[${address}]`).hostname
+    .slice(1, -1)
+    .split(":")
+    .slice(-2)
+    .map((group) => Number.parseInt(group || "0", 16))
+  const inside = [high >> 8, high & 255, low >> 8, low & 255].join(".")
+  const holds = new BlockList()
+  for (const prefix of IPV4_IN_IPV6) {
+    holds.addSubnet(`${prefix}0.0.0.0`, 96, "ipv6")
+  }
+  return holds.check(address, "ipv6") ? [address, inside] : [address]
+}
+
+/**
+ * True when the system says that `address` is not of this machine: a socket
+ * can take each address of its own, on a free port. The list of the
+ * interfaces is not enough. Bun leaves out an interface with no carrier, such
+ * as the bridge of containers when none runs, and a `local` route gives this
+ * machine addresses that no interface has. Any other error tells nothing.
+ */
+async function isForeign(address: string): Promise<boolean> {
+  const socket = createSocket(isIP(address) === 6 ? "udp6" : "udp4")
+  const bound = Promise.withResolvers<boolean>()
+  socket.once("error", (error: NodeJS.ErrnoException) => {
+    bound.resolve(error.code === "EADDRNOTAVAIL")
+  })
+  socket.bind({ address, port: 0 }, () => bound.resolve(false))
+  try {
+    return await bound.promise
+  } finally {
+    socket.close()
+  }
 }
 
 /** The names of this machine, which a name service may not know. */
@@ -134,20 +172,20 @@ const resolved = async (host: string) =>
 export async function isElsewhere(
   address: string,
   resolve: (host: string) => Promise<string[]> = resolved,
+  listed: typeof networkInterfaces = networkInterfaces,
 ): Promise<boolean> {
   const host = hostOf(address)
   if (host === null || /(?:^|\.)localhost$/.test(host)) return false
   if (ownNames().includes(host)) return false
   try {
     const found = isIP(host) === 0 ? await resolve(host) : [host]
-    const own = ownAddresses()
-    return (
-      found.length > 0 &&
-      found.every((one) => {
-        const family = isIP(one)
-        return family !== 0 && !own.check(one, family === 4 ? "ipv4" : "ipv6")
-      })
-    )
+    const own = ownAddresses(listed)
+    const isListed = (one: string) =>
+      own.check(one, isIP(one) === 4 ? "ipv4" : "ipv6")
+    if (found.length === 0 || found.some((one) => isIP(one) === 0)) return false
+    if (found.some(isListed)) return false
+    const foreign = await Promise.all(found.flatMap(formsOf).map(isForeign))
+    return foreign.every(Boolean)
   } catch {
     return false
   }
