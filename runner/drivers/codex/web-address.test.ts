@@ -1,10 +1,21 @@
 import { expect, onTestFinished, test } from "bun:test"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { isIP } from "node:net"
 import { hostname, networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { callsPlainly, httpsServers, isElsewhere } from "./web-address"
+import {
+  callsPlainly,
+  httpsServers,
+  isElsewhere,
+  SYSTEM_ROOTS,
+} from "./web-address"
 
 const own = Object.values(networkInterfaces())
   .flatMap((of) => of ?? [])
@@ -62,6 +73,34 @@ test("an address that only the system knows as its own is elsewhere", async () =
     ),
   )
   expect(addresses.filter((_, at) => far[at])).toEqual(addresses.slice(0, 2))
+})
+
+// Bug: "Always allow" stayed when `NIX_SSL_CERT_FILE` gave the Nix build of
+// Codex a root certificate of the user. The profile script of Nix sets that
+// name to the file of the system, so a refusal of the name alone takes the
+// button from each user of Nix.
+test.each<[string, (roots: string, home: string) => string, boolean]>([
+  ["the file of the system", (roots) => roots, true],
+  ["a link to it", (_, home) => join(home, "link"), true],
+  ["a file of the user", (_, home) => join(home, "own.crt"), false],
+  ["a file that is not there", () => "/nix/store/none.crt", false],
+  ["a relative path", () => "link", false],
+])("the root certificates of %s are for each program", (_, pathOf, plain) => {
+  const home = mkdtempSync(join(tmpdir(), "codex-env-"))
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+  const roots = SYSTEM_ROOTS.find((one) => existsSync(one))
+  if (roots === undefined) throw new Error("No root certificates here.")
+  symlinkSync(roots, join(home, "link"))
+  writeFileSync(join(home, "own.crt"), "")
+  const path = pathOf(roots, home)
+  for (const name of ["SSL_CERT_FILE", "NIX_SSL_CERT_FILE"]) {
+    expect(callsPlainly({ [name]: path }, home)).toBe(plain)
+    writeFileSync(join(home, ".env"), `KEY=x\nexport ${name}="${path}"\n`)
+    expect(callsPlainly({}, home)).toBe(plain)
+    writeFileSync(join(home, ".env"), `${name}=${path} # ${name}\n`)
+    expect(callsPlainly({}, home)).toBe(false)
+    rmSync(join(home, ".env"))
+  }
 })
 
 // Bug: a folder gave a server of the owner another address or account, and

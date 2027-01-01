@@ -63,6 +63,7 @@ const testEnv = {
   ALL_PROXY: undefined,
   all_proxy: undefined,
   SSL_CERT_FILE: undefined,
+  NIX_SSL_CERT_FILE: undefined,
   SSL_CERT_DIR: undefined,
   CODEX_CA_CERTIFICATE: undefined,
 }

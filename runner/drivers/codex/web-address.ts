@@ -6,9 +6,10 @@
 // the certificate. Each thing that this file cannot tell counts as a no.
 import { createSocket } from "node:dgram"
 import { lookup } from "node:dns/promises"
+import { accessSync, constants, realpathSync, statSync } from "node:fs"
 import { BlockList, isIP } from "node:net"
 import { hostname, networkInterfaces } from "node:os"
-import { join } from "node:path"
+import { isAbsolute, join } from "node:path"
 
 import { at } from "./owner-limits"
 import { readRegular } from "./read-regular"
@@ -19,25 +20,83 @@ import { readRegular } from "./read-regular"
  * proxy can hold the key of such a root.
  */
 const REROUTES =
-  /^(?:(?:https|all)_proxy|ssl_cert_(?:file|dir)|codex_ca_certificate)$/i
+  /^(?:(?:https|all)_proxy|(?:nix_)?ssl_cert_(?:file|dir)|codex_ca_certificate)$/i
 
 /** The same names in the text of a file of variables. */
 const REROUTES_TEXT = /(?:https|all)_proxy|ssl_cert_(?:file|dir)/i
 
 /**
- * True when Codex calls a web address with no proxy and no root certificate of
- * its environment `env`. Codex adds the variables of `.env` in `home`, its
- * folder, to its own. Only the names count, and no value leaves this function.
+ * The variables that name a file of root certificates in place of the one of
+ * the system. The Nix build of Codex reads the second one too.
+ */
+const ROOTS_FILES = new Set(["SSL_CERT_FILE", "NIX_SSL_CERT_FILE"])
+
+/** A line of `.env` that gives such a variable a plain path. */
+const ROOTS_LINE =
+  /^[ \t]*(?:export[ \t]+)?(?:NIX_)?SSL_CERT_FILE=(["']?)(\/[\w./+@-]*)\1[ \t]*\r?$/gm
+
+/** The places of the root certificates of a system. */
+export const SYSTEM_ROOTS = [
+  "/etc/ssl/certs/ca-certificates.crt",
+  "/etc/ssl/ca-bundle.pem",
+  "/etc/ssl/certs/ca-bundle.crt",
+  "/etc/pki/tls/certs/ca-bundle.crt",
+  "/etc/ssl/cert.pem",
+]
+
+const realOf = (path: string) => {
+  try {
+    return realpathSync(path)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * True when `path` leads to the root certificates of the system, or to a file
+ * of the Nix store: the profile script of Nix names one of these for each
+ * user. The agent runs as the user of the runner, so that user must not own
+ * the file and must not be able to write it.
+ */
+function isSystemRoots(path: string): boolean {
+  const real = isAbsolute(path) ? realOf(path) : null
+  if (real === null) return false
+  const isKnown =
+    real.startsWith("/nix/store/") ||
+    SYSTEM_ROOTS.some((one) => realOf(one) === real)
+  if (!isKnown) return false
+  try {
+    const file = statSync(real)
+    if (!file.isFile() || file.uid === process.getuid?.()) return false
+    accessSync(real, constants.W_OK)
+    return false
+  } catch (error) {
+    const { code = "" } = error as NodeJS.ErrnoException
+    return ["EACCES", "EROFS"].includes(code)
+  }
+}
+
+/**
+ * True when Codex calls a web address with no proxy, and with the root
+ * certificates of the system only, for its environment `env`. Codex adds the
+ * variables of `.env` in `home`, its folder, to its own. It reads a file of
+ * certificates again for each new connection, and a link can move, so the
+ * answer holds for now only. No value leaves this function.
  */
 export function callsPlainly(env: NodeJS.ProcessEnv, home: string): boolean {
   for (const [name, value] of Object.entries(env)) {
-    if (Boolean(value) && REROUTES.test(name)) return false
+    if (!value || !REROUTES.test(name)) continue
+    if (!ROOTS_FILES.has(name) || !isSystemRoots(value)) return false
   }
   try {
     // Codex does not read a file that is not a regular one. A writer can still
     // put one in its place before Codex starts.
     const text = readRegular(join(home, ".env"))
-    return text !== null && !REROUTES_TEXT.test(text)
+    if (text === null) return false
+    const rest = text.replace(ROOTS_LINE, (line, _, path: string) =>
+      isSystemRoots(path) ? "" : line,
+    )
+    return !REROUTES_TEXT.test(rest)
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT"
   }

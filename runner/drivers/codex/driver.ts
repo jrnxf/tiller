@@ -276,6 +276,8 @@ type Proc = {
    * so it stays the address for the whole process.
    */
   web: Map<string, string>
+  /** Codex calls them directly, by the certificates of the system (`callsPlainly`). */
+  plain: () => boolean
   /**
    * The lasting answers of the owner (`Asked.keys`). The driver keeps them and
    * Codex does not: its process has no way to end one. After a plain `accept`
@@ -1505,7 +1507,7 @@ export function makeCodexDriver(
     if (!holds()) return null
     const address = p.web.get(server)
     if (address !== undefined) {
-      if (run > 1) return null
+      if (run > 1 || !p.plain()) return null
       const known = await inTime(isElsewhere(address), nameMs)
       return known && holds() ? run : null
     }
@@ -2161,7 +2163,8 @@ export function makeCodexDriver(
     const temp = await makeTemp()
     const env = codexEnv(config.cwd, temp.path)
     // Before the start of Codex, which reads the same file.
-    const plain = callsPlainly(env, codexHome(env))
+    const plain = () => callsPlainly(env, codexHome(env))
+    const wasPlain = plain()
     let rpc: Rpc
     // Before the start of the process, at whole seconds, as `ps` gives it.
     const since = Math.floor(Date.now() / 1_000) * 1_000
@@ -2203,6 +2206,7 @@ export function makeCodexDriver(
       starts: new Map(),
       unsure: new Set(),
       web: new Map(),
+      plain,
       grants: new Set(),
       applied: { ...turn.options },
       owner: turn.id,
@@ -2241,7 +2245,7 @@ export function makeCodexDriver(
       // With this feature, the system settings can name a proxy.
       const features = at(started.access.all, "features")
       const proxied = at(features, "respect_system_proxy") ?? false
-      if (plain && proxied === false) started.web = httpsServers(...tables)
+      if (wasPlain && proxied === false) started.web = httpsServers(...tables)
       const common = {
         cwd: config.cwd,
         ...(model === "" ? {} : { model }),
