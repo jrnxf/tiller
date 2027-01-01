@@ -12,9 +12,10 @@ import {
   knownLatestEvent,
   STEP_ARGUMENT_KEYS,
   type LastResult,
+  type LimitStop,
   type SummaryLatestEvent,
 } from "../protocol"
-import { cutTurnLine } from "./owner-label"
+import { cutTurnLine, restOf } from "./owner-label"
 import { commandLine } from "./steps"
 import {
   afterVerb,
@@ -23,6 +24,7 @@ import {
   callVerb,
   KEPT_PLANNING,
   kindVerb,
+  limitHit,
   STOPPED_TURN,
 } from "./thread-turns"
 import { toolVerb, toolWords } from "./tool-verbs"
@@ -104,20 +106,25 @@ function resultLine(
   return "Failed"
 }
 
-/** What the line reads of a summary: `lastResult` says who ended the turn. */
+/**
+ * What the line reads of a summary: `lastResult` and `limit` say what ended
+ * the turn.
+ */
 export type LatestLineInput = {
   latestEvent?: SummaryLatestEvent | null | undefined
   lastResult?: Pick<LastResult, "cancelled"> | null | undefined
+  limit?: LimitStop | null | undefined
 }
 
 /**
- * The latest event of a summary as one line, or "" for none and for a kind
- * that this app does not know (spec 5.17): the row then shows its title.
+ * The latest event of a summary as one line at `now`, or "" for none and for
+ * a kind that this app does not know (spec 5.17): the row then shows its
+ * title.
  */
-export function latestLineOf({
-  latestEvent,
-  lastResult,
-}: LatestLineInput): string {
+export function latestLineOf(
+  { latestEvent, lastResult, limit }: LatestLineInput,
+  now: number,
+): string {
   const latest = knownLatestEvent(latestEvent)
   if (latest === null) return ""
   switch (latest.kind) {
@@ -131,7 +138,12 @@ export function latestLineOf({
       return askLine(latest)
     case "answer":
       return answerLine(latest, latest.state, latest.asked)
-    case "result":
-      return resultLine(latest, lastResult?.cancelled === true)
+    case "result": {
+      const cancelled = lastResult?.cancelled === true
+      const ended = { subtype: latest.subtype, cancelled }
+      return restOf({ lastResult: ended, limit }, now) === "limit"
+        ? limitHit(limit?.window ?? null)
+        : resultLine(latest, cancelled)
+    }
   }
 }

@@ -18,7 +18,7 @@ export type ThreadAlert = {
   kind: "needs-you" | "turn-end"
   thread: string
   title: string
-  /** The one line under the title: "Wants to push to main", "Failed", "Done", "Stopped". */
+  /** The one line under the title: "Wants to push to main", "Failed", or a word of `REST_WORDS`. */
   line: string
 }
 
@@ -161,7 +161,7 @@ export function makeAlertWatch(): (
           line:
             now.state === "failed"
               ? "Failed"
-              : REST_WORDS[restOf(summary.lastResult)],
+              : REST_WORDS[restOf(summary, snapshot.now)],
         })
       }
     }

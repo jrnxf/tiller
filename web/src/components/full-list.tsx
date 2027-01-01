@@ -26,6 +26,7 @@ import {
   CircleHelpIcon,
   CircleStopIcon,
   CircleXIcon,
+  ClockIcon,
   FileIcon,
   GitMergeIcon,
   GitPullRequestIcon,
@@ -358,6 +359,13 @@ function leadLook(band: Band, openCard: OpenCard | null) {
       if (band.label.word === "Cut") {
         return {
           icon: <RotateCcwIcon className="text-muted-foreground" />,
+          tone: "text-foreground",
+        }
+      }
+      // The mark of a limit on the Board.
+      if (band.label.word === "Limit") {
+        return {
+          icon: <ClockIcon className="text-muted-foreground" />,
           tone: "text-foreground",
         }
       }

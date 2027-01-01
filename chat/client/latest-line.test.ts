@@ -11,7 +11,7 @@ import {
   type Entry,
   type JsonObject,
 } from "../protocol"
-import { latestLineOf } from "./latest-line"
+import { latestLineOf as lineAt, type LatestLineInput } from "./latest-line"
 import { initialThreadLog, type ThreadLog } from "./thread-log"
 import { callVerb, threadStatus, threadTurns } from "./thread-turns"
 import { bandLabelOf, latestEventOf } from "./threads/band"
@@ -20,6 +20,9 @@ import { toolNameOf } from "./tool-verbs"
 import { callArgument } from "./turns"
 
 import type { StreamStep } from "./run-stream"
+
+/** The line with no limit in the summary, so the time changes nothing. */
+const latestLineOf = (summary: LatestLineInput) => lineAt(summary, 0)
 
 function call(toolName: string, input: JsonObject): Entry[] {
   return [
@@ -354,7 +357,7 @@ test("an unknown kind of latest event blanks the row", () => {
   )
   // A copy of the summary keeps the kind (rule 7).
   expect(summary.latestEvent).toEqual({ kind: "poll", options: ["a", "b"] })
-  expect(latestEventOf(summary)).toEqual({
+  expect(latestEventOf(summary, 0)).toEqual({
     text: "Fix the login test",
     isTitle: true,
   })
@@ -416,7 +419,7 @@ test("a turn that the owner stopped reads as failed or as done", () => {
   const shown = (state: "idle" | "failed", ...entries: Entry[]) => {
     const { latestEvent, lastResult } = summaryFactsOf(entries)
     const row = gapSummary({ state, latestEvent, lastResult })
-    return [bandLabelOf(row, 3_000).word, latestEventOf(row).text]
+    return [bandLabelOf(row, 3_000).word, latestEventOf(row, 3_000).text]
   }
   expect(shown("idle", stop, end)).toEqual([
     "Stopped",

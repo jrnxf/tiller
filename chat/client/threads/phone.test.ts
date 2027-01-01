@@ -2,7 +2,9 @@
 // in one group, by the needs-you set and the sections of the shared core.
 import { expect, test } from "bun:test"
 
-import { bandOf } from "./band"
+import { restOf } from "../owner-label"
+import { summaryStatus } from "../thread-turns"
+import { bandOf, shownState } from "./band"
 import { NO_MARKS, type LocalMarks } from "./marks"
 import { needsYouSet } from "./needs-you"
 import { phoneCardKind, phoneGroupsOf } from "./phone"
@@ -99,6 +101,43 @@ test("the phone card of a turn that a restart cut has the word of the full list"
   expect({ card: phoneCardKind(owner), list: label.word }).toEqual({
     card: "Cut",
     list: "Cut",
+  })
+})
+
+// Bug: a usage limit stopped a turn. The card of the phone said "Waits", the
+// full list "Done" and "Failed", and the header "Done".
+test("a thread at a usage limit has one word on each screen until the reset", () => {
+  const summary = gapSummary({
+    state: "idle",
+    latestEvent: {
+      kind: "result",
+      status: "error",
+      subtype: "error_during_execution",
+    },
+    lastResult: lastResult("error", "error_during_execution"),
+    limit: { window: "five_hour", resetsAt: (NOW + HOUR) / 1000 },
+  })
+  const at = (now: number) => {
+    const { label, latest, owner } = bandOf({ summary, seenSeq: 0, now })
+    const state = shownState(summary, now)
+    return {
+      card: phoneCardKind(owner),
+      list: label.word,
+      latest: latest.text,
+      header: summaryStatus(state, null, restOf(summary, now)),
+    }
+  }
+  expect(at(NOW)).toEqual({
+    card: "Limit",
+    list: "Limit",
+    latest: "You hit the 5h limit.",
+    header: { kind: "limit" },
+  })
+  expect(at(NOW + HOUR)).toEqual({
+    card: "Failed",
+    list: "Failed",
+    latest: "Failed",
+    header: { kind: "failed" },
   })
 })
 
