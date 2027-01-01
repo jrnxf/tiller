@@ -1,0 +1,5 @@
+/ios/
+.expo/
+expo-env.d.ts
+# A copy of Mermaid that metro.config.js makes
+src/thread/generated/

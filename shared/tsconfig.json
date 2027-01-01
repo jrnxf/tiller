@@ -6,5 +6,8 @@
     "types": ["bun"]
   },
   "files": [],
-  "include": ["./**/*"]
+  "include": ["./**/*"],
+  // The apps read these, and the runner does not. The config in ./machine has
+  // them.
+  "exclude": ["./machine", "./thread", "./limits"]
 }

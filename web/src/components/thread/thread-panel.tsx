@@ -58,6 +58,7 @@ import {
   type GithubSignIn,
   type ThreadSpent,
 } from "@jrnxf/tiller/chat/protocol"
+import { childStateWords } from "@shared/thread/turn-words"
 import { Link } from "@tanstack/react-router"
 import {
   BotIcon,
@@ -75,7 +76,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
-import { ChildMark, childStateWords, useChildState } from "./child-mark"
+import { ChildMark, useChildState } from "./child-mark"
 import { CommitDialog, PullRequestDialog } from "./git-dialogs"
 import { PanelBranch } from "./panel-branch"
 import { PanelPlaceContext, useThreadView } from "./thread-context"

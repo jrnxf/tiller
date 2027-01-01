@@ -34,7 +34,8 @@ import {
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 
-import { runDevice, runPair, runPhone } from "../access/cli"
+import { throwawayAppleKey } from "../../scripts/dev-apple"
+import { runAppleKey, runDevice, runPair, runPhone } from "../access/cli"
 import { keepAwakeOnPower } from "../awake/fake"
 import { startRunner, type Runner, type RunnerOptions } from "../core/core"
 import {
@@ -1974,4 +1975,36 @@ test("the phone command turns the access on, and says that my address is dead", 
   expect((await phone("off")).code).toBe(0)
   expect((await phone("status")).text).toBe("Phone access is off.")
   await expect(fetch(`http://127.0.0.1:${port}/v1/info`)).rejects.toThrow()
+})
+
+// The bug: Settings gives the push key to the runner of the Mac only, so a
+// machine with no screen could send no alert to the phone app. The key must
+// not show in the terminal, also when it is wrong.
+test("the apple-key command gives the push key to a machine with no screen, and never prints it", async () => {
+  const h = harness()
+  const { key } = throwawayAppleKey()
+  const appleKey = async (args: string[], input = "") => {
+    const printed: string[] = []
+    const code = await runAppleKey(args, {
+      socket: h.server.path,
+      print: (line) => printed.push(line),
+      read: async () => input,
+    })
+    const text = printed.join("\n")
+    for (const line of input.split("\n").filter(Boolean)) {
+      expect(text).not.toContain(line)
+    }
+    return { code, text }
+  }
+  const ids = ["ABC1234567", "DEF1234567"]
+
+  expect((await appleKey(["add", "short", "DEF1234567"], key)).code).toBe(2)
+  expect((await appleKey(["add", ...ids], "some other file")).code).toBe(1)
+  expect((await appleKey(["status"])).text).toContain("no push key")
+  expect(await appleKey(["add", ...ids], key)).toEqual({
+    code: 0,
+    text: "The push key ABC1234567 is on this machine.",
+  })
+  expect((await appleKey(["test"])).code).toBe(1)
+  expect((await appleKey(["remove"])).text).toContain("no push key")
 })

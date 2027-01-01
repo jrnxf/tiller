@@ -1,6 +1,7 @@
 // Bun applies a patch in patches/ (the chat scroller) only to the version in
 // its key. A bump drops it with a warning, and install exits 0, so the thread
 // view snaps back to the end again when the owner scrolls up during a reply.
+// The other patch (expo-sqlite) takes about 1s off each start of the phone app.
 import { expect, test } from "bun:test"
 import { existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
@@ -18,8 +19,10 @@ const patches = Object.entries(
 const lock = read("bun.lock")
 
 test("each patch is for the installed version and stays in the lock", () => {
-  // The scroller patch. Change the key here when you re-make the patch.
-  expect(patches.map(([key]) => key)).toContain("@shadcn/react@0.3.1")
+  // Change the key here when you re-make a patch.
+  const keys = patches.map(([key]) => key)
+  expect(keys).toContain("@shadcn/react@0.3.1")
+  expect(keys).toContain("expo-sqlite@58.0.20")
   for (const [key, file] of patches) {
     const at = key.lastIndexOf("@")
     const { version } = manifest(

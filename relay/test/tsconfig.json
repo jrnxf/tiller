@@ -1,0 +1,10 @@
+{
+  // The tests run with Bun, and the relay in the runtime of Cloudflare.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM"],
+    "types": ["bun"]
+  },
+  "files": [],
+  "include": ["./**/*"]
+}

@@ -82,6 +82,10 @@ The first time, Tailscale can ask you to turn on Serve for your network. The app
 
 A code works one time and ends after 10m. To end the access of a phone, remove it in the same place.
 
+### The iPhone app
+
+An iPhone can have a native app in place of the page. It adds Approve and Deny on an alert, a Live Activity and a widget. You build it yourself, with an Apple developer account: [the iPhone app](docs/phone-app.md) has the steps. It is new, and no one ran it on a real iPhone yet.
+
 ## Your own HTTPS address
 
 The runner listens only on its own machine, at `http://127.0.0.1:7717`. Any HTTPS server that sends its requests there works, such as Caddy or nginx, when the phone trusts its certificate. Type its address in Settings, Phone, "Public address". Under "Access", the app says whether the address reaches this Mac.
@@ -110,6 +114,7 @@ To open that machine on your phone too, give it an HTTPS address of its own. Wit
 
 - [Automations](docs/automations.md): make one, when a run starts, the limits, and GitHub events
 - [The Mac app](docs/desktop.md): build the package, install it, the first open, the runner, the logs, stop and remove
+- [The iPhone app](docs/phone-app.md): build it, pair it, the push key of Apple, TestFlight
 - [Criteria](docs/criteria.md): what the app promises, and the test that proves it
 - [Release check](docs/release.md): the steps before each release of the app
 - [Decisions](docs/decisions/) and [specs](docs/specs/): why each part is as it is. A spec of a part that is gone says so at its top
@@ -124,7 +129,7 @@ bun run test:desktop   # the hidden Electron check of the Mac app
 
 To see the web UI during work on it, run `bun run dev` and open the address that it prints. An edit shows at once. It starts a throwaway runner with sample threads and automations, and an agent that answers from a script, so it needs no sign-in and costs nothing. It prints the words that make the agent fix a file, ask for an approval or fail. Ctrl+C stops the runner and removes its folder.
 
-The runner is a Bun program that keeps its threads in SQLite. The UI is React with TanStack Router, TanStack Query and Base UI, and the Mac app is a thin Electron shell around it.
+The runner is a Bun program that keeps its threads in SQLite. The UI is React with TanStack Router, TanStack Query and Base UI, and the Mac app is a thin Electron shell around it. The iPhone app is in `phone/`, with Expo ([how to build it](phone/README.md)).
 
 *One wheel turning,
 balance held by a thin thread—

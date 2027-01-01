@@ -1,9 +1,9 @@
+import { quotaOfLimits, type Quota } from "@shared/limits/limits-view"
 // The parts that the Workspace screens and the section sidebar share
 // (desktop shell spec 5.12 and 5.13): the quota and the column of a screen.
 import * as React from "react"
 
 import { usePlanUsageRead } from "@/api/limits"
-import { quotaOfLimits, type Quota } from "@/api/limits-view"
 import { PaneFrameContext } from "@/components/page"
 import { useSettings } from "@/components/settings/use-settings"
 import { cn } from "@/lib/utils"

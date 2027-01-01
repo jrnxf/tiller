@@ -1,6 +1,7 @@
+import { approvalButtons } from "@shared/thread/approval-view"
 import { expect, test } from "bun:test"
 
-import { approvalButtons, subjectOf } from "./thread-cards"
+import { subjectOf } from "./thread-cards"
 
 import type { OpenApprovalCard } from "@jrnxf/tiller/chat/client"
 

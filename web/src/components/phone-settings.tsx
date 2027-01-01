@@ -1,7 +1,8 @@
 // Settings → Phone (no server spec 1 and 5.3): the switch of the door of the
 // runner, its public address with a check, Tailscale as one way to get that
-// address, and the paired devices. The switch of Tailscale lets the runner make
-// or remove its one rule. A command shows only where the runner may not run it.
+// address, the paired devices, and the push key of the iPhone app. The switch of
+// Tailscale lets the runner make or remove its one rule. A command shows only
+// where the runner may not run it.
 import { shortAge } from "@jrnxf/tiller/chat/client"
 import {
   deviceClientOf,
@@ -33,6 +34,10 @@ import {
   lastUsedWords,
 } from "@/components/access/device-rows"
 import { PairingSheet } from "@/components/access/pairing-sheet"
+import {
+  AppleKeySetting,
+  AppleKeySkeleton,
+} from "@/components/apple-key-setting"
 import { PairedFoldersRow } from "@/components/paired-folders-row"
 import {
   SettingRow,
@@ -516,6 +521,7 @@ function PhoneSkeleton() {
         <SettingRowSkeleton />
         <SettingRowSkeleton />
       </SettingsGroup>
+      <AppleKeySkeleton />
     </>
   )
 }
@@ -809,6 +815,7 @@ function PhoneGroups({ door }: { door: Door }) {
         </SettingRow>
         <PairedFoldersRow />
       </SettingsGroup>
+      <AppleKeySetting />
       <AddressDialog
         slot="change-address-dialog"
         title="Change the address?"

@@ -231,7 +231,7 @@ async function writeSetup(folder: string, script: DoorScript) {
  * Starts the runner from source, below a parent that ends it when this
  * process is gone (./keeper.ts).
  */
-function startRunner(folder: string, below: readonly string[]) {
+function startRunner(folder: string, below: readonly string[], name?: string) {
   return Bun.spawn(
     [...below, process.execPath, join(import.meta.dir, "keeper.ts"), folder],
     {
@@ -245,6 +245,7 @@ function startRunner(folder: string, below: readonly string[]) {
         GH_TOKEN: undefined,
         GITHUB_TOKEN: undefined,
         SHELL: "",
+        TILLER_RUNNER_NAME: name,
         TILLER_RUNNER_DATA: join(folder, "data"),
         TILLER_RUNNER_LOGS: join(folder, "logs"),
         TILLER_RUNNER_FAKE_SCRIPT: join(folder, "script.json"),
@@ -301,10 +302,13 @@ async function readLog(response: Response): Promise<LoggedEvent[]> {
   }
 }
 
-/** `below`: a command that starts the runner as its child, as `strace` does. */
+/**
+ * `below`: a command that starts the runner as its child, as `strace` does.
+ * `name`: the name of the runner, in place of the name of this computer.
+ */
 export async function startDoorRunner(
   script: DoorScript,
-  { below = [] }: { below?: readonly string[] } = {},
+  { below = [], name }: { below?: readonly string[]; name?: string } = {},
 ): Promise<DoorRunner> {
   // Short: the path of a socket has at most 103 bytes.
   const folder = await mkdtemp(join(tmpdir(), "door-"))
@@ -339,7 +343,7 @@ export async function startDoorRunner(
     const origin = `https://localhost:${front.port}`
 
     await writeSetup(folder, script)
-    let child = startRunner(folder, below)
+    let child = startRunner(folder, below, name)
     const stopRunner = async (word = "stop") => {
       if (child.exitCode === null) {
         try {
@@ -367,8 +371,10 @@ export async function startDoorRunner(
       if (response.ok) return response
       throw new Error(`${method} ${path}: ${await response.text()}`)
     }
-    const request = async (method: string, path: string, body?: unknown) =>
-      (await (await send(method, path, body)).json()) as unknown
+    const request = async (method: string, path: string, body?: unknown) => {
+      const answer = await send(method, path, body)
+      return answer.status === 204 ? null : ((await answer.json()) as unknown)
+    }
 
     const openDoor = async () =>
       (await request("PATCH", "/v1/door", { on: true, port, origin })) as {
@@ -425,7 +431,7 @@ export async function startDoorRunner(
         if (code !== (crash ? 137 : 0))
           throw new Error(`The runner stopped with ${code}.`)
         await away?.()
-        child = startRunner(folder, below)
+        child = startRunner(folder, below, name)
         await serves(child)
         const { state } = (await request("GET", "/v1/door")) as {
           state: string

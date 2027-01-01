@@ -16,7 +16,7 @@ import {
   type CallKind,
   type EditVia,
 } from "../protocol"
-import { callPhase, type RunView, type StreamStep } from "./run-stream"
+import { callPhase } from "./call-phase"
 import {
   activeMs,
   RESULT_TOOL,
@@ -24,6 +24,8 @@ import {
   type ReplyTurn,
   type Turn,
 } from "./turns"
+
+import type { RunView, StreamStep } from "./run-stream"
 
 // The summary of a thread reads the class of a call too (protocol spec
 // 5.17), so it lives in the protocol.

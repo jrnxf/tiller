@@ -16,6 +16,7 @@ import {
   type RunnerSettings,
   type RunnerSettingsPatch,
 } from "@jrnxf/tiller/chat/protocol"
+import { sendTo } from "@shared/machine/send-to"
 import {
   queryOptions,
   useQuery,
@@ -25,7 +26,7 @@ import {
 import * as React from "react"
 
 import { HOME, otherMachines } from "./other-machines"
-import { FAKE_BASE, fakeSource, sendTo, toBridge } from "./thread-sources"
+import { FAKE_BASE, fakeSource, toBridge } from "./thread-sources"
 import { shell } from "@/lib/shell"
 
 /**

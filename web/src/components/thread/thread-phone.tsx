@@ -22,6 +22,7 @@ import {
 import { InputGroupButton } from "@/components/ui/input-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { inPhoneApp } from "@/lib/shell"
 import { cn } from "@/lib/utils"
 
 import type { PickView } from "@jrnxf/tiller/chat/client"
@@ -66,7 +67,8 @@ export function PhoneHeader({
       data-slot="phone-header"
       className="grid h-12 shrink-0 grid-cols-[44px_minmax(0,1fr)_44px] items-center px-2"
     >
-      <BackButton onBack={onBack} />
+      {/* The room stays, so the title keeps its place. */}
+      {inPhoneApp ? <span /> : <BackButton onBack={onBack} />}
       <div className="@container/phone-title flex min-w-0 flex-col items-center text-center">
         {/* oxlint-disable-next-line shadcn/no-arbitrary-values -- 15px, the title of the round 12 phone header, between two steps of the scale */}
         <h1 className="w-full truncate text-[15px]/[19px] font-semibold">

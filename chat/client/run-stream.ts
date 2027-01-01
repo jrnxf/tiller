@@ -497,13 +497,6 @@ function cutPatch(
 }
 
 /**
- * The one state of a call row (spec rule 4): the model writes its input, the
- * call runs, or it finished. A row draws a live timer only while it runs,
- * and its final facts only once it finished, so it never shows both.
- */
-export type CallPhase = "writing" | "running" | "finished"
-
-/**
  * Where the clock of a running call counts from: the resume, less the time
  * that the call ran before an approval held it. Null while the approval
  * holds the call.
@@ -517,12 +510,6 @@ function ranUntil(step: StreamStep | undefined, at: number | null): number {
   if (step === undefined) return 0
   if (step.callStartedAt === null || at === null) return step.ranMs
   return step.ranMs + Math.max(0, at - step.callStartedAt)
-}
-
-export function callPhase(step: StreamStep): CallPhase {
-  if (step.status !== "running" || step.resultAt !== null) return "finished"
-  // The input, not its time: a frame with no time still moves the phase.
-  return step.input === null ? "writing" : "running"
 }
 
 // The stored events carry the SDK name of a tool (`mcp__server__tool`). The UI

@@ -20,7 +20,9 @@
     "playwright-report/",
     "test-results/",
     ".claude/",
-    "evals/agent/cases/*/fixture/"
+    "evals/agent/cases/*/fixture/",
+    "phone/ios/",
+    ".derived/"
   ],
   "rules": {
     "no-unused-vars": [
@@ -124,7 +126,8 @@
     ],
 
     "tiller/chat-wall": "error",
-    "tiller/desktop-wall": "error"
+    "tiller/desktop-wall": "error",
+    "tiller/phone-wall": "error"
   },
   "overrides": [
     {
@@ -187,6 +190,50 @@
       }
     },
     {
+      "files": ["phone/**/*.ts", "phone/**/*.tsx"],
+      "rules": {
+        "shadcn/no-inline-styles": "off",
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "Each request goes through phone/src/machines/: it sends no cookie and follows no redirect."
+          },
+          {
+            "name": "XMLHttpRequest",
+            "message": "Each request goes through phone/src/machines/: it sends no cookie and follows no redirect."
+          },
+          {
+            "name": "WebSocket",
+            "message": "Read a stream through phone/src/machines/."
+          },
+          {
+            "name": "EventSource",
+            "message": "Read a stream through phone/src/machines/."
+          }
+        ],
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "expo/fetch",
+                "message": "Only phone/src/machines/network.ts imports it. Each request goes through phone/src/machines/."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["phone/src/machines/network.ts"],
+      "rules": { "no-restricted-imports": "off" }
+    },
+    {
+      "files": ["phone/metro.config.js"],
+      "rules": { "tiller/phone-wall": "off" }
+    },
+    {
       "files": ["shared/**"],
       "rules": {
         "no-restricted-imports": [
@@ -201,6 +248,7 @@
                   "**/web/**",
                   "**/evals/**",
                   "**/desktop/**",
+                  "**/phone/**",
                   "**/scripts/**",
                   "**/tests/**",
                   "**/e2e/**"

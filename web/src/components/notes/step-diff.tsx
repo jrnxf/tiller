@@ -2,11 +2,11 @@
 // issue 05, the owner's option A). A press on the row opens the diff below
 // it, sized to its content. The expand control of the diff opens the diffs
 // of the turn in a dialog (`diff-surface`).
+import { type StepDiffData } from "@shared/thread/step-diff"
 import * as React from "react"
 
 import { DiffCard, useStepFile } from "./diff-card"
 import { DiffSurface } from "./diff-surface"
-import { type StepDiffData } from "./step-file"
 import { DiffCounts } from "@/components/chat/diff-block"
 import { QuietLabelRow, quietButton } from "@/components/thread/quiet-row"
 

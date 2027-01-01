@@ -473,6 +473,57 @@ const desktopWall: Rule = {
   },
 }
 
+// The phone app (phone/) is a package of its own too, with its own React. A
+// file in it imports only phone/ by a relative path, npm packages, the chat
+// doors and shared/. No file outside phone/ imports from it.
+const PHONE_PACKAGE = "@jrnxf/tiller-phone"
+
+function phoneWallMessage(specifier: string, file: string): string | null {
+  const root = packageRoot(dirname(file))
+  if (root === null) return null
+  const phone = resolve(root, "phone")
+  const target = importTarget(specifier, file, root)
+  const own = packageOf(specifier) === PHONE_PACKAGE
+  if (!inside(phone, file)) {
+    return own || (target !== null && inside(phone, target))
+      ? `Only phone/ imports from phone/, not "${specifier}". Move the code to shared/.`
+      : null
+  }
+  const shared = specifier.startsWith("@shared/")
+  const out =
+    own ||
+    (target !== null && !shared && !inside(phone, target)) ||
+    specifier.startsWith("@/") ||
+    specifier.startsWith("#") ||
+    specifier.startsWith("node:") ||
+    ((specifier === PACKAGE || specifier.startsWith(`${PACKAGE}/`)) &&
+      !specifier.startsWith(CHAT_DOOR))
+  return out
+    ? `phone/ imports only phone/ by a relative path, npm packages, the chat doors and @shared/, not "${specifier}".`
+    : null
+}
+
+const phoneWall: Rule = {
+  meta: { type: "problem" },
+  create(context) {
+    const check = (node: Node) => {
+      const specifier = moduleName(node)
+      if (typeof specifier !== "string") return
+      const message = phoneWallMessage(specifier, context.filename)
+      if (message !== null) context.report({ node, message })
+    }
+    return {
+      ImportDeclaration: check,
+      ExportNamedDeclaration: check,
+      ExportAllDeclaration: check,
+      ImportExpression: check,
+      TSImportType: check,
+      TSExternalModuleReference: check,
+      CallExpression: check,
+    }
+  },
+}
+
 export default {
   meta: { name: "tiller" },
   rules: {
@@ -480,5 +531,6 @@ export default {
     "desktop-wall": desktopWall,
     "drizzle-run": drizzleRun,
     "no-raw-sql": noRawSql,
+    "phone-wall": phoneWall,
   },
 }

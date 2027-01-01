@@ -1,9 +1,9 @@
 // What a command that got no answer tells the composer (no-server issue 22).
 import { NoAnswer } from "@jrnxf/tiller/chat/client"
+import { sendOnce } from "@shared/machine/send-to"
 import { expect, test } from "bun:test"
 
 import { makeProtocolClient, ProtocolError } from "./protocol-client"
-import { sendOnce } from "./protocol-source"
 
 import type { Command } from "@jrnxf/tiller/chat/protocol"
 

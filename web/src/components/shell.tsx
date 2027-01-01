@@ -1,5 +1,6 @@
 import {
   familyChildrenOf,
+  inTurn,
   isSnoozed,
   type ListThread,
 } from "@jrnxf/tiller/chat/client"
@@ -33,7 +34,6 @@ import { Palette, type PaletteActions } from "@/components/palette"
 import { PhoneHomeContext } from "@/components/phone-home"
 import { DrawerSized } from "@/components/review/drawer-sized"
 import {
-  inTurn,
   RenameDialog,
   RowKeysContext,
   storedNameOf,

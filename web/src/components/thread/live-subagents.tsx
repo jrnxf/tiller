@@ -9,10 +9,10 @@ import {
   type ThreadSubagent,
   type ThreadTurn,
 } from "@jrnxf/tiller/chat/client"
+import { holdLive, type LiveHold } from "@shared/thread/live-hold"
 import { BotIcon } from "lucide-react"
 import * as React from "react"
 
-import { holdLive, type LiveHold } from "./live-hold"
 import { LiveStepRow, OutputClosedContext } from "./live-output"
 import { cn } from "@/lib/utils"
 

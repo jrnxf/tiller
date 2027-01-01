@@ -1,8 +1,8 @@
-import { restOf, shownState, type ThreadRow } from "@jrnxf/tiller/chat/client"
 // The live state mark of a child thread (tools for threads spec 5.6 and
 // 5.7), from the summary of the child. The child rows of the panel, the
 // child card and the wait line of a turn share it, so one state looks the
 // same in each place.
+import { childStateOf, type ChildState } from "@shared/thread/turn-words"
 import {
   CheckIcon,
   CircleStopIcon,
@@ -15,6 +15,8 @@ import {
 import { useClockValue } from "@/lib/clock"
 import { cn } from "@/lib/utils"
 
+import type { ThreadRow } from "@jrnxf/tiller/chat/client"
+
 /** The dashed ring of a thing that runs, as the state pill draws it. */
 function Ring({ className }: { className?: string }) {
   return (
@@ -26,17 +28,6 @@ function Ring({ className }: { className?: string }) {
       )}
     />
   )
-}
-
-/** The state of a child as its marks and words say it. */
-export type ChildState = ThreadRow["state"] | "stopped" | "cut" | "limit"
-
-/** A turn that the owner stopped, a restart cut or a limit stopped is no success. */
-function childStateOf(child: ThreadRow, now: number): ChildState {
-  const state = shownState(child, now)
-  if (state !== "idle") return state
-  const rest = restOf(child, now)
-  return rest === "done" ? "idle" : rest
 }
 
 /** The state of a child at the time of the page clock. Null for no summary yet. */
@@ -76,16 +67,4 @@ export function ChildMark({ state }: { state: ChildState | null }) {
     return <MinusIcon aria-hidden className="size-3.5 text-muted-foreground" />
   }
   return <CheckIcon aria-hidden className="size-3.5 text-pass" />
-}
-
-/** The words of the state of a child, for a screen reader. */
-export const childStateWords: Record<ChildState, string> = {
-  running: "runs",
-  waiting: "waits on you",
-  failed: "failed",
-  stopped: "stopped",
-  cut: "cut by a restart",
-  limit: "stopped by a usage limit",
-  idle: "done",
-  ended: "ended",
 }

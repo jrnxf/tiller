@@ -8,6 +8,7 @@ import {
 } from "../../shared/notify/thread-push"
 import { run } from "./run"
 import {
+  applePushSubscriptions,
   devices,
   entries,
   pushClaims,
@@ -20,7 +21,14 @@ import {
 import type { Entry } from "@jrnxf/tiller/chat/protocol"
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite"
 
-export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect
+type WebRow = typeof pushSubscriptions.$inferSelect
+type AppleRow = typeof applePushSubscriptions.$inferSelect
+
+/** The subscription of a browser, or of the phone app. */
+export type PushSubscriptionRow =
+  | ({ kind: "web" } & WebRow)
+  | ({ kind: "apple" } & AppleRow)
+export type ApplePushRow = Extract<PushSubscriptionRow, { kind: "apple" }>
 export type PushRetry = typeof pushRetries.$inferSelect
 
 /** What the push rule reads of the log of a thread. */
@@ -41,16 +49,20 @@ export type PushRows = {
   /** The subscription of a device, or null. */
   of(device: string): PushSubscriptionRow | null
   /**
-   * Writes the subscription of a device in place of its old one. A browser
-   * that paired again has the same endpoint under a new device: the row of
-   * the old device goes, or the browser would show each push two times.
-   * False when no device has the id.
+   * Writes the subscription of a device in place of its old one, of either
+   * kind. A browser or a phone that paired again has the same address under a
+   * new device: the row of the old device goes, or it would show each push two
+   * times. False when no device has the id.
    */
-  put(
-    subscription: Omit<PushSubscriptionRow, "reportedAt" | "threadEndsSince">,
+  put(subscription: Omit<WebRow, "reportedAt" | "threadEndsSince">): boolean
+  putApple(
+    subscription: Omit<AppleRow, "reportedAt" | "threadEndsSince">,
   ): boolean
-  /** Deletes the subscription of a device, when its endpoint is still this one. */
-  remove(device: string, endpoint?: string): void
+  /**
+   * Deletes the subscription of a device. With `address`, only when its
+   * endpoint or its token is still this one.
+   */
+  remove(device: string, address?: string): void
   /** Sets since when a thread end pushes. False with no subscription. */
   setThreadEnds(device: string, since: number | null): boolean
   /** Writes when the device got a push. False with no subscription. */
@@ -86,33 +98,79 @@ export type PushRows = {
 // The body of an entry is JSON text, and the type of its event is in it.
 const type = sql<string>`json_extract(${entries.body}, '$.event.type')`
 
+const asWeb = (row: WebRow) => ({ kind: "web" as const, ...row })
+const asApple = (row: AppleRow) => ({ kind: "apple" as const, ...row })
+
+function isDevice(tx: Pick<BunSQLiteDatabase, "select">, id: string): boolean {
+  const known = run(() =>
+    tx.select({ id: devices.id }).from(devices).where(eq(devices.id, id)).get(),
+  )
+  return known !== undefined
+}
+
 export function pushRows(orm: BunSQLiteDatabase): PushRows {
+  /** Writes in the row of a device, of either kind. False with no row. */
+  function change(
+    device: string,
+    set: { threadEndsSince: number | null } | { reportedAt: number },
+  ): boolean {
+    const web = run(() =>
+      orm
+        .update(pushSubscriptions)
+        .set(set)
+        .where(eq(pushSubscriptions.device, device))
+        .returning({ device: pushSubscriptions.device })
+        .all(),
+    )
+    const apple = run(() =>
+      orm
+        .update(applePushSubscriptions)
+        .set(set)
+        .where(eq(applePushSubscriptions.device, device))
+        .returning({ device: applePushSubscriptions.device })
+        .all(),
+    )
+    return web.length + apple.length > 0
+  }
+
   return {
-    list: () => run(() => orm.select().from(pushSubscriptions).all()),
+    list: () => [
+      ...run(() => orm.select().from(pushSubscriptions).all()).map(asWeb),
+      ...run(() => orm.select().from(applePushSubscriptions).all()).map(
+        asApple,
+      ),
+    ],
 
     of(device) {
-      const row = run(() =>
+      const web = run(() =>
         orm
           .select()
           .from(pushSubscriptions)
           .where(eq(pushSubscriptions.device, device))
           .get(),
       )
-      return row ?? null
+      if (web !== undefined) return asWeb(web)
+      const apple = run(() =>
+        orm
+          .select()
+          .from(applePushSubscriptions)
+          .where(eq(applePushSubscriptions.device, device))
+          .get(),
+      )
+      return apple === undefined ? null : asApple(apple)
     },
 
     put(subscription) {
       const { device, endpoint } = subscription
       return orm.transaction(
         (tx) => {
-          const known = run(() =>
+          if (!isDevice(tx, device)) return false
+          run(() =>
             tx
-              .select({ id: devices.id })
-              .from(devices)
-              .where(eq(devices.id, device))
-              .get(),
+              .delete(applePushSubscriptions)
+              .where(eq(applePushSubscriptions.device, device))
+              .run(),
           )
-          if (known === undefined) return false
           run(() =>
             tx
               .delete(pushSubscriptions)
@@ -141,45 +199,77 @@ export function pushRows(orm: BunSQLiteDatabase): PushRows {
       )
     },
 
-    remove(device, endpoint) {
+    putApple(subscription) {
+      const { device, token } = subscription
+      return orm.transaction(
+        (tx) => {
+          if (!isDevice(tx, device)) return false
+          run(() =>
+            tx
+              .delete(pushSubscriptions)
+              .where(eq(pushSubscriptions.device, device))
+              .run(),
+          )
+          run(() =>
+            tx
+              .delete(applePushSubscriptions)
+              .where(
+                and(
+                  eq(applePushSubscriptions.token, token),
+                  ne(applePushSubscriptions.device, device),
+                ),
+              )
+              .run(),
+          )
+          run(() =>
+            tx
+              .insert(applePushSubscriptions)
+              .values(subscription)
+              .onConflictDoUpdate({
+                target: applePushSubscriptions.device,
+                set: subscription,
+              })
+              .run(),
+          )
+          return true
+        },
+        { behavior: "immediate" },
+      )
+    },
+
+    remove(device, address) {
       run(() =>
         orm
           .delete(pushSubscriptions)
           .where(
             and(
               eq(pushSubscriptions.device, device),
-              endpoint === undefined
+              address === undefined
                 ? undefined
-                : eq(pushSubscriptions.endpoint, endpoint),
+                : eq(pushSubscriptions.endpoint, address),
+            ),
+          )
+          .run(),
+      )
+      run(() =>
+        orm
+          .delete(applePushSubscriptions)
+          .where(
+            and(
+              eq(applePushSubscriptions.device, device),
+              address === undefined
+                ? undefined
+                : eq(applePushSubscriptions.token, address),
             ),
           )
           .run(),
       )
     },
 
-    setThreadEnds(device, since) {
-      const rows = run(() =>
-        orm
-          .update(pushSubscriptions)
-          .set({ threadEndsSince: since })
-          .where(eq(pushSubscriptions.device, device))
-          .returning({ device: pushSubscriptions.device })
-          .all(),
-      )
-      return rows.length === 1
-    },
+    setThreadEnds: (device, since) =>
+      change(device, { threadEndsSince: since }),
 
-    setReported(device, at) {
-      const rows = run(() =>
-        orm
-          .update(pushSubscriptions)
-          .set({ reportedAt: at })
-          .where(eq(pushSubscriptions.device, device))
-          .returning({ device: pushSubscriptions.device })
-          .all(),
-      )
-      return rows.length === 1
-    },
+    setReported: (device, at) => change(device, { reportedAt: at }),
 
     claim(key, at) {
       return orm.transaction(

@@ -1,0 +1,14 @@
+{
+  "name": "@jrnxf/tiller-relay",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@noble/curves": "2.5.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261217.1",
+    "miniflare": "5.20261217.1",
+    "wrangler": "4.177.0"
+  }
+}

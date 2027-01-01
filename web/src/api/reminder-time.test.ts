@@ -1,6 +1,5 @@
+import { reminderTime } from "@shared/thread/reminder-time"
 import { expect, test } from "bun:test"
-
-import { reminderTime } from "./reminder-time"
 
 const MINUTE = 60_000
 

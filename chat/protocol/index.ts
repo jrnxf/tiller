@@ -100,6 +100,7 @@ export * from "./automation"
 export * from "./automation-events"
 export * from "./trigger-list"
 export * from "./repository-name"
+export * from "./place-label"
 
 // Automations issue 03: the ranks of the modes, and the API.
 export * from "./modes"

@@ -8,6 +8,7 @@ import {
   text,
 } from "drizzle-orm/sqlite-core"
 
+import type { PhoneCounts } from "@jrnxf/tiller/chat/client/threads/phone-counts"
 import type {
   AutomationMaker,
   AutomationResult,
@@ -535,6 +536,54 @@ export const pushSubscriptions = sqliteTable("push_subscriptions", {
   reportedAt: integer("reported_at"),
   /** Since when a thread that ends sends a push, in ms, or null for never. */
   threadEndsSince: integer("thread_ends_since"),
+})
+
+/**
+ * The subscription of the phone app of a device, at most one. A device has a
+ * row here or in `push_subscriptions`. The removal of the device deletes it.
+ */
+export const applePushSubscriptions = sqliteTable("apple_push_subscriptions", {
+  device: text("device").primaryKey(),
+  /** The address of the app at Apple. It is a secret. */
+  token: text("token").notNull().unique(),
+  environment: text("environment").$type<"sandbox" | "production">().notNull(),
+  topic: text("topic").notNull(),
+  /** The key of the box, in base64url. It is a secret. */
+  key: text("key").notNull(),
+  /** The last write of the phone. An older 410 of Apple says nothing of it. */
+  madeAt: integer("made_at").notNull(),
+  /** When the device last said that a push came, in ms, or null. */
+  reportedAt: integer("reported_at"),
+  /** Since when a thread that ends sends a push, in ms, or null for never. */
+  threadEndsSince: integer("thread_ends_since"),
+})
+
+/**
+ * The Live Activity of the phone app of a device (phone app spec 5.6). The row
+ * goes with the device, and with the alerts of the phone. The fields after
+ * `madeAt` are of the open activity, and null with none.
+ */
+export const liveActivities = sqliteTable("live_activities", {
+  device: text("device").primaryKey(),
+  /** The token of Apple that starts an activity. It is a secret. */
+  startToken: text("start_token").notNull().unique(),
+  environment: text("environment").$type<"sandbox" | "production">().notNull(),
+  /** The bundle id of the app. */
+  topic: text("topic").notNull(),
+  /** The last write of `startToken`. */
+  madeAt: integer("made_at").notNull(),
+  /** The id that the runner gave to the open activity. */
+  activity: text("activity"),
+  /**
+   * The token that updates it. It is a secret. Null until the phone sends it,
+   * and after the activity left the phone: it then takes no update.
+   */
+  token: text("token"),
+  tokenAt: integer("token_at"),
+  startedAt: integer("started_at"),
+  /** The counts that the phone has, and when Apple took them. */
+  told: text("told", { mode: "json" }).$type<PhoneCounts>(),
+  toldAt: integer("told_at"),
 })
 
 /**

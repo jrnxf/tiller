@@ -11,6 +11,13 @@
 //   "has": string, "turn": FakeTurn }]` gives another turn to a message that
 //   holds a text: the first one that fits plays. A thread can branch from its
 //   first message, and from each message whose turn has a `run.start`.
+// - TILLER_RUNNER_NAME: a name in place of the computer name, for tests.
+// - TILLER_RUNNER_APPLE_HOST: a server in the place of Apple for the alerts of
+//   the phone app, for `bun run dev:phone`. It gets no real push key, so only
+//   a runner with TILLER_RUNNER_FAKE_SCRIPT reads it.
+// - TILLER_RUNNER_RELAY: the address of a relay for the alerts of the phone app
+//   (docs/relay.md), for tests. This build has no address of its own yet. Only
+//   a runner with TILLER_RUNNER_FAKE_SCRIPT reads it.
 //
 // `runner mcp-bridge` runs the stdio bridge of the tools for threads
 // instead (`mcp-bridge/bridge.ts`), for an ACP agent that takes only stdio.
@@ -22,8 +29,10 @@
 // on|off|status` turns the door for the devices on or off (`access/cli.ts`).
 // `runner device list|remove` lists the paired devices, and removes one.
 // `runner home` and `runner machine` name the other machines of the owner.
+// `runner apple-key` gives it the push key of Apple for the phone app.
 import {
   approvalEventSchema,
+  questionEventSchema,
   deltaEventSchema,
   resultEventSchema,
   storedEventBodySchema,
@@ -177,7 +186,12 @@ const fakeStepSchema = z.discriminatedUnion("kind", [
     kind: z.literal("approval"),
     request: approvalEventSchema.omit({ type: true, id: true, state: true }),
   }),
+  z.object({
+    kind: z.literal("question"),
+    request: questionEventSchema.omit({ type: true, id: true, state: true }),
+  }),
   z.object({ kind: z.literal("hold"), until: z.string().optional() }),
+  z.object({ kind: z.literal("pause"), ms: z.number() }),
 ])
 
 const fakeTurnSchema = z.object({
@@ -684,7 +698,7 @@ async function main() {
     cli,
     sandbox,
   )
-  const name = await runnerName()
+  const name = process.env.TILLER_RUNNER_NAME ?? (await runnerName())
   const github = makeGithubClient({ dataFolder: folder })
   const core: Runner = startRunner({
     folder,
@@ -720,6 +734,10 @@ async function main() {
   const terminals = openTerminals({ core })
   let server: RunnerServer
   try {
+    const appleHost =
+      script === null ? undefined : process.env.TILLER_RUNNER_APPLE_HOST
+    const relayUrl =
+      script === null ? undefined : process.env.TILLER_RUNNER_RELAY
     server = startServer({
       folder,
       core,
@@ -727,6 +745,12 @@ async function main() {
       sandbox,
       claude: claudeChecks,
       terminals,
+      push: {
+        ...(appleHost === undefined
+          ? {}
+          : { appleHosts: { sandbox: appleHost, production: appleHost } }),
+        ...(relayUrl === undefined ? {} : { relay: { url: relayUrl } }),
+      },
     })
   } catch (error) {
     await tools.stop()
@@ -800,9 +824,10 @@ if (process.argv[2] === "mcp-bridge") {
   process.argv[2] === "phone" ||
   process.argv[2] === "device" ||
   process.argv[2] === "home" ||
-  process.argv[2] === "machine"
+  process.argv[2] === "machine" ||
+  process.argv[2] === "apple-key"
 ) {
-  const { runDevice, runHome, runMachine, runPair, runPhone } =
+  const { runAppleKey, runDevice, runHome, runMachine, runPair, runPhone } =
     await import("./access/cli")
   const command = {
     pair: runPair,
@@ -810,6 +835,7 @@ if (process.argv[2] === "mcp-bridge") {
     device: runDevice,
     home: runHome,
     machine: runMachine,
+    "apple-key": runAppleKey,
   }[process.argv[2]]
   process.exit(
     await command(process.argv.slice(3), {

@@ -284,11 +284,6 @@
           "target": "@components/chat/live-slot.ts"
         },
         {
-          "path": "web/src/components/chat/live-timing.ts",
-          "type": "registry:component",
-          "target": "@components/chat/live-timing.ts"
-        },
-        {
           "path": "web/src/components/chat/markers.tsx",
           "type": "registry:component",
           "target": "@components/chat/markers.tsx"
