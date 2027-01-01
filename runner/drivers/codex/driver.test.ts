@@ -476,6 +476,44 @@ test("a message that came just before a stop gets no answer", async () => {
   })
 })
 
+// Bug: a Codex that names no message in its items would make each message that
+// the agent read go out a second time.
+test("a message that an older Codex read goes out again", async () => {
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        item("started", "t1", { type: "userMessage", id: "u1", content: [] }),
+        item("started", "t1", command("c1", "inProgress")),
+      ]),
+      {
+        method: "turn/steer",
+        result: { turnId: "t1" },
+        after: answer("t1", "Bye.").slice(1),
+      },
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "tool.input") held()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await still
+  await driver.steer("turn-1", draft("d2", "Then say bye."))
+  expect((await record.ended("turn-1")).unread).toBeUndefined()
+  expect(record.eventsOf("turn-1")).toContainEqual({
+    type: "steer.read",
+    id: "d2",
+  })
+})
+
 // Bug: Codex hangs before it accepts a message. The runner waited for it, and
 // runs one command of a thread at a time, so a stop had no effect.
 test("a stop waits behind a message that Codex never accepts", async () => {
