@@ -532,7 +532,9 @@ test("a stop waits behind a message that Codex never accepts", async () => {
   )
   await driver.start("turn-1", draft("d1", "Read the note."))
   await still
-  await driver.steer("turn-1", draft("d2", "Then say bye."))
+  const sent = driver.steer("turn-1", draft("d2", "Then say bye."))
+  clock.advance(1_000)
+  await sent
   // A slow Codex with no stop keeps its work.
   clock.advance(60_000)
   expect(record.endsOf("turn-1")).toHaveLength(0)
@@ -540,6 +542,41 @@ test("a stop waits behind a message that Codex never accepts", async () => {
   clock.advance(5_000)
   await stopped
   expect((await record.ended("turn-1")).unread).toEqual(["d2"])
+})
+
+// Bug: Codex refuses a message in a turn that runs on. It stayed in the turn
+// until the end, so the owner could not remove it, and a later message of the
+// queue could go first. The end of the turn must not name it again.
+test("a message that Codex refuses waits for the end of the turn", async () => {
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", heldCommand("t1")),
+      {
+        method: "turn/steer",
+        error: { code: -32600, message: "cannot steer a review turn" },
+      },
+      interruptTurn("t1"),
+      noTerminals,
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "tool.input") held()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await still
+  // The queue keeps a message that the driver rejects.
+  const sent = driver.steer("turn-1", draft("d2", "Then say bye."))
+  await expect(sent).rejects.toThrow("turn/steer")
+  await driver.stop("turn-1")
+  expect((await record.ended("turn-1")).unread).toBeUndefined()
 })
 
 // Bug: Codex sends the end of a command after `turn/completed` of an

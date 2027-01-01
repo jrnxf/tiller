@@ -119,6 +119,8 @@ import type { ThreadSettings } from "../../thread/host"
 
 const defaultStopGraceMs = 5_000
 const defaultStartupMs = 60_000
+// How long a steer waits for the answer of Codex.
+const steerAnswerMs = 1_000
 /** The longest time for the leftovers of a turn when Codex must end too. */
 const leftoverMs = 1_000
 /** The longest wait for the state of an MCP server, before a card. */
@@ -2412,14 +2414,31 @@ export function makeCodexDriver(
       if (codexTurn === null || p === null || p.gone || over) {
         throw new Error(`The turn ${id} takes no more input.`)
       }
-      // The runner runs one command of the thread at a time, so a wait for a
-      // Codex that hangs would hold a stop back. A steer that Codex refuses
-      // stays unread, and so does one that it never answers.
+      // A message that Codex refuses goes back to the queue at once. The
+      // runner runs one command of the thread at a time, so a long wait for a
+      // Codex that hangs would hold a stop back. One with no answer in time
+      // stays unread until the turn ends.
       turn.unread.add(message.id)
       const to = { threadId: p.threadId, turnId: codexTurn }
-      steerCodex(turn, p.rpc, message.id, to, message.text).catch(
-        () => undefined,
-      )
+      const late = Promise.withResolvers<void>()
+      const timer = timers.set(() => late.resolve(), steerAnswerMs)
+      let waits = true
+      try {
+        await Promise.race([
+          steerCodex(turn, p.rpc, message.id, to, message.text).catch(
+            (error: unknown) => {
+              // The end of a turn named it as unread, so it is in the queue.
+              if (!waits || turn.finished) return
+              turn.unread.delete(message.id)
+              throw error
+            },
+          ),
+          late.promise,
+        ])
+      } finally {
+        waits = false
+        timers.clear(timer)
+      }
     },
     // It resolves when the turn has ended. The process stays for the next
     // turn (spec section 5.6), unless Codex did not stop in time.
