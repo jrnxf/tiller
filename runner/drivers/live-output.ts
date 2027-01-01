@@ -20,6 +20,8 @@ import {
   secretsOf,
 } from "./scrub"
 
+import type { StoredEventBody } from "@jrnxf/tiller/chat/protocol"
+
 import type { DriverSink } from "../queue/types"
 
 type Timers = {
@@ -200,6 +202,11 @@ export function liveOutputSink(
     if (call.pause !== null) timers.clear(call.pause)
   }
 
+  const hidden = (event: StoredEventBody): StoredEventBody =>
+    event.type === "tool.result"
+      ? { ...event, output: hideSecrets(event.output, secretsNow()) }
+      : event
+
   return {
     ...sink,
     live(turn, delta) {
@@ -214,22 +221,21 @@ export function liveOutputSink(
           close(turn, call, event.type === "step.end")
         }
       }
-      sink.event(
-        turn,
-        event.type === "tool.result"
-          ? { ...event, output: hideSecrets(event.output, secretsNow()) }
-          : event,
-      )
+      sink.event(turn, hidden(event))
     },
     ended(turn, outcome) {
       for (const call of turns.get(turn)?.values() ?? []) {
         close(turn, call, true)
       }
       turns.delete(turn)
-      const { result } = outcome
+      const { result, lines } = outcome
       const secrets = secretsNow()
       const errors = result.errors.map((one) => hideSecrets(one, secrets))
-      sink.ended(turn, { ...outcome, result: { ...result, errors } })
+      sink.ended(turn, {
+        ...outcome,
+        result: { ...result, errors },
+        ...(lines === undefined ? {} : { lines: lines.map(hidden) }),
+      })
     },
   }
 }

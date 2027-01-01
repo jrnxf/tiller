@@ -20,6 +20,7 @@ import {
   type ApprovalAsk,
   type ApprovalReply,
   type DriverSink,
+  type TurnOutcome,
 } from "../../queue/types"
 import {
   driverContract,
@@ -29,6 +30,7 @@ import {
 } from "../contract"
 import { toolCallsOf } from "../fake-tool-call"
 import { calledAs, startFakeToolServer, turnTools } from "../fake-tool-server"
+import { NO_NOTE_LINE } from "./asks"
 import { holdsDataFolder, makeCodexDriver, type Timers } from "./driver"
 import {
   commandPidsOf,
@@ -474,6 +476,72 @@ test("a message that came just before a stop gets no answer", async () => {
   })
 })
 
+// Bug: a Codex that names no message in its items would make each message that
+// the agent read go out a second time.
+test("a message that an older Codex read goes out again", async () => {
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const { driver } = make(
+    [
+      ...boot(),
+      startTurn("t1", [
+        turnStarted("t1"),
+        item("started", "t1", { type: "userMessage", id: "u1", content: [] }),
+        item("started", "t1", command("c1", "inProgress")),
+      ]),
+      {
+        method: "turn/steer",
+        result: { turnId: "t1" },
+        after: answer("t1", "Bye.").slice(1),
+      },
+    ],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "tool.input") held()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await still
+  await driver.steer("turn-1", draft("d2", "Then say bye."))
+  expect((await record.ended("turn-1")).unread).toBeUndefined()
+  expect(record.eventsOf("turn-1")).toContainEqual({
+    type: "steer.read",
+    id: "d2",
+  })
+})
+
+// Bug: Codex hangs before it accepts a message. The runner waited for it, and
+// runs one command of a thread at a time, so a stop had no effect.
+test("a stop waits behind a message that Codex never accepts", async () => {
+  const record = recordingSink()
+  let held: () => void = () => {}
+  const still = new Promise<void>((resolve) => (held = resolve))
+  const { driver, clock } = make(
+    [...boot(), startTurn("t1", heldCommand("t1")), { method: "turn/steer" }],
+    {
+      ...record.sink,
+      event(turn, event) {
+        record.sink.event(turn, event)
+        if (event.type === "tool.input") held()
+      },
+    },
+  )
+  await driver.start("turn-1", draft("d1", "Read the note."))
+  await still
+  await driver.steer("turn-1", draft("d2", "Then say bye."))
+  // A slow Codex with no stop keeps its work.
+  clock.advance(60_000)
+  expect(record.endsOf("turn-1")).toHaveLength(0)
+  const stopped = driver.stop("turn-1")
+  clock.advance(5_000)
+  await stopped
+  expect((await record.ended("turn-1")).unread).toEqual(["d2"])
+})
+
 // Bug: Codex sends the end of a command after `turn/completed` of an
 // interrupt, and the driver writes it into a turn that already ended.
 test("a stop leaves a Codex turn that writes after its result", async () => {
@@ -607,13 +675,9 @@ test.each([
     can ? [{ threadId: thread, processId: "8" }] : [],
   )
   // The command of the earlier turn ends with Codex, and the thread says so.
-  const lost = record
-    .eventsOf("turn-2")
-    .filter(
-      (event) =>
-        event.type === "tool.result" &&
-        event.output.includes("What an earlier turn left running"),
-    )
+  const lost = linesOf(await record.ended("turn-2")).filter((line) =>
+    line.includes("What an earlier turn left running"),
+  )
   expect(lost).toHaveLength(can ? 0 : 1)
   await driver.start("turn-3", draft("d3", "Go on."))
   expect((await record.ended("turn-3")).result.text).toBe("Back.")
@@ -690,11 +754,10 @@ test.each([
     await inTurn
     await driver.stop("turn-2")
   }
-  await record.ended("turn-2")
+  const outcome = await record.ended("turn-2")
+  // The thread takes no event of a turn after its stop.
   expect(
-    record
-      .eventsOf("turn-2")
-      .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
+    linesOf(stop ? outcome : { lines: record.eventsOf("turn-2") }),
   ).toEqual([
     "Codex exited. What an earlier turn left running in the background ended too.",
   ])
@@ -732,13 +795,19 @@ const decided = (
   after: unknown[] = [],
 ): FakeCodexStep => ({ reply: { id, result: { decision } }, after })
 
+/** The lines for the owner in the events that come with the end of a turn. */
+const linesOf = ({ lines }: Pick<TurnOutcome, "lines">) =>
+  (lines ?? []).flatMap((event) =>
+    event.type === "tool.result" ? event.output : [],
+  )
+
 /** A sink whose owner answers each card by hand, by a text of its question. */
 function heldCards(begin?: () => Promise<boolean>) {
   type Card = {
     turn: string
     ask: ApprovalAsk
     withdrawn: AbortSignal | undefined
-    answer: (answer: ApprovalReply["answer"]) => void
+    answer: (answer: ApprovalReply["answer"], note?: string) => void
   }
   const cards: Card[] = []
   let look: () => void = () => {}
@@ -748,9 +817,12 @@ function heldCards(begin?: () => Promise<boolean>) {
     approval: (turn, ask, withdrawn) =>
       new Promise((resolve, reject) => {
         withdrawn?.addEventListener("abort", () => reject(new Error("gone")))
-        const answer: Card["answer"] = (one) => {
+        const answer: Card["answer"] = (one, words) => {
           cards.splice(cards.indexOf(card), 1)
-          resolve({ answer: one })
+          resolve({
+            answer: one,
+            ...(words === undefined ? {} : { note: words }),
+          })
         }
         const card = { turn, ask, withdrawn, answer }
         cards.push(card)
@@ -964,6 +1036,34 @@ test("the card of a command that Codex gave up stays open", async () => {
   expect(withdrawn?.aborted).toBe(true)
   // The turn goes on: only "Deny and stop" ends it.
   expect(result.status).toBe("success")
+})
+
+// Bug: the owner allows a command with a note, and stops the turn before the
+// agent reads the note. It is lost, and no line says so.
+test("a note on an answer is lost at a stop with no line", async () => {
+  const record = heldCards()
+  const { driver, dir } = make(
+    [
+      ...boot(),
+      startTurn("t1", [...heldCommand("t1"), commandApproval("t1")]),
+      decided(50, "accept"),
+      { method: "turn/steer", result: { turnId: "t1" } },
+      interruptTurn("t1"),
+      noTerminals,
+    ],
+    record.sink,
+  )
+  await driver.start("turn-1", draft("d1", "Fetch it."))
+  const card = await record.card("curl")
+  card.answer("approve", "Only the header.")
+  while (!receivedBy(dir).some(({ method }) => method === "turn/steer")) {
+    await Bun.sleep(10)
+  }
+  await driver.stop("turn-1")
+  const outcome = await record.ended("turn-1")
+  expect(linesOf(outcome)).toEqual([NO_NOTE_LINE])
+  // The note belongs to the stopped command, so it starts no turn.
+  expect(outcome.unread).toBeUndefined()
 })
 
 // Bug: a tool of an MCP server that needs an approval, or a wish for more
@@ -1260,11 +1360,9 @@ test("a stop ends the wrong sub-agent that waits for the owner", async () => {
   const late = await record.card("touch /late")
   late.answer({ option: "cancel" })
   const again = await record.card("touch /again")
-  expect(
-    record
-      .eventsOf("turn-2")
-      .flatMap((event) => (event.type === "tool.result" ? event.output : [])),
-  ).toEqual([expect.stringContaining("touch /declined")])
+  expect(linesOf(await record.ended("turn-2"))).toEqual([
+    expect.stringContaining("touch /declined"),
+  ])
   expect(again.turn).not.toBe("turn-2")
   await driver.stop(again.turn)
   const { result } = await record.ended(again.turn)
@@ -1780,13 +1878,12 @@ test("a stop before Codex starts the turn reads as a failure", async () => {
   clock.advance(5_000)
   await stopped
 
-  expect((await record.ended("turn-2")).result).toMatchObject({
+  const outcome = await record.ended("turn-2")
+  expect(outcome.result).toMatchObject({
     terminalReason: "aborted_streaming",
     errors: ["The turn was stopped."],
   })
-  expect(
-    record.eventsOf("turn-2").filter((event) => event.type === "tool.result"),
-  ).toHaveLength(1)
+  expect(linesOf(outcome)).toHaveLength(1)
 })
 
 // Bug: after `thread/resume`, Codex 0.167.1 sends the token usage of the

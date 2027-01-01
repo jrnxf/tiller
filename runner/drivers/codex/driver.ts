@@ -109,6 +109,7 @@ import { isIdle, itemKey, makeWorkLog, type Work, type WorkLog } from "./work"
 import type {
   Draft,
   ResultEvent,
+  StoredEventBody,
   TokenCounts,
 } from "@jrnxf/tiller/chat/protocol"
 import type { z } from "zod"
@@ -344,11 +345,14 @@ type Turn = {
   requested: boolean
   /** The notifications of a turn that came before Codex named the turn. */
   early: { method: string; params: unknown }[]
-  /**
-   * The steers that the agent has not read, by draft id, and whether Codex
-   * accepted each while the turn ran.
-   */
-  unread: Map<string, boolean>
+  /** The steers that the agent has not read, by draft id. */
+  unread: Set<string>
+  /** Codex sent the first message of the turn back with no id. Null before. */
+  noIds: boolean | null
+  /** The notes on an answer that the agent has not read, by id. */
+  notes: Map<string, Note>
+  /** The lines for the owner since the stop: the thread takes no event then. */
+  lines: StoredEventBody[]
   /** The last error that Codex sent for the turn. */
   error: string | null
   stopTimer: unknown
@@ -356,6 +360,9 @@ type Turn = {
   asks: Map<string | number, Ask>
   done: Deferred<void>
 }
+
+/** The owner's note on an approval. A sub-agent can read it after the turn. */
+type Note = { toolUseId: string; toAgent: boolean }
 
 /** The error of a turn that Codex ended as failed. */
 const failureOf = (turn: Turn, codex: CodexEnd): string =>
@@ -374,7 +381,10 @@ const newTurn = (id: string, options: CodexOptions): Turn => ({
   failure: null,
   requested: false,
   early: [],
-  unread: new Map(),
+  unread: new Set(),
+  noIds: null,
+  notes: new Map(),
+  lines: [],
   error: null,
   stopTimer: null,
   asks: new Map(),
@@ -1014,6 +1024,10 @@ export function makeCodexDriver(
 
   function finish(turn: Turn, result: ResultEvent) {
     if (turn.finished) return
+    // A note starts no turn: it belongs to the work that ended.
+    for (const [id, { toAgent }] of turn.notes) {
+      if (!toAgent || result.status !== "success") loseNote(turn, id)
+    }
     turn.finished = true
     // Codex gets an answer to each request of the turn before it ends.
     cancelAsks(turn)
@@ -1021,11 +1035,11 @@ export function makeCodexDriver(
     turns.delete(turn.id)
     if (live === turn) live = null
     if (turn.codexTurn !== null) endedTurns.add(turn.codexTurn)
-    // One that Codex did not accept is not here: `steer` rejects it.
-    const unread = [...turn.unread].flatMap(([id, taken]) => (taken ? id : []))
+    const unread = [...turn.unread]
     sink.ended(turn.id, {
       result: turn.failure === null ? result : { ...result, failedFirst: true },
       ...(unread.length > 0 ? { unread } : {}),
+      ...(turn.lines.length > 0 ? { lines: turn.lines } : {}),
       ...(turn.stoppedByAnswer ? { stoppedByAnswer: true } : {}),
     })
     turn.done.resolve()
@@ -1226,7 +1240,6 @@ export function makeCodexDriver(
     }
     const turnId = (params as { turnId?: unknown } | undefined)?.turnId
     if (turnId !== turn.codexTurn) return
-    if (method === "item/started") readSteer(turn, params)
     emit(turn, map.notification(method, params) ?? [])
   }
 
@@ -1235,11 +1248,40 @@ export function makeCodexDriver(
   // id that the steer gave. A turn that ends before that drops the message. So
   // the item, and not the answer of `turn/steer`, proves that the agent has it
   // (measured on Codex CLI 0.167.1, 0.172.0 and 0.180.0).
+  // A note to a sub-agent comes back in the thread of that sub-agent.
+  // The first message of the turn went out with an id too. A Codex that sends it
+  // back with none names no message, so there an accepted one counts as read.
   function readSteer(turn: Turn, params: unknown) {
     const { data: one } = userMessageNotice.safeParse(params)
-    const id = one?.item.clientId ?? null
-    if (id === null || !turn.unread.delete(id)) return
-    sink.event(turn.id, { type: "steer.read", id })
+    if (one === undefined) return
+    const id = one.item.clientId ?? null
+    if (one.turnId === turn.codexTurn) turn.noIds ??= id === null
+    if (id !== null) markRead(turn, id)
+  }
+
+  function markRead(turn: Turn, id: string) {
+    if (turn.finished || turn.notes.delete(id)) return
+    if (turn.unread.delete(id)) sink.event(turn.id, { type: "steer.read", id })
+  }
+
+  /** Steers a Codex turn. It rejects when Codex does not take the text. */
+  function steerCodex(
+    turn: Turn,
+    rpc: Rpc,
+    id: string,
+    to: { threadId: string | null; turnId: string | null },
+    text: string,
+  ) {
+    return rpc.request(
+      "turn/steer",
+      {
+        threadId: to.threadId,
+        clientUserMessageId: id,
+        input: input(text),
+        expectedTurnId: to.turnId,
+      },
+      () => turn.noIds === true && markRead(turn, id),
+    )
   }
 
   // The page says "stopped" for each open command of a turn that was cut, so
@@ -1378,10 +1420,11 @@ export function makeCodexDriver(
 
   function show(turn: Turn, toolUseId: string, line: string) {
     notices += 1
-    emit(
-      turn,
-      map.notice("Codex", runnerLineId(turn.id, toolUseId, notices), line),
-    )
+    const id = runnerLineId(turn.id, toolUseId, notices)
+    for (const event of map.notice("Codex", id, line)) {
+      if (turn.stopped) turn.lines.push(event)
+      else sink.event(turn.id, event)
+    }
   }
 
   // Each sub-agent of Codex is a thread of its own, with turns of its own.
@@ -1571,7 +1614,8 @@ export function makeCodexDriver(
     const ok = decide(turn, ask, decision, answer(decision))
     if (note !== "") {
       const to = { threadId: p.threadId, turnId: turn.codexTurn }
-      void sendNote(turn, asked.ask.toolUseId, note, ok ? to : null)
+      const goes = ok && decision !== "cancel"
+      void sendNote(turn, asked.ask.toolUseId, note, goes ? to : null)
     }
     // "Deny and stop" ends the turn, as a stop does.
     if (decision === "cancel" && !turn.finished) halt(turn)
@@ -1795,7 +1839,8 @@ export function makeCodexDriver(
     if (decision === "cancel") interrupt()
     // The turn can end with the answer, so the line of a lost note goes first.
     if (note !== "") {
-      await sendNote(turn, shows.toolUseId, note, ok ? to : null)
+      const goes = ok && decision !== "cancel"
+      await sendNote(turn, shows.toolUseId, note, goes ? to : null)
     }
     if (decision === "cancel" && !turn.finished) halt(turn)
   }
@@ -1831,8 +1876,9 @@ export function makeCodexDriver(
   /**
    * Sends the owner's note after the answer, as a steer of the Codex turn that
    * asked: the Codex answer has no field for it. A note that cannot go gets a
-   * line. Codex takes no steer for a sub-agent of its newer models (measured on
-   * Codex CLI 0.172.0).
+   * line, and so does one that the agent did not read before the turn ended.
+   * Codex takes no steer for a sub-agent of its newer models (measured on Codex
+   * CLI 0.172.0).
    */
   async function sendNote(
     turn: Turn,
@@ -1849,13 +1895,19 @@ export function makeCodexDriver(
       p !== null &&
       !p.gone
     if (!goes) return notice(turn, toolUseId, NO_NOTE_LINE)
-    await p.rpc
-      .request("turn/steer", {
-        threadId: to.threadId,
-        input: input(noteSteer(note)),
-        expectedTurnId: to.turnId,
-      })
-      .catch(() => notice(turn, toolUseId, NO_NOTE_LINE))
+    const id = crypto.randomUUID()
+    turn.notes.set(id, { toolUseId, toAgent: to.threadId !== p.threadId })
+    await steerCodex(turn, p.rpc, id, to, noteSteer(note)).catch(() =>
+      loseNote(turn, id),
+    )
+  }
+
+  /** One line for a note that the agent did not read. */
+  function loseNote(turn: Turn, id: string) {
+    const lost = turn.notes.get(id)
+    if (lost === undefined) return
+    turn.notes.delete(id)
+    notice(turn, lost.toolUseId, NO_NOTE_LINE)
   }
 
   /**
@@ -1970,6 +2022,7 @@ export function makeCodexDriver(
     const work = p.work.note(method, params, p.threadId)
     if (work?.cut === true) void endLate(p, work)
     const turn = turnOn(p)
+    if (method === "item/started" && turn !== null) readSteer(turn, params)
     const isTurn = method === "turn/started" || method === "turn/completed"
     if (isTurn || turnMethods.has(method)) {
       const one = isTurn ? turnNotice.safeParse(params) : null
@@ -2334,35 +2387,19 @@ export function makeCodexDriver(
       }
       noAttachments(message)
       const { proc: p, codexTurn } = turn
-      if (codexTurn === null || p === null || p.gone) {
+      // Codex ended a turn that is held or ending, so it refuses a steer.
+      const over = turn.held !== null || turn.ending
+      if (codexTurn === null || p === null || p.gone || over) {
         throw new Error(`The turn ${id} takes no more input.`)
       }
-      const { unread } = turn
-      unread.set(message.id, false)
-      try {
-        await p.rpc.request(
-          "turn/steer",
-          {
-            threadId: p.threadId,
-            clientUserMessageId: message.id,
-            input: input(message.text),
-            expectedTurnId: codexTurn,
-          },
-          // The end of the turn can come right behind the answer.
-          () => {
-            if (!turn.finished && unread.has(message.id)) {
-              unread.set(message.id, true)
-            }
-          },
-        )
-      } catch (error) {
-        unread.delete(message.id)
-        throw error
-      }
-      // The turn ended before the answer, so its end did not name the message.
-      if (unread.get(message.id) === false) {
-        throw new Error(`The turn ${id} takes no more input.`)
-      }
+      // The runner runs one command of the thread at a time, so a wait for a
+      // Codex that hangs would hold a stop back. A steer that Codex refuses
+      // stays unread, and so does one that it never answers.
+      turn.unread.add(message.id)
+      const to = { threadId: p.threadId, turnId: codexTurn }
+      steerCodex(turn, p.rpc, message.id, to, message.text).catch(
+        () => undefined,
+      )
     },
     // It resolves when the turn has ended. The process stays for the next
     // turn (spec section 5.6), unless Codex did not stop in time.
