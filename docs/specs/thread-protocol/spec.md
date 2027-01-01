@@ -629,7 +629,7 @@ The owner picked six flat fields that the source works out (section 6, the picks
 | `latestEvent` | `{ kind, ... }`, or null | The latest event of the thread, as a kind and its values. Each app words the line (see below) |
 | `lastResult` | `{ turn, status, subtype, at, cutAt?, cancelled?, cause?, quiet? }`, or null | The last `result`. `cutAt` is the time that the work of its turn ended, when a restart of the runner cut it: its `at` is then the time of the next start (thread screens spec 5.9). `quiet` is true when its turn ended a quiet run (automations spec 5.7). A turn that opened only for the card of a sub-agent and ended well is never the last `result` here: it changes none of these facts (more drivers spec 5.5). `cancelled` is true when its turn has a `run.cancel`, and `cause` is the cause of that cancel (section 5.19) |
 | `lastCardAnswer` | `{ answer, toolName }`, or null | The last answer of the owner to an approval in the turn of the last `result`. It holds `approve` or `deny`, and the tool of the card |
-| `limit` | `{ window, resetsAt }`, or null | The last `rate_limit.sample` with the status `rejected` in the turn of the last `result` |
+| `limit` | `{ window, resetsAt }`, or null | The last `rate_limit.sample` with the status `rejected` in the turn of the last `result`. Null when that `result` has the status `success`: no limit stopped the turn |
 | `reason` | A string, optional | Why a `failed` thread cannot run: its provider is gone. No turn failed. A thread that failed in a turn or by a host stop leaves it out |
 | `spent` | `{ usd, steps }`, optional | What the whole thread spent: the sum of `queryCostUsd` of each `cost`, and the count of steps. `usd` is null when the log holds no `cost` (see below) |
 

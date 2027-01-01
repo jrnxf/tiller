@@ -40,6 +40,7 @@ import { matchIndex, plainTitle } from "@jrnxf/tiller/chat/protocol"
 import { useQuery } from "@tanstack/react-query"
 import {
   CircleHelpIcon,
+  ClockIcon,
   HourglassIcon,
   LaptopIcon,
   PanelRightIcon,
@@ -382,6 +383,13 @@ function StatePill({
           Cut
         </Pill>
       )
+    case "limit":
+      return (
+        <Pill data-slot="thread-state">
+          <ClockIcon />
+          Limit
+        </Pill>
+      )
     case "failed":
       return <Pill data-slot="thread-state">Failed</Pill>
   }
@@ -442,6 +450,8 @@ function PhoneState({
       return <span data-slot="thread-state">Stopped</span>
     case "cut":
       return <span data-slot="thread-state">Cut</span>
+    case "limit":
+      return <span data-slot="thread-state">Limit</span>
     case "failed":
       return <span data-slot="thread-state">Failed</span>
   }
@@ -758,7 +768,7 @@ function useSummaryHead(threadId: string | undefined): TopBarHead | null {
       summaryStatus(
         shownState(summary, snapshot.now),
         snapshot.openCards.get(threadId) ?? null,
-        restOf(summary.lastResult),
+        restOf(summary, snapshot.now),
       ) ?? "unknown",
   }
 }

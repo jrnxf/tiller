@@ -330,7 +330,10 @@ export type SummaryCardAnswer = z.infer<typeof cardAnswerSchema>
 /** A card answer as this version writes it. */
 export type CardAnswer = SummaryCardAnswer & { answer: "approve" | "deny" }
 
-/** The last `rate_limit.sample` with the status `rejected` in the turn of the last result. */
+/**
+ * The limit that stopped the turn of the last result: its last
+ * `rate_limit.sample` with the status `rejected`. A `success` has none.
+ */
 export const limitStopSchema = z.looseObject({
   /** The window name, such as "seven_day". Null when the sample names none. */
   window: z.string().nullable(),

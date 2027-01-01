@@ -786,6 +786,12 @@ export function splitAnswer(text: string): { lead: string; body: string } {
   }
 }
 
+/** "You hit the 5h limit." A row of a list says it too. */
+export function limitHit(window: string | null): string {
+  const name = limitWindowName(window)
+  return name === null ? "You hit a usage limit." : `You hit the ${name} limit.`
+}
+
 /**
  * The limit line of a turn that a usage limit stopped: the last
  * `rate_limit.sample` with the status `rejected` before its `result`, from
@@ -798,14 +804,11 @@ function limitLine(
 ): ThreadLine | null {
   const sample = end.limit
   if (end.result === null || sample === null) return null
-  const name = limitWindowName(sample.window)
-  const hit =
-    name === null ? "You hit a usage limit." : `You hit the ${name} limit.`
   const when =
     sample.resetsAt === null
       ? ""
       : ` It resets ${reset(sample.resetsAt * 1000)}.`
-  return { kind: "limit", text: `${hit}${when}`, at }
+  return { kind: "limit", text: `${limitHit(sample.window)}${when}`, at }
 }
 
 /**
@@ -2325,6 +2328,8 @@ export type ThreadStatus =
   | { kind: "stopped" }
   /** A restart of the runner cut the last turn, and it waits for the owner. */
   | { kind: "cut" }
+  /** A usage limit stopped the last turn, and it holds. */
+  | { kind: "limit" }
   | { kind: "failed" }
 
 /** The tool of a question to the owner. */
@@ -2369,9 +2374,8 @@ export function summaryStatus(
  * The state pill: "Approval" or "Question" while a card waits, "Waiting"
  * while the session state is `waiting` with no open card in the log (as the
  * thin row says "Waiting"), "Working" while it is `running`, else "Done",
- * "Stopped", "Cut" or "Failed". The live state decides, not the entries: the state
- * can say
- * `running` before the entry of the turn comes, or after its `result`.
+ * "Stopped", "Cut", "Limit" or "Failed". The live state decides, not the
+ * entries: the state can say `running` before the entry of the turn comes, or after its `result`.
  * With no state yet, a turn with no end gives "Working".
  */
 export function threadStatus(
@@ -2407,5 +2411,8 @@ export function threadStatus(
   if (state === "ended") return { kind: "done" }
   // The lines of the turn say it, by the words of `restOf`.
   const cancelled = last?.lines.some((line) => line.kind === "stopped") === true
-  return { kind: restOf({ subtype: last?.cut?.subtype ?? "", cancelled }) }
+  const lastResult = { subtype: last?.cut?.subtype ?? "", cancelled }
+  // A turn has the line only while its limit holds.
+  const limit = limited ? { resetsAt: null } : null
+  return { kind: restOf({ lastResult, limit }, 0) }
 }
