@@ -32,7 +32,7 @@ function Ring({ className }: { className?: string }) {
 export type ChildState = ThreadRow["state"] | "stopped" | "cut" | "limit"
 
 /** A turn that the owner stopped, a restart cut or a limit stopped is no success. */
-export function childStateOf(child: ThreadRow, now: number): ChildState {
+function childStateOf(child: ThreadRow, now: number): ChildState {
   const state = shownState(child, now)
   if (state !== "idle") return state
   const rest = restOf(child, now)
