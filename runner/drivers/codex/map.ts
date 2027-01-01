@@ -538,9 +538,13 @@ export function makeCodexMap(options: {
      * A line for the owner, as a tool step that failed: the runner
      * answered a request of Codex by itself.
      */
-    notice(toolName: string, toolUseId: string, text: string): MapOut[] {
+    notice(
+      toolName: string,
+      toolUseId: string,
+      text: string,
+    ): StoredEventBody[] {
       const step = nextStep++
-      const events: StoredEventBody[] = [
+      return [
         { type: "step.start", step, kind: "tool", toolName, toolUseId },
         { type: "tool.input", step, toolName, toolUseId, input: {} },
         { type: "tool.result", step, toolUseId, isError: true, output: text },
@@ -552,7 +556,6 @@ export function makeCodexMap(options: {
           durationMs: 0,
         },
       ]
-      return events.map((event) => ({ kind: "event", event }))
     },
     /** Starts the count of a new turn. */
     reset() {

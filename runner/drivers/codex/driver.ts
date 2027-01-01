@@ -109,6 +109,7 @@ import { isIdle, itemKey, makeWorkLog, type Work, type WorkLog } from "./work"
 import type {
   Draft,
   ResultEvent,
+  StoredEventBody,
   TokenCounts,
 } from "@jrnxf/tiller/chat/protocol"
 import type { z } from "zod"
@@ -346,6 +347,8 @@ type Turn = {
   early: { method: string; params: unknown }[]
   /** The steers that the agent has not read, by draft id. */
   unread: Set<string>
+  /** The lines for the owner since the stop: the thread takes no event then. */
+  lines: StoredEventBody[]
   /** The last error that Codex sent for the turn. */
   error: string | null
   stopTimer: unknown
@@ -372,6 +375,7 @@ const newTurn = (id: string, options: CodexOptions): Turn => ({
   requested: false,
   early: [],
   unread: new Set(),
+  lines: [],
   error: null,
   stopTimer: null,
   asks: new Map(),
@@ -1022,6 +1026,7 @@ export function makeCodexDriver(
     sink.ended(turn.id, {
       result: turn.failure === null ? result : { ...result, failedFirst: true },
       ...(unread.length > 0 ? { unread } : {}),
+      ...(turn.lines.length > 0 ? { lines: turn.lines } : {}),
       ...(turn.stoppedByAnswer ? { stoppedByAnswer: true } : {}),
     })
     turn.done.resolve()
@@ -1374,10 +1379,11 @@ export function makeCodexDriver(
 
   function show(turn: Turn, toolUseId: string, line: string) {
     notices += 1
-    emit(
-      turn,
-      map.notice("Codex", runnerLineId(turn.id, toolUseId, notices), line),
-    )
+    const id = runnerLineId(turn.id, toolUseId, notices)
+    for (const event of map.notice("Codex", id, line)) {
+      if (turn.stopped) turn.lines.push(event)
+      else sink.event(turn.id, event)
+    }
   }
 
   // Each sub-agent of Codex is a thread of its own, with turns of its own.

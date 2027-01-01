@@ -3137,6 +3137,45 @@ describe("the failed state", () => {
     expect(runner.threads()[0]?.lastCardAnswer).toBeNull()
   })
 
+  // Bug: a stop of Codex also ended the server of an earlier turn, and the line
+  // that says so never reached the thread: it takes no event after `run.cancel`.
+  test("a line of the agent at a stop is lost", async () => {
+    const h = harness()
+    const line = {
+      type: "step.start" as const,
+      step: 9,
+      kind: "tool" as const,
+      toolName: "Codex",
+      toolUseId: "stop",
+    }
+    h.make = ({ sink }) => {
+      const made = makeFakeDriver({
+        sink: {
+          ...sink,
+          ended: (turn, outcome) =>
+            sink.ended(turn, { ...outcome, lines: [line] }),
+        },
+        script: holdTurn,
+      })
+      h.drivers.push(made)
+      return made
+    }
+    const runner = await h.start()
+    await runner.command(create(h, "a"))
+    const turn = driver(h).requests[0]?.turn
+    if (turn === undefined) throw new Error("No turn.")
+    await runner.command({
+      id: crypto.randomUUID(),
+      thread: h.thread,
+      type: "turn.cancel",
+      turn,
+    })
+    await entryOf(h, (entry) => entry.event.type === "result")
+    const log = (await storedLog(h)).map(({ event }) => event)
+    const cancel = log.findIndex((event) => event.type === "run.cancel")
+    expect(log.slice(cancel + 1)).toMatchObject([line, { type: "result" }])
+  })
+
   // Bug: the same failure, and the owner pressed the Stop button.
   test("a stop hides a failure that came first", async () => {
     const h = harness()
