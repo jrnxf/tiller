@@ -93,7 +93,13 @@ const COMPOSER = 84
 
 type Row =
   | { kind: "earlier"; key: string; earlier: EarlierTurns }
-  | { kind: "turn"; key: string; item: TurnItem; isLast: boolean }
+  | {
+      kind: "turn"
+      key: string
+      item: TurnItem
+      isLast: boolean
+      isEnd: boolean
+    }
   | {
       kind: "unsent"
       key: string
@@ -346,16 +352,7 @@ function OpenThread({
   )
   const rows = useMemo((): Row[] => {
     const last = items.at(-1)
-    return [
-      ...(earlier === null
-        ? []
-        : [{ kind: "earlier" as const, key: "earlier", earlier }]),
-      ...items.map(({ key: itemKey, item }) => ({
-        kind: "turn" as const,
-        key: itemKey,
-        item,
-        isLast: item === last?.item,
-      })),
+    const under: Row[] = [
       ...sending
         .filter(
           (one) =>
@@ -371,6 +368,19 @@ function OpenThread({
       ...(card === null
         ? []
         : [{ kind: "card" as const, key: `card:${card.id}`, card }]),
+    ]
+    return [
+      ...(earlier === null
+        ? []
+        : [{ kind: "earlier" as const, key: "earlier", earlier }]),
+      ...items.map(({ key: itemKey, item }) => ({
+        kind: "turn" as const,
+        key: itemKey,
+        item,
+        isLast: item === last?.item,
+        isEnd: item === last?.item && under.length === 0,
+      })),
+      ...under,
     ]
   }, [items, earlier, sending, waiting, log.entries, log.state, card])
 
@@ -519,7 +529,7 @@ function OpenThread({
       case "turn":
         return (
           <View style={styles.turn}>
-            <TurnView item={row.item} isLast={row.isLast} />
+            <TurnView item={row.item} isLast={row.isLast} isEnd={row.isEnd} />
           </View>
         )
       case "unsent":

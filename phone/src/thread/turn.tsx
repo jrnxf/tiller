@@ -21,7 +21,7 @@ import {
   SquareTerminal,
   X,
 } from "lucide-react-native"
-import { Fragment, memo, type ReactNode } from "react"
+import { Fragment, memo, useState, type ReactNode } from "react"
 import { StyleSheet, View } from "react-native"
 
 import { useClockValue } from "../home/clock"
@@ -123,9 +123,12 @@ function Between({
 export const TurnView = memo(function TurnView({
   item: { id, turn, child },
   isLast,
+  isEnd,
 }: {
   item: ThreadItem
   isLast: boolean
+  /** Nothing stands under the turn. */
+  isEnd: boolean
 }) {
   // An open fold of an ended turn holds the texts, in order. One that opened
   // while the turn ran keeps them under it, so nothing moves at the end.
@@ -135,6 +138,11 @@ export const TurnView = memo(function TurnView({
   // A label that holds past the end of the turn keeps the turn live.
   const isHolding = live.mode === "live" && (!turn.running || turn.waiting)
   const subagents = useSubagentRows(turn, isHolding)
+  // The rows leave in one frame. The turn keeps its height then, or the list,
+  // which stays at its end, drops the text by the height of the rows. The next
+  // message takes the room.
+  const [tall, setTall] = useState(0)
+  const hasRoom = isEnd && !turn.running && subagents.length === 0
   const isRowUp =
     live.mode === "live" || live.mode === "slot" || subagents.length > 0
   // A message or a card answer stands between the answer and the live row.
@@ -178,7 +186,14 @@ export const TurnView = memo(function TurnView({
   }
 
   return (
-    <View style={styles.blocks}>
+    <View
+      style={[styles.blocks, hasRoom && { minHeight: tall }]}
+      onLayout={
+        subagents.length === 0
+          ? undefined
+          : (event) => setTall(event.nativeEvent.layout.height)
+      }
+    >
       {turn.marker ? (
         <QuietLine keepAs={`marker:${id}`} icon={SquareTerminal}>
           A background task ended.
