@@ -89,8 +89,11 @@ function freePort(): number {
   return port
 }
 
-/** One data folder. Each message to a thread asks to run a tool of its text. */
-async function setup(lookMs = 50) {
+/**
+ * One data folder. Each message to a thread asks to run a tool of its text.
+ * `claimMs`: how long a window has to answer before the phone gets the push.
+ */
+async function setup(lookMs = 50, claimMs = 200) {
   const folder = mkdtempSync(join(tmpdir(), "runner-push-"))
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
   const port = freePort()
@@ -155,7 +158,7 @@ async function setup(lookMs = 50) {
       name: "test mac",
       push: {
         lookMs,
-        claimMs: 200,
+        claimMs,
         retryMs: [300, 300, 300, 300],
         send,
         now: () => Date.now() + clock.ahead,
@@ -558,7 +561,8 @@ test("a phone gets a reminder unless the owner has the app in front", async () =
 // and "my phone buzzed for the one that I read at my Mac, or deleted". A Mac
 // counts its owner as there for 2 minutes with no input.
 test("a reminder waits while an owner in front makes no input, then goes once", async () => {
-  const h = await setup()
+  // The windows answer here. On a slow machine 200ms is not enough for that.
+  const h = await setup(50, 10_000)
   await h.phone("phone")
   h.sent.length = 0
   const windows = async (ms: number) => {
@@ -579,13 +583,17 @@ test("a reminder waits while an owner in front makes no input, then goes once", 
     return { outcome, say }
   }
 
-  await windows(1000)
+  await windows(60_000)
   await due()
   expect(h.sent).toEqual([])
+  // The wait ends while the runner is down. A short real wait could end before
+  // the check above on a slow machine.
+  h.clock.ahead = 120_000
   await h.restart()
   await waitFor(() => h.sent.length > 0, "the push after the restart")
   expect(await ended(h)).toEqual(["phone: Call the bank"])
   h.sent.length = 0
+  h.clock.ahead = 0
 
   await windows(60_000)
   const back = await due()
@@ -986,10 +994,12 @@ test("an alert waits while an owner makes no input, then goes once", async () =>
 
   await openThread(h, "Told")
   await waitFor(() => h.sent.length === 1, "the push with no hold")
-  await openThread(h, "fail", (thread) => quiet(thread, 1000))
-  await openThread(h, "Cut", (thread) => quiet(thread, 1000))
+  await openThread(h, "fail", (thread) => quiet(thread, 60_000))
+  await openThread(h, "Cut", (thread) => quiet(thread, 60_000))
   await waits(2)
   expect(h.sent.splice(0)).toEqual(["phone: Wants to run Told"])
+  // The wait ends while the runner is down.
+  h.clock.ahead = 120_000
   await h.restart()
   await waitFor(() => h.sent.length > 1, "the pushes of the threads left open")
   // The restart cancelled each card, and only one was told.
@@ -997,6 +1007,7 @@ test("an alert waits while an owner makes no input, then goes once", async () =>
     "phone: Failed",
     "phone: The runner restarted while this turn waited for you.",
   ])
+  h.clock.ahead = 0
 
   const read = await openThread(h, "Read", (thread) => quiet(thread, 60_000))
   await waits(1)
@@ -1041,7 +1052,7 @@ test("an alert waits while an owner makes no input, then goes once", async () =>
   expect(h.sent.splice(0)).toEqual(["phone: Wants to run Bash"])
 
   // The clock of the machine goes back 1h in the wait.
-  await openThread(h, "Clock", (thread) => quiet(thread, 500))
+  await openThread(h, "Clock", (thread) => quiet(thread, 2000))
   await waits(1)
   h.clock.ahead = -3_600_000
   await waitFor(() => h.sent.length > 0, "the push after the clock went back")
