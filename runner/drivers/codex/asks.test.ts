@@ -258,12 +258,12 @@ test("a Codex card for a command hides the permissions that come with it", () =>
       null,
     )
 
-  const write = ["/var/cache-a", "/var/cache-b"]
+  const write = ["/srv/cache-a", "/srv/cache-b"]
   const wanted = { network: { enabled: true }, fileSystem: { write } }
   expect(ask(wanted)).toMatchObject({
     ask: {
       effect:
-        "Network: Any site or server\nRead and write: /var/cache-a\n/var/cache-b\n$ make",
+        "Network: Any site or server\nRead and write: /srv/cache-a\n/srv/cache-b\n$ make",
     },
   })
   const declined = expect.stringContaining("could not show all of them")
@@ -377,7 +377,7 @@ test("Codex cannot send input to a command with more permissions", () => {
         itemId: "c1",
         kind: "writeStdin",
         command: "write_stdin --session-id 7 'yes\n'",
-        additionalPermissions: { fileSystem: { write: ["/var/cache"] } },
+        additionalPermissions: { fileSystem: { write: ["/srv/cache"] } },
         ...more,
       },
       () => ({ step: 3, item }),
@@ -387,7 +387,7 @@ test("Codex cannot send input to a command with more permissions", () => {
   expect(ask(shell)).toMatchObject({
     ask: {
       fields: [
-        { label: "Read and write", value: "/var/cache" },
+        { label: "Read and write", value: "/srv/cache" },
         { label: "Input", value: "write_stdin --session-id 7 'yes\n'" },
         { label: "Command", value: "npm init" },
       ],
