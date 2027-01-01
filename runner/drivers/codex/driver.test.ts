@@ -1039,7 +1039,8 @@ test("the card of a command that Codex gave up stays open", async () => {
 })
 
 // Bug: the owner allows a command with a note, and stops the turn before the
-// agent reads the note. It is lost, and no line says so.
+// agent reads the note. It is lost, and no line says so. The saved step number
+// left the line out, so a step after a restart had the number of the line.
 test("a note on an answer is lost at a stop with no line", async () => {
   const record = heldCards()
   const { driver, dir } = make(
@@ -1062,6 +1063,11 @@ test("a note on an answer is lost at a stop with no line", async () => {
   await driver.stop("turn-1")
   const outcome = await record.ended("turn-1")
   expect(linesOf(outcome)).toEqual([NO_NOTE_LINE])
+  const steps = (outcome.lines ?? []).flatMap((event) =>
+    "step" in event ? [Number(event.step)] : [],
+  )
+  const saved = record.calls.findLast(({ kind }) => kind === "saved")
+  expect(saved).toMatchObject({ data: { nextStep: Math.max(...steps) + 1 } })
   // The note belongs to the stopped command, so it starts no turn.
   expect(outcome.unread).toBeUndefined()
 })

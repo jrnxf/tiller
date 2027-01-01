@@ -1032,6 +1032,8 @@ export function makeCodexDriver(
       if (isLost(turn, reader)) loseNote(turn, id)
     }
     turn.finished = true
+    // After the last line, as each line takes a step number of the thread.
+    save()
     // Codex gets an answer to each request of the turn before it ends.
     cancelAsks(turn)
     timers.clear(turn.stopTimer)
@@ -1340,7 +1342,6 @@ export function makeCodexDriver(
   function complete(turn: Turn, codex: CodexEnd) {
     if (codex.status === "completed") {
       emit(turn, map.close("dropped"))
-      save()
       const result: ResultEvent = {
         type: "result",
         status: "success",
@@ -1366,7 +1367,6 @@ export function makeCodexDriver(
     }
     if (codex.status === "interrupted") {
       emit(turn, map.close("stopped"))
-      save()
       finish(
         turn,
         turn.stopped
@@ -1380,7 +1380,6 @@ export function makeCodexDriver(
       return
     }
     emit(turn, map.close("error"))
-    save()
     finish(
       turn,
       errorResult(
@@ -2130,7 +2129,6 @@ export function makeCodexDriver(
       notice(turn, "stop", line)
     }
     emit(turn, map.close(turn.stopped ? "stopped" : "error"))
-    save()
     finish(
       turn,
       turn.stopped && turn.failure === null
