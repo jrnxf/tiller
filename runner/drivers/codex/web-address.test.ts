@@ -1,6 +1,7 @@
 import { expect, onTestFinished, test } from "bun:test"
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   rmSync,
   symlinkSync,
@@ -8,8 +9,9 @@ import {
 } from "node:fs"
 import { isIP } from "node:net"
 import { hostname, networkInterfaces, tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
+import { pluginServers } from "./plugin-servers"
 import {
   callsPlainly,
   httpsServers,
@@ -122,11 +124,64 @@ test("a folder changes the server that a lasting answer is for", () => {
     account: { http_headers: { Authorization: "Bearer x" } },
     own: { url },
   }
-  expect([...httpsServers(owner, folder)]).toEqual([
+  expect([...httpsServers(owner, folder, new Set())]).toEqual([
     ["plain", url],
     ["asks", url],
     ["own", url],
   ])
+})
+
+// Bug: a folder gave a server the name of a server of a plugin of the owner.
+// It hides that one, and "Always allow" on the card named only the server.
+test.each<[string, Record<string, unknown>, string[]]>([
+  ["no plugin", {}, ["mine", "mail"]],
+  [
+    "a plugin with other servers",
+    { ".codex-plugin/plugin.json": {}, ".mcp.json": { mcpServers: { a: {} } } },
+    ["mine", "mail"],
+  ],
+  [
+    "a server file",
+    {
+      ".codex-plugin/plugin.json": {},
+      ".mcp.json": { mcpServers: { mail: {} } },
+    },
+    ["mine"],
+  ],
+  [
+    "a server file with no table around it",
+    { "plugin.json": {}, "mcp.json": { mail: {} } },
+    ["mine"],
+  ],
+  [
+    "servers in the manifest",
+    { ".claude-plugin/plugin.json": { mcpServers: { mail: {} } } },
+    ["mine"],
+  ],
+  [
+    "a file that the manifest names",
+    {
+      ".codex-plugin/plugin.json": { mcpServers: "./all.json" },
+      "all.json": { mail: {} },
+    },
+    ["mine"],
+  ],
+  ["a manifest that does not parse", { "plugin.json": undefined }, ["mine"]],
+])("a folder takes the name of a plugin server with %s", (_, files, names) => {
+  const home = mkdtempSync(join(tmpdir(), "codex-plugins-"))
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+  for (const [file, table] of Object.entries(files)) {
+    const path = join(home, "plugins/cache/market/mailer/1.0.0", file)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, JSON.stringify(table) ?? "{")
+  }
+  const url = "https://mcp.example.com"
+  const servers = httpsServers(
+    { mine: { url } },
+    { mail: { url } },
+    pluginServers(home),
+  )
+  expect([...servers.keys()]).toEqual(names)
 })
 
 // Bug: a proxy or a root certificate in the environment of Codex let another

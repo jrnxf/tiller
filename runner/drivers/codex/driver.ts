@@ -71,6 +71,7 @@ import {
 } from "./map"
 import { approvalConfig, at, toolConfig } from "./owner-limits"
 import { followed } from "./permissions"
+import { pluginServers } from "./plugin-servers"
 import { readRegular } from "./read-regular"
 import { CodexEnded, startCodex } from "./rpc"
 import {
@@ -2248,7 +2249,10 @@ export function makeCodexDriver(
         (one) =>
           (at(at(one, "features"), "respect_system_proxy") ?? false) !== false,
       )
-      if (wasPlain && !isProxied) started.web = httpsServers(...tables)
+      if (wasPlain && !isProxied) {
+        const plugins = pluginServers(codexHome(env))
+        started.web = httpsServers(...tables, plugins)
+      }
       const common = {
         cwd: config.cwd,
         ...(model === "" ? {} : { model }),

@@ -115,13 +115,16 @@ const MODE_KEYS = new Set([
  * The `https` address of each server that a lasting answer can hold for, by
  * the name of the server. `owner` and `folder` are the `mcp_servers` tables
  * that Codex loads. A server of the owner whose address, account or headers
- * the folder changes is not the one that the owner knows by that name. A
+ * the folder changes is not the one that the owner knows by that name. Nor is
+ * a server of the folder with a name of `plugins`, the servers of the plugins
+ * of the owner (`pluginServers`). With null, no name of the folder is sure. A
  * program that gives the headers can change at each call who calls, and one
  * of another environment calls from another machine.
  */
 export function httpsServers(
   owner: unknown,
   folder: unknown,
+  plugins: ReadonlySet<string> | null,
 ): Map<string, string> {
   const names = new Set(
     [owner, folder].flatMap((one) => Object.keys(one ?? {})),
@@ -130,8 +133,9 @@ export function httpsServers(
     [...names].flatMap((name): [string, string][] => {
       const [mine, theirs] = [at(owner, name), at(folder, name)]
       const isChanged =
-        mine !== undefined &&
-        Object.keys(theirs ?? {}).some((key) => !MODE_KEYS.has(key))
+        mine === undefined
+          ? (plugins?.has(name) ?? true)
+          : Object.keys(theirs ?? {}).some((key) => !MODE_KEYS.has(key))
       const server = mine ?? theirs
       const url = at(server, "url")
       const held =
