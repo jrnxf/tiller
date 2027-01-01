@@ -30,8 +30,13 @@ export function runnerLineId(turn: string, about: string, count: number) {
   return `${turn}:${about}:runner:${count}`
 }
 
+/** Whether a step is a line that the runner wrote, by the id of its call. */
+export function isRunnerLineId(toolUseId: string): boolean {
+  return /:runner:\d+$/.test(toolUseId)
+}
+
 function isRunnerLine({ kind, toolUseId }: StepStartEvent): boolean {
-  return kind === "tool" && /:runner:\d+$/.test(toolUseId)
+  return kind === "tool" && isRunnerLineId(toolUseId)
 }
 
 type QuietRun = {

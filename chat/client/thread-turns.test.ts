@@ -6,6 +6,7 @@ import { join } from "node:path"
 
 import {
   isStored,
+  runnerLineId,
   summaryFactsOf,
   type Entry,
   type SessionState,
@@ -966,6 +967,44 @@ describe("threadTurns", () => {
         },
       },
     ])
+  })
+
+  // Bug: a line of the runner, such as "Codex takes no note with an answer.",
+  // was a step named "Codex" in the closed fold, two clicks away.
+  test("a line that the runner wrote stands in view, and is no step", () => {
+    const toolUseId = runnerLineId("a", "stop", 1)
+    const text =
+      "What an earlier turn left running in the background ended too."
+    const line: Body[] = [
+      {
+        type: "step.start",
+        step: 2,
+        kind: "tool",
+        toolName: "Codex",
+        toolUseId,
+      },
+      { type: "tool.input", step: 2, toolName: "Codex", toolUseId, input: {} },
+      { type: "tool.result", step: 2, toolUseId, isError: true, output: text },
+      {
+        type: "step.end",
+        step: 2,
+        kind: "tool",
+        status: "error",
+        durationMs: 0,
+      },
+    ]
+    const log = play([
+      { turn: "a", at: 0, body: message("Test it") },
+      { turn: "a", at: 0, body: runStart() },
+      ...say("a", 1, "All is well.", 1 * s),
+      ...line.map((body) => ({ turn: "a", at: 2 * s, body })),
+    ])
+    const [turn] = threadTurns({ log, now: 3 * s, clock })
+    expect(turn?.answers).toMatchObject([
+      { after: 1, row: { kind: "runnerLine", text, at: 2 * s } },
+    ])
+    expect(turn?.steps).toEqual([])
+    expect(turn?.answer?.lead).toBe("All is well.")
   })
 
   // A trust rule: the line names an option only when the approval offers it
