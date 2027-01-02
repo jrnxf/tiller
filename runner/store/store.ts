@@ -896,7 +896,7 @@ function isBusy(error: unknown): boolean {
  * reader in another process waits too: the runner reads through this
  * connection only.
  */
-function openLocked(file: string): Database {
+function openLockedOnce(file: string): Database {
   const client = new Database(file, { create: true, strict: true })
   try {
     client.exec("PRAGMA locking_mode = EXCLUSIVE")
@@ -919,6 +919,29 @@ function openLocked(file: string): Database {
     throw error
   }
   return client
+}
+
+/** How long an open waits for a runner that opens the store at this moment. */
+const LOCK_WAIT_MS = 500
+
+/**
+ * Opens the store, and tries again for a moment when it is held. Runners that
+ * open a new store at the same moment each read it first and refuse each
+ * other, so none got it. In the exclusive locking mode a refused connection
+ * keeps its read lock, so `busy_timeout` does not help: only the close of it
+ * lets the others go on. The random pause puts them out of step.
+ */
+function openLocked(file: string): Database {
+  const until = performance.now() + LOCK_WAIT_MS
+  for (;;) {
+    try {
+      return openLockedOnce(file)
+    } catch (error) {
+      if (!(error instanceof StoreLocked) || performance.now() >= until)
+        throw error
+      Bun.sleepSync(5 + Math.random() * 25)
+    }
+  }
 }
 
 /** Reads the id of the runner, and makes and saves it when the row is missing. */
