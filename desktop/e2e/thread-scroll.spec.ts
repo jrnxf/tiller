@@ -251,6 +251,9 @@ test.beforeAll(async () => {
     env: { TILLER_DESKTOP_RUNNER_SOCKET: runner.path },
   })
   ;({ page } = hidden)
+  // The details card narrows the text only in a window of about this width. A
+  // wider one moves the text and keeps its lines, so the place stays by luck.
+  await page.setViewportSize({ width: 1280, height: 945 })
 })
 
 test.afterAll(async () => {

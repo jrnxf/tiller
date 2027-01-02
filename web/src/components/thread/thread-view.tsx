@@ -783,20 +783,14 @@ function EarlierTurnsSkeleton({
 
 /**
  * The column of the conversation with the details card at its right. The
- * card has room when the chat keeps its least width beside it. The column
- * gives its width to the CSS, which moves the chat by what the card needs: a
- * chat with free space at its side stays in the middle.
+ * card fits when the chat keeps its least width beside it.
  */
 function useCardColumn() {
   const [fits, setFits] = React.useState(false)
   const box = React.useRef<HTMLDivElement>(null)
   const ref = React.useCallback((column: HTMLDivElement) => {
     box.current = column
-    const measure = () => {
-      const width = column.clientWidth
-      column.style.setProperty("--column-width", `${String(width)}px`)
-      setFits(width >= CARD_ROOM + CHAT_MIN)
-    }
+    const measure = () => setFits(column.clientWidth >= CARD_ROOM + CHAT_MIN)
     measure()
     const sized = new ResizeObserver(measure)
     sized.observe(column)
@@ -809,9 +803,15 @@ function useCardColumn() {
   return { ref, fits, holds }
 }
 
-const CARD_ROOM_STYLE = {
-  "--card-room": `clamp(0px, ${String(CARD_ROOM * 2)}px + var(--chat-width) - var(--column-width), ${String(CARD_ROOM)}px)`,
-} as React.CSSProperties
+/**
+ * The room of the card: 312px is `CARD_ROOM`, and 712px is `CARD_ROOM` with
+ * `CHAT_MIN`. It moves the chat by what the card needs, so a chat with free
+ * space at its side stays in the middle. The CSS reads the width of the
+ * column itself. A width that the page measures comes after `RestoreScroll`
+ * has put the view at its place, and the lines then wrap again and move it.
+ */
+const CARD_ROOM_CLASS =
+  "@min-[712px]/chat-column:[--card-room:clamp(0px,624px+var(--chat-width)-100cqw,312px)]"
 
 /** The conversation and the composer, and the card over their right side. */
 function ChatColumn({
@@ -821,7 +821,7 @@ function ChatColumn({
   children,
 }: {
   ref: React.Ref<HTMLDivElement>
-  /** The card stands beside the chat, not over it. */
+  /** The card stands beside the chat in a column with the width for both. */
   room: boolean
   card: React.ReactNode
   children: React.ReactNode
@@ -829,11 +829,17 @@ function ChatColumn({
   return (
     <div
       ref={ref}
-      className="relative flex min-h-0 min-w-0 flex-1 flex-col pr-(--card-room,0px)"
-      style={room ? CARD_ROOM_STYLE : undefined}
+      className="@container/chat-column flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      {children}
-      {card}
+      <div
+        className={cn(
+          "relative flex min-h-0 flex-1 flex-col pr-(--card-room,0px)",
+          room && CARD_ROOM_CLASS,
+        )}
+      >
+        {children}
+        {card}
+      </div>
     </div>
   )
 }
@@ -915,7 +921,7 @@ export function ThreadViewSkeleton({
       <div className="flex min-h-0 flex-1">
         <ChatColumn
           ref={column}
-          room={roomy && cardShows}
+          room={card.kept && !beside && slots.family === undefined}
           card={cardShows && <DetailsCardSkeleton />}
         >
           {body}
@@ -2325,7 +2331,7 @@ export function ThreadView({
                 <div className="flex min-w-0 flex-1 flex-col">
                   <ChatColumn
                     ref={column}
-                    room={roomy && card.open && hasCard}
+                    room={card.kept && hasCard && slots.family === undefined}
                     card={
                       hasCard &&
                       card.open &&

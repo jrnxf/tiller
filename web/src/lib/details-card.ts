@@ -230,5 +230,7 @@ export function useCardOpen(roomy: boolean) {
     setPick(!open)
     remember(OPEN_KEY, !open)
   }, [roomy, open])
-  return { open, toggle, over: !roomy && over }
+  // `kept` does not wait for the measure of the room, so the first layout can
+  // use it.
+  return { open, toggle, over: !roomy && over, kept: pick }
 }
