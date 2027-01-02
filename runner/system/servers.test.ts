@@ -44,7 +44,7 @@ async function project(folder: string): Promise<number> {
 }
 
 test("a server shows for the thread of its folder, with what started it", async () => {
-  const folder = await mkdtemp(join(tmpdir(), "servers-"))
+  const folder = await mkdtemp(join(tmpdir(), "café-"))
   ends.push(() => rm(folder, { recursive: true, force: true }))
   const nested = join(folder, "worktrees", "a")
   const [port, nestedPort] = await Promise.all([
@@ -64,19 +64,37 @@ test("a server shows for the thread of its folder, with what started it", async 
 
 test("the command goes up through the scripts and stops at an agent", () => {
   const all = new Map([
-    [1, { parent: 0, command: "/sbin/launchd" }],
-    [10, { parent: 1, command: "/opt/bin/claude --resume" }],
-    [11, { parent: 10, command: "/bin/zsh -c bun run dev" }],
-    [12, { parent: 11, command: "/home/user/.bun/bin/bun run dev" }],
-    [13, { parent: 12, command: "/bin/sh -c vite --port 3000" }],
+    [1, { parent: 0, group: 1, command: "/sbin/launchd" }],
+    [10, { parent: 1, group: 10, command: "/opt/bin/claude --resume" }],
+    [11, { parent: 10, group: 11, command: "/bin/zsh -c bun run dev" }],
+    [12, { parent: 11, group: 11, command: "/home/user/.bun/bin/bun run dev" }],
+    [13, { parent: 12, group: 11, command: "/bin/sh -c next dev" }],
     [
       14,
-      { parent: 13, command: "node /app/node_modules/.bin/vite --port 3000" },
+      {
+        parent: 13,
+        group: 11,
+        command: "node /app/node_modules/.bin/next dev",
+      },
     ],
-    [20, { parent: 1, command: "node /app/node_modules/.bin/vite" }],
+    // It listens in a child of its own.
+    [15, { parent: 14, group: 11, command: "next-server (v15)" }],
+    [20, { parent: 1, group: 20, command: "node /app/node_modules/.bin/vite" }],
+    // With no script: an agent ran the tool itself.
+    [
+      30,
+      {
+        parent: 10,
+        group: 30,
+        command: "node /app/node_modules/.bin/next dev",
+      },
+    ],
+    [31, { parent: 30, group: 30, command: "next-server (v15)" }],
   ])
   expect(startCommand(14, all)).toBe("bun run dev")
+  expect(startCommand(15, all)).toBe("bun run dev")
   expect(startCommand(20, all)).toBe("vite")
+  expect(startCommand(31, all)).toBe("next dev")
 })
 
 test("a listener on another address of the machine does not count", () => {

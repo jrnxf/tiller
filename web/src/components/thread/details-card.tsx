@@ -17,6 +17,7 @@ import {
   stepsText,
   threadSpent,
   threadStartOf,
+  type PullRequestItem,
   type ThreadRow,
 } from "@jrnxf/tiller/chat/client"
 import { limitMeters, type LimitMeter } from "@shared/limits/limits-view"
@@ -46,8 +47,10 @@ import {
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/toast"
+import { useIsPhone } from "@/hooks/use-media-query"
 import { useClockValue } from "@/lib/clock"
 import {
+  cardKeptOpen,
   lineOf,
   useCardLayout,
   type CardLayout,
@@ -64,6 +67,8 @@ import type { ProtocolClient } from "@/api/protocol-client"
 export type CardView = {
   /** The card covers the conversation: Escape closes it. */
   over: boolean
+  /** Whether the keys of this part are for the view under the card. */
+  holds: (target: Node) => boolean
   onClose: () => void
   /** The thread that "Open in" opens, or null. */
   openIn: string | null
@@ -74,8 +79,8 @@ export type CardView = {
 /** The time between two reads of the ports while the card shows. */
 const SERVERS_EVERY_MS = 5_000
 
-/** The dev servers of a thread. The page reads them before the card shows. */
-export const threadServersQuery = (
+/** The dev servers of a thread. */
+const threadServersQuery = (
   client: ProtocolClient,
   machine: string,
   threadId: string,
@@ -85,6 +90,25 @@ export const threadServersQuery = (
     queryFn: ({ signal }) => client.threadServers(threadId, signal),
     retry: false,
   })
+
+/**
+ * Reads the servers before the log loads, so that the first frame of the card
+ * has them. With no card to show, it reads nothing.
+ */
+export function useServersAhead(
+  client: ProtocolClient,
+  machine: string,
+  threadId: string,
+): void {
+  const phone = useIsPhone()
+  const [wanted] = React.useState(cardKeptOpen)
+  useQuery({
+    ...threadServersQuery(client, machine, threadId),
+    enabled: wanted && !phone,
+    // The card draws them, so the page does not render again.
+    notifyOnChangeProps: [],
+  })
+}
 
 /** A limit at this percent or more has the warning color, as the context. */
 const LIMIT_WARN = 80
@@ -107,6 +131,15 @@ function meterOf(limit: LimitMeter): CardMeter {
     tone: limit.reached ? "full" : limit.percent >= LIMIT_WARN ? "warn" : null,
     more: `${limit.title}. ${limit.reset}${age}`,
   }
+}
+
+/** The color of the word of an open pull request, in the order of the word. */
+function openTone({ pr, state }: PullRequestItem): "fail" | "pass" | null {
+  if (pr.draft) return null
+  if (pr.merge === "conflicts") return "fail"
+  if (state === "running") return null
+  if (pr.checks.some((check) => check.state === "failed")) return "fail"
+  return state === "ready" ? "pass" : null
 }
 
 function copyBranch(name: string): void {
@@ -184,7 +217,6 @@ function useCardFacts({
     const item = panel.open ?? panel.items[0] ?? panel.merged.at(-1)
     if (item === undefined) return null
     const ended = item.state === "merged" || item.state === "closed"
-    const failed = item.pr.checks.some((check) => check.state === "failed")
     return {
       number: item.pr.number,
       title: item.pr.title,
@@ -192,13 +224,7 @@ function useCardFacts({
       word: ended
         ? pullRequestRowWord(item.state)
         : openPullRequestWord(item.pr, item.state),
-      tone: ended
-        ? null
-        : item.state === "ready"
-          ? "pass"
-          : failed || item.pr.merge === "conflicts"
-            ? "fail"
-            : null,
+      tone: ended ? null : openTone(item),
       checks: ended ? [] : item.pr.checks.map((check) => check.state),
       others: panel.count - 1,
     }
@@ -206,7 +232,6 @@ function useCardFacts({
 
   const { data: servers } = useQuery({
     ...threadServersQuery(client, machine, threadId),
-    enabled: folder !== undefined,
     refetchInterval: SERVERS_EVERY_MS,
   })
 
@@ -344,6 +369,7 @@ export function DetailsCard({
   summaries,
   onFamily,
   over,
+  holds,
   onClose,
   openIn,
   place,
@@ -375,6 +401,8 @@ export function DetailsCard({
   // On the way down, before the composer stops the turn on the same key.
   const onEscape = React.useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== "Escape" || event.defaultPrevented) return
+    if (event.isComposing) return
+    if (event.target instanceof Node && !holds(event.target)) return
     if (document.querySelector(openLayer) !== null) return
     event.preventDefault()
     event.stopPropagation()

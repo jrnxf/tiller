@@ -70,7 +70,11 @@ import {
   usePanelOpen,
 } from "./thread-context"
 import { ThreadEntriesContext, ThreadLogContext } from "./thread-log-context"
-import { ThreadPanelSide, ThreadPanelSkeleton } from "./thread-panel"
+import {
+  outsideGit,
+  ThreadPanelSide,
+  ThreadPanelSkeleton,
+} from "./thread-panel"
 import {
   MoreButton,
   PhoneHeader,
@@ -785,7 +789,9 @@ function EarlierTurnsSkeleton({
  */
 function useCardColumn() {
   const [fits, setFits] = React.useState(false)
+  const box = React.useRef<HTMLDivElement>(null)
   const ref = React.useCallback((column: HTMLDivElement) => {
+    box.current = column
     const measure = () => {
       const width = column.clientWidth
       column.style.setProperty("--column-width", `${String(width)}px`)
@@ -796,7 +802,11 @@ function useCardColumn() {
     sized.observe(column)
     return () => sized.disconnect()
   }, [])
-  return { ref, fits }
+  const holds = React.useCallback(
+    (target: Node) => box.current?.contains(target) === true,
+    [],
+  )
+  return { ref, fits, holds }
 }
 
 const CARD_ROOM_STYLE = {
@@ -2070,13 +2080,16 @@ export function ThreadView({
   // With no pick of the owner, the panel opens once a turn has ended with
   // something to show: a file it changed or a pull request. Never while the
   // turn runs, so the reply does not get narrower as it streams.
+  const noGit = outsideGit(log.state, start?.place ?? summary?.place)
   const panelHasWork = turns.some(
     (turn) =>
       !turn.running &&
       (turn.pullRequests.length > 0 ||
-        turn.steps.some(
-          (step) => step.verb === "Edit" || step.verb === "Delete",
-        )),
+        // In no repository, the panel has no changes to show.
+        (!noGit &&
+          turn.steps.some(
+            (step) => step.verb === "Edit" || step.verb === "Delete",
+          ))),
   )
   const [panelOpen, togglePanel] = usePanelOpen(threadId, panelHasWork)
   // The phone has no panel: the more menu opens it as a sheet (spec 5.12).
@@ -2090,7 +2103,7 @@ export function ThreadView({
   const drawerFull = useDrawer((drawer) => drawer.full)
   const covered = reviewing && (phone || drawerFull)
   // The card gives its place to the drawer, as the panel does.
-  const { ref: column, fits } = useCardColumn()
+  const { ref: column, fits, holds } = useCardColumn()
   const roomy = fits && slots.family === undefined
   const card = useCardOpen(roomy)
   const cardButton = React.useRef<HTMLButtonElement>(null)
@@ -2318,7 +2331,13 @@ export function ThreadView({
                       card.open &&
                       // oxlint-disable-next-line react/refs -- onClose reads the ref at a press, not in the render
                       slots.card?.({
-                        over: card.over,
+                        // Under the full review, the keys are of the review.
+                        over: card.over && !covered,
+                        // The terminal and the sidebar keep their own Escape.
+                        holds: (target) =>
+                          target === document.body ||
+                          cardButton.current?.contains(target) === true ||
+                          holds(target),
                         onClose: () => {
                           cardButton.current?.focus()
                           card.toggle()

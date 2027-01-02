@@ -205,6 +205,9 @@ export function useCardLayout() {
 
 const OPEN_KEY = "tiller:details-card-open"
 
+/** The owner did not close the card on this device. */
+export const cardKeptOpen = (): boolean => recall<unknown>(OPEN_KEY) !== false
+
 /** The width of the card with the space at its two sides, in px. */
 export const CARD_ROOM = 312
 
@@ -214,9 +217,7 @@ export const CARD_ROOM = 312
  * room, it starts closed in each thread and opens over the conversation.
  */
 export function useCardOpen(roomy: boolean) {
-  const [pick, setPick] = React.useState(
-    () => recall<unknown>(OPEN_KEY) !== false,
-  )
+  const [pick, setPick] = React.useState(cardKeptOpen)
   const [over, setOver] = React.useState(false)
   // More room ends the card over the conversation.
   if (roomy && over) setOver(false)

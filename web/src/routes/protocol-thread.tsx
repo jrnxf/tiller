@@ -3,7 +3,7 @@
 // thread source holds the id.
 import { familyChildrenOf } from "@jrnxf/tiller/chat/client"
 import { plainTitle } from "@jrnxf/tiller/chat/protocol"
-import { usePrefetchQuery, useQuery } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { useNavigate, useRouterState } from "@tanstack/react-router"
 import * as React from "react"
 
@@ -26,7 +26,7 @@ import {
 import { ArchivedLine } from "@/components/thread/archived-line"
 import {
   DetailsCard,
-  threadServersQuery,
+  useServersAhead,
   type CardView,
 } from "@/components/thread/details-card"
 import { FamilySkeleton, FamilyView } from "@/components/thread/family-view"
@@ -167,8 +167,7 @@ export function ProtocolThreadPage({
       client.history(threadId, before, signal, turns),
     [client, threadId],
   )
-  // The card has its servers in its first frame when they answer before the log.
-  usePrefetchQuery(threadServersQuery(client, machine, threadId))
+  useServersAhead(client, machine, threadId)
   const pending = summary?.pending
   const branchOf = summary?.branchOf
   const archived = summary?.archived === true

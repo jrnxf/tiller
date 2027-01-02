@@ -2179,6 +2179,21 @@ export function ThreadPanelSkeleton() {
 }
 
 /**
+ * A thread in no repository has nothing to ship. Before the first frame, a
+ * place with no folder is one already, so nothing shows and then goes.
+ */
+export function outsideGit(
+  state: ThreadLog["state"],
+  place: ThreadPlace | undefined,
+): boolean {
+  return (
+    place !== undefined &&
+    place.repository === undefined &&
+    (state === null ? place.folder === undefined : state.changes === undefined)
+  )
+}
+
+/**
  * The thread panel. The page gives it a key by thread, so the pick and a
  * failure of one thread do not stay on the next.
  */
@@ -2478,16 +2493,9 @@ export function ThreadPanel({
       : pullRequestUrl(reviewPr.pr.repository ?? repository, reviewPr.pr.number)
 
   const github = info === null ? "unknown" : githubSignInOf(info)
-  // A thread in no repository has nothing to ship. Before the first frame,
-  // a place with no folder is one already, so nothing shows and then goes.
   const threadPlace = start?.place ?? summary?.place
-  const noGit =
-    threadPlace !== undefined &&
-    threadPlace.repository === undefined &&
-    (log.state === null
-      ? threadPlace.folder === undefined
-      : log.state.changes === undefined)
-  const showsGit = !noGit || panel.count > 0
+  const showsGit = !outsideGit(log.state, threadPlace) || panel.count > 0
+  const listedTasks = taskRows(tasks, liveStops, now)
 
   return (
     <aside
@@ -2555,7 +2563,7 @@ export function ThreadPanel({
         stopping={stopping}
       />
       <BackgroundTasks
-        rows={taskRows(tasks, liveStops, now)}
+        rows={listedTasks}
         waiting={lateShown}
         onStop={stopTask}
         buttons={stopButtons}
@@ -2577,6 +2585,14 @@ export function ThreadPanel({
       <p role="status" data-slot="task-wait" className="sr-only">
         {[...lateShown.values()].map((wait) => wait.text).join(" ")}
       </p>
+      {!inSheet &&
+        !showsGit &&
+        children.length === 0 &&
+        listedTasks.length === 0 && (
+          <p className="text-muted-foreground">
+            No pull request, child thread or background task.
+          </p>
+        )}
       {/* Beside the conversation, the details card says it (spec 5.18). */}
       {inSheet && (
         <Details

@@ -205,21 +205,23 @@ function Meter({ meter, still }: { meter: CardMeter; still: boolean }) {
         <span className="truncate text-muted-foreground">{meter.label}</span>
         <span className={STRONG}>{meter.value}</span>
       </span>
-      <span className="block h-0.75 overflow-hidden rounded-full bg-fg10">
-        <span
-          className={cn(
-            "block h-full w-(--share) rounded-full",
-            meter.tone === null && "bg-foreground/45",
-            meter.tone === "warn" && "bg-attn-dot",
-            meter.tone === "full" && "bg-fail",
-          )}
-          style={
-            {
-              "--share": `${Math.min(1, meter.share ?? 0) * 100}%`,
-            } as React.CSSProperties
-          }
-        />
-      </span>
+      {meter.share !== null && (
+        <span className="block h-0.75 overflow-hidden rounded-full bg-fg10">
+          <span
+            className={cn(
+              "block h-full w-(--share) rounded-full",
+              meter.tone === null && "bg-foreground/45",
+              meter.tone === "warn" && "bg-attn-dot",
+              meter.tone === "full" && "bg-fail",
+            )}
+            style={
+              {
+                "--share": `${Math.min(1, meter.share) * 100}%`,
+              } as React.CSSProperties
+            }
+          />
+        </span>
+      )}
     </>
   )
   const box = "block min-w-0 flex-1 text-left"
@@ -228,15 +230,19 @@ function Meter({ meter, still }: { meter: CardMeter; still: boolean }) {
     <Tooltip>
       <TooltipTrigger
         render={
-          <span
-            role="meter"
-            aria-label={meter.label}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(Math.min(1, meter.share ?? 0) * 100)}
-            aria-valuetext={`${meter.value}. ${meter.more}`}
-            className={box}
-          />
+          meter.share === null ? (
+            <span className={box} />
+          ) : (
+            <span
+              role="meter"
+              aria-label={meter.label}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(Math.min(1, meter.share) * 100)}
+              aria-valuetext={`${meter.value}. ${meter.more}`}
+              className={box}
+            />
+          )
         }
       >
         {shape}
@@ -292,6 +298,75 @@ function ChildLine({ child, still }: { child: ThreadRow; still: boolean }) {
     >
       {words}
     </Link>
+  )
+}
+
+/** The dev servers: the first ones, and the others at a press. */
+function Servers({
+  list,
+  linked,
+  named,
+  still,
+}: NonNullable<CardFacts["servers"]> & {
+  /** With the command that started each one. */
+  named: boolean
+  still: boolean
+}) {
+  const [all, setAll] = React.useState(false)
+  const more = all ? 0 : list.length - SERVERS_MAX
+  return (
+    <>
+      {list
+        .slice(0, all ? undefined : SERVERS_MAX)
+        .map(({ port, https, command }) => (
+          <Line
+            key={port}
+            slot="server"
+            left={
+              <OutLink
+                still={still}
+                href={
+                  linked
+                    ? `${https === true ? "https" : "http"}://localhost:${String(port)}`
+                    : null
+                }
+                className={cn(STRONG, "inline-flex items-center gap-1.5")}
+              >
+                localhost:{port}
+                {linked && (
+                  <ArrowUpRightIcon
+                    aria-hidden
+                    className="size-3 text-muted-foreground"
+                  />
+                )}
+              </OutLink>
+            }
+            right={
+              named &&
+              command !== undefined && (
+                <span
+                  title={command}
+                  // oxlint-disable-next-line shadcn/no-arbitrary-values -- the picked mock of the card: mono one step under its lines, so the two look the same size
+                  className="max-w-32 truncate font-mono text-[11.5px] text-muted-foreground"
+                >
+                  {command}
+                </span>
+              )
+            }
+          />
+        ))}
+      {more > 0 && (
+        <div className="flex h-6.5 items-center text-muted-foreground">
+          <Press
+            still={still}
+            onPress={() => setAll(true)}
+            data-command="show-all-servers"
+          >
+            {more} more
+          </Press>
+        </div>
+      )}
+    </>
   )
 }
 
@@ -364,6 +439,7 @@ export function CardLineView({
             <Press
               still={still || onCopy === null}
               onPress={() => onCopy?.()}
+              data-command="copy-branch"
               title={`${name}\n${more}\nClick to copy`}
               aria-label={`Copy the branch name ${name}`}
               // oxlint-disable-next-line shadcn/no-arbitrary-values -- the picked mock of the card sets the branch one step over its lines
@@ -378,6 +454,7 @@ export function CardLineView({
               <Press
                 still={still}
                 onPress={changes.onOpen}
+                data-command="review-changes"
                 title={changes.more}
                 aria-label={`Review the changes: ${String(changes.added)} added, ${String(changes.removed)} removed`}
               >
@@ -483,45 +560,11 @@ export function CardLineView({
       )
     }
     case "server":
-      return facts.servers?.list
-        .slice(0, SERVERS_MAX)
-        .map(({ port, https, command }) => (
-          <Line
-            key={port}
-            slot={line}
-            left={
-              <OutLink
-                still={still}
-                href={
-                  facts.servers?.linked === true
-                    ? `${https === true ? "https" : "http"}://localhost:${String(port)}`
-                    : null
-                }
-                className={cn(STRONG, "inline-flex items-center gap-1.5")}
-              >
-                localhost:{port}
-                {facts.servers?.linked === true && (
-                  <ArrowUpRightIcon
-                    aria-hidden
-                    className="size-3 text-muted-foreground"
-                  />
-                )}
-              </OutLink>
-            }
-            right={
-              form === 0 &&
-              command !== undefined && (
-                <span
-                  title={command}
-                  // oxlint-disable-next-line shadcn/no-arbitrary-values -- the picked mock of the card: mono one step under its lines, so the two look the same size
-                  className="max-w-32 truncate font-mono text-[11.5px] text-muted-foreground"
-                >
-                  {command}
-                </span>
-              )
-            }
-          />
-        ))
+      return (
+        facts.servers !== null && (
+          <Servers {...facts.servers} named={form === 0} still={still} />
+        )
+      )
     case "folder":
       return (
         facts.folder !== null && (
@@ -550,7 +593,11 @@ export function CardLineView({
           ))}
           {more > 0 && (
             <div className="flex h-6.5 items-center pl-3.75 text-muted-foreground">
-              <Press still={still} onPress={onAll}>
+              <Press
+                still={still}
+                onPress={onAll}
+                data-command="show-all-children"
+              >
                 {more} more
               </Press>
             </div>

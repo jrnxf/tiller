@@ -19,7 +19,8 @@ import type { ThreadServer } from "@jrnxf/tiller/chat/protocol"
 
 /** A process that listens on a port that this machine can open. */
 type Listener = { pid: number; port: number; host: "127.0.0.1" | "[::1]" }
-type Started = { parent: number; command: string }
+/** `group`: the process group, one for each command of a shell. */
+type Started = { parent: number; group: number; command: string }
 
 const TOOL_LIMIT_MS = 5_000
 /** Each command line of a machine with some thousand processes. */
@@ -31,9 +32,16 @@ const SCAN_KEPT_MS = 2_000
 const NO_PAGE_KEPT_MS = 15_000
 const COMMAND_MAX = 120
 
-/** What a system tool says. `lsof` also ends with 1 when it found some. */
+/**
+ * What a system tool says. `lsof` also ends with 1 when it found some. With no
+ * UTF-8 locale, as launchd starts the runner, it writes "é" as `\xc3\xa9`.
+ */
 async function output(name: string, args: string[]): Promise<string> {
-  const limits = { limitMs: TOOL_LIMIT_MS, max: TOOL_TEXT_MAX }
+  const limits = {
+    limitMs: TOOL_LIMIT_MS,
+    max: TOOL_TEXT_MAX,
+    env: { ...process.env, LC_ALL: "C.UTF-8" },
+  }
   return (await outputOf(systemTool(name), args, limits))?.text ?? ""
 }
 
@@ -144,18 +152,28 @@ async function foldersOf(pids: number[]): Promise<Map<number, string>> {
 }
 
 async function processes(): Promise<Map<number, Started>> {
-  const text = await output("ps", ["-A", "-ww", "-o", "pid=,ppid=,command="])
+  const text = await output("ps", [
+    "-A",
+    "-ww",
+    "-o",
+    "pid=,ppid=,pgid=,command=",
+  ])
   const found = new Map<number, Started>()
   for (const line of text.split("\n")) {
-    const [, pid, parent, command] =
-      /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? []
+    const [, pid, parent, group, command] =
+      /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? []
     if (command !== undefined)
-      found.set(Number(pid), { parent: Number(parent), command })
+      found.set(Number(pid), {
+        parent: Number(parent),
+        group: Number(group),
+        command,
+      })
   }
   return found
 }
 
 const SHELL = /^-?(?:ba|z|da|fi)?sh$/
+const AGENT = /^(?:claude|codex)$/
 const INTERPRETER = /^(?:node|bun|deno)$/
 /** A program that starts the command of a script of the project. */
 const SCRIPT_RUNNER = /^(?:npm|npx|pnpm|pnpx|yarn|bun|bunx|make|just|turbo)$/
@@ -183,25 +201,31 @@ export function shortCommand(command: string): string {
 
 /**
  * What started a server: "bun run dev", and not the "vite" that it ran. It
- * goes up from the listener while the parent runs a script, also through the
- * shell that a script runs in. It stops at an agent, and at the runner,
- * which a terminal of the app has as a parent.
+ * goes up from the listener to the first program that runs scripts, and on
+ * while the next one runs scripts too. A tool that listens in a child of its
+ * own is between them: it counts while it is in the process group of the
+ * listener, and it is the answer when no script started it. It stops at an
+ * agent, and at the runner, which a terminal of the app has as a parent.
  */
 export function startCommand(
   pid: number,
   all: ReadonlyMap<number, Started>,
 ): string | undefined {
-  let own = all.get(pid)
-  if (own === undefined) return undefined
-  for (let depth = 0; depth < 8; depth += 1) {
-    let parent = all.get(own.parent)
-    if (parent === undefined) break
-    const program = basename(parent.command.split(/\s+/, 1)[0] ?? "")
-    if (SHELL.test(program)) parent = all.get(parent.parent)
-    if (parent === undefined || parent === all.get(process.pid)) break
-    const name = shortCommand(parent.command).split(" ", 1)[0] ?? ""
-    if (!SCRIPT_RUNNER.test(name)) break
-    own = parent
+  const listener = all.get(pid)
+  if (listener === undefined) return undefined
+  let own = listener
+  let script = false
+  let at: Started | undefined = listener
+  for (let depth = 0; depth < 16; depth += 1) {
+    at = all.get(at.parent)
+    if (at === undefined || at === all.get(process.pid)) break
+    const program = basename(at.command.split(/\s+/, 1)[0] ?? "")
+    if (SHELL.test(program)) continue
+    const name = shortCommand(at.command).split(" ", 1)[0] ?? ""
+    if (AGENT.test(name)) break
+    if (SCRIPT_RUNNER.test(name)) script = true
+    else if (script || at.group !== listener.group) break
+    own = at
   }
   return shortCommand(own.command)
 }

@@ -909,9 +909,9 @@ Reversible: one new path, with no new version ([the details card](../thread-scre
 - A server belongs to the thread by the folder that it runs in, and not by the process that started it. A dev server outlives its shell, and then its parent says nothing. A server that the owner started in an own terminal counts too.
 - A folder of another thread inside this folder keeps its own servers. Two threads in the same folder both show them.
 - The list holds only a port that answers `GET /` on the loopback address with a page: a status under 400, or HTML. A database or a debug port does not show. `https` is true when only https answers.
-- `command` is what started the server, with no folder before the program: `bun run dev`, and not the `vite` that it ran.
+- `command` is what started the server, with no folder before the program: `bun run dev`, and not the `vite` that it ran. This holds also when the tool listens in a child process of its own.
 - The answer holds a port and no address, so a page never opens an address that another machine chose. An app links the port only for a thread of its own machine.
-- The runner reads the ports when an app asks, and keeps one read for 2s. Nothing runs when no card is open. An app asks again after 5s.
+- The runner reads the ports when an app asks, and keeps one read for 2s. Nothing runs when no card is open. An app asks again after 5s while the card shows. A page that opens with the card asks one time before its log loads.
 - Not found: a server in a container, and a server that runs in another folder.
 - An unknown thread answers 404 `thread_unknown`. An older runner answers 404 too. The app then shows no server.
 - The door serves the path to a paired device. The commands of an agent are already in the events.

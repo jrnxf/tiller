@@ -675,15 +675,15 @@ A card that floats over the top right corner of the conversation. It answers the
 - **Branch.** The name from the changes of the thread, as in the thread panel (section 5.7). A press copies it. A press on the counts opens the review.
 - **Pull request.** The open card of the thread panel, else the last one. `+4` counts the others. A press opens it on GitHub.
 - **Machine.** "This Mac" when the `runner` of `thread.start` is the `id` of `GET /v1/info`. Through the hub, `owner.name` gives the name, and a name that is not there yet shows "Mac". "Open in Finder" is in the shell only, for a thread of this Mac with a folder (desktop shell issue 17). The main part opens the folder in the app used last, else in the first app of the list. The menu lists the installed editors and Finder, and a pick there becomes the app used last. ⌘O does what the main part does, also while the card is closed. A thread with no folder of its own shows "Show folder" there.
-- **Dev servers.** Each web server that runs in the thread's folder ([thread protocol spec](../thread-protocol/spec.md) section 5.33), at most 3, then "N more". The open card reads them each 5s. The address is a link only for a thread of this Mac. The wire holds a port and not an address, so another machine cannot choose what a press opens.
-- **Usage.** A bar turns to the warning color at 80%.
+- **Dev servers.** Each web server that runs in the thread's folder ([thread protocol spec](../thread-protocol/spec.md) section 5.33), at most 3, then "N more", which shows the others in the card. The open card reads them each 5s. The address is a link only for a thread of this Mac. The wire holds a port and not an address, so another machine cannot choose what a press opens.
+- **Usage.** A bar turns to the warning color at 80%. A model with no known window shows its count of tokens and no bar.
 
 **Customize.** The card itself becomes the editor, as a sidebar row does. Each line is a slot. A drag moves a line in its part, and a drag out of the card removes it. A drag of a part name moves the part. A click opens a menu with the forms of the line, Move up, Move down and Remove, so the keyboard does each of these. A "+" adds a line that is not on the card. A line that the thread has no fact for shows a sample. Reset gives the first layout again. Done and Escape end the edit. This device keeps one layout for all threads.
 
 **Open and closed.** The button in the top bar (`toggle-details-card`) shows or hides the card.
 
 - With 712px or more in the column, the card is open until the owner closes it, and this device keeps that. The conversation and the composer give it 312px, but only what they do not have free: a wide window moves nothing. The scrollbar stays at the edge of the column.
-- With less room, and over Tree or Timeline, the card starts closed. The button puts it over the view, and Escape or the button closes it. A press outside does not, so the owner can read and scroll beside it.
+- With less room, and over Tree or Timeline, the card starts closed. The button puts it over the view, and Escape or the button closes it. The terminal, the sidebar and the full review keep their own Escape. A press outside does not, so the owner can read and scroll beside it.
 - It hides while the review is beside the conversation, and on the phone, where the sheet of section 5.12 holds the details.
 - The card is as tall as its lines. It scrolls only when the column is shorter.
 

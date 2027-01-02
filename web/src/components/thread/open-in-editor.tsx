@@ -66,6 +66,7 @@ export function OpenIn({ thread }: { thread: string }) {
           render={
             <button
               type="button"
+              data-command="open-in-editor"
               aria-label={`Open in ${current.name}`}
               aria-keyshortcuts={keyAria(chord)}
               onClick={() => open(current)}
@@ -85,6 +86,7 @@ export function OpenIn({ thread }: { thread: string }) {
           render={
             <button
               type="button"
+              data-command="open-in-another-app"
               aria-label="Open in another app"
               className={cn(
                 PART,
