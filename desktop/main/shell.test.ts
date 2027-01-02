@@ -94,12 +94,20 @@ test("an IPC call from a null origin or a subframe is refused, and chooseFolder 
 
 // A link of another scheme can mount a share (smb:), read a file (file:) or
 // start another app (x-custom:).
-test("only an https: or a mailto: link goes to the browser", async () => {
-  const sent = ["https://example.com/a", "mailto:someone@example.com"]
+test("only an https:, a mailto: or a localhost link goes to the browser", async () => {
+  const sent = [
+    "https://example.com/a",
+    "mailto:someone@example.com",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+  ]
   const refused = [
     "file:///etc/hosts",
     "smb://192.0.2.1/share",
     "x-custom://a",
+    "http://example.com/a",
+    "http://localhost.example.com",
+    "http://localhost@example.com",
     "javascript:alert(1)",
     "not a link",
     42,

@@ -46,7 +46,7 @@ import { join } from "node:path"
 import { liveStateOf } from "../../shared/notify/live-push"
 import { AttachmentRefused, type RefusedCode } from "../attachments/store"
 import { HostStopped, SettingsInvalid, type Runner } from "../core/core"
-import { threadHomeAnswer } from "../drivers/claude/thread-home"
+import { threadHomeAnswer, threadHomeOf } from "../drivers/claude/thread-home"
 import { openFileLists } from "../files/file-list"
 import { GitError } from "../github/git"
 import { SOCKET_FILE } from "../launchd/paths"
@@ -67,6 +67,7 @@ import {
   FolderTooWide,
   SetupChanged,
 } from "../repositories/list"
+import { openServers } from "../system/servers"
 import { openTerminals, type Terminals } from "../terminal/terminals"
 import { readFileDiff } from "../thread/file-diff"
 import { readFolderBranch } from "../worktrees/folder-branch"
@@ -374,7 +375,7 @@ function cursorOf(request: Request, url: URL): string | null {
 const INFO_WAIT_MS = 3_000
 
 const THREAD_PATH =
-  /^\/v1\/threads\/([^/]+)\/(events|commands|history|files|diff|home)$/
+  /^\/v1\/threads\/([^/]+)\/(events|commands|history|files|diff|home|servers)$/
 const REPOSITORY_PATH = /^\/v1\/repositories\/([^/]+)$/
 const COMMAND_PATH = /^\/v1\/repository-commands\/([^/]+)$/
 
@@ -645,6 +646,7 @@ export function startServer(options: ServerOptions): RunnerServer {
   }
 
   const fileLists = openFileLists({ data: folder, core })
+  const servers = openServers()
   const icons = openRepositoryIcons({
     threads: () => core.threads(),
     repositories: () => core.repositories.list(),
@@ -776,6 +778,21 @@ export function startServer(options: ServerOptions): RunnerServer {
       return problem(404, "thread_unknown", "This runner holds no such thread.")
     }
     return Response.json(await threadHomeAnswer(folder, summary))
+  }
+
+  /** The web servers that run in the folder of a thread (protocol 5.33). */
+  async function threadServers(thread: string): Promise<Response> {
+    const summary = core.thread(thread)
+    if (summary === null) {
+      return problem(404, "thread_unknown", "This runner holds no such thread.")
+    }
+    const folders = core.threads().flatMap(({ place }) => place.folder ?? [])
+    return Response.json({
+      servers: await servers.in(
+        summary.place.folder ?? threadHomeOf(folder, thread),
+        folders,
+      ),
+    })
   }
 
   function events(request: Request, url: URL, thread: string) {
@@ -1192,6 +1209,9 @@ export function startServer(options: ServerOptions): RunnerServer {
       }
       if (match[2] === "home" && method === "GET") {
         return home(thread)
+      }
+      if (match[2] === "servers" && method === "GET") {
+        return threadServers(thread)
       }
     }
     // Thread protocol issue 09: the seen mark.

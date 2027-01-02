@@ -1,7 +1,8 @@
 // "Show folder" of a thread with no folder (no-folder threads spec 4.3): the
 // folder where its agent works, which nothing else in the app names. The row
-// menu and the Details of the thread panel show it. In the shell, a thread of
-// this Mac opens it in Finder. Elsewhere a dialog gives its path.
+// menu, the details card and the Details of the phone sheet show it. In the
+// shell, a thread of this Mac opens it in Finder. Elsewhere a dialog gives its
+// path.
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { CopyIcon } from "lucide-react"
 import * as React from "react"

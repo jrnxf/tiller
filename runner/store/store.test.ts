@@ -198,6 +198,31 @@ describe("the store", () => {
     expect(after.threads().map((t) => t.id)).toEqual([THREAD])
   })
 
+  // Bug: the app and a terminal start the first runner at the same moment. Each
+  // reads the new store before it locks it, and each refused the other.
+  test("an open waits for another open of a new store that lets go", async () => {
+    const at = folder()
+    const other = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `const { Database } = require("bun:sqlite")
+        const store = new Database(process.argv[1], { create: true })
+        store.exec("BEGIN")
+        store.query("SELECT * FROM sqlite_master").all()
+        console.log("reads")
+        Bun.sleepSync(100)
+        store.close()`,
+        join(at, STORE_FILE),
+      ],
+      { stdout: "pipe" },
+    )
+    await other.stdout.getReader().read()
+    const store = openStore({ folder: at })
+    store.close()
+    await other.exited
+  })
+
   test("a read after a cursor of another log gives entries in place of a reset", () => {
     const s = store(folder())
     create(s)

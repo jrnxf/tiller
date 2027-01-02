@@ -146,7 +146,7 @@ export function otherClient(key: string): ProtocolClient | null {
 export const machineClient = (key: string): Promise<ProtocolClient | null> =>
   key === HOME ? protocolClient() : Promise.resolve(otherClient(key))
 
-/** The source and its id, for the place pill ("This Mac"). */
+/** The source and its id, for the details card ("This Mac"). */
 export const protocolInfoQuery = queryOptions({
   queryKey: ["protocol", "info"],
   queryFn: async () => {

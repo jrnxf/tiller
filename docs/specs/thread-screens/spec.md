@@ -124,7 +124,7 @@ The terms of the protocol spec (section 3) and the runner spec (section 3) hold.
 | Answer | The text that ends a turn |
 | Card | A block in the conversation that asks the owner for an answer: an approval card or a question card |
 | Agent's plan | The todo list that the agent keeps for itself, from its own tool calls |
-| Thread panel | The right column of the thread view: pull requests, changes, child threads and details |
+| Thread panel | The right column of the thread view: pull requests, changes and child threads |
 | Owner label | Who owns the next step of a thread, in a few words: "Needs you", "Agent fixing", "Waiting for CI", "Ready for you" |
 | Delivery line | The line under a message that another device sent, which says where the message is |
 | Trust step | The check before the first thread in a folder that the owner has not trusted |
@@ -146,7 +146,7 @@ The terms of the protocol spec (section 3) and the runner spec (section 3) hold.
 ### 5.1 The parts
 
 ```text
-┌ top bar: repo mark name / title ·· agent · place · state · panel toggle ┐
+┌ top bar: repo mark name / title ·· agent · state · card, panel toggles ─┐
 ├──────────────────────────────────────────────┬─────────────────────────┤
 │ conversation                                  │ thread panel            │
 │  ┌ you: the message ┐                         │  Pull requests (n)      │
@@ -154,9 +154,8 @@ The terms of the protocol spec (section 3) and the runner spec (section 3) hold.
 │  The text of the turn, then the answer.       │   rows, merged folded   │
 │                                               │  Changes  +n −n Open PR │
 │  ┌ approval or question card ┐                │  Child threads (n)      │
-│  ┌ Agent's plan · 3 of 7 ┐                    │  Details                │
-│  composer: message · + · mode · model · send  │   runs on, model,       │
-│                                               │   spent, context        │
+│  ┌ Agent's plan · 3 of 7 ┐                    │                         │
+│  composer: message · + · mode · model · send  │                         │
 └──────────────────────────────────────────────┴─────────────────────────┘
 ```
 
@@ -175,11 +174,10 @@ From left to right, as round 12 shows it:
   - The runner decides at the write. A thread that has a name by then keeps it, from the owner, from an agent or from an automation.
   - A failed, late or unusable answer keeps the first message, with one line in the log of the runner that holds no text of the thread. There is no second try, also after a restart. A thread from before this rule keeps its first message.
 - The agent pill, for a thread that an agent started. It opens the page of the agent in Agents, a Workspace screen of the shell spec. No event or summary names the agent of a thread, so the pill waits on a gap (section 5.14). Until it closes, the pill does not show.
-- "Open", a split button, in the shell only, for a thread of this Mac with a folder (desktop shell issue 17). The main part opens the folder of the thread in the app used last, else in the first app of the list. The menu lists the installed editors (VS Code, VS Code Insiders, Cursor, Zed) and Finder, and a pick there becomes the app used last. ⌘O does what the main part does. Claude Code desktop, the Codex app, Conductor, Orca and Emdash each open the folder of a thread in an editor (desktop shell issue 17 links each source). The browser and the phone have no way to start an editor, so they do not show it.
 - The switch "Chat", "Tree" and "Timeline", for a thread with one child thread or more. The key `v` goes to the next view.
-- The place pill: "This Mac" or "Host". It names the runner of the thread. The pill says "This Mac" when the runner of the thread is the own runner: the `runner` of `thread.start` is the `id` of `GET /v1/info`. The `kind` of `GET /v1/info` is `runner` or `hub`, so it does not tell a Mac from the Host. Round 12 adds the isolation ("This Mac · worktree", "Host · sandbox"). No event names the isolation, so that word waits on a gap (section 5.14). Through the hub, the hub gives the name of the runner (`owner.name`), but not its kind, so the kind is a gap. Until it closes, the pill says "Mac": until the host runner moves to the protocol (decision 0014, item 4), each thread of the protocol runs on a Mac.
+- The setup pill, only while the setup of a worktree runs ("Setting up") or after it failed ("Setup failed", in the attention color). The machine of the thread is a line of the details card (section 5.18), not a pill.
 - The state pill: "Working 4m" with a spinner, "Approval" or "Question" in the attention color, else the last state word ("Done", "Stopped", "Failed", "Cut" for a cut turn that waits for the owner, section 5.9, or "Limit" while a usage limit that stopped the turn holds, section 5.8). Each place that says "Done" reads one rule (`restOf` in `chat/client/owner-label.ts`). Round 12 also shows "Ready to merge" and "Merged". Those two words need the data of a pull request, so they wait on the pull request gap (section 5.14).
-- The toggle of the thread panel.
+- The toggle of the details card (section 5.18), then the toggle of the thread panel.
 
 ### 5.3 The conversation
 
@@ -317,7 +315,7 @@ From top to bottom:
 
 **Changes.** A head with the count of lines added and removed, and the Review entry, "Open PR" (section 5.11).
 
-Under the head, the branch: its name, and a press copies it. Then one line, "2 commits ahead of main · in the checkout", or "in a worktree" for a linked git worktree. The count holds each commit since the branch left its base, pushed or not. On `main` itself the base shows as `origin/main`. A detached `HEAD` shows "No branch checked out" with nothing to copy, and a rebase that stops shows "Rebasing feat/x". A branch with no commit shows "No commits yet". With no base branch, or from a runner before the count, the line says only where the thread works. Until the first read, the name comes from the place of the thread. A folder with no git shows no branch. The Details part has no branch row, because the place keeps the branch of the start and the owner can switch.
+Under the head, the branch: its name, and a press copies it. Then one line, "2 commits ahead of main · in the checkout", or "in a worktree" for a linked git worktree. The count holds each commit since the branch left its base, pushed or not. On `main` itself the base shows as `origin/main`. A detached `HEAD` shows "No branch checked out" with nothing to copy, and a rebase that stops shows "Rebasing feat/x". A branch with no commit shows "No commits yet". With no base branch, or from a runner before the count, the line says only where the thread works. Until the first read, the name comes from the place of the thread. A folder with no git shows no branch. The details card shows the same name (section 5.18).
 
 Then a "Branch / Uncommitted" switch. "Branch" is the default and shows each change since the branch left its base. "Uncommitted" shows each change against `HEAD`. With no base branch, the panel shows the uncommitted changes and hides the switch. Then one row for each changed file: the name, a "quoted name" mark for a name that is not valid UTF-8, starts with a quote or holds a control character (shown as git quotes it, as `git status` prints it; in a row with no room for the words, a 24px quote pill with the same name and popover, never a cut word; at that width the "new" or "deleted" mark of the row is a 24px plus or minus pill with the same word as its name, so the name keeps 40px while the row has room for it; under that, wide counts or "folder not readable" win, and the name gives way; the marks stay off the next part while the name box holds them: 30px plain, 42px with the dot, 60px with a "new" or "deleted" pill, 72px with both, and every row that the runner makes has that room in a 195px panel), a "new" or "deleted" mark, the folder, and its counts, with a side that is zero left out ("binary" in place of the counts for a binary file, "not counted" for a file whose lines the runner did not count, new or not, "folder not readable" for a file in a folder that the runner cannot search). In the branch view, a grey dot marks a file that is not committed. A row in a folder that the runner cannot search gets no dot: the runner cannot tell whether the file changed. One exception: a staged change (a staged removal, or a staged edit that `git add` put in the index) keeps the dot, as the next commit changes the file. In the shell, "Open in the editor" shows on hover for each row but a deleted file, a quoted name and a file in a folder that the runner cannot search. Those rows keep an empty slot of the same size, so the counts stay in place. A list shows at most 200 files, then "n more files". With no change: "No changes yet.", or "Each change is committed." in the uncommitted view when the branch view has changes. Before the first read of the place (protocol spec 5.3, `"reading"`), the section shows a skeleton of the switch and three rows, never the empty text. When a read fails (protocol spec 5.3, `changesError`), the section says so. A failed first read shows "Can’t read changes.", the reason that the runner gives, such as "A filter driver name in the git config is not UTF-8.", and "Tries again in 10s", in the room of the skeleton (118px), so nothing below moves. The reason shows at most three lines. A tap, a hover or Enter on it opens the full text in a popover, as the quoted-name pill does. A reconnect that clears the reason shows the skeleton again. A read that fails after a good one keeps the rows under one line, "Could not read the changes. The list may be old.", in 11px so it is one line of 28px in the panel and two tight lines of 28px in a 195px phone sheet. A tap, a hover or Enter on the line opens the reason in the same popover. The rows move down 28px once, when the error comes, and never again while it stays. The next successful read removes the line. When focus was on the reason or in its popover, it moves to the Changes section, not to the page body. A runner from before `changesError` sends no reason: after 15s in `"reading"`, "Couldn’t read changes yet." takes the place of the switch placeholder at the same height. The three rows stay in place until the first successful read.
 
@@ -325,9 +323,9 @@ The next git step of the thread, "Commit", "Push" or "Create PR", sits in the en
 
 **Child threads (n).** One row for each child thread: a state mark, the title, the model when it differs, and its age. A click opens the child thread. `GET /v1/threads` has no filter by parent. The panel reads the joined list of summaries that the desktop shell keeps (it reads each page, then follows `GET /v1/threads/events`), and takes the summaries whose `parent` is this thread.
 
-**Details.** One row each:
+**Details.** Only in the sheet of the phone, which has no details card (section 5.18). One row each:
 
-- Runs on: "This Mac" or "Host", with the same data and the same fallback as the place pill (section 5.2).
+- Runs on: "This Mac" or "Host", with the same data and the same fallback as the machine line of the details card (section 5.18).
 - Model: the model, from the option `model` of the `session` frame. The effort waits on the gap of the effort option (section 5.14).
 - Spent: the cost and the count of steps of the whole thread. A thread can span many turns and sessions, so the cost is the sum of `cost.queryCostUsd` over the thread. The `totalCostUsd` of a `result` is a running total of the session, so a sum of it counts a cost more than once (section 2.1). The panel reads it from the `spent` of the summary (thread protocol spec section 5.17), so a view that holds a tail shows the spend of the whole thread.
 - Context: a bar and "412k / 1M". The bar turns to the warning color at 80% or more. The used count is the input, cache read and cache creation tokens of the last `step.usage` whose input or cache tokens are above 0, in the main thread of the turn (a `step.usage` whose `step.start` has no `parentToolUseId`). The mapper gives these tokens only to the first step of a model call (section 2.1), so the last step of a call can show 0, and a step of a subagent reads another context. Round 12 puts the context use here, and the weekly quota in the quota bar of the Workspace row of the shell (Codex's view, section 6.1).
@@ -474,7 +472,7 @@ Round 11 notes that the review of changes should be a full screen. Round 12 give
 - An "Open PR" button in the head of the Changes section of the thread panel, with an external link mark. The tiller app of today links a pull request the same way: an external link mark, and the name "Open PR #n" (`web/src/api/view.ts`).
 - It opens the pull request on GitHub, in a new tab. A thread with no pull request hides the button. A thread with more than one open pull request opens the pull request of the open card (section 5.7). The owner settled this in the owner's answers of 2026-12-20 (question 7.3, and the owner's note on the label).
 - When the full-screen review exists, a click on a file row opens the review at that file. Until then, a click on the row opens nothing.
-- In the shell, for a thread of this Mac, a file row has an "Open" button that shows on hover and on focus. It opens the file in the app used last of "Open" (section 5.2), with no line: the Changes list sends no line numbers. A deleted file has no button. [Claude Code desktop](https://code.claude.com/docs/en/desktop#open-files-in-other-apps) opens a file of its diff in an installed editor the same way. A link in a message that names a file of the thread (`web/a.ts:12`, `a.ts#L12`) opens that file at that line the same way. A row or a link that names a folder opens nothing. A row or a link that names a `.code-workspace` file opens nothing in an editor (Finder still shows it). An editor opens those as a workspace.
+- In the shell, for a thread of this Mac, a file row has an "Open" button that shows on hover and on focus. It opens the file in the app used last of "Open in" (section 5.18), with no line: the Changes list sends no line numbers. A deleted file has no button. [Claude Code desktop](https://code.claude.com/docs/en/desktop#open-files-in-other-apps) opens a file of its diff in an installed editor the same way. A link in a message that names a file of the thread (`web/a.ts:12`, `a.ts#L12`) opens that file at that line the same way. A row or a link that names a folder opens nothing. A row or a link that names a `.code-workspace` file opens nothing in an editor (Finder still shows it). An editor opens those as a workspace.
 - The review is in a spec of its own: [the review screen](../review-screen/spec.md).
 
 ### 5.12 The phone
@@ -536,11 +534,11 @@ Each part of a screen, with what fills it. "On the wire" means an event, a frame
 |---|---|---|
 | Repository, branch, folder | `thread.start` | On the wire |
 | Title | `thread.start`, `thread.update` (`title`), the `title` of a summary | On the wire. `thread.create` has no title field, so the log of a thread made in the app holds none. The runner gives the summary the title that the agent wrote after the first good turn, else the first line of the first `user.message`, and the top bar shows the same words (section 5.2) |
-| Place pill, from the own runner | `thread.start` (`runner`) equal to the `id` of `GET /v1/info` gives "This Mac". The `kind` of `GET /v1/info` is `runner` or `hub`, so it does not tell a Mac from the Host | On the wire |
+| Machine line, from the own runner | `thread.start` (`runner`) equal to the `id` of `GET /v1/info` gives "This Mac". The `kind` of `GET /v1/info` is `runner` or `hub`, so it does not tell a Mac from the Host | On the wire |
 | The agent pill, Started by, the agent on a phone card and on a row, the count of agents that run | — | Gap: `thread.start` and the summary name no agent. Until it closes, each of the five parts does not show |
-| Place pill, through the hub | `thread.start` (`runner`). `GET /v1/info` names the hub. `owner.name` gives the name of the runner | Gap: the kind of the runner of a thread, read through the hub. Until it closes: "Mac" |
+| Machine line, through the hub | `thread.start` (`runner`). `GET /v1/info` names the hub. `owner.name` gives the name of the runner | Gap: the kind of the runner of a thread, read through the hub. Until it closes: "Mac" |
 | "Studio Mac" in the delivery line, through the hub | `owner.name` of the `session` frame | On the wire. "the Mac" when the hub gives no name |
-| "worktree" and "sandbox" in the place pill | — | Gap: no event names the isolation of a place |
+| "worktree" in the machine line | `place.worktree`, or `linked` of the changes | On the wire. No event names a sandbox |
 | State pill and its time | `session` frame (`state`), `clock` frame, the `at` of the first entry of the turn | On the wire, except "Ready to merge" and "Merged", which wait on the pull request gap |
 | The message of the owner | `user.message` (text, attachments, `draftId`, `command`) | On the wire. Its notes wait on the notes spec |
 | The fold, its time and its count | `step.start`, `step.end`, the waits of approvals, the `at` of the entries | On the wire |
@@ -590,7 +588,7 @@ Each part of a screen, with what fills it. "On the wire" means an event, a frame
 | Child threads | The summaries of the joined list of the desktop shell, with `parent` | On the wire. `GET /v1/threads` has no filter by parent |
 | Model | `thread.start`, `thread.update` (`model`), the option `model` of the `session` frame | On the wire |
 | Effort | — | Gap: the runner gives no effort option, and `thread.update` has no effort. Until it closes, no part shows the effort |
-| Branch | `thread.start` (the branch of the place) | On the wire. No field holds a ticket, so Details shows the branch only |
+| Branch | `thread.start` (the branch of the place) | On the wire. No field holds a ticket, so the details card shows the branch only |
 | Spent | The sum of `cost.queryCostUsd` over the thread, the count of steps | On the wire. The cost of a subscription turn waits on the drivers spec |
 | Context used | The last `step.usage` with input or cache tokens above 0 and whose `step.start` has no `parentToolUseId` | On the wire |
 | Context window | — | Gap: the drivers spec owns the list of models and their limits. Until it closes: one constant for each model in `chat/client` |
@@ -659,6 +657,35 @@ Built in [issue 18](issues/18-file-mentions.md). The picks are in decision 0019.
 - A pick puts `@`, the path and a space in the text, as Claude Code does. A folder ends with `/`. A path with a space goes in quotes. It is text, not a chip, so the message and the wire do not change.
 - A thread with no place folder shows no file rows. The list leaves out the files that git ignores, such as `.env`.
 - The phone gets the rows through the hub in a later change. Until then, the phone list shows only threads.
+
+### 5.18 The details card
+
+A card that floats over the top right corner of the conversation. It answers the questions of the owner that the conversation does not: which branch, does the pull request pass, where does it run, who waits, how much is left. T3 Code has a card in this place too. This one has no row titles, and the owner sets its lines.
+
+**The parts.** Four parts with a hairline between them, then a last line. A part with nothing to say does not show. There is no heading at rest.
+
+| Part | Lines at first | Lines to add |
+| --- | --- | --- |
+| Work | The branch, with the lines added and removed. The pull request, with the word of its state and a bar of its checks | |
+| Runs on | The machine, with "worktree" and "Open in". Each dev server | The folder |
+| Child threads | The children that wait for the owner, then the ones that failed | (a form shows each child) |
+| Usage | The context and at most two limits of the provider, each with a bar | The model |
+| Last line | The cost and the steps of the thread, then the button "Customize the card" | |
+
+- **Branch.** The name from the changes of the thread, as in the thread panel (section 5.7). A press copies it. A press on the counts opens the review.
+- **Pull request.** The open card of the thread panel, else the last one. `+4` counts the others. A press opens it on GitHub.
+- **Machine.** "This Mac" when the `runner` of `thread.start` is the `id` of `GET /v1/info`. Through the hub, `owner.name` gives the name, and a name that is not there yet shows "Mac". "Open in Finder" is in the shell only, for a thread of this Mac with a folder (desktop shell issue 17). The main part opens the folder in the app used last, else in the first app of the list. The menu lists the installed editors and Finder, and a pick there becomes the app used last. ⌘O does what the main part does, also while the card is closed. A thread with no folder of its own shows "Show folder" there.
+- **Dev servers.** Each web server that runs in the thread's folder ([thread protocol spec](../thread-protocol/spec.md) section 5.33), at most 3, then "N more", which shows the others in the card. The open card reads them each 5s. The address is a link only for a thread of this Mac. The wire holds a port and not an address, so another machine cannot choose what a press opens.
+- **Usage.** A bar turns to the warning color at 80%. A model with no known window shows its count of tokens and no bar.
+
+**Customize.** The card itself becomes the editor, as a sidebar row does. Each line is a slot. A drag moves a line in its part, and a drag out of the card removes it. A drag of a part name moves the part. A click opens a menu with the forms of the line, Move up, Move down and Remove, so the keyboard does each of these. A "+" adds a line that is not on the card. A line that the thread has no fact for shows a sample. Reset gives the first layout again. Done and Escape end the edit. This device keeps one layout for all threads.
+
+**Open and closed.** The button in the top bar (`toggle-details-card`) shows or hides the card.
+
+- With 712px or more in the column, the card is open until the owner closes it, and this device keeps that. The conversation and the composer give it 312px, but only what they do not have free: a wide window moves nothing. The scrollbar stays at the edge of the column.
+- With less room, and over Tree or Timeline, the card starts closed. The button puts it over the view, and Escape or the button closes it. The terminal, the sidebar and the full review keep their own Escape. A press outside does not, so the owner can read and scroll beside it.
+- It hides while the review is beside the conversation, and on the phone, where the sheet of section 5.12 holds the details.
+- The card is as tall as its lines. It scrolls only when the column is shorter.
 
 ## 6. Decisions
 

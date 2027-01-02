@@ -24,6 +24,11 @@ import {
   useRunnerView,
 } from "@/components/runner-state"
 import { ArchivedLine } from "@/components/thread/archived-line"
+import {
+  DetailsCard,
+  useServersAhead,
+  type CardView,
+} from "@/components/thread/details-card"
 import { FamilySkeleton, FamilyView } from "@/components/thread/family-view"
 import { FileViewerProvider } from "@/components/thread/file-viewer"
 import { SavedLine } from "@/components/thread/saved-line"
@@ -162,6 +167,7 @@ export function ProtocolThreadPage({
       client.history(threadId, before, signal, turns),
     [client, threadId],
   )
+  useServersAhead(client, machine, threadId)
   const pending = summary?.pending
   const branchOf = summary?.branchOf
   const archived = summary?.archived === true
@@ -211,6 +217,19 @@ export function ProtocolThreadPage({
   const { view, show } = useThreadView(threadId)
   const hasChildren = familyChildrenOf(summaries, threadId).length > 0
   const listed = listLoaded || (atHome && threadsAtLoad !== undefined)
+  const onFamily = React.useCallback(() => show("tree"), [show])
+  const card = React.useCallback(
+    (view: CardView) => (
+      <DetailsCard
+        {...view}
+        client={client}
+        threadId={threadId}
+        summaries={summaries}
+        onFamily={onFamily}
+      />
+    ),
+    [client, threadId, summaries, onFamily],
+  )
   const { review } = useReviewRoute(threadId)
   // The view under the review waits for its close: a step to the chat would
   // leave the review.
@@ -248,6 +267,7 @@ export function ProtocolThreadPage({
     )
   const shownSlots = {
     ...slots,
+    card,
     ...(down === undefined ? {} : { down }),
     ...(hasChildren
       ? {

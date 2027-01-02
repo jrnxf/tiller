@@ -87,6 +87,9 @@ export * from "./file-list"
 // No-folder threads issue 03: the own folder of a thread with no folder.
 export * from "./thread-home"
 
+// The web servers that run in the folder of a thread (protocol 5.33).
+export * from "./thread-servers"
+
 // Remove the agents in code issue 02: what a runner takes for a new thread.
 export * from "./new-thread"
 

@@ -70,7 +70,7 @@ The owner picked each part in a mock review on 2026-12-26 (choice A in each of f
 
 ### 4.3 The folder of a chat (issues 03 and 04)
 
-- The row menu and the Details of the thread panel get "Show folder" for a thread with no folder whose `homes/<thread>` exists. In the desktop shell it shows the folder in Finder. A web view with no shell shows the path, with a copy button.
+- The row menu and the details card get "Show folder" for a thread with no folder whose `homes/<thread>` exists. In the desktop shell it shows the folder in Finder. A web view with no shell shows the path, with a copy button.
 - The item shows the number of files in the folder at its right (`1 file`, `12 files`).
 - The delete dialog of such a thread says how many files go with it: "This also deletes 3 files in the folder of this chat." With no file, the line does not show.
 - A Codex thread with no folder has no such folder (it runs read-only in the home folder), so it shows neither.

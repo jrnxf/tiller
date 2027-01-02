@@ -24,10 +24,6 @@ import {
   pullRequestRowWord,
   pullRequestSum,
   runningTurnStart,
-  isQuiet,
-  restedAt,
-  restAge,
-  shortAge,
   splitPath,
   spentText,
   taskRows,
@@ -76,7 +72,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
-import { ChildMark, useChildState } from "./child-mark"
+import { childAge, ChildMark, useChildState } from "./child-mark"
 import { CommitDialog, PullRequestDialog } from "./git-dialogs"
 import { PanelBranch } from "./panel-branch"
 import { PanelPlaceContext, useThreadView } from "./thread-context"
@@ -302,6 +298,18 @@ function WrappedSum({ parts }: { parts: readonly TonedPart[] }) {
   )
 }
 
+/** The state of an open pull request in a few words: "test failed". */
+export function openPullRequestWord(
+  pr: PullRequestItem["pr"],
+  state: PullRequestPanelState,
+): string {
+  if (pr.draft) return "Draft"
+  if (pr.merge === "conflicts") return "Conflicts"
+  if (state === "running") return "Checks run"
+  const failed = pr.checks.find((check) => check.state === "failed")
+  return failed === undefined ? "Ready" : `${failed.name} failed`
+}
+
 function OpenCard({
   item: { pr, state, fixTurn },
   repository,
@@ -324,15 +332,7 @@ function OpenCard({
   const box = fixBox(pr, state)
   const url = pullRequestUrl(pr.repository ?? repository, pr.number)
   const action = pullRequestAction({ pr, state })
-  const word = pr.draft
-    ? "Draft"
-    : pr.merge === "conflicts"
-      ? "Conflicts"
-      : state === "running"
-        ? "Checks run"
-        : failed !== undefined
-          ? `${failed.name} failed`
-          : "Ready"
+  const word = openPullRequestWord(pr, state)
   // Auto-fix of this pull request (tools for threads issue 07). A source that
   // sends no `autoFix` has none, so the card shows no switch.
   const fix =
@@ -1545,18 +1545,6 @@ function GitChanges({
 // --- Child threads ------------------------------------------------------------
 
 /**
- * The time at the end of a child row. A run that may be quiet does not move
- * `lastAt`, so a child that works counts from the start of its state.
- */
-function childAge(child: ThreadRow, now: number): string {
-  if (isQuiet(child)) return "Quiet"
-  const works = child.state === "running" || child.state === "waiting"
-  const at = (works ? child.stateSince : undefined) ?? restedAt(child)
-  if (at === null) return ""
-  return works ? shortAge(now - at) : restAge(now - at)
-}
-
-/**
  * One child thread. Its state and its age read the page clock: the clock of
  * the thread view stands still while the thread itself does no work.
  */
@@ -1898,9 +1886,9 @@ function Detail({
   )
 }
 
-type ModelChoices = readonly { value: string; label: string }[]
+export type ModelChoices = readonly { value: string; label: string }[]
 
-const NO_MODELS: ModelChoices = []
+export const NO_MODELS: ModelChoices = []
 
 function Details({
   log,
@@ -2187,6 +2175,21 @@ export function ThreadPanelSkeleton() {
     <div aria-hidden data-slot="thread-panel-skeleton" className={PANEL_FRAME}>
       <Skeleton className="h-16" />
     </div>
+  )
+}
+
+/**
+ * A thread in no repository has nothing to ship. Before the first frame, a
+ * place with no folder is one already, so nothing shows and then goes.
+ */
+export function outsideGit(
+  state: ThreadLog["state"],
+  place: ThreadPlace | undefined,
+): boolean {
+  return (
+    place !== undefined &&
+    place.repository === undefined &&
+    (state === null ? place.folder === undefined : state.changes === undefined)
   )
 }
 
@@ -2490,16 +2493,9 @@ export function ThreadPanel({
       : pullRequestUrl(reviewPr.pr.repository ?? repository, reviewPr.pr.number)
 
   const github = info === null ? "unknown" : githubSignInOf(info)
-  // A thread in no repository has nothing to ship. Before the first frame,
-  // a place with no folder is one already, so nothing shows and then goes.
   const threadPlace = start?.place ?? summary?.place
-  const noGit =
-    threadPlace !== undefined &&
-    threadPlace.repository === undefined &&
-    (log.state === null
-      ? threadPlace.folder === undefined
-      : log.state.changes === undefined)
-  const showsGit = !noGit || panel.count > 0
+  const showsGit = !outsideGit(log.state, threadPlace) || panel.count > 0
+  const listedTasks = taskRows(tasks, liveStops, now)
 
   return (
     <aside
@@ -2567,7 +2563,7 @@ export function ThreadPanel({
         stopping={stopping}
       />
       <BackgroundTasks
-        rows={taskRows(tasks, liveStops, now)}
+        rows={listedTasks}
         waiting={lateShown}
         onStop={stopTask}
         buttons={stopButtons}
@@ -2589,22 +2585,33 @@ export function ThreadPanel({
       <p role="status" data-slot="task-wait" className="sr-only">
         {[...lateShown.values()].map((wait) => wait.text).join(" ")}
       </p>
-      <Details
-        log={log}
-        spentOfSummary={summary?.spent}
-        place={place}
-        model={model}
-        models={models}
-        folder={
-          <FolderDetail
-            client={client}
-            threadId={threadId}
-            place={start?.place ?? summary?.place}
-            thisMac={place === "This Mac" && machineKey === HOME}
-            state={log.state?.state}
-          />
-        }
-      />
+      {!inSheet &&
+        !showsGit &&
+        children.length === 0 &&
+        listedTasks.length === 0 && (
+          <p className="text-muted-foreground">
+            No pull request, child thread or background task.
+          </p>
+        )}
+      {/* Beside the conversation, the details card says it (spec 5.18). */}
+      {inSheet && (
+        <Details
+          log={log}
+          spentOfSummary={summary?.spent}
+          place={place}
+          model={model}
+          models={models}
+          folder={
+            <FolderDetail
+              client={client}
+              threadId={threadId}
+              place={start?.place ?? summary?.place}
+              thisMac={place === "This Mac" && machineKey === HOME}
+              state={log.state?.state}
+            />
+          }
+        />
+      )}
     </aside>
   )
 }

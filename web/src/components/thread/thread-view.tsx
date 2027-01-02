@@ -41,10 +41,11 @@ import {
   CircleHelpIcon,
   ClockIcon,
   HourglassIcon,
-  LaptopIcon,
   PanelRightIcon,
   RotateCcwIcon,
   ShieldIcon,
+  SquareMenuIcon,
+  TriangleAlertIcon,
   WifiOffIcon,
 } from "lucide-react"
 import * as React from "react"
@@ -53,11 +54,12 @@ import { createPortal } from "react-dom"
 import { BranchedFrom } from "./branched-from"
 import { ComposerDockContext, createComposerDock } from "./composer-dock"
 import { ThreadComposerSkeleton } from "./composer-frame"
+import { DetailsCardSkeleton, type CardView } from "./details-card"
 import { ThreadViewSwitch, type ThreadViewPick } from "./family-view"
 import { OutputClosedContext } from "./live-output"
 import { MessageRail, useSmoothJump } from "./message-rail"
 import { useSummaries } from "./notice-row"
-import { OpenInEditor } from "./open-in-editor"
+import { useOpenInEditorKey } from "./open-in-editor"
 import { useThreadActions } from "./thread-actions"
 import { dropPrimedLog, primedLogOf } from "./thread-composer"
 import {
@@ -68,7 +70,11 @@ import {
   usePanelOpen,
 } from "./thread-context"
 import { ThreadEntriesContext, ThreadLogContext } from "./thread-log-context"
-import { ThreadPanelSide, ThreadPanelSkeleton } from "./thread-panel"
+import {
+  outsideGit,
+  ThreadPanelSide,
+  ThreadPanelSkeleton,
+} from "./thread-panel"
 import {
   MoreButton,
   PhoneHeader,
@@ -82,7 +88,6 @@ import { HOME, isOther } from "@/api/other-machines"
 import { ownMachine } from "@/api/own-machine"
 import {
   protocolArchivedThreadsQuery,
-  protocolInfoQuery,
   protocolThreadsQuery,
 } from "@/api/protocol-source"
 import { useKeptThread } from "@/api/saved-threads"
@@ -115,10 +120,12 @@ import {
 } from "@/components/ui/tooltip"
 import { useIsPhone } from "@/hooks/use-media-query"
 import { useClockValue } from "@/lib/clock"
+import { CARD_ROOM, useCardOpen } from "@/lib/details-card"
 import { OpenPathContext, type OpenTarget, useOpenInEditor } from "@/lib/editor"
 import { useDrawer } from "@/lib/review-drawer"
 import { setThreadChanged } from "@/lib/review-entry"
 import { shell } from "@/lib/shell"
+import { CHAT_MIN } from "@/lib/side-width"
 import { setThreadAtEnd } from "@/lib/thread-at-end"
 import { cn } from "@/lib/utils"
 
@@ -143,6 +150,8 @@ export type ThreadSlots = {
   planLine?: React.ReactNode
   /** The thread panel, right of the conversation (issue 05). */
   panel?: React.ReactNode
+  /** The details card, over the top right corner of the conversation. */
+  card?: (view: CardView) => React.ReactNode
   /**
    * In place of the skeleton while the thread has nothing to show: the
    * state of a runner that is down (desktop shell spec 5.5).
@@ -460,13 +469,12 @@ function TopBar({
   title,
   repository,
   label,
-  place,
   setup = null,
   status,
   reconnecting,
+  card = null,
   panel,
   pending = false,
-  openIn = null,
   views,
 }: {
   /** The thread that a click on the title renames. The skeleton has none. */
@@ -474,8 +482,6 @@ function TopBar({
   title: string
   repository: string | undefined
   label: string | null
-  /** The place pill, or null until the info of the source loads. */
-  place: string | null
   /** The setup script of the worktree of the thread (runner issue 30). */
   setup?: ThreadSetup | null
   /**
@@ -487,9 +493,12 @@ function TopBar({
   pending?: boolean
   /** The stream dropped, and the view shows the turns it had. */
   reconnecting: boolean
+  card?: {
+    open: boolean
+    toggle: () => void
+    button?: React.Ref<HTMLButtonElement>
+  } | null
   panel: { open: boolean; toggle: () => void } | null
-  /** The thread that "Open in" opens: in the shell, a thread of this Mac. */
-  openIn?: string | null
   views?: ThreadSlots["views"]
 }) {
   return (
@@ -502,28 +511,14 @@ function TopBar({
       <ThreadTitle threadId={threadId} title={title} />
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         {views !== undefined && <ThreadViewSwitch {...views} />}
-        {openIn !== null && <OpenInEditor thread={openIn} />}
         {/* The agent pill waits on the gap of the agent (spec 5.14). */}
-        {place === null ? (
-          <div className="hidden @lg/thread-top-bar:flex">
-            <PillShape>
-              <LaptopIcon />
-              This Mac
-            </PillShape>
-          </div>
-        ) : (
+        {(setup === "running" || setup === "failed") && (
           <Pill
-            data-slot="thread-place"
-            className={cn(
-              // Beside the review the title needs the room more.
-              setupWords(setup) === null &&
-                "hidden @lg/thread-top-bar:inline-flex",
-              setup === "failed" && "text-attn [&_svg]:text-attn",
-            )}
+            data-slot="thread-setup"
+            className={cn(setup === "failed" && "text-attn [&_svg]:text-attn")}
           >
-            <LaptopIcon />
-            {place}
-            {setupWords(setup)}
+            {setup === "failed" ? <TriangleAlertIcon /> : <HourglassIcon />}
+            {setup === "failed" ? "Setup failed" : "Setting up"}
           </Pill>
         )}
         {/* While the stream is down, the state of the thread is old. */}
@@ -544,6 +539,28 @@ function TopBar({
           </PillShape>
         ) : (
           status !== null && <StatePill status={status} timePending={pending} />
+        )}
+        {card !== null && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  ref={card.button}
+                  variant={card.open ? "secondary" : "ghost"}
+                  size="icon-sm"
+                  aria-label="Show or hide the details"
+                  aria-pressed={card.open}
+                  data-command="toggle-details-card"
+                  onClick={card.toggle}
+                />
+              }
+            >
+              <SquareMenuIcon />
+            </TooltipTrigger>
+            <TooltipContent side="bottom" align="end">
+              Show or hide the details
+            </TooltipContent>
+          </Tooltip>
         )}
         {panel !== null && (
           <Tooltip>
@@ -628,25 +645,13 @@ export function ThreadTurnsSkeleton() {
   )
 }
 
-/** What the top bar shows of a thread: its title, place and state. */
+/** What the top bar shows of a thread: its title, its setup and its state. */
 type TopBarHead = {
   title: string
   repository: string | undefined
   label: string | null
-  place: string | null
   setup: ThreadSetup | null
   status: ThreadStatus | "unknown" | null
-}
-
-/**
- * The words of the place pill for the setup script of a worktree: only
- * while it runs and when it fails. A done or skipped setup says nothing,
- * as the log has the rest.
- */
-function setupWords(setup: ThreadSetup | null): string | null {
-  if (setup === "running") return " · Setting up"
-  if (setup === "failed") return " · Setup failed"
-  return null
 }
 
 /** The setup state from the worktree of a summary, if it has a known one. */
@@ -664,9 +669,9 @@ function setupOf(
 
 /**
  * "This Mac" for a thread of the own runner (its name in a page from its
- * door, and for a machine that the owner added), else "Mac" (spec 5.2). `key`:
+ * door, and for a machine that the owner added), else "Mac" (spec 5.18). `key`:
  * the key of the source of the info. Null until the info of the source loads,
- * so the pill does not change its word.
+ * so the card does not change its word.
  */
 function placeOf(
   runner: string | undefined,
@@ -692,10 +697,6 @@ function useSummaryHead(threadId: string | undefined): TopBarHead | null {
     ...protocolArchivedThreadsQuery,
     enabled: false,
   })
-  const { data: loadedInfo } = useQuery({
-    ...protocolInfoQuery,
-    enabled: false,
-  })
   if (threadId === undefined) return null
   const row = [...snapshot.all, ...snapshot.archived].find(
     (one) => one.summary.id === threadId,
@@ -705,17 +706,10 @@ function useSummaryHead(threadId: string | undefined): TopBarHead | null {
   )
   const summary = row?.summary ?? fromRunner
   if (summary === undefined) return null
-  // The same info as the view of its source, so the pill keeps its word.
-  const key = row?.source ?? HOME
-  const info =
-    snapshot.sources.find((source) => source.config.key === key)?.info ??
-    (key === HOME ? loadedInfo : null) ??
-    null
   return {
     title: titleOf(summary),
     repository: summary.place.repository,
     label: repositoryLabel(summary.place),
-    place: placeOf(summary.runner, info, key),
     setup: setupOf(summary.worktree),
     status:
       summaryStatus(
@@ -787,6 +781,69 @@ function EarlierTurnsSkeleton({
   )
 }
 
+/**
+ * The column of the conversation with the details card at its right. The
+ * card fits when the chat keeps its least width beside it.
+ */
+function useCardColumn() {
+  const [fits, setFits] = React.useState(false)
+  const box = React.useRef<HTMLDivElement>(null)
+  const ref = React.useCallback((column: HTMLDivElement) => {
+    box.current = column
+    const measure = () => setFits(column.clientWidth >= CARD_ROOM + CHAT_MIN)
+    measure()
+    const sized = new ResizeObserver(measure)
+    sized.observe(column)
+    return () => sized.disconnect()
+  }, [])
+  const holds = React.useCallback(
+    (target: Node) => box.current?.contains(target) === true,
+    [],
+  )
+  return { ref, fits, holds }
+}
+
+/**
+ * The room of the card: 312px is `CARD_ROOM`, and 712px is `CARD_ROOM` with
+ * `CHAT_MIN`. It moves the chat by what the card needs, so a chat with free
+ * space at its side stays in the middle. The CSS reads the width of the
+ * column itself. A width that the page measures comes after `RestoreScroll`
+ * has put the view at its place, and the lines then wrap again and move it.
+ */
+const CARD_ROOM_CLASS =
+  "@min-[712px]/chat-column:[--card-room:clamp(0px,624px+var(--chat-width)-100cqw,312px)]"
+
+/** The conversation and the composer, and the card over their right side. */
+function ChatColumn({
+  ref,
+  room,
+  card,
+  children,
+}: {
+  ref: React.Ref<HTMLDivElement>
+  /** The card stands beside the chat in a column with the width for both. */
+  room: boolean
+  card: React.ReactNode
+  children: React.ReactNode
+}) {
+  return (
+    <div
+      ref={ref}
+      className="@container/chat-column flex min-h-0 min-w-0 flex-1 flex-col"
+    >
+      <div
+        className={cn(
+          "relative flex min-h-0 flex-1 flex-col pr-(--card-room,0px)",
+          room && CARD_ROOM_CLASS,
+        )}
+      >
+        {children}
+        {card}
+      </div>
+    </div>
+  )
+}
+
 /** The room of the drawer of the review beside the thread. */
 const BESIDE = "mr-(--drawer-width)"
 
@@ -815,6 +872,10 @@ export function ThreadViewSkeleton({
     </>
   )
   const beside = useDrawer((drawer) => drawer.beside)
+  const { ref: column, fits } = useCardColumn()
+  const roomy = fits && slots.family === undefined
+  const card = useCardOpen(roomy)
+  const cardShows = card.open && !beside
   if (phone && slots.review !== undefined) return slots.review
   if (phone) {
     return (
@@ -842,11 +903,8 @@ export function ThreadViewSkeleton({
           <Shape className="size-4 rounded" />
           <Skeleton className="h-4 w-64" />
           <div className="ml-auto flex items-center gap-1.5">
-            <PillShape>
-              <LaptopIcon />
-              This Mac
-            </PillShape>
             <Shape className="h-6 w-21 rounded-full" />
+            <Shape className="size-7 rounded-md" />
             <Shape className="size-7 rounded-md" />
           </div>
         </header>
@@ -856,11 +914,18 @@ export function ThreadViewSkeleton({
           pending
           views={slots.views}
           reconnecting={false}
+          card={beside ? null : card}
           panel={beside ? null : { open: panelOpen, toggle: togglePanel }}
         />
       )}
       <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col">{body}</div>
+        <ChatColumn
+          ref={column}
+          room={card.kept && !beside && slots.family === undefined}
+          card={cardShows && <DetailsCardSkeleton />}
+        >
+          {body}
+        </ChatColumn>
         {panelOpen && !beside && (
           <ThreadPanelSide onClose={togglePanel}>
             <ThreadPanelSkeleton />
@@ -1766,7 +1831,9 @@ function Turns({
         runnerName={runner.name}
         provider={provider}
       >
-        <Conversation>
+        {/* The view keeps its scrollbar at the side of the window: its
+            padding gives the card its room. */}
+        <Conversation className="-mr-(--card-room,0px) w-auto">
           <ConversationContent
             className={cn(COLUMN, AT_END)}
             label="Thread"
@@ -1827,7 +1894,7 @@ function Turns({
               ref={cover}
               data-slot="thread-restore-skeleton"
               aria-hidden
-              className="pointer-events-none absolute inset-0 flex flex-col justify-end overflow-hidden"
+              className="pointer-events-none absolute inset-0 flex flex-col justify-end overflow-hidden pr-(--card-room,0px)"
             >
               <ThreadTurnsSkeleton />
             </div>
@@ -1942,7 +2009,7 @@ export function ThreadView({
   summary?: ThreadSummary
   /** The id of the thread, for the open state of its panel. */
   threadId?: string
-  /** The source that serves the view, for the place pill. */
+  /** The source that serves the view, for the details card. */
   info: SourceInfo | null
   slots?: ThreadSlots
   /** The entry to open at, from a hit of the log search, with its history key. */
@@ -2019,13 +2086,16 @@ export function ThreadView({
   // With no pick of the owner, the panel opens once a turn has ended with
   // something to show: a file it changed or a pull request. Never while the
   // turn runs, so the reply does not get narrower as it streams.
+  const noGit = outsideGit(log.state, start?.place ?? summary?.place)
   const panelHasWork = turns.some(
     (turn) =>
       !turn.running &&
       (turn.pullRequests.length > 0 ||
-        turn.steps.some(
-          (step) => step.verb === "Edit" || step.verb === "Delete",
-        )),
+        // In no repository, the panel has no changes to show.
+        (!noGit &&
+          turn.steps.some(
+            (step) => step.verb === "Edit" || step.verb === "Delete",
+          ))),
   )
   const [panelOpen, togglePanel] = usePanelOpen(threadId, panelHasWork)
   // The phone has no panel: the more menu opens it as a sheet (spec 5.12).
@@ -2038,6 +2108,12 @@ export function ThreadView({
   const beside = useDrawer((drawer) => drawer.beside) && reviewing && !phone
   const drawerFull = useDrawer((drawer) => drawer.full)
   const covered = reviewing && (phone || drawerFull)
+  // The card gives its place to the drawer, as the panel does.
+  const { ref: column, fits, holds } = useCardColumn()
+  const roomy = fits && slots.family === undefined
+  const card = useCardOpen(roomy)
+  const cardButton = React.useRef<HTMLButtonElement>(null)
+  const hasCard = slots.card !== undefined && !phone && !beside
   // The review opens from the sheet too, and covers it.
   if (reviewing && moreOpen) setMoreOpen(false)
   // A closed review can still hold the app out of reach for a moment.
@@ -2133,6 +2209,7 @@ export function ThreadView({
     shell !== undefined &&
     thread !== undefined &&
     (place === "This Mac" || isOther(machine))
+  useOpenInEditorKey(openIn)
   const { openLast } = useOpenInEditor(openIn ?? "")
   const openPath = React.useMemo(
     () =>
@@ -2237,66 +2314,93 @@ export function ThreadView({
                   title={title}
                   repository={named?.repository}
                   label={label}
-                  place={place}
                   setup={setupOf(summary?.worktree)}
                   status={status}
                   reconnecting={reconnecting}
+                  card={hasCard ? { ...card, button: cardButton } : null}
                   panel={
                     slots.panel === undefined || beside
                       ? null
                       : { open: panelOpen, toggle: togglePanel }
                   }
-                  openIn={openIn}
                   views={slots.views}
                 />
               )}
               {phone && <PhoneViewSwitch views={slots.views} />}
               <div className="flex min-h-0 flex-1">
                 <div className="flex min-w-0 flex-1 flex-col">
-                  {slots.family ?? (
-                    <>
-                      {draws ? (
-                        <Turns
-                          // A new hit of the log search opens the view again.
-                          key={
-                            openAt === undefined
-                              ? threadId
-                              : `${threadId ?? ""} ${openAt.key}`
-                          }
-                          turns={turns}
-                          threadId={threadId}
-                          earlier={earlier}
-                          endScrollRef={endScrollRef}
-                          sendScrollRef={sendScrollRef}
-                          jump={jump}
-                          dockRef={dock}
-                          runner={{ id: runner ?? null, name: place }}
-                          provider={provider}
-                          beside={beside}
-                          first={branchOf?.thread ?? null}
-                        />
-                      ) : (
-                        <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
-                          <ThreadTurnsSkeleton />
+                  <ChatColumn
+                    ref={column}
+                    room={card.kept && hasCard && slots.family === undefined}
+                    card={
+                      hasCard &&
+                      card.open &&
+                      // oxlint-disable-next-line react/refs -- onClose reads the ref at a press, not in the render
+                      slots.card?.({
+                        // Under the full review, the keys are of the review.
+                        over: card.over && !covered,
+                        // The terminal and the sidebar keep their own Escape.
+                        holds: (target) =>
+                          target === document.body ||
+                          cardButton.current?.contains(target) === true ||
+                          holds(target),
+                        onClose: () => {
+                          cardButton.current?.focus()
+                          card.toggle()
+                        },
+                        openIn,
+                        place,
+                      })
+                    }
+                  >
+                    {slots.family ?? (
+                      <>
+                        {draws ? (
+                          <Turns
+                            // A new hit of the log search opens the view again.
+                            key={
+                              openAt === undefined
+                                ? threadId
+                                : `${threadId ?? ""} ${openAt.key}`
+                            }
+                            turns={turns}
+                            threadId={threadId}
+                            earlier={earlier}
+                            endScrollRef={endScrollRef}
+                            sendScrollRef={sendScrollRef}
+                            jump={jump}
+                            dockRef={dock}
+                            runner={{ id: runner ?? null, name: place }}
+                            provider={provider}
+                            beside={beside}
+                            first={branchOf?.thread ?? null}
+                          />
+                        ) : (
+                          <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
+                            <ThreadTurnsSkeleton />
+                          </div>
+                        )}
+                        {/* It shrinks on a short screen, so the composer stays in view. */}
+                        <div ref={dock} className="flex min-h-0 flex-col">
+                          {slots.cards}
                         </div>
-                      )}
-                      {/* It shrinks on a short screen, so the composer stays in view. */}
-                      <div ref={dock} className="flex min-h-0 flex-col">
-                        {slots.cards}
-                      </div>
-                      {slots.planLine}
-                    </>
-                  )}
-                  {/* The composer stays under the family, out of sight: it holds
+                        {slots.planLine}
+                      </>
+                    )}
+                    {/* The composer stays under the family, out of sight: it holds
                     the files of the draft and the messages on their way. It
                     draws into a box that the review can borrow. */}
-                  <div hidden={slots.family !== undefined} className="contents">
-                    <div ref={composerDock.home} className="contents" />
-                    {createPortal(slots.composer, composerDock.host)}
-                  </div>
-                  {draws && slots.family === undefined && (
-                    <AfterComposer scrollRef={endScrollRef} />
-                  )}
+                    <div
+                      hidden={slots.family !== undefined}
+                      className="contents"
+                    >
+                      <div ref={composerDock.home} className="contents" />
+                      {createPortal(slots.composer, composerDock.host)}
+                    </div>
+                    {draws && slots.family === undefined && (
+                      <AfterComposer scrollRef={endScrollRef} />
+                    )}
+                  </ChatColumn>
                   {terminalOn && slots.terminal}
                 </div>
                 {!phone && panelOpen && slots.panel !== undefined && (

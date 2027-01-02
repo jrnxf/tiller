@@ -84,7 +84,12 @@ export const pullRequests: FakeFixture = {
   id: PULL_REQUESTS_ID,
   start: {
     title: "Show the start list in each rider's time zone",
-    place: { repository: REPOSITORY, branch: "feat/start-list-zones" },
+    place: {
+      repository: REPOSITORY,
+      branch: "feat/start-list-zones",
+      folder: "/home/user/worktrees/race-day/start-list-zones",
+      worktree: { main: "/home/user/race-day", base: "main" },
+    },
     provider: "claude",
     model: MODEL,
     permissionMode: "acceptEdits",
@@ -92,6 +97,7 @@ export const pullRequests: FakeFixture = {
   state: "running",
   // Two files on the branch, one of them not committed yet.
   changes: {
+    current: "feat/start-list-zones",
     uncommitted: {
       files: [{ path: "src/routes/start-list.tsx", added: 6, removed: 2 }],
       more: 0,

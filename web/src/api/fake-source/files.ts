@@ -69,6 +69,27 @@ export const threadHomeModule: FakeModule = {
   },
 }
 
+const SERVERS_PATH = /^\/v1\/threads\/([^/]+)\/servers$/
+
+/** The web servers of a thread (protocol 5.33): one for a worktree thread. */
+export const threadServersModule: FakeModule = {
+  name: "thread-servers",
+  handle(request, url, store) {
+    const thread = SERVERS_PATH.exec(url.pathname)?.[1]
+    if (thread === undefined || request.method !== "GET") return null
+    const summary = store.summaries().find((one) => one.id === thread)
+    if (summary === undefined) {
+      return problem(404, "thread_unknown", "This runner holds no such thread.")
+    }
+    return Response.json({
+      servers:
+        summary.place.worktree === undefined
+          ? []
+          : [{ port: 5173, command: "bun run dev" }],
+    })
+  },
+}
+
 /** The branch of a folder with no thread yet (protocol 5.27). */
 function branchOf(store: FakeStore, folder: string): FolderBranch {
   const here = store.summaries().filter(({ place }) => place.folder === folder)
