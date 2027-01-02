@@ -1,14 +1,17 @@
 // The navigation lock and the one check for links that leave the app
 // (desktop shell spec, section 5.3). Only an `https:` or a `mailto:` link
-// opens in the browser. A link of any other scheme, such as `file:`, `smb:`
-// or the scheme of another app, can mount a share or start another app, so
-// it opens nothing and the main process logs it.
+// opens in the browser, and an `http:` link of this Mac itself: the page of
+// a dev server has no certificate, and its address never leaves the Mac. A
+// link of any other scheme, such as `file:`, `smb:` or the scheme of another
+// app, can mount a share or start another app, so it opens nothing and the
+// main process logs it.
 
 import { shell, type WebContents } from "electron"
 
 import { isAppUrl, isRunnerUrl } from "./scheme"
 
 const OPENS = new Set(["https:", "mailto:"])
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"])
 
 /** The scheme of a link, or null when it does not parse. */
 function schemeOf(raw: string): string | null {
@@ -25,10 +28,12 @@ function originOf(raw: string): string {
   return url.host === "" ? url.protocol : `${url.protocol}//${url.host}`
 }
 
-/** True when a link of this scheme may open in the browser. */
+/** True when this link may open in the browser. */
 export function opensOutside(raw: string): boolean {
   const scheme = schemeOf(raw)
-  return scheme !== null && OPENS.has(scheme)
+  if (scheme === null) return false
+  if (scheme === "http:") return LOOPBACK.has(new URL(raw).hostname)
+  return OPENS.has(scheme)
 }
 
 /**

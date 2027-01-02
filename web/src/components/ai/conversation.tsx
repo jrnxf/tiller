@@ -430,6 +430,9 @@ export function ConversationContent({
         // `peer`: the Latest button after it hides with its parts while it is
         // covered (`coverConversation`).
         "peer px-4 [--scroll-fade-b-size:min(4rem,15%)] md:px-5 data-covered:[&>*]:invisible",
+        // A card over the right side of the view sets its room.
+        // oxlint-disable-next-line shadcn/no-restyle, shadcn/no-arbitrary-values -- the padding of the line above plus the room that the page measures
+        "md:pr-[calc(1.25rem+var(--card-room,0px))]",
         above && "flex flex-col [&>:first-child]:mt-auto",
       )}
     >
@@ -508,6 +511,8 @@ export function ConversationScrollButton({
         // A pill with a solid face and a word, as it sits over the fade.
         // oxlint-disable-next-line shadcn/no-restyle -- the stock button has no pill, and this part runs on the stock ui
         "h-8 gap-1.5 rounded-full px-3 text-xs shadow-sm data-[direction=end]:bottom-[calc(0.75rem+var(--conversation-overlay,0px))] dark:bg-background dark:hover:bg-muted",
+        // In the middle of the messages, beside a card over the view.
+        "ml-[calc(var(--card-room,0px)/-2)]",
         "peer-data-covered:invisible in-[[data-slot=run-view]:has([data-slot=pinned-bar])]:invisible in-[[data-slot=run-view][data-pill-over-buttons]]:invisible",
         className,
       )}

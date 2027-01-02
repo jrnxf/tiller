@@ -151,7 +151,8 @@ test("a branch that is open already keeps the words that stand there", async ({
   await row.click()
   lose = true
   await press()
-  await expect(page.getByText("Could not make the branch")).toBeVisible()
+  // The toast names its Close button only under the pointer or with the focus.
+  await page.getByText("Could not make the branch").hover()
   await page.getByRole("button", { name: "Close", exact: true }).click()
   await expect(branches).toHaveCount(had + 2)
   await branches.first().click()

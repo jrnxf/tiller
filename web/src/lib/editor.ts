@@ -123,7 +123,7 @@ export function useOpenInEditor(thread: string) {
     [thread],
   )
   // A link of a message: the app used last at the time of the click, so a
-  // choice in the menu of the top bar counts at once.
+  // choice in the menu of the details card counts at once.
   const openLast = React.useCallback(
     (target?: OpenTarget) => open(pickEditor(editors, readLast()), target),
     [editors, open],

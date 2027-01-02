@@ -1,4 +1,4 @@
-// "Open in" of the top bar (desktop shell issue 17): a split button. The
+// "Open in" of the details card (desktop shell issue 17): two parts. The
 // main part opens the folder of the thread in the app used last, and the
 // menu picks another app. ⌘O (`open-in-editor` of the key table) does what
 // the main part does. Only the shell shows it, for a thread of this Mac.
@@ -6,8 +6,6 @@
 import { ChevronDownIcon, CodeIcon, FolderOpenIcon } from "lucide-react"
 import * as React from "react"
 
-import { Button } from "@/components/ui/button"
-import { ButtonGroup } from "@/components/ui/button-group"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,6 +21,7 @@ import {
 import { useOpenInEditor } from "@/lib/editor"
 import { keyAria, keyLabel, keyRow, matchesKey } from "@/lib/keys"
 import { openLayer } from "@/lib/shortcut"
+import { cn } from "@/lib/utils"
 
 import type { Editor } from "../../../../desktop/contract"
 
@@ -34,57 +33,67 @@ export function EditorIcon({ editor }: { editor: Editor | undefined }) {
   return editor?.id === "finder" ? <FolderOpenIcon /> : <CodeIcon />
 }
 
-export function OpenInEditor({ thread }: { thread: string }) {
-  const { editors, current, open } = useOpenInEditor(thread)
-  const chord = keyRow("open-in-editor").chord
-
+/** ⌘O opens the thread in the app used last, also while the card is closed. */
+export function useOpenInEditorKey(thread: string | null): void {
+  const { openLast } = useOpenInEditor(thread ?? "")
   React.useEffect(() => {
+    if (thread === null) return
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat) return
       if (!matchesKey(event, "open-in-editor")) return
       if (document.querySelector(openLayer) !== null) return
       event.preventDefault()
-      open(current)
+      openLast()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [open, current])
+  }, [thread, openLast])
+}
 
-  // The list loads once per start. The buttons keep their size meanwhile.
+const PART =
+  "rounded-sm underline-offset-2 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+
+/** "Open in Finder", with the other apps in its menu. */
+export function OpenIn({ thread }: { thread: string }) {
+  const { editors, current, open } = useOpenInEditor(thread)
+  const chord = keyRow("open-in-editor").chord
+  // The list loads once per start, and it is at the end of its line.
+  if (current === undefined) return null
   return (
-    <ButtonGroup data-slot="open-in-editor">
+    <span data-slot="open-in-editor" className="flex min-w-0 gap-1">
       <Tooltip>
         <TooltipTrigger
           render={
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={current === undefined}
+            <button
+              type="button"
+              aria-label={`Open in ${current.name}`}
               aria-keyshortcuts={keyAria(chord)}
               onClick={() => open(current)}
+              className={cn(PART, "max-w-34 truncate hover:underline")}
             />
           }
         >
-          <EditorIcon editor={current} />
-          Open
+          Open in {current.name}
         </TooltipTrigger>
         <TooltipContent side="bottom" align="end">
-          {current === undefined ? "Open" : `Open in ${current.name}`}
+          Open in {current.name}
           <Kbd>{keyLabel(chord)}</Kbd>
         </TooltipContent>
       </Tooltip>
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
-            <Button
-              variant="outline"
-              size="icon-sm"
+            <button
+              type="button"
               aria-label="Open in another app"
-              disabled={current === undefined}
+              className={cn(
+                PART,
+                "-mr-1 flex size-5 items-center justify-center text-muted-foreground hover:bg-muted aria-expanded:bg-muted",
+              )}
             />
           }
         >
-          <ChevronDownIcon />
+          <ChevronDownIcon className="size-3" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-auto min-w-44">
           {editors.map((editor) => (
@@ -95,6 +104,6 @@ export function OpenInEditor({ thread }: { thread: string }) {
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
-    </ButtonGroup>
+    </span>
   )
 }

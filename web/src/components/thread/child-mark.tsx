@@ -2,6 +2,7 @@
 // 5.7), from the summary of the child. The child rows of the panel, the
 // child card and the wait line of a turn share it, so one state looks the
 // same in each place.
+import { isQuiet, restAge, restedAt, shortAge } from "@jrnxf/tiller/chat/client"
 import { childStateOf, type ChildState } from "@shared/thread/turn-words"
 import {
   CheckIcon,
@@ -67,4 +68,16 @@ export function ChildMark({ state }: { state: ChildState | null }) {
     return <MinusIcon aria-hidden className="size-3.5 text-muted-foreground" />
   }
   return <CheckIcon aria-hidden className="size-3.5 text-pass" />
+}
+
+/**
+ * The time at the end of a child row. A run that may be quiet does not move
+ * `lastAt`, so a child that works counts from the start of its state.
+ */
+export function childAge(child: ThreadRow, now: number): string {
+  if (isQuiet(child)) return "Quiet"
+  const works = child.state === "running" || child.state === "waiting"
+  const at = (works ? child.stateSince : undefined) ?? restedAt(child)
+  if (at === null) return ""
+  return works ? shortAge(now - at) : restAge(now - at)
 }

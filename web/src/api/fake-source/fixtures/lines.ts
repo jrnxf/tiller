@@ -5,6 +5,7 @@ import type {
   BranchOf,
   Capabilities,
   PlaceChanges,
+  ThreadPlace,
   ThreadState,
 } from "@jrnxf/tiller/chat/protocol"
 
@@ -19,7 +20,7 @@ export type FakeFixture = {
   /** The `thread.start` event, less its type and runner. */
   start: {
     title?: string
-    place: { repository?: string; branch?: string; folder?: string }
+    place: ThreadPlace
     provider: string
     model: string
     permissionMode: string

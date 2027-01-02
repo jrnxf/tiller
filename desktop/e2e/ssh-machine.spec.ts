@@ -300,8 +300,10 @@ test("a thread starts on the added machine, and only that machine gets its messa
       .first()
       .locator('[data-slot="row-place"]'),
   ).toHaveAccessibleName("Mac")
-  const topBar = page.locator('[data-slot="thread-top-bar"]')
-  await expect(topBar).toContainText("build-box")
+  // At this width the details card has room beside the conversation.
+  await page.setViewportSize({ width: 1512, height: 945 })
+  const machine = page.locator('[data-slot="card-machine"]')
+  await expect(machine).toContainText("build-box")
 
   await page.getByRole("textbox", { name: "Message" }).fill("Now the folders")
   await page.keyboard.press("Enter")
@@ -315,7 +317,7 @@ test("a thread starts on the added machine, and only that machine gets its messa
   await expect.poll(() => screen.innerText()).toMatch(/^\s*42\s*$/m)
   // Also after a load: the link names the machine.
   await page.reload()
-  await expect(topBar).toContainText("build-box")
+  await expect(machine).toContainText("build-box")
   await expect(page.getByText("Now the folders").first()).toBeVisible()
   // The folder leaves the list of that machine, and its thread stays.
   await openFolders()
@@ -370,7 +372,7 @@ test("a thread starts on the added machine, and only that machine gets its messa
     .first()
     .click()
   await page.waitForURL(`app://app/threads/${FAKE_THREAD}`)
-  await expect(topBar).toContainText("This Mac")
+  await expect(machine).toContainText("This Mac")
   await page.getByRole("textbox", { name: "Message" }).fill("Here")
   await page.keyboard.press("Enter")
   await expect.poll(macWrites).toContain(`/v1/threads/${FAKE_THREAD}/commands`)
