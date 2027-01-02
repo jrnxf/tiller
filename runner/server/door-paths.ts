@@ -82,6 +82,9 @@ export const DOOR_PATHS: readonly DoorPath[] = [
   { method: "GET", path: "/v1/threads/:id/diff" },
   // The path of the folder and the count of its files, and none of them.
   { method: "GET", path: "/v1/threads/:id/home" },
+  // Ports and the commands that started them. The events already hold each
+  // command of an agent.
+  { method: "GET", path: "/v1/threads/:id/servers" },
   { method: "PUT", path: "/v1/threads/:id/seen", maxBody: KIB },
   {
     method: "POST",

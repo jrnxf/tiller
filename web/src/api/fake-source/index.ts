@@ -15,7 +15,7 @@ import { attachmentsModule, seedFile } from "./attachments"
 import { automationDraftModule } from "./automation-draft"
 import { automationsModule } from "./automations"
 import { diffModule } from "./diff"
-import { filesModule, threadHomeModule } from "./files"
+import { filesModule, threadHomeModule, threadServersModule } from "./files"
 import { automationRuns } from "./fixtures/automation-runs"
 import { branches } from "./fixtures/branches"
 import { cards } from "./fixtures/cards"
@@ -79,6 +79,8 @@ const modules: FakeModule[] = [
   diffModule,
   // The own folder of a thread with no folder (no-folder threads issue 03).
   threadHomeModule,
+  // The web servers of a thread (thread protocol 5.33).
+  threadServersModule,
   // The plan limits of the runner (more drivers issue 10).
   limitsModule,
   // The ACP agents of the owner (more drivers issue 11).

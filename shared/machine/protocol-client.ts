@@ -65,6 +65,8 @@ import {
   type NewThreadFacts,
   threadHomeAnswerSchema,
   type ThreadHome,
+  type ThreadServer,
+  threadServersAnswerSchema,
   type TerminalFrame,
   type TerminalRow,
   type TerminalSize,
@@ -228,6 +230,12 @@ export type ProtocolClient = {
    * thread that has none, and for a source that is too old to say.
    */
   threadHome(thread: string, signal?: AbortSignal): Promise<ThreadHome | null>
+  /**
+   * The web servers that run in the folder of a thread
+   * (`GET /v1/threads/:thread/servers`, protocol 5.33). Empty for a source
+   * that is too old to say.
+   */
+  threadServers(thread: string, signal?: AbortSignal): Promise<ThreadServer[]>
   /**
    * Sends the bytes of a file (`POST /v1/attachments`), and gives back the
    * reference that a draft holds.
@@ -546,6 +554,15 @@ export function makeProtocolClient(
       if (response.status === 404) return null
       if (!response.ok) throw await failure(response)
       return threadHomeAnswerSchema.parse(await response.json()).home
+    },
+    async threadServers(thread, signal) {
+      const response = await request(
+        `/v1/threads/${encodeURIComponent(thread)}/servers`,
+        signal === undefined ? {} : { signal },
+      )
+      if (response.status === 404) return []
+      if (!response.ok) throw await failure(response)
+      return threadServersAnswerSchema.parse(await response.json()).servers
     },
     async attachmentText(id, signal) {
       const response = await request(

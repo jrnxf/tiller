@@ -450,6 +450,7 @@ Each source serves the same paths. An app has one client code and a base URL for
 | `GET /v1/folder-branch?folder=` | The branch of a folder with no thread yet (section 5.27) | Yes | No |
 | `GET /v1/runners/:id/new-thread` | What a new thread on a runner can take (section 5.28) | No | Yes, asks the runner |
 | `GET /v1/threads/:thread/home` | The own folder of a thread with no folder (section 5.26) | Yes | Yes, asks the runner |
+| `GET /v1/threads/:thread/servers` | The web servers that run in the thread's folder (section 5.33) | Yes | No |
 | `POST /v1/threads/:thread/commands` | A command | Answers with the receipt | Answers with `waiting` |
 | `DELETE /v1/threads/:thread/mailbox/:command` | Takes a waiting command back | No | Yes |
 | `PUT /v1/threads/:thread/seen` | The seen mark | Yes | Yes |
@@ -896,6 +897,24 @@ Reversible: one new path, with no new version ([review screen issue 01](../revie
 - The runner reads at most two files at one time, and the others wait in one queue. The time limit of a changes read starts when a read gets its place. A dropped request leaves the queue. A git failure answers 503 `diff_failed` with one sentence.
 - An app asks for at most 4 files at one time. The door serves the path to a paired device.
 - An older runner answers 404 with another code. The app then says that this source shows no diffs.
+
+### 5.33 The web servers of a thread
+
+Reversible: one new path, with no new version ([the details card](../thread-screens/spec.md#518-the-details-card)). `GET /v1/threads/:thread/servers` lists the web servers that run in the folder of a thread, such as the dev server that its agent started. The schema is `threadServersAnswerSchema` in `chat/protocol/thread-servers.ts`:
+
+```json
+{ "servers": [{ "port": 5173, "command": "bun run dev" }] }
+```
+
+- A server belongs to the thread by the folder that it runs in, and not by the process that started it. A dev server outlives its shell, and then its parent says nothing. A server that the owner started in an own terminal counts too.
+- A folder of another thread inside this folder keeps its own servers. Two threads in the same folder both show them.
+- The list holds only a port that answers `GET /` on the loopback address with a page: a status under 400, or HTML. A database or a debug port does not show. `https` is true when only https answers.
+- `command` is what started the server, with no folder before the program: `bun run dev`, and not the `vite` that it ran.
+- The answer holds a port and no address, so a page never opens an address that another machine chose. An app links the port only for a thread of its own machine.
+- The runner reads the ports when an app asks, and keeps one read for 2s. Nothing runs when no card is open. An app asks again after 5s.
+- Not found: a server in a container, and a server that runs in another folder.
+- An unknown thread answers 404 `thread_unknown`. An older runner answers 404 too. The app then shows no server.
+- The door serves the path to a paired device. The commands of an agent are already in the events.
 
 ## 6. The owner's decisions
 
